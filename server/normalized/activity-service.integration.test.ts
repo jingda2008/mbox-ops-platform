@@ -593,7 +593,7 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       await expect(door(ticket,'redeem')).rejects.toMatchObject({code:'ACTIVITY_SERVICE_WINDOW'});
       expect(await run(repo=>repo.view(ticket.id))).toMatchObject({admittedCount:2,remainingAdmission:3,meal:null});
     });
-    it('restores original service after rejecting compensation and freezes approved failures with their reserved balance',async()=>{
+    it.each(['requested','submitted'] as const)('reconciles late success when the compensation retry is %s',async(retryState)=>{
       const pkg=await salePackage({quantity:1}),purchase=await buy(pkg.id),payment=await pay(purchase),row=await run(repo=>repo.registration(purchase.publicId));
       const r={id:row.public_id,code:activityCredential(row.public_id,row.credential_token)};let line=(await door(r,'redeem')).meal!.lines[0]!;
       const approver=randomUUID();await admin.query("INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1::uuid,$2,$3,$1::text,'退款复核')",[approver,scope.tenantId,scope.storeId]);
@@ -640,12 +640,18 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       await expect(retry(employee)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
       await expect(requestRefund(payment.id,{amountMinor:100,disposition:'retain_fulfillment',customerConfirmed:true})).rejects.toMatchObject({code:'ACTIVITY_REFUND_REVIEW_REQUIRED'})
       await expect(runner.run(scope,tx=>new RefundRepository(tx).approve(next,saved[0].requested_by_employee_id,'同人审批'))).rejects.toThrow()
+      const independent=saved[0].requested_by_employee_id===employee?approver:employee
+      const retryMerchantId=next.replaceAll('-','')
+      if(retryState==='submitted'){
+        await runner.run(scope,tx=>new RefundRepository(tx).approve(next,independent,'复核确认'))
+        await runner.run(scope,tx=>new RefundRepository(tx).beginExecution(next))
+        await admin.query(`UPDATE mbox.refunds SET merchant_refund_id=$2,provider_submission_started_at=clock_timestamp(),
+          provider_submission_state='submitted' WHERE id=$1`,[next,retryMerchantId])
+      }
       // A verified success for the previous attempt freezes the replacement even after a cashier confirmed non-payment.
       const lateChannel={...channel,providerTransactionId:'FINAL'+reference}
       const successObservation=await authority.recordRefund({...lateChannel,providerEventId:randomUUID(),status:'succeeded'})
-      const independent=saved[0].requested_by_employee_id===employee?approver:employee
-      await expect(runner.run(scope,tx=>new RefundRepository(tx).approve(next,independent,'渠道回执矛盾'))).rejects.toThrow('conclusive failure receipt')
-      expect((await admin.query('SELECT status FROM mbox.refunds WHERE id=$1',[next])).rows).toEqual([{status:'requested'}])
+      if(retryState==='requested')await expect(runner.run(scope,tx=>new RefundRepository(tx).approve(next,independent,'渠道回执矛盾'))).rejects.toThrow('conclusive failure receipt')
       const callback={refundPublicId:reference,provider:'postar' as const,providerRefundId:lateChannel.providerTransactionId,
         originalProviderTransactionId:channel.originalProviderTransactionId,reportedAmountMinor:4000,reportedCurrency:'CNY',succeeded:true,
         verifiedObservationId:successObservation}
@@ -663,9 +669,17 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
         WHERE payment_id=$1 AND entry_type='refund'`,[payment.id])).rows).toEqual([{amount:-4000}])
       const after=await new PostgresCashierWorkbenchQuery(runner).get({scope,employeeId:employee,businessDate:day,
         query:owner!.ticketNo!.toLowerCase(),limit:10,capabilities:['community.activity.cashier']})
-      expect(after.activityRegistrations![0]).toMatchObject({compensationMinor:4000,serviceRefundDisposition:'retain_fulfillment',
-        payment:{remainingRefundableMinor:1000},compensationRetries:[{id:failed.id,status:'succeeded',lateSuccess:true,canRetry:false}]})
-      expect((await admin.query('SELECT status FROM mbox.refunds WHERE id=$1',[next])).rows).toEqual([{status:'cancelled'}])
+      const cashierResult=after.activityRegistrations![0]
+      expect(cashierResult).toMatchObject({compensationMinor:4000,serviceRefundDisposition:'retain_fulfillment'})
+      const settled={id:failed.id,status:'succeeded',lateSuccess:true,canRetry:false}
+      if(retryState==='submitted'){
+        expect(cashierResult).toMatchObject({refundHold:{pendingMinor:4000,failedMinor:0},payment:{remainingRefundableMinor:0},
+          compensationRetries:[settled,{id:next,amountMinor:4000,status:'processing',submissionState:'submitted',merchantRefundId:retryMerchantId,canRetry:false}]})
+        await expect(requestRefund(payment.id,{amountMinor:100,disposition:'retain_fulfillment',customerConfirmed:true})).rejects.toThrow()
+      }else{
+        expect(cashierResult).toMatchObject({payment:{remainingRefundableMinor:1000},compensationRetries:[settled]})
+        expect((await admin.query('SELECT status FROM mbox.refunds WHERE id=$1',[next])).rows).toEqual([{status:'cancelled'}])
+      }
       await expect(retry(employee)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
 
 

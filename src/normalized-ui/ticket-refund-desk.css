@@ -120,3 +120,5 @@
 .ticket-retry-check label:not(.ticket-retry-confirm) input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 44px; }
 .ticket-retry-note { margin: 8px 0; padding: 12px; border: 1px solid #c5d6cb; border-radius: 10px; background: #f4f8f4; overflow-wrap: anywhere; }
 .ticket-retry-note summary { padding: 6px 0; cursor: pointer; }
+.ticket-retry-note.is-pending { background: #fff7e8; border-color: #ddc18d; color: #674516; }
+.ticket-retry-note.is-pending strong { color: #704614; }

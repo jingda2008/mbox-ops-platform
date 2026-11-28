@@ -520,9 +520,10 @@ export class PostgresCashierWorkbenchQuery {
               CASE WHEN registration.admission_ticket_no IS NOT NULL THEN (
                 SELECT jsonb_agg(jsonb_build_object('id',r.id,'publicId',r.public_id,'status',r.status,'amountMinor',r.amount_minor,
                   'lateSuccess',r.status='succeeded' AND r.provider_snapshot ? 'lateSuccessObservationId',
+                  'submissionState',r.provider_submission_state,'merchantRefundId',r.merchant_refund_id,
                   'providerReference',r.provider_refund_id,'previousPublicId',prior.public_id,'evidence',r.ticket_retry_evidence,
                   'canRetry',CASE WHEN r.status='failed' THEN mbox.package_refund_failure_verified(r.tenant_id,r.store_id,r.id) ELSE false END)
-                  ORDER BY r.created_at DESC,r.id)
+                  ORDER BY (r.status='succeeded' AND r.provider_snapshot ? 'lateSuccessObservationId') DESC,r.created_at DESC,r.id)
                 FROM mbox.refunds r LEFT JOIN mbox.refunds prior
                   ON (prior.tenant_id,prior.store_id,prior.id)=(r.tenant_id,r.store_id,r.ticket_retry_of)
                 WHERE (r.tenant_id,r.store_id,r.payment_id)=(registration.tenant_id,registration.store_id,registration.payment_id)

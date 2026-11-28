@@ -718,14 +718,8 @@ export class GuestSessionService {
     const expiresAt = new Date(issuedAt.getTime() + this.sessionTtlMs)
 
     return this.transactions.run(input.scope, async (transaction): Promise<TableScanResult> => {
-      // Share the existing movement/identity-merge gate. Scans may run together,
-      // while a canonical-family rewrite or employee table movement is exclusive.
-      // The rate counters, device identity and current customer are serialized
-      // by their own locks; broad SSI predicate scans need not serialize a store.
-      if (!input.availabilityOnly) await transaction.query(
-        'SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))',
-        [`table-customer-movement:${input.scope.tenantId}:${input.scope.storeId}`],
-      )
+      // Scans may overlap, but pin table positions against movement and identity merges.
+      if (!input.availabilityOnly) await transaction.query('SELECT mbox.lock_table_position_changes(false)')
       const repository = new GuestSessionRepository(transaction)
       const deviceRate = await repository.consumeRateLimit(
         'table_scan', ratePrincipal, input.availabilityOnly ? 30 : 10, 60_000,

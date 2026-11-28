@@ -36,12 +36,10 @@
       </view>
       <view wx:elif="{{selected.giftPoints === 0}}" class="rule-group">本票不赠积分。</view>
       <view class="rule-group">
-        <text class="rule-title">退票请联系门店</text>
+        <text class="rule-title">本场退票规则</text>
         <view wx:if="{{selected.refundSchedule}}" class="ticket-refund-terms">{{selected.refundSchedule}}</view>
         <view wx:if="{{selected.refundSummary && selected.refundSummary !== selected.refundSchedule}}" class="ticket-refund-terms">{{selected.refundSummary}}</view>
-        <view wx:if="{{selected.giftPoints}}">退哪张票，就收回该票剩余的有效赠分。只有已制作完成的菜品计入补款核算。如需补款，门店会列明菜品、你应补的金额和门店承担的金额，经你确认后再收款。</view>
         <view wx:if="{{selected.serviceContact}}" class="auth-note">本场客服：{{selected.serviceContact}}</view>
-        <navigator class="ticket-contact" url="/pages/profile-contact/index">联系门店 ›</navigator>
       </view>
       <button class="disclosure" bindtap="toggleRules" aria-expanded="{{rulesOpen}}">演出与入场说明<text>{{rulesOpen ? '收起 −' : '展开 ＋'}}</text></button>
       <view wx:if="{{rulesOpen}}" class="rules">
@@ -116,7 +114,7 @@
       <view wx:if="{{item.status === 'cancelled' && !item.lateUnissued}}">{{item.cashRefundStatus==='succeeded'?'未出票款已原路退回':'原单已关闭'}}</view>
       <view wx:if="{{!item.tickets.length && item.status==='refunded'}}">未出票款已原路退回</view>
       <view wx:if="{{item.lateUnissued}}">原单超时后收到票款，未出票及赠分。{{item.cashRefundPending ? '原票款退款已申请' : ''}}</view>
-      <button wx:if="{{item.lateUnissued && !item.cashRefundPending}}" size="mini" data-order="{{item.registrationPublicId}}" bindtap="contactStoreForTicket">联系门店办理未出票款退款</button>
+      <button wx:if="{{item.lateUnissued && !item.cashRefundPending}}" size="mini" data-order="{{item.registrationPublicId}}" bindtap="contactForUnissuedPayment">核对未出票款项</button>
       <view wx:for="{{item.tickets}}" wx:for-item="ticket" wx:key="id">第{{ticket.number}}张 · {{ticket.deskClosed ? '本桌已清台' : ticket.tableName || '桌号待安排'}}
         <text class="issued-ticket-number" wx:if="{{ticket.ticketNo}}" user-select="true">票号 {{ticket.ticketNo}}</text>
         <view wx:if="{{ticket.currentShow}}">已接受改期 · {{ticket.currentShow.title}} · {{ticket.effectiveTime}}</view>
@@ -125,18 +123,6 @@
           <button size="mini" data-id="{{ticket.move.id}}" data-action="decline" bindtap="changeShow" disabled="{{busy}}">保留原安排</button></view>
         <text wx:if="{{ticket.doorCode && !ticket.refundStatus}}">现场入场码 {{ticket.doorCode}}</text>
         <text wx:if="{{item.giftPoints && !ticket.refundStatus}}">{{ticket.pointsPosted ? "赠分已到账" : "赠分待入账"}} · 每张赠 {{item.giftPoints}} 分<text wx:if="{{ticket.pointsPosted}}">，本票赠分剩余 {{ticket.remainingPoints}} 分</text> · 有效至 {{ticket.validThrough}}</text>
-        <button wx:if="{{ticket.pointsPosted}}" size="mini" data-id="{{ticket.id}}" bindtap="toggleConsumption">{{receiptId !== ticket.id ? '查看消费明细' : receiptStatus === 'error' ? '重新查看消费明细' : '收起消费明细'}}</button>
-        <view wx:if="{{receiptId === ticket.id}}" class="ticket-consumption">
-          <text wx:if="{{receiptStatus === 'loading'}}">正在查看…</text>
-          <text wx:elif="{{receiptStatus === 'error'}}">暂时没能查到，请再试一次。</text>
-          <text wx:elif="{{!receipts.length}}">这张票还没有积分消费记录。</text>
-          <view wx:for="{{receipts}}" wx:for-item="receipt" wx:key="orderNo" class="ticket-receipt">
-            <view>{{receipt.time}} · 本票用 {{receipt.used}} 分，抵 {{receipt.discount}}</view>
-            <view wx:for="{{receipt.items}}" wx:for-item="line" wx:key="id" class="ticket-receipt-line"><text>{{line.name}}</text><text><block wx:if="{{line.original}}">原价 {{line.original}} · </block>本票抵 {{line.discount}}</text></view>
-            <view wx:if="{{receipt.restored}}">已撤销抵扣 {{receipt.restored}} 分</view>
-            <text class="ticket-receipt-number">餐单号 {{receipt.orderNo}}</text>
-          </view>
-        </view>
         <text wx:if="{{ticket.refundStatus}}">{{ticket.cashZero ? '退票已办结，本次应退现金为零' : ticket.refundStatus === 'refunded' ? '已退款' : ticket.refundStatus === 'review' ? '退票待核算' : '退票办理中'}}</text>
         <view wx:if="{{ticket.refundDetail}}">申请原因：{{ticket.refundDetail.reason}}<text wx:if="{{ticket.refundDetail.decision}}"> · 处理依据：{{ticket.refundDetail.decision}}</text><text wx:if="{{ticket.refundDetail.cashMinor}}"> · {{ticket.refundDetail.cashStatus==='succeeded' ? '已退票款' : '申请退回票款'}} ¥{{ticket.refundDetail.cashMinor / 100}}</text></view>
         <view wx:if="{{ticket.buyerUse}}">
@@ -153,7 +139,6 @@
           <text wx:elif="{{bill.confirmed && bill.amountMinor == 0}}">已确认，顾客无需补款</text>
           <text wx:elif="{{bill.confirmed}}">{{bill.paymentStatus === 'refunded' ? '补菜款已退回' : bill.paymentStatus === 'partially_refunded' ? '补菜款已部分退回' : bill.paymentStatus === 'succeeded' ? '菜款已收' : bill.caseStatus==='review' && !bill.closing ? '已确认，等待门店在原菜品单收款' : '补款处理已结束'}} · ¥{{bill.returnedMinor ? bill.returnedMinor / 100 : bill.amountMinor / 100}}</text>
         </view>
-        <button size="mini" data-order="{{item.registrationPublicId}}" data-ticket="{{ticket.id}}" bindtap="contactStoreForTicket">联系门店办理退票</button>
       </view>
     </view>
   </view>

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 
-for (const width of [320, 390]) test(`printer recovery is isolated and readable at ${width}px`, async ({ page }, testInfo) => {
+for (const width of [320, 390, 1280]) test(`printer recovery is isolated and readable at ${width}px`, async ({ page }, testInfo) => {
   const fixture = JSON.parse(await readFile('artifacts/normalized-browser/fixture.json', 'utf8'))
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
@@ -136,7 +136,7 @@ for (const width of [320, 390]) test(`printer recovery is isolated and readable 
   await historyDay.getByRole('button',{name:'上一营业日'}).click()
   const previousData=(await previousDay).json();const selectedDate=(await previousData).data.businessDate
   await expect(page.getByRole('button',{name:'查找订单',exact:true})).toBeEnabled()
-  await page.setViewportSize({width,height:480})
+  await page.setViewportSize({width,height:width < 760 ? 480 : 800})
   await page.evaluate(()=>window.scrollTo({top:240,behavior:'instant'}))
   await expect.poll(()=>page.evaluate(()=>window.scrollY)).toBeGreaterThan(150)
   // Layout/scroll anchoring can still move the page before navigation commits.
@@ -155,6 +155,9 @@ for (const width of [320, 390]) test(`printer recovery is isolated and readable 
   await page.goto('/staff/orders')
   await expect(page.getByRole('navigation',{name:'常用营业日'})).toContainText(selectedDate)
   await expect.poll(async()=>Math.abs((await page.evaluate(()=>window.scrollY))-rememberedScroll)).toBeLessThan(40)
+  const printNotice = page.getByRole('complementary', {name: '打印故障主动提醒'})
+  await expect(printNotice.getByRole('alert')).toBeVisible()
+  await expect(printNotice.getByRole('button', {name: '收起提醒'})).toBeVisible()
   const preserved=page.waitForResponse(response=>response.url().includes('/api/operations/history?'))
   await page.getByRole('button',{name:'查找订单',exact:true}).click()
   expect((await (await preserved).json()).data.businessDate).toBe(selectedDate)

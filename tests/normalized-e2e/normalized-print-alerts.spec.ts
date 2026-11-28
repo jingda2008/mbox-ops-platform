@@ -6,7 +6,7 @@ for (const width of [320, 1280]) test(`active print alarms, sound and recovery a
   const fixture = JSON.parse(await readFile('artifacts/normalized-browser/fixture.json', 'utf8'))
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.setViewportSize({width, height: 900})
+  await page.setViewportSize({width, height: width === 320 ? 480 : 900})
   await page.addInitScript(() => {
     // The browser verifies the user-gesture and announcement flow, not speakers.
     Object.assign(window, {printTestTones: 0, AudioContext: class {

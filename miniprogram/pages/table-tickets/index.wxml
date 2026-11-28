@@ -117,7 +117,8 @@
       <view wx:if="{{!item.tickets.length && item.status==='refunded'}}">未出票款已原路退回</view>
       <view wx:if="{{item.lateUnissued}}">原单超时后收到票款，未出票及赠分。{{item.cashRefundPending ? '原票款退款已申请' : ''}}</view>
       <button wx:if="{{item.lateUnissued && !item.cashRefundPending}}" size="mini" data-order="{{item.registrationPublicId}}" bindtap="contactStoreForTicket">联系门店办理未出票款退款</button>
-      <view wx:for="{{item.tickets}}" wx:for-item="ticket" wx:key="id">第{{ticket.number}}张 · {{ticket.deskClosed ? '本桌已清台' : ticket.tableName || '桌号待安排'}} · 票号 {{ticket.id}}
+      <view wx:for="{{item.tickets}}" wx:for-item="ticket" wx:key="id">第{{ticket.number}}张 · {{ticket.deskClosed ? '本桌已清台' : ticket.tableName || '桌号待安排'}}
+        <text class="issued-ticket-number" wx:if="{{ticket.ticketNo}}" user-select="true">票号 {{ticket.ticketNo}}</text>
         <view wx:if="{{ticket.currentShow}}">已接受改期 · {{ticket.currentShow.title}} · {{ticket.effectiveTime}}</view>
         <view wx:if="{{ticket.move}}"><view>{{ticket.move.reason}}</view><view>拟改至 {{ticket.move.title}} · {{ticket.moveTime}} · {{ticket.move.tableName}}</view>
           <button size="mini" data-id="{{ticket.move.id}}" data-action="accept" bindtap="changeShow" disabled="{{busy}}">接受新场次和桌号</button>

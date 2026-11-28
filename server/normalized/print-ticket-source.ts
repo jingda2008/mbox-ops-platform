@@ -96,7 +96,7 @@ interface ActivityPaymentContextRow extends Record<string, unknown> {
   succeeded_at: string | null
   business_date: string
   activity_public_id: string
-  ticket_desks?: {ordinal:number; desk:string|null; area:string; name:string; price:number}[] | null
+  ticket_desks?: {ordinal:number;ticketNo:string; desk:string|null; area:string; name:string; price:number}[] | null
   activity_title: string
   registration_public_id: string
   party_size: number
@@ -577,8 +577,8 @@ export class PrintTicketSourceRepository {
   }
 
   async readTicketDeskSlip(ticketId:string) {
-    const result=await this.transaction.query<{title:string;offer:string;desk:string;ordinal:number;orderNo:string;ticketId:string;customer:string}>(`
-      SELECT r.customer_id AS customer,a.title,offer.name AS offer,t.code AS desk,k.ordinal,r.public_id AS "orderNo",k.id AS "ticketId"
+    const result=await this.transaction.query<{title:string;offer:string;desk:string;ordinal:number;orderNo:string;ticketId:string;ticketNo:string;customer:string}>(`
+      SELECT r.customer_id AS customer,a.title,offer.name AS offer,t.code AS desk,k.ordinal,r.public_id AS "orderNo",k.id AS "ticketId",k.ticket_no AS "ticketNo"
       FROM mbox.table_tickets k JOIN mbox.table_ticket_purchases p USING(tenant_id,store_id,registration_id)
       JOIN mbox.community_activity_registrations r ON (r.tenant_id,r.store_id,r.id)=(p.tenant_id,p.store_id,p.registration_id)
       LEFT JOIN mbox.ticket_reschedule_offers moved ON moved.id=k.reschedule_id
@@ -610,7 +610,7 @@ export class PrintTicketSourceRepository {
       payment: paymentFromRow(payment),
       lines: desks.length ? desks.map(ticket=>({
         name:ticket.name,
-        note: `第${ticket.ordinal}张 · ${ticket.desk ? '桌号 '+ticket.desk : ticket.area+' · 桌号待安排'}`,
+        note: `第${ticket.ordinal}张 · 票号 ${ticket.ticketNo} · ${ticket.desk ? '桌号 '+ticket.desk : ticket.area+' · 桌号待安排'}`,
         quantity:1,totalAmountMinor:ticket.price
       })) : [{
         name: `活动报名 · ${payment.activity_title}`,
@@ -852,7 +852,7 @@ export class PrintTicketSourceRepository {
         COALESCE(reconciliation.business_date::text,(payment.succeeded_at AT TIME ZONE 'Asia/Shanghai')::date::text) AS business_date,
         activity.public_id AS activity_public_id,activity.title AS activity_title,
         CASE WHEN EXISTS (SELECT 1 FROM mbox.table_ticket_purchases p WHERE (p.tenant_id,p.store_id,p.registration_id)=(registration.tenant_id,registration.store_id,registration.id)) THEN registration.customer_id END AS receipt_customer,registration.public_id AS registration_public_id,registration.party_size,registration.currency
-        ,(SELECT jsonb_agg(jsonb_build_object('ordinal',k.ordinal,'desk',tab.code,'area',ar.name,'name',offer.name,'price',offer.price_minor) ORDER BY k.ordinal)
+        ,(SELECT jsonb_agg(jsonb_build_object('ordinal',k.ordinal,'ticketNo',k.ticket_no,'desk',tab.code,'area',ar.name,'name',offer.name,'price',offer.price_minor) ORDER BY k.ordinal)
           FROM mbox.table_ticket_purchases p JOIN mbox.table_tickets k USING(tenant_id,store_id,registration_id)
           JOIN mbox.table_ticket_offers offer ON offer.id=p.offer_id
           LEFT JOIN mbox.ticket_reschedule_offers moved ON moved.id=k.reschedule_id

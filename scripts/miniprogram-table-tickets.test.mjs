@@ -408,10 +408,10 @@ test('联系门店仅复制选中原票或拨打原单客服，页面关闭后�
     makePhoneCall:({phoneNumber})=>{number=phoneNumber},
   })
   page.visible=true
-  page.data.mine=[{registrationPublicId:'TT-ONE',name:'A区整桌票',time:'周五 20:00',quantity:3,purchaseTerms:{serviceContact:'021-12345678'},tickets:[{id:'ticket-two',number:2}]}]
+  page.data.mine=[{registrationPublicId:'TT-ONE',name:'A区整桌票',time:'周五 20:00',quantity:3,purchaseTerms:{serviceContact:'021-12345678'},tickets:[{id:'ticket-two',ticketNo:'B000001',number:2}]}]
   page.contactStoreForTicket({currentTarget:{dataset:{order:'TT-ONE',ticket:'ticket-two'}}})
   menu.success({tapIndex:0})
-  assert.match(copied,/周五 20:00[\s\S]*TT-ONE[\s\S]*第 2 张／共 3 张[\s\S]*ticket-two/)
+  assert.match(copied,/周五 20:00[\s\S]*TT-ONE[\s\S]*第 2 张／共 3 张[\s\S]*票号 B000001/)
   menu.success({tapIndex:1})
   assert.equal(number,'02112345678')
   page.visible=false
@@ -508,8 +508,8 @@ test('复制同单两张票时只采用该票已接受的改期和桌号，待�
   const {page,api}=fixture(undefined,undefined,{showActionSheet:sheet=>{action=sheet},setClipboardData:({data})=>{copied=data}})
   api.getMiniBootstrap=async()=>({membership:{memberNo:'A'}})
   api.getMyTableTickets=async()=>[{registrationPublicId:'ORDER',quantity:2,name:'中区票',startsAt:'2027-01-01T12:00:00Z',endsAt:'2027-01-01T16:00:00Z',
-    tickets:[{id:'one',number:1,tableName:'A1',move:{title:'待确认的新场',tableName:'A9'}},
-      {id:'two',number:2,tableName:'A2',currentShow:{title:'周六晚场',startsAt:'2027-01-02T12:00:00Z',endsAt:'2027-01-02T16:00:00Z'}}]}]
+    tickets:[{id:'one',ticketNo:'A000001',number:1,tableName:'A1',move:{title:'待确认的新场',tableName:'A9'}},
+      {id:'two',ticketNo:'A000002',number:2,tableName:'A2',currentShow:{title:'周六晚场',startsAt:'2027-01-02T12:00:00Z',endsAt:'2027-01-02T16:00:00Z'}}]}]
   await page.onShow()
   for(const id of ['two','one']){
     page.contactStoreForTicket({currentTarget:{dataset:{order:'ORDER',ticket:id}}})
@@ -518,7 +518,7 @@ test('复制同单两张票时只采用该票已接受的改期和桌号，待�
     if(id==='two'){
       assert.match(copied,/当前场次 周六晚场 · 2027-01-02 20:00 — 2027-01-03 00:00/)
       assert.match(copied,/原购场次 2027-01-01 20:00/)
-      assert.match(copied,/桌号 A2[\s\S]*第 2 张／共 2 张[\s\S]*票号 two/)
+      assert.match(copied,/桌号 A2[\s\S]*第 2 张／共 2 张[\s\S]*票号 A000002/)
     }else{
       assert.match(copied,/当前场次 2027-01-01 20:00/)
       assert.match(copied,/桌号 A1/)

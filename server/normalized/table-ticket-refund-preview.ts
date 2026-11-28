@@ -5,10 +5,12 @@ import type {ScopedTransaction} from './transaction-runner.js'
 
 // Resolve an exact original receipt, ticket identifier or admission code. Reading it never admits a guest.
 export async function ticketRefundPreview(tx:ScopedTransaction,reference:string) {
+  reference=reference.trim()
   const matchTicket=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reference)
-  const lookup=matchTicket?'k.id=$3::uuid':/^AP[a-f0-9]{32}$/i.test(reference)?'pay.public_id=$3':
+  const lookup=/^[a-z][0-9]{6}$/i.test(reference)?'k.ticket_no=upper($3)':matchTicket?`(k.id=$3::uuid OR
+    (r.public_id=$3::text AND NOT EXISTS(SELECT 1 FROM mbox.table_tickets exact WHERE (exact.tenant_id,exact.store_id,exact.id)=($1,$2,$3::uuid))))`:/^AP[a-f0-9]{32}$/i.test(reference)?'pay.public_id=$3':
     /^[A-F0-9]{12}$/.test(reference)?'k.door_code=$3':'r.public_id=$3'
-  const result=await tx.query(`SELECT r.public_id AS "orderNo",k.id,k.ordinal,p.quantity,o.name,m.member_no AS "memberNo",
+  const result=await tx.query(`SELECT r.public_id AS "orderNo",k.id,k.ticket_no AS "ticketNo",k.ordinal,p.quantity,o.name,m.member_no AS "memberNo",
     c.masked_value AS "maskedPhone",tab.display_name AS "tableName",o.price_minor AS "priceMinor",o.gift_points AS "giftPoints",
     r.refund_policy_snapshot->>'schedule' AS "refundSchedule",${personalRefundClosedSql} AS "personalRefundClosed",pay.public_id AS receipt,
     CASE WHEN pay.status IN('succeeded','partially_refunded') THEN greatest(0,least(o.price_minor,pay.amount_minor-reserved.amount)) ELSE 0 END::int AS "refundLimit",
@@ -59,7 +61,7 @@ export async function ticketDiningHandoffs(tx:ScopedTransaction){
     SELECT case_id,ticket,bool_and(confirmed AND paid) AS ready,bool_or(planned_refund_minor IS NULL) AS manual,bool_or(auto_review_error IS NOT NULL) AS issue,sum(due+coalesce(merchant_minor,0)) AS compared
     FROM pending GROUP BY case_id,ticket
   )
-  SELECT p.ticket,p.case_id AS "caseId",CASE WHEN p.collectable THEN 'collect' ELSE 'check_receipt' END AS step,
+  SELECT handoff.*,k.ticket_no AS "ticketNo" FROM (SELECT p.ticket,p.case_id AS "caseId",CASE WHEN p.collectable THEN 'collect' ELSE 'check_receipt' END AS step,
     p.order_no AS "orderNo",p.due::text AS amount
   FROM pending p WHERE p.confirmed AND p.due>0 AND NOT p.paid AND NOT EXISTS(
     SELECT 1 FROM attention a WHERE a.case_id=p.case_id AND (a.order_id=p.order_id OR a.order_id IS NULL))
@@ -70,12 +72,13 @@ export async function ticketDiningHandoffs(tx:ScopedTransaction){
   SELECT c.ticket,c.case_id,CASE WHEN c.issue THEN 'issue' ELSE 'review' END,NULL,NULL FROM per_case c
   CROSS JOIN LATERAL mbox.ticket_refund_basis($1,$2,c.ticket) b
   WHERE c.issue OR (c.ready AND c.manual AND NOT b.unresolved AND b.consumed_minor=c.compared)
+  ) handoff JOIN mbox.table_tickets k ON (k.tenant_id,k.store_id,k.id)=($1,$2,handoff.ticket)
   ORDER BY "caseId","orderNo"`,[tx.scope.tenantId,tx.scope.storeId])).rows
 }
 
 // One row per original ticket. Multiple tickets can share a payment.
 export async function ticketRefundReviewQueue(tx:ScopedTransaction,employeeId:string){
-  return (await tx.query(`SELECT f.ticket_id AS "ticketId",r.id AS "refundId",r.amount_minor::int AS "amountMinor",r.currency,
+  return (await tx.query(`SELECT f.ticket_id AS "ticketId",k.ticket_no AS "ticketNo",r.id AS "refundId",r.amount_minor::int AS "amountMinor",r.currency,
       r.requested_by_employee_id AS "requestedByEmployeeId",k.ordinal,p.quantity,o.name,r.reason,
       (r.provider_snapshot->>'submittedAfterDiningCollection')='true' AS automatic
     FROM mbox.table_ticket_refund_requests f

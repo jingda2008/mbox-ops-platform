@@ -432,6 +432,17 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
   it('assigns one physical lock and returns only the other ticket through the original payment',async()=>{
     const tickets=(await admin.query('SELECT * FROM mbox.table_tickets WHERE tenant_id=$1 ORDER BY ordinal',[scope.tenantId])).rows
     const first=tickets[0]!, second=tickets[1]!
+    expect(first.ticket_no).toMatch(/^[A-Z][0-9]{6}$/)
+    expect(second.ticket_no).not.toBe(first.ticket_no)
+    for(const ref of [second.ticket_no,second.ticket_no.toLowerCase()]){
+      const preview=await run(tx=>ticketRefundPreview(tx,ref))
+      expect(preview).toHaveLength(1)
+      expect(preview[0]).toMatchObject({id:second.id,ticketNo:second.ticket_no,ordinal:2})
+      expect((await run(tx=>ticketRefundPreview(tx,preview[0]!.orderNo))).map(row=>row.id)).toEqual([first.id,second.id])
+      const view=await new PostgresCashierWorkbenchQuery(runner).get({scope,employeeId:employee,businessDate:'2026-11-23',
+        query:ref,limit:20,capabilities:['community.activity.cashier','refund.request']})
+      expect(view.activityRegistrations?.map(row=>row.publicId)).toEqual([preview[0]!.orderNo])
+    }
     await expect(run(tx=>new RefundRepository(tx).requestActivity({paymentId:first.payment_id,publicId:randomUUID(),reason:'整笔支付未选择具体桌票',requestedByCustomerId:customer}))).rejects.toThrow()
     expect((await admin.query('SELECT count(*)::int n FROM mbox.refunds WHERE payment_id=$1',[first.payment_id])).rows[0].n).toBe(0)
 
@@ -561,8 +572,9 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       expect(receipt?.totalAmountMinor).toBe(100000)
       expect(receipt?.lines[0]?.note).toContain('桌号 ')
       expect(receipt?.lines[1]?.note).toContain('桌号待安排')
+      expect(receipt?.lines[1]?.note).toContain(second.ticket_no)
       const slip=await new PrintTicketSourceRepository(tx).readTicketDeskSlip(first.id)
-      expect(slip).toMatchObject({ticketId:first.id,ordinal:1,desk:expect.any(String),member:{memberNo:'MBX-SERVICE-TEST',level:'普卡会员',phone:'138****0000'}})
+      expect(slip).toMatchObject({ticketId:first.id,ticketNo:first.ticket_no,ordinal:1,desk:expect.any(String),member:{memberNo:'MBX-SERVICE-TEST',level:'普卡会员',phone:'138****0000'}})
       expect((await readTables(tx,employee,true)).find(t=>t.id===table)?.activeSession?.diningTicket).toBe(true)
       expect(await minimum(se.id)).toBe(0)
       const target=(await tx.query('SELECT id FROM mbox.tables WHERE area_id=$1 AND id<>$2 ORDER BY code LIMIT 1',[area,table])).rows[0].id
@@ -2453,6 +2465,12 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       return result.json().data.map((o:{registrationPublicId:string})=>o.registrationPublicId).sort()
     }
     try{
+      const originalTickets=(await app.inject({method:'GET',url:path})).json().data.flatMap((o:{tickets:{id:string;ticketNo:string}[]})=>o.tickets)
+      expect(originalTickets.length).toBeGreaterThan(0)
+      for(const ticket of originalTickets){
+        expect(ticket.ticketNo).toMatch(/^[A-Z][0-9]{6}$/)
+        expect((await run(tx=>ticketRefundPreview(tx,ticket.ticketNo.toLowerCase())))[0]?.id).toBe(ticket.id)
+      }
       const before=await orders()
       expect(before.length).toBeGreaterThan(0)
       const insufficient=await app.inject({method:'POST',url:path,headers:{'idempotency-key':randomUUID()},

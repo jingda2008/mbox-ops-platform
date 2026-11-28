@@ -620,7 +620,7 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
         (SELECT f.status FROM mbox.refunds f WHERE(f.tenant_id,f.store_id,f.payment_id)=(r.tenant_id,r.store_id,r.payment_id) ORDER BY f.created_at DESC,f.id DESC LIMIT 1) AS "cashRefundStatus",
         EXISTS(SELECT 1 FROM mbox.refunds f WHERE (f.tenant_id,f.store_id,f.payment_id)=(r.tenant_id,r.store_id,r.payment_id) AND f.status NOT IN('cancelled','rejected')) AS "cashRefundPending",
         r.requested_payment_method AS "paymentMethod",r.payment_due_at AS "paymentDueAt",r.payment_status AS "paymentStatus",r.status,r.fee_amount_minor::text AS "totalMinor",o.gift_points AS "giftPoints",r.refund_policy_snapshot AS "purchaseTerms",
-        coalesce((SELECT jsonb_agg(jsonb_build_object('id',k.id,'number',k.ordinal,'tableName',tab.display_name,'deskClosed',EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id) WHERE NOT active),
+        coalesce((SELECT jsonb_agg(jsonb_build_object('id',k.id,'ticketNo',k.ticket_no,'number',k.ordinal,'tableName',tab.display_name,'deskClosed',EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id) WHERE NOT active),
           'currentShow',(SELECT jsonb_build_object('title',a.title,'startsAt',m.starts_at,'endsAt',m.ends_at) FROM mbox.ticket_reschedule_offers m JOIN mbox.community_activities a ON a.id=m.activity_id WHERE m.id=k.reschedule_id),
           'move',(SELECT jsonb_build_object('id',m.id,'title',a.title,'startsAt',m.starts_at,'endsAt',m.ends_at,'tableName',t.display_name,'reason',m.reason)
             FROM mbox.ticket_reschedule_offers m JOIN mbox.community_activities a ON a.id=m.activity_id JOIN mbox.tables t ON t.id=m.table_id

@@ -63,3 +63,5 @@
 .ticket-receipt + .ticket-receipt { border-top: 1rpx solid #e5dfd5; padding-top: 12rpx; }
 .ticket .ticket-receipt-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4rpx 12rpx; }
 .ticket-receipt-number { color: #66645f; font-size: 23rpx; overflow-wrap: anywhere; }
+
+.issued-ticket-number { display: block; font-weight: 600; font-variant-numeric: tabular-nums; }

@@ -351,7 +351,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   }, [api, onLoginRequired, refreshQueue])
 
   const [ticketLookup,setTicketLookup]=useState('')
-  const [handoffs,setHandoffs]=useState<{ticket:string;caseId:string;step:string;orderNo:string|null;amount:string|null}[]>([])
+  const [handoffs,setHandoffs]=useState<{ticket:string;ticketNo:string;caseId:string;step:string;orderNo:string|null;amount:string|null}[]>([])
   const [handoffError,setHandoffError]=useState(false)
   const mayReadHandoffs=auth.permissions.some(p=>['refund.request','refund.approve','community.activity.cashier','payment.collect.all_tables'].includes(p))
   useEffect(()=>{
@@ -382,7 +382,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
         {auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <button onClick={()=>setTicketLookup(row.ticket)}>查看原票</button>}</div>
       :row.step==='collect'||row.step==='check_receipt'?
       <button key={row.caseId+row.orderNo} onClick={()=>{setDebtPage(0);setQuery(row.orderNo!);setCollectionScope('history');setFromDate('');setToDate('');setPaymentState('all')}}><strong className={row.step==='collect'?'cashier-ticket-supplement':undefined}>{row.step==='collect'?'顾客待补收':'原补款待查账'} ¥{(Number(row.amount)/100).toFixed(2)}</strong>{row.step==='check_receipt'?' · 请先核对原回执':''} · 原餐单 {row.orderNo}</button>:
-      auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <button key={row.caseId} onClick={()=>setTicketLookup(row.ticket)}>{row.step==='issue'?'自动送审待核对':'补款已收齐，核定原案票款'} · 原票 {row.ticket}</button>))}
+      auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <button key={row.caseId} onClick={()=>setTicketLookup(row.ticket)}>{row.step==='issue'?'自动送审待核对':'补款已收齐，核定原案票款'} · 原票 {row.ticketNo}</button>))}
     {collectionScope==='workbench' && auth.permissions.includes('refund.approve') && view && <TicketRefundReviewQueue key={'ticket-review-'+auth.employee.id} api={api} employeeId={auth.employee.id} actions={view.actions} busy={busyKey!==null} onOpenTicket={setTicketLookup} onMutation={mutate}/>}
     {ticketLookup && auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <div><button onClick={()=>setTicketLookup('')}>关闭原票办理单</button><TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup}/></div>}
     {collectionScope!=='workbench'&&<div className="cashier-action-row"><label className="cashier-field"><span>起始营业日（留空不限）</span><input type="date" value={fromDate} onChange={event=>{setFromDate(event.target.value);setDebtPage(0)}}/></label><label className="cashier-field"><span>结束营业日（留空不限）</span><input type="date" value={toDate} onChange={event=>{setToDate(event.target.value);setDebtPage(0)}}/></label><p>按原营业日和原账单查询；已关闭桌次的欠款不会转给新客。</p></div>}
@@ -417,7 +417,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       await load(query,true)
       return false
     }}
-    onSearch={value=>{setDebtPage(0);setQuery(value);setTicketLookup(/^(?:(?:TT|AP)[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[0-9A-F]{12})$/i.test(value.trim())?value.trim():'')}}
+    onSearch={value=>{setDebtPage(0);setQuery(value);setTicketLookup(/^(?:[a-z][0-9]{6}|(?:TT|AP)[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[0-9A-F]{12})$/i.test(value.trim())?value.trim():'')}}
     onAreaId={value=>{setDebtPage(0);setAreaId(value)}}
     onPaymentState={value=>{setDebtPage(0);setPaymentState(value)}}
     onReload={() => void load(query)}
@@ -638,7 +638,7 @@ export function CashierAfterSalesWorkbenchView({
         type="search"
         value={searchDraft}
         onChange={(event) => setSearchDraft(event.target.value)}
-        placeholder="完整桌号优先，也可查单号或金额"
+        placeholder="桌号、票号（如 A000001）、单号或金额"
         aria-label="查找收银订单"
       />
       <button type="submit">查找</button>
@@ -738,7 +738,8 @@ export function CashierAfterSalesWorkbenchView({
     </p>}
 
     {activityFilter !== 'all' && <p className="cashier-guidance">活动筛选：{activityFilter === 'unpaid' ? '待收款' : activityFilter === 'requested' ? '待复核' : '待执行或核对退款'}；普通订单保持原筛选。<button type="button" disabled={!onNavigate} onClick={() => onNavigate?.('/staff/payments')}>显示全部活动事项</button></p>}
-    {view.actions.canUseActivityCashier === true && <ActivityCashierPanel onOpenTicket={onOpenTicket}
+    {view.actions.canUseActivityCashier === true && <ActivityCashierPanel onOpenTicket={onOpenTicket && (reference=>onOpenTicket(
+      /^[a-z][0-9]{6}$/i.test(view.query)?view.query:reference))}
       registrations={view.activityRegistrations ?? []}
       auth={auth}
       actions={view.actions}

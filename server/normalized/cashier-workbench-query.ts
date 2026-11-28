@@ -499,6 +499,7 @@ export class PostgresCashierWorkbenchQuery {
       ]
       const orderResult=await transaction.query<OrderRow>(orderQuery,orderParams)
       const totals=orderResult.rows[0]??((input.page??0)>0?(await transaction.query<OrderRow>(orderQuery,orderParams.map((value,index)=>index===4?1:index===13?0:value))).rows[0]:undefined)
+      const byTicketNumber=/^[a-z][0-9]{6}$/i.test(normalizedQuery)
       const activityResult = canUseActivityCashier
         ? await transaction.query<ActivityRegistrationRow>(`
             SELECT registration.id,registration.public_id,registration.service_version,
@@ -660,16 +661,18 @@ export class PostgresCashierWorkbenchQuery {
                 OR $4::text <> ''
               )
               AND (
-                $4::text=''
+                ${byTicketNumber ? `EXISTS(SELECT 1 FROM mbox.table_tickets ticket
+                  WHERE (ticket.tenant_id,ticket.store_id,ticket.registration_id)=(registration.tenant_id,registration.store_id,registration.id)
+                    AND ticket.ticket_no=upper($4))` : `$4::text=''
                 OR registration.public_id ILIKE '%' || $4 || '%'
                 OR activity.public_id ILIKE '%' || $4 || '%'
                 OR activity.title ILIKE '%' || $4 || '%'
                 OR payment.public_id ILIKE '%' || $4 || '%'
                 OR late_payments.payments::text ILIKE '%' || $4 || '%'
                 OR refund.public_id ILIKE '%' || $4 || '%'
-                OR refund.provider_refund_id ILIKE '%' || $4 || '%'
+                OR refund.provider_refund_id ILIKE '%' || $4 || '%'`}
               )
-              AND ${historyTableIdSql('$4','$6')} IS NULL
+              AND (${byTicketNumber?'true':'false'} OR ${historyTableIdSql('$4','$6')} IS NULL)
               AND ($7::text IS NULL
                 OR ($7='unpaid' AND (registration.status='payment_pending' OR registration.payment_status='pending'))
                 OR ($7='requested' AND refund.status='requested')

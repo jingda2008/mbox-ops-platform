@@ -4,7 +4,7 @@ import type {CashierWorkbenchView} from '../shared/cashier-workbench-contracts'
 import {refundReviewBlockReason} from '../shared/refund-review-availability'
 
 interface Review {
-  ticketId:string;refundId:string;requestedByEmployeeId:string;amountMinor:number;currency:string
+  ticketId:string;ticketNo:string;refundId:string;requestedByEmployeeId:string;amountMinor:number;currency:string
   ordinal:number;quantity:number;name:string;reason:string;automatic:boolean|null
 }
 interface Props {
@@ -45,7 +45,7 @@ export function TicketRefundReviewQueue({api,employeeId,actions,busy,onOpenTicke
       <button disabled={busy} aria-expanded={selected===row.refundId} onClick={()=>{setSelected(row.refundId===selected?'':row.refundId);setReason('')}}>
         {row.automatic?'补款已收齐，原票应退':'原票应退'} ¥{(row.amountMinor/100).toFixed(2)} · {row.name} · 第 {row.ordinal}／{row.quantity} 张
       </button>
-      {selected===row.refundId && <><p>票号 {row.ticketId} · {row.reason}</p><button disabled={busy} onClick={()=>onOpenTicket(row.ticketId)}>查看原票核算明细</button>
+      {selected===row.refundId && <><p>票号 {row.ticketNo} · {row.reason}</p><button disabled={busy} onClick={()=>onOpenTicket(row.ticketId)}>查看原票核算明细</button>
         {block?<p>{block}</p>:<><label>复核意见<input maxLength={500} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>
           <button disabled={busy||reason.trim().length<2} onClick={()=>void decide(row,'approve')}>复核通过</button>
           <button disabled={busy||reason.trim().length<2} onClick={()=>void decide(row,'reject')}>复核驳回</button></>}

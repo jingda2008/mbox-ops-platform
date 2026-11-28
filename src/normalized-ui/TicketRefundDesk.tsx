@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import type {NormalizedApiClient,StaffAuthView} from '../normalized-api'
 
 interface RefundTicket {
-  id:string;previewVersion:string;ordinal:number;quantity:number;orderNo:string;name:string;memberNo:string;maskedPhone:string;tableName:string|null
+  id:string;ticketNo:string;previewVersion:string;ordinal:number;quantity:number;orderNo:string;name:string;memberNo:string;maskedPhone:string;tableName:string|null
   priceMinor:number;giftPoints:number;recoverable:number;consumedMinor:string;refundSchedule:string|null;refundLimit:number
   personalRefundClosed:boolean;plannedRefundMinor:number|null;autoReviewError:string|null;caseId:string|null;caseStatus:string|null;refundId:string|null;cashStatus:string|null;unresolved:boolean;detailsMissing?:boolean;diningChanged?:boolean;awaitingZeroConsent?:boolean
 }
@@ -73,10 +73,10 @@ export function TicketRefundDesk({api,auth,reference}:{api:NormalizedApiClient;a
   const amountField=ticket && <label>按原条款核定退票款（元）<input type="number" min={ticket.caseId?".01":"0"} max={yuan(ticket.refundLimit)} step=".01" disabled={busy} value={cash} onChange={e=>setCash(e.target.value)}/></label>
   return <section className="cashier-refund-form" aria-label="整桌门票退票办理">
     <strong>整桌门票退票办理</strong>
-    {rows.length>1 && <label>选择原票<select disabled={busy} value={selected} onChange={e=>setSelected(e.target.value)}><option value="">请选择</option>{rows.map(r=><option key={r.id} value={r.id}>第 {r.ordinal}／{r.quantity} 张 · {r.name} · {r.tableName??'待排桌'} · {r.memberNo} · {r.maskedPhone}</option>)}</select></label>}
+    {rows.length>1 && <label>选择原票<select disabled={busy} value={selected} onChange={e=>setSelected(e.target.value)}><option value="">请选择</option>{rows.map(r=><option key={r.id} value={r.id}>第 {r.ordinal}／{r.quantity} 张 · {r.ticketNo} · {r.name} · {r.tableName??'待排桌'} · {r.memberNo} · {r.maskedPhone}</option>)}</select></label>}
     {ticket && <>
       <p>{ticket.name} · 第 {ticket.ordinal}／{ticket.quantity} 张 · 会员 {ticket.memberNo} · {ticket.maskedPhone} · {ticket.tableName??'待排桌'}</p>
-      <p>票号 {ticket.id} · 购票单 {ticket.orderNo}</p>
+      <p>票号 {ticket.ticketNo} · 购票单 {ticket.orderNo}</p>
       <p>本票实付 ¥{yuan(ticket.priceMinor)} · 原支付当前可退上限 ¥{yuan(ticket.refundLimit)}</p>
       <p>本票赠 {ticket.giftPoints} 分 · 当前可收回 {ticket.recoverable} 分 · {ticket.detailsMissing?'补款明细待核对':`已制作完成菜品可核算 ¥${yuan(used)}`}</p>
       {used===0 && !ticket.unresolved && <p><strong>{ticket.diningChanged?'补款已重算为 ¥0.00，需发给顾客确认':ticket.awaitingZeroConsent?'零元明细已发出，待顾客确认':'菜品无需补款 ¥0.00'}</strong></p>}

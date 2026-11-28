@@ -289,7 +289,7 @@ Page({
           currentTicket && ('桌号 '+(currentTicket.deskClosed?'已清台':currentTicket.tableName || '待安排')),
           '购票单号 '+orderId,
           currentTicket?'第 '+currentTicket.number+' 张／共 '+currentOrder.quantity+' 张':'未出票',
-          currentTicket && '票号 '+currentTicket.id,
+          currentTicket?.ticketNo && '票号 '+currentTicket.ticketNo,
         ].filter(Boolean).join('\n')
         wx.setClipboardData({data:reference})
       }

@@ -104,6 +104,16 @@ describe('CashierAfterSalesWorkbenchView', () => {
     expect(html).toMatch(/第 2 份 · 制作完成<\/span><strong[^>]*>本次补收 ¥48.00/)
     expect(html).toContain('顾客待补收 ¥48.00')
   })
+  it.each([[9600,'48.00','48.00'],[9599,'48.00','47.99']] as const)('shows the two completed shares of a three-portion dish for %i cents', (total,first,last)=>{
+    const view=workbench([]),order=view.orders[0]!,item=order.items[0]!
+    Object.assign(order,{confirmedTicketDiningMinor:total,outstandingAmountMinor:total,paymentStatus:'partially_paid'})
+    Object.assign(item,{quantity:3,ticketSupplementMinor:total,ticketPortions:{first:1,total:3,states:['made','unfinished','made']}})
+    const html=render(view).replaceAll('<!-- -->','')
+    expect(html).toContain(`顾客待补收 ¥${(total/100).toFixed(2)}`)
+    expect(html).toContain(`第 1 份 · 制作完成</span><strong class="cashier-ticket-supplement">本次补收 ¥${first}</strong>`)
+    expect(html).toContain('第 2 份 · 未制作完成</span><strong>无需补收</strong>')
+    expect(html).toContain(`第 3 份 · 制作完成</span><strong class="cashier-ticket-supplement">本次补收 ¥${last}</strong>`)
+  })
   it('explains unavailable collection methods instead of hiding the unpaid collection panel',()=>{
     const view=workbench([])
     Object.assign(view.orders[0]!,{paymentStatus:'unpaid',outstandingAmountMinor:6800,tableSessionStatus:'open'})

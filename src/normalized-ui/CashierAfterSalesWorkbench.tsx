@@ -986,6 +986,23 @@ export function CashierAfterSalesWorkbenchView({
   </div>
 }
 
+// A grouped dish has one confirmed customer charge. Split its cents only across its completed units.
+function confirmedPortionAmounts(item: CashierWorkbenchOrder['items'][number]): number[] | null {
+  const states = item.ticketPortions?.states
+  const total = item.ticketSupplementMinor
+  if (!states || states.length !== item.quantity || total == null || !Number.isSafeInteger(total) || total < 0) return null
+  const count = states.filter(state => state === 'made').length
+  if (count === 0) return total === 0 ? states.map(() => 0) : null
+  const base = Math.floor(total / count)
+  let extraCents = total % count
+  return states.map(state => {
+    if (state !== 'made') return 0
+    if (extraCents === 0) return base
+    extraCents -= 1
+    return base + 1
+  })
+}
+
 function CashierDishLine({item,supplement,needsCheck}:{
   item: CashierWorkbenchOrder['items'][number]; supplement:boolean; needsCheck:boolean
 }) {
@@ -993,7 +1010,7 @@ function CashierDishLine({item,supplement,needsCheck}:{
   const amount = item.ticketSupplementMinor
   const unitLabel = portions && item.quantity === 1 ? `第 ${portions.first} 份 / 共 ${portions.total} 份` : null
   const states = portions?.states
-  const made = states?.filter(state => state === 'made').length ?? 0
+  const portionAmounts = confirmedPortionAmounts(item)
   const chargeLabel = needsCheck ? '原补款待核对' : '本次补收'
   const price = `${supplement ? '原餐单行金额 ' : ''}¥${formatAmount(item.totalAmountMinor)}`
   return <div className={states ? 'cashier-line cashier-portioned-dish' : 'cashier-line'}>
@@ -1006,10 +1023,13 @@ function CashierDishLine({item,supplement,needsCheck}:{
       <small>{price}</small>
       {amount != null && amount > 0 && item.quantity > 1 && !states && <small>无逐份核算明细</small>}
     </span> : <strong>{price}</strong>}
-    {states && portions && <div className="cashier-portion-list">{states.map((state,index) =>
-      <div key={index}><span>第 {portions.first+index} 份 · {state === 'made' ? '制作完成' : state === 'stopped' ? '已停止' : '未制作完成'}</span>
-        <strong className={state === 'made' && made === 1 && (amount ?? 0) > 0 ? 'cashier-ticket-supplement' : undefined}>{state !== 'made' || amount === 0 ? '无需补收' : amount == null ? '补收明细待核对' :
-          made === 1 ? `${chargeLabel} ¥${formatAmount(amount)}` : '计入上方合计'}</strong></div>)}</div>}
+    {states && portions && <div className="cashier-portion-list">{states.map((state,index) => {
+      const due = portionAmounts?.[index]
+      return <div key={index}><span>第 {portions.first+index} 份 · {state === 'made' ? '制作完成' : state === 'stopped' ? '已停止' : '未制作完成'}</span>
+        <strong className={due != null && due > 0 ? 'cashier-ticket-supplement' : undefined}>
+          {due == null ? '补收明细待核对' : due === 0 ? '无需补收' : `${chargeLabel} ¥${formatAmount(due)}`}
+        </strong></div>
+    })}</div>}
   </div>
 }
 

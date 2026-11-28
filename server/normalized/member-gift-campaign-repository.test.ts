@@ -1,3 +1,5 @@
+import { tableManagementApiPlugin } from './table-management-api.js'
+import { TableManagementCommandService } from './table-management-repository.js'
 import { GuestSessionService, hashTableQrCredential } from './guest-session-repository.js'
 import { GuestRequestContextResolver, HeaderGuestDeviceFingerprintResolver } from './guest-request-context.js'
 import { ChannelDistributionRepository } from './channel-distribution-repository.js'
@@ -729,7 +731,8 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
     await expect(configuration.approve({...approval,approverEmployeeId:editor})).rejects.toThrow()
     await configuration.approve({...approval,approverEmployeeId:approver})
     await expect(runner.run(scope,tx=>tx.query('UPDATE mbox.loyalty_policy_versions SET cash_redemption_enabled=false WHERE id=$1',[draft.value.id]))).rejects.toThrow()
-    const published=await experience.publishLoyaltyPolicy(staff(publisher),{policyId:draft.value.id,effectiveFrom:new Date(Date.now()+60_000).toISOString(),effectiveUntil:null,reason:'隔离库发布规则验证',idempotencyKey:randomUUID()})
+    // The publication test shares this store with active checkout fixtures. Schedule the new rule for tomorrow.
+    const published=await experience.publishLoyaltyPolicy(staff(publisher),{policyId:draft.value.id,effectiveFrom:new Date(Date.now()+86_400_000).toISOString(),effectiveUntil:null,reason:'隔离库发布规则验证',idempotencyKey:randomUUID()})
     expect(published.value.status).toBe('published')
     expect((await experience.listLoyaltyPolicies(staff(editor))).find(p=>p.id===draft.value.id)).toMatchObject({cashRedemptionEnabled:true,pointsRoundingScope:'order'})
   })
@@ -924,15 +927,14 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
     }finally{await app.close()}
   })
 
-  it.each(['simultaneous','channel-queued-first','coupon-first','all-in-flight-retry'] as const)('settles four tables once under cart contention (%s)',async schedule=>{
-    const holdAllCarts = schedule === 'all-in-flight-retry'
+  async function fourTableCheckoutFixture(historyFor?: 'coupon'|'channel') {
     const args=[tenantId,storeId], product=randomUUID(),area=randomUUID(), deviceSecret='local-tender-contention-fixture-32-characters'
     const day=(await runner.run(scope,tx=>tx.query<{d:string}>('SELECT mbox.current_operating_business_date($1,$2)::text d',args))).rows[0]!.d
     await pool.query("INSERT INTO mbox.areas(id,tenant_id,store_id,code,name,area_type) VALUES($3,$1,$2,$4,'模拟区域','indoor')",[...args,area,area.slice(0,8)])
     await pool.query("INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station,cost_amount_minor,inventory_control_mode) VALUES($3,$1,$2,$4,'测试商品','snack','none',100,'not_managed')",[...args,product,product.slice(0,8)])
     await pool.query("INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,amount_minor,valid_from) VALUES($1,$2,$3,10000,now()-interval '1 day')",[...args,product])
     await pool.query(`INSERT INTO mbox.loyalty_policy_versions(tenant_id,store_id,policy_code,version,status,points_numerator,points_denominator_minor,growth_numerator,growth_denominator_minor,rounding_mode,points_validity_months,effective_from,drafted_by_employee_id,approved_by_employee_id,approved_at,published_by_employee_id,published_at,publication_mode,reason,points_rounding_scope,cash_redemption_enabled)
-      VALUES($1,$2,'BASE',1,'published',1,1000,1,100,'floor',18,now()-interval '1 day',$3,$4,now(),$5,now(),'separated','模拟积分结账','order',true) ON CONFLICT DO NOTHING`,[...args,editor,approver,publisher])
+      VALUES($1,$2,'BASE',1,'published',1,1000,1,100,'floor',18,now()-interval '1 day',$3,$4,now(),$5,now(),'separated','模拟积分结账','order',true) ON CONFLICT (tenant_id,store_id,policy_code,version) DO NOTHING`,[...args,editor,approver,publisher])
     const sessions=new GuestSessionService(runner,{resolveAnonymous:async()=>{throw Error('expected known test member')}},deviceSecret)
     const context=new GuestRequestContextResolver({resolve:()=>scope},new HeaderGuestDeviceFingerprintResolver(),sessions)
     const commands=new NormalizedCommandExecutor(runner)
@@ -952,13 +954,13 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
         await pool.query("INSERT INTO mbox.customer_identities(tenant_id,store_id,customer_id,identity_kind,identity_hash) VALUES($1,$2,$3::uuid,'wechat',encode(digest($3::text,'sha256'),'hex'))",[...args,cid])
         await pool.query("INSERT INTO mbox.tables(id,tenant_id,store_id,area_id,code,display_name,capacity,qr_version) VALUES($3,$1,$2,$4,$5,$5,4,1)",[...args,table,area,name+table.slice(0,8)])
         await pool.query('INSERT INTO mbox.table_qr_credentials(tenant_id,store_id,table_id,qr_version,credential_hash) VALUES($1,$2,$3,1,$4)',[...args,table,hashTableQrCredential(deviceSecret,scope,qr)])
-        await pool.query("INSERT INTO mbox.table_sessions(id,tenant_id,store_id,table_id,public_id,business_date,guest_count,status,guest_cart_protocol_version) VALUES($3::uuid,$1,$2,$4,$3::text,$5,1,'open',2)",[...args,session,table,day])
+        await pool.query("INSERT INTO mbox.table_sessions(id,tenant_id,store_id,table_id,public_id,business_date,guest_count,status,guest_cart_protocol_version,opened_by_employee_id,primary_service_employee_id,capacity_at_open) VALUES($3::uuid,$1,$2,$4,$3::text,$5,1,'open',2,$6,$6,4)",[...args,session,table,day,editor])
         const scan=await sessions.scanTable({scope,businessDate:day,tableQrToken:qr,customerId:cid,deviceFingerprint:device})
         if(scan.status!=='active')throw Error('test scan did not create a new guest')
         const call=(path:string,body?:Record<string,unknown>,key=randomUUID())=>app.inject({method:body?'POST':'GET',url:'/guest/shared-cart'+path,headers:{'x-mbox-guest-device':device,'x-mbox-guest-session':scan.sessionToken,'idempotency-key':key},...(body?{payload:body}:{})})
         const ok=async(path:string,body?:Record<string,unknown>)=>{const r=await call(path,body);expect(r.statusCode,r.body).toBe(200);return r.json().data}
         const empty=await ok(''),cart=await ok('/lines',{productId:product,delta:1,expectedVersion:empty.version,expectedGeneration:empty.generation})
-        return {name,cid,session,ok,call,cart,version:{expectedGeneration:cart.generation,expectedVersion:cart.version}}
+        return {name,cid,session,table,qr,ok,call,cart,version:{expectedGeneration:cart.generation,expectedVersion:cart.version}}
       }))
       const hot=devices[0]!,coupon=devices[1]!,channel=devices[2]!,prepaid=devices[3]!
       const member=(await pool.query('SELECT id FROM mbox.customer_memberships WHERE customer_id=$1',[hot.cid])).rows[0].id
@@ -985,6 +987,16 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
       await pool.query('UPDATE mbox.channel_batches SET accepting_claims=true WHERE id=$1',[batch.id])
       const claim=await runner.run(scope,tx=>new ChannelDistributionRepository(tx).issue(String(batch.offerCode),channel.cid,'self',false))
       const activation=await runner.run(scope,tx=>new ChannelDistributionRepository(tx).activate(claim.claimId,channel.cid,channel.session,'employee:'+editor))
+      const historyTable=devices.find(device=>device.name===historyFor)
+      const history=historyTable && await runner.run(scope,async tx=>{
+        const order=await new OrderRepository(tx).createSubmitted({tableSessionId:historyTable.session,publicId:randomUUID(),channel:'staff_assisted',lines:[{productId:product,quantity:2}],createdByEmployeeId:editor})
+        return order.id
+      })
+      if(history){
+        await pool.query("UPDATE mbox.order_items SET status='delivered' WHERE order_id=$1",[history])
+        await pool.query("INSERT INTO mbox.payments(id,tenant_id,store_id,order_id,public_id,provider,provider_transaction_id,method,amount_minor,status,succeeded_at) VALUES($3::uuid,$1,$2,$4,$3::text,'cash',$3::text,'cash',20000,'succeeded',now())",[...args,randomUUID(),history])
+        await pool.query("UPDATE mbox.orders SET status='completed',payment_status='paid',completed_at=now() WHERE id=$1",[history])
+      }
       const channelQuote=await channel.ok('/channel-quote',channel.version)
       expect(channelQuote.payableMinor).toBe(0)
       await pool.query("UPDATE mbox.table_sessions SET minimum_spend_mode='prepaid',minimum_spend_minor=15000 WHERE id=$1",[prepaid.session])
@@ -996,10 +1008,6 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
         {device:channel,path:'/channel-settlement',body:{...channel.version,couponQuoteId:channelQuote.id}},
         {device:prepaid,path:'/prepayment-settlement',body:prepaid.version},
       ].map(s=>({...s,key:randomUUID()}))
-      const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
-      const holder=await pool.connect(),pending:Promise<void>[]=[],errors:unknown[]=[]
-      const orderIds:string[]=[],paymentIds:string[]=[],elapsed:number[]=[],timedOut:boolean[]=[]
-      let couponPaymentCompleted=false
       const captureCouponPayment=async(paymentPublicId:string)=>{
         // Deliver the same synthetic success observation twice after the coupon checkout.
         const integrationRef='isolated-tender-payment',providerTransactionId=randomUUID(),occurredAt=new Date().toISOString()
@@ -1007,8 +1015,21 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
         const capture={scope,businessDate:day,actor:{type:'integration' as const,ref:integrationRef},verifiedObservationId:observation,paymentPublicId,provider:'postar' as const,providerTransactionId,reportedAmountMinor:8000,reportedCurrency:'CNY',occurredAt,idempotencyKey:randomUUID(),requestFingerprint:randomUUID()}
         expect((await payments.recordSucceededCallback(capture)).value.status).toBe('succeeded')
         expect((await payments.recordSucceededCallback(capture)).replayed).toBe(true)
-        couponPaymentCompleted=true
       }
+      return {app,args,area,day,sessions,devices,history,member,hotQuote,benefitId,channelQuote,activation,deposit,requests,providerPaymentIds,captureCouponPayment}
+    } catch(error){await app.close();throw error}
+  }
+
+  it.each(['simultaneous','channel-queued-first','coupon-first','all-in-flight-retry'] as const)('settles four tables once under cart contention (%s)',async schedule=>{
+    const holdAllCarts = schedule === 'all-in-flight-retry'
+    const {app,args,devices,member,hotQuote,benefitId,channelQuote,activation,deposit,requests,providerPaymentIds,captureCouponPayment}=await fourTableCheckoutFixture()
+    const [hot,coupon,channel,prepaid]=devices
+    if(!hot||!coupon||!channel||!prepaid)throw Error("Missing table fixture")
+    try {
+      const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
+      const holder=await pool.connect(),pending:Promise<void>[]=[],errors:unknown[]=[]
+      const orderIds:string[]=[],paymentIds:string[]=[],elapsed:number[]=[],timedOut:boolean[]=[]
+      let couponPaymentCompleted=false
       const replayOrderIds:string[]=[]
       const start=(i:number,retry=false)=>{
         const request=requests[i]!,at=performance.now()
@@ -1017,7 +1038,7 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
           const data=response.json().data
           if(retry){expect(response.json().meta.replayed).toBe(true);replayOrderIds[i]=data.order.publicId}
           else {elapsed[i]=Math.round(performance.now()-at);orderIds[i]=data.order.publicId;paymentIds[i]=data.payment?.publicId
-            if(request.device===coupon)await captureCouponPayment(paymentIds[i]!)
+            if(request.device===coupon){await captureCouponPayment(paymentIds[i]!);couponPaymentCompleted=true}
           }
         }).catch(error=>{errors.push(String(error))}))
       }
@@ -1086,5 +1107,143 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
       expect((await runner.run(scope,tx=>new TablePrepaymentRepository(tx).snapshot(prepaid.session)))?.availableMinor).toBe(5000)
     }finally{await app.close()}
   },45000)
+  const movementCases = (['transfer','split'] as const).flatMap(operation =>
+    (['ordinary','movement-first','checkout-first'] as const).flatMap(order =>
+      (order==='ordinary' ? ['coupon'] as const : ['coupon','channel'] as const).map(tender=>({operation,order,tender}))))
+  it.each(movementCases)('reconciles four checkouts during staff $operation ($order, $tender)', async ({operation,order,tender})=>{
+    const fixture=await fourTableCheckoutFixture(tender)
+    const {app,day,area,args,sessions,requests,benefitId,channelQuote,deposit,member}=fixture
+    const affected=requests.find(request=>request.device.name===tender)!
+    const source=affected.device, destination=randomUUID(),staff=Fastify()
+    const staffKey=randomUUID()
+    const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
+    const holder=await pool.connect()
+    try {
+      await grantFixtureStaffPermissions(pool,scope,[editor],['table.view_all','table.transfer','table.participation.manage'])
+      await staff.register(tableManagementApiPlugin,{transactions:runner,commands:new TableManagementCommandService(new NormalizedCommandExecutor(runner)),resolveContext:()=>({scope,employeeId:editor,businessDate:day})})
+      await pool.query("INSERT INTO mbox.tables(id,tenant_id,store_id,area_id,code,display_name,capacity) VALUES($1,$2,$3,$4,$5,'目的桌',4)",[destination,...args,area,destination.slice(0,8)])
+      await pool.query('UPDATE mbox.table_sessions SET guest_count=2 WHERE id=$1',[source.session])
+      const companion=await customer()
+      const companionScan=await sessions.scanTable({scope,businessDate:day,tableQrToken:source.qr,customerId:companion,deviceFingerprint:'companion-'+companion})
+      expect(companionScan.status).toBe('active')
+      const participation=(await pool.query('SELECT public_id FROM mbox.table_session_customer_participations WHERE table_session_id=$1 AND customer_id=$2 AND left_at IS NULL',[source.session,source.cid])).rows[0]
+      const location=(await pool.query('SELECT location_version FROM mbox.table_sessions WHERE id=$1',[source.session])).rows[0]
+      const guard={movementRevision:'0',sourceTableId:source.table,sourceLocationVersion:Number(location.location_version),sourceGuestCount:2,targetGuestCount:0,targetCapacity:4}
+      const move=()=>staff.inject({method:'POST',url:'/table-management/sessions/'+source.session+(operation==='transfer'?'/transfer':'/participant-movements'),headers:{'idempotency-key':staffKey},payload:operation==='transfer'
+        ? {targetTableId:destination,expectedSourceTableId:source.table,expectedLocationVersion:guard.sourceLocationVersion}
+        : {movementHistoryConfirmed:true,movementGuard:guard,movementKind:'participant_split',targetTableId:destination,targetTableSessionId:null,movedGuestCount:1,participantPublicIds:[participation.public_id],reason:'隔离并发拆桌'}})
+      const elapsed:Record<string,number>={}
+      const submit=async (request:typeof affected)=>{
+        const at=performance.now()
+        const response=await request.device.call(request.path,request.body,request.key)
+        elapsed[request.device.name]=Math.round(performance.now()-at)
+        return response
+      }
+      const waitForWaiter=async(pid:number)=>{
+        const deadline=Date.now()+4000
+        while(Date.now()<deadline){
+          const rows=(await pool.query('SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))',[pid])).rows
+          if(rows.length)return Number(rows[0].pid)
+          await sleep(10)
+        }
+        throw new Error('Expected database wait behind '+pid)
+      }
+      const submissions=new Map<string,ReturnType<typeof submit>>()
+      let staffRequest:ReturnType<typeof move>|undefined
+      let inFlightRetry:ReturnType<typeof source.call>|undefined
+      let waitingAtTimeout:string[]=[]
+      let movementLocks:{mode:string;granted:boolean;count:number}[]=[]
+      const launchOthers=()=>{for(const request of requests)if(!submissions.has(request.device.name))submissions.set(request.device.name,submit(request))}
+      try {
+        if(order==='ordinary'){
+          launchOthers()
+          staffRequest=move()
+        }else{
+          await holder.query('BEGIN')
+          const pid=Number((await holder.query('SELECT pg_backend_pid() pid')).rows[0].pid)
+          if(order==='checkout-first'){
+            await holder.query("SELECT id FROM mbox.guest_shared_carts WHERE table_session_id=$1 AND status='open' FOR UPDATE",[source.session])
+            submissions.set(tender,submit(affected))
+            const checkoutPid=await waitForWaiter(pid)
+            staffRequest=move()
+            await waitForWaiter(checkoutPid)
+          }else{
+            await holder.query('SELECT id FROM mbox.tables WHERE id=$1 FOR UPDATE',[destination])
+            staffRequest=move()
+            await waitForWaiter(pid)
+          }
+          launchOthers()
+          await sleep(10000)
+          movementLocks=(await pool.query(`SELECT mode,granted,count(*)::int AS count FROM pg_locks
+            WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+            AND objsubid=1 AND ((classid::bigint<<32)|objid::bigint)=hashtextextended($1,0)
+            GROUP BY mode,granted ORDER BY mode,granted`,['table-customer-movement:'+args.join(':')])).rows
+          waitingAtTimeout=requests.map(r=>r.device.name).filter(name=>elapsed[name]===undefined)
+          inFlightRetry=source.call(affected.path,affected.body,affected.key)
+          await sleep(1000)
+        }
+      }finally{if(order!=='ordinary')await holder.query('ROLLBACK')}
+      const movement=await staffRequest!
+      const initial=await Promise.all(requests.map(r=>submissions.get(r.device.name)!))
+      const retryDuring=await inFlightRetry
+      const couponResponse=initial[1]!
+      if(couponResponse.statusCode<300)await fixture.captureCouponPayment(couponResponse.json().data.payment.publicId)
+      const retryAfter=await source.call(affected.path,affected.body,affected.key)
+      const stale=await source.call(affected.path,affected.body,randomUUID())
+      console.info('four_table_staff_move',JSON.stringify({operation,order,tender,elapsed,waitingAtTimeout,movementLocks,staff:movement.statusCode,reason:movement.json().error,
+        checkouts:initial.map(r=>r.statusCode),duplicate:retryDuring?.statusCode,after:retryAfter.statusCode,afterReason:retryAfter.json().error?.code,fresh:stale.statusCode}))
+      expect([200,409],movement.body).toContain(movement.statusCode)
+      const moved=movement.statusCode===200
+      if(order==='movement-first')expect(moved,movement.body).toBe(true)
+      if(operation==='transfer')expect(moved,movement.body).toBe(true)
+      if(moved)expect([401,403,409],retryAfter.body).toContain(retryAfter.statusCode)
+      else expect(movement.json().error.code).toBe('TABLE_PARTICIPANT_NOT_COMMITTED')
+      for(const [i,request] of requests.entries()){
+        const response=initial[i]!, table=request.device
+        if(request!==affected)expect(response.statusCode,response.body).toBe(201)
+        else if(order==='checkout-first'||!moved)expect([200,201],response.body).toContain(response.statusCode)
+        else if(order==='movement-first')expect([401,403,409],response.body).toContain(response.statusCode)
+        const accepted=response.statusCode<300
+        if(!accepted)expect([401,403,409],response.body).toContain(response.statusCode)
+        const rows=(await pool.query('SELECT public_id,created_by_customer_id FROM mbox.orders WHERE table_session_id=$1 AND id<>$2',[table.session,fixture.history])).rows
+        expect(rows).toEqual(accepted?[{public_id:response.json().data.order.publicId,created_by_customer_id:table.cid}]:[])
+        const current=(await pool.query('SELECT table_id FROM mbox.table_sessions WHERE id=$1',[table.session])).rows[0]
+        expect(current.table_id).toBe(request===affected&&moved&&operation==='transfer'?destination:table.table)
+      }
+      for(const response of [retryDuring,retryAfter]){
+        if(!response)continue
+        if(response.statusCode<300)expect(response.json().data.order.publicId).toBe(initial[requests.indexOf(affected)]!.json().data.order.publicId)
+        else expect([401,403,409],response.body).toContain(response.statusCode)
+      }
+      expect(stale.statusCode,stale.body).toBeGreaterThanOrEqual(400)
+      expect(stale.statusCode,stale.body).toBeLessThan(500)
+      const events=(await pool.query('SELECT source_table_session_id,target_table_session_id,source_table_id,target_table_id FROM mbox.table_customer_movement_events WHERE source_table_session_id=$1',[source.session])).rows
+      expect(events).toHaveLength(moved?1:0)
+      if(moved){
+        const destinationSession=operation==='transfer'?source.session:movement.json().data.targetTableSessionId
+        expect(events[0]).toMatchObject({source_table_id:source.table,target_table_id:destination,target_table_session_id:destinationSession})
+        const present=(await pool.query('SELECT table_session_id FROM mbox.table_session_customer_participations WHERE customer_id=$1 AND left_at IS NULL',[source.cid])).rows
+        expect(present).toEqual([{table_session_id:destinationSession}])
+        if(operation==='split'){
+          expect((await pool.query('SELECT id FROM mbox.orders WHERE table_session_id=$1',[destinationSession])).rowCount).toBe(0)
+          expect((await pool.query('SELECT table_session_id FROM mbox.table_session_customer_participations WHERE customer_id=$1 AND left_at IS NULL',[companion])).rows).toEqual([{table_session_id:source.session}])
+        }
+      }
+      const history=await pool.query('SELECT o.table_session_id,p.amount_minor::int amount,p.status FROM mbox.orders o JOIN mbox.payments p ON p.order_id=o.id WHERE o.id=$1',[fixture.history])
+      expect(history.rows).toEqual([{table_session_id:source.session,amount:20000,status:'succeeded'}])
+      const paid=couponResponse.statusCode<300
+      expect((await pool.query('SELECT table_session_id,quantity FROM mbox.benefit_redemptions WHERE benefit_id=$1',[benefitId])).rows).toEqual(paid?[{table_session_id:requests[1]!.device.session,quantity:1}]:[])
+      expect((await pool.query('SELECT quantity_redeemed,quantity_reserved FROM mbox.benefits WHERE id=$1',[benefitId])).rows[0]).toEqual({quantity_redeemed:paid?1:0,quantity_reserved:0})
+      const used=await pool.query('SELECT applied_discount_minor::int amount FROM mbox.channel_activations WHERE id=$1',[fixture.activation.activationId])
+      expect(used.rows).toEqual([{amount:initial[2]!.statusCode<300?10000:0}])
+      expect((await runner.run(scope,tx=>new TablePrepaymentRepository(tx).snapshot(requests[3]!.device.session)))?.availableMinor).toBe(5000)
+      const couponPayments=await pool.query('SELECT p.amount_minor::int amount,p.status FROM mbox.payments p JOIN mbox.orders o ON o.id=p.order_id WHERE o.table_session_id=$1 AND o.id<>$2',[requests[1]!.device.session,fixture.history])
+      expect(couponPayments.rows).toEqual(paid?[{amount:8000,status:'succeeded'}]:[])
+      expect(new Set(fixture.providerPaymentIds).size).toBe(paid?1:0)
+      expect((await pool.query('SELECT o.table_session_id,a.amount_minor::int amount FROM mbox.channel_price_applications a JOIN mbox.orders o ON o.id=a.order_id WHERE a.quote_id=$1',[channelQuote.id])).rows).toEqual(initial[2]!.statusCode<300?[{table_session_id:requests[2]!.device.session,amount:10000}]:[])
+      expect((await pool.query('SELECT o.table_session_id,a.amount_minor::int amount FROM mbox.table_prepayment_allocations a JOIN mbox.orders o ON o.id=a.order_id WHERE a.payment_id=$1',[deposit.id])).rows).toEqual([{table_session_id:requests[3]!.device.session,amount:10000}])
+      expect((await pool.query("SELECT points_delta FROM mbox.loyalty_point_ledger WHERE membership_id=$1 AND entry_type='redeem'",[member])).rows).toEqual([{points_delta:-100}])
+    }finally{holder.release();await staff.close();await app.close()}
+  },35000)
 
 })

@@ -28,6 +28,9 @@ export function StaffPrintAlertNotice({api, permissions, roleCodes = [], canOpen
   const audio = useRef<AudioContext | null>(null)
   const soundOn = useRef(false), hushUntil = useRef(0), lastSound = useRef(0)
   const known = useRef<PrintAlert[]>([]), audience = useRef('')
+  const [folded,setFolded]=useState(false)
+  const dismissed=useRef(false)
+  function fold(value:boolean){dismissed.current=value;setFolded(value)}
   const notice = useRef<HTMLElement | null>(null)
   // Dedicated production/pickup screens keep their full normal-state workspace.
   const showing = enabled && !forbidden && (!compact || stale || Boolean(snapshot?.alerts.length || snapshot?.orders?.length))
@@ -70,7 +73,7 @@ export function StaffPrintAlertNotice({api, permissions, roleCodes = [], canOpen
 
   useEffect(() => {
     if (audience.current !== signature) {
-      audience.current = signature; known.current = []
+      audience.current = signature; known.current = []; fold(false)
       setSnapshot(null); setStale(false); setForbidden(false)
     }
     if (!enabled) return
@@ -84,8 +87,9 @@ export function StaffPrintAlertNotice({api, permissions, roleCodes = [], canOpen
         if (stopped) return
         if (!validatePrintAlertSnapshot(response.data)) throw new Error('Invalid print alert response')
         const data = response.data, now = Date.now(), isNew = hasNewPrintAlert(known.current, data.alerts)
+        if (!data.alerts.length || data.alerts.some(current=>!known.current.some(old=>old.station===current.station && old.newestKey===current.newestKey))) fold(false)
         if (isNew) { hushUntil.current = 0; setMutedUntil(0) }
-        if (data.alerts.length && now >= hushUntil.current && (isNew || now - lastSound.current >= 60_000)) {
+        if (!dismissed.current && data.alerts.length && now >= hushUntil.current && (isNew || now - lastSound.current >= 60_000)) {
           lastSound.current = now
           void play.current()
         }
@@ -135,15 +139,16 @@ export function StaffPrintAlertNotice({api, permissions, roleCodes = [], canOpen
       </div>
       {mutedUntil > 0 && <small>声音已暂缓，新故障仍会提醒。</small>}
     </div>
-  return <aside ref={notice} className={`staff-print-alert-notice${active || stale ? ' needs-attention' : ''}${compactNotice ? ' is-compact' : ''}${compact ? ' is-dedicated' : ''}`} aria-label="打印故障主动提醒">
-    <div className="print-alert-heading">
+  return <aside ref={notice} className={`staff-print-alert-notice${(active || stale) && !folded ? ' needs-attention' : ''}${compactNotice ? ' is-compact' : ''}${compact ? ' is-dedicated' : ''}`} aria-label="打印故障主动提醒">
+    {folded && active && !stale ? <button className="print-alert-reopen" type="button" onClick={()=>fold(false)}>查看打印异常（{alerts.length}）</button> : <div className="print-alert-heading">
       <span role={active || stale ? 'alert' : 'status'}>
         <strong>{stale ? '打印监测连接中断' : urgent ? '管理员请处理：打印异常持续未恢复' : active ? '打印异常，请核对出纸' : snapshot ? '打印监测中' : '正在连接打印监测'}</strong>
         {stale && !compactNotice && <small>当前状态无法确认；请现场核对打印机和电子出品单。</small>}
       </span>
       <button type="button" aria-label={sound ? '关闭打印提醒声音' : '开启打印提醒声音'} aria-pressed={sound} onClick={() => void toggleSound()}>{compactNotice ? sound ? '声音已开' : '开启声音' : sound ? '关闭打印提醒声音' : '开启打印提醒声音'}</button>
+      {active && !stale && <button type="button" onClick={()=>fold(true)}>收起提醒</button>}
       {(active || stale) && <details className="print-alert-compact"><summary aria-label="查看异常与处理方法">查看异常</summary>{details}</details>}
-    </div>
+    </div>}
     {first && <details className="order-production-notices"><summary>{first.tableCode} · {productionLabels[first.issue]}{first.dueMinor !== null && ` · 待收 ¥${(first.dueMinor/100).toFixed(2)}`}{first.checkPayment && ' · 先查原付款'}（{orders.length} 单）{stale && ' · 上次读取'}</summary>
       {orders.map(order => <p key={order.orderNumber}><strong>{order.tableCode}</strong> · {order.orderNumber} ·
         {productionLabels[order.issue]}

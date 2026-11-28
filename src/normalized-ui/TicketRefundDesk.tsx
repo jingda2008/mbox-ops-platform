@@ -5,7 +5,7 @@ import type {NormalizedApiClient,StaffAuthView} from '../normalized-api'
 interface RefundTicket {
   id:string;ticketNo:string;previewVersion:string;ordinal:number;quantity:number;orderNo:string;name:string;memberNo:string;maskedPhone:string;tableName:string|null
   priceMinor:number;giftPoints:number;recoverable:number;consumedMinor:string;refundSchedule:string|null;refundLimit:number
-  ticketClosed:boolean;refundedMinor:number|null
+  ticketClosed:boolean;refundedMinor:number|null;refundReceiptMinor:number|null
   otherTickets:{ticketNo:string;ordinal:number;returned:boolean;underReview:boolean;admitted:number}[]|null
   personalRefundClosed:boolean;plannedRefundMinor:number|null;autoReviewError:string|null;caseId:string|null;caseStatus:string|null;refundId:string|null;cashStatus:string|null;unresolved:boolean;detailsMissing?:boolean;diningChanged?:boolean;awaitingZeroConsent?:boolean
 }
@@ -14,7 +14,12 @@ interface TicketStatement {
   points:{kind:string;delta:number;remaining:number}[]
 }
 const yuan=(minor:number|string)=>(Number(minor)/100).toFixed(2)
-export function TicketRefundDesk({api,auth,reference,onClose}:{api:NormalizedApiClient;auth:Pick<StaffAuthView,'permissions'>;reference:string;onClose?:()=>void}){
+const receiptLabels:Record<string,string> = {
+  requested:'退款待复核', approved:'退款待执行', processing:'退款处理中',
+  failed:'退款失败，待核对', rejected:'退款已驳回', cancelled:'退款已取消',
+}
+const retryNotice = '暂未读到最新退票进度，正在重试。'
+export function TicketRefundDesk({api,auth,reference,onClose,searchRevision=0}:{api:NormalizedApiClient;auth:Pick<StaffAuthView,'permissions'>;reference:string;onClose?:()=>void;searchRevision?:number}){
   const [rows,setRows]=useState<RefundTicket[]>([]),[selected,setSelected]=useState('')
   const [revision,setRevision]=useState(0),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
   const [reason,setReason]=useState(''),[cash,setCash]=useState(''),[share,setShare]=useState('')
@@ -27,7 +32,7 @@ export function TicketRefundDesk({api,auth,reference,onClose}:{api:NormalizedApi
       .then(response=>{if(active)setStatement(response.data)})
       .catch(error=>{if(active)setNotice(error instanceof Error?error.message:'核算明细读取失败')})
     return ()=>{active=false}
-  },[api,selected,showDetails,revision])
+  },[api,selected,showDetails,revision,searchRevision])
   const receipt=useRef<{identity:string;key:string}|null>(null)
   const ticket=rows.find(row=>row.id===selected)
   useEffect(()=>{
@@ -37,7 +42,7 @@ export function TicketRefundDesk({api,auth,reference,onClose}:{api:NormalizedApi
       .then(result=>{if(!active)return;setRows(result.data);setSelected(old=>result.data.length===1?result.data[0]!.id:result.data.some(row=>row.id===old)?old:'');setNotice(result.data.length?'':'没有找到已出票记录，请核对原支付及出票状态。')})
       .catch(e=>{if(active)setNotice(e instanceof Error?e.message:'查票失败')})
     return ()=>{active=false}
-  },[api,reference,revision])
+  },[api,reference,revision,searchRevision])
   useEffect(()=>{setReason('');setCash('');setShare('');setCause('customer');receipt.current=null},[selected,reference])
   async function command(path:string,body:Record<string,unknown>){
     if(busy || !ticket)return
@@ -54,22 +59,26 @@ export function TicketRefundDesk({api,auth,reference,onClose}:{api:NormalizedApi
   const validAmount=cash.trim()!=='' && Number.isSafeInteger(amount) && amount>0 && amount<=(ticket?.refundLimit??0)
   const zeroCash=cash.trim()!=='' && Number(cash)===0
   const planned=ticket?.plannedRefundMinor!=null && !ticket.autoReviewError
-  const pendingAutoReview=planned && ticket?.caseStatus==='review'
+  const followRefund = (planned && ticket?.caseStatus==='review') ||
+    ['requested','approved','processing'].includes(ticket?.cashStatus ?? '')
+  const receiptLabel = ticket?.ticketClosed
+    ? (ticket.refundedMinor != null ? '已退款' : '已退票')
+    : ticket?.refundId ? receiptLabels[ticket.cashStatus ?? ''] ?? '退款状态待核对' : null
   useEffect(()=>{
-    if(!pendingAutoReview || busy)return
+    if(!followRefund || busy)return
     let active=true,reading=false
     async function refresh(){
       if(reading || document.visibilityState!=='visible')return
       reading=true
       try{
         const result=await api.getEndpoint<{data:RefundTicket[]}>('/api/staff/activity-operations/ticket-refund-preview?reference='+encodeURIComponent(reference))
-        if(active)setRows(result.data)
-      }catch{if(active)setNotice('暂未读到最新退票进度，正在重试。')}
+        if(active){setRows(result.data);setNotice(old=>old===retryNotice?'':old)}
+      }catch{if(active)setNotice(retryNotice)}
       finally{reading=false}
     }
     const timer=window.setInterval(()=>void refresh(),5000)
     return ()=>{active=false;window.clearInterval(timer)}
-  },[api,busy,pendingAutoReview,reference,selected,revision])
+  },[api,busy,followRefund,reference,selected,revision,searchRevision])
   const personalBlocked=ticket?.personalRefundClosed && cause==='customer'
   const canMerchant=canRequest && auth.permissions.includes('community.activity.manage')
   const needsPlan=!personalBlocked && used>0 && cause==='customer' && !planned
@@ -79,20 +88,21 @@ export function TicketRefundDesk({api,auth,reference,onClose}:{api:NormalizedApi
       <h3>整桌门票退票办理</h3>
       {onClose && <button type="button" aria-label="关闭原票办理单" onClick={onClose}>关闭</button>}
     </div>
-    {rows.length>1 && <label>选择原票<select disabled={busy} value={selected} onChange={e=>setSelected(e.target.value)}><option value="">请选择</option>{rows.map(r=><option key={r.id} value={r.id}>第 {r.ordinal}／{r.quantity} 张 · {r.ticketNo} · {r.name} · {r.tableName??'待排桌'} · {r.memberNo} · {r.maskedPhone}</option>)}</select></label>}
+    {rows.length>1 && <label>选择原票<select disabled={busy} value={selected} onChange={e=>setSelected(e.target.value)}><option value="">请选择</option>{rows.map(r=><option key={r.id} value={r.id}>第 {r.ordinal}／{r.quantity} 张 · {r.ticketNo} · {r.name} · {r.ticketClosed?'已退票':r.tableName??'待排桌'} · {r.memberNo} · {r.maskedPhone}</option>)}</select></label>}
     {ticket && <>
       <div className="ticket-refund-summary">
         <div className="ticket-refund-identity">
           <div><span>票号</span><strong className="ticket-refund-serial">{ticket.ticketNo}</strong></div>
           <b className="ticket-refund-position">第 {ticket.ordinal} 张／共 {ticket.quantity} 张</b>
         </div>
-        {ticket.ticketClosed && <div className="ticket-refund-receipt">
-          <strong>{ticket.refundedMinor != null ? '已退款' : '已退票'}</strong>
+        {receiptLabel && <div className="ticket-refund-receipt" data-final={ticket.ticketClosed}>
+          <strong>{receiptLabel}</strong>
           {ticket.refundedMinor != null && <span>本票已退 ¥{yuan(ticket.refundedMinor)}</span>}
+          {!ticket.ticketClosed && ticket.refundReceiptMinor != null && <span>本次申请 ¥{yuan(ticket.refundReceiptMinor)}</span>}
         </div>}
         <dl className="ticket-refund-money">
           <div><dt>本票实付</dt><dd><small>¥</small>{yuan(ticket.priceMinor)}</dd></div>
-          <div><dt>{ticket.ticketClosed ? '本票还能退' : '原支付可退上限'}</dt><dd><small>¥</small>{yuan(ticket.refundLimit)}</dd></div>
+          <div><dt>{ticket.ticketClosed ? '本票还能退' : ticket.refundId ? '本票可再申请' : '原支付可退上限'}</dt><dd><small>¥</small>{yuan(ticket.refundLimit)}</dd></div>
         </dl>
         {!!ticket.otherTickets?.length && <div className="ticket-refund-siblings">
           <b>同单其他票</b>
@@ -113,7 +123,7 @@ export function TicketRefundDesk({api,auth,reference,onClose}:{api:NormalizedApi
       <button type="button" aria-expanded={showDetails} onClick={()=>setShowDetails(!showDetails)}>{showDetails?'收起核算明细':'查看核算明细'}</button>
       {showDetails && statement && <div><strong>本票原餐单</strong>{statement.originalDishes.length?statement.originalDishes.map((line,index)=><p key={index}>{line.orderNo} · {line.name} · 原价 ¥{yuan(line.priceMinor)} · {ticket.detailsMissing?'补款待核对':`已制作完成计入 ¥${yuan(line.usedMinor)}`}</p>):<p>{ticket.detailsMissing?'原餐单份次关联待核对':'无已制作完成的抵扣菜品'}</p>}
         <strong>本票积分流水</strong>{statement.points.map((line,index)=><p key={index}>本次 {line.delta>0?'+':''}{line.delta} 分 · 结余 {line.remaining} 分</p>)}</div>}
-      {ticket.caseId && <p>原案 {ticket.caseId} · {ticket.cashStatus==='succeeded'?'已退款':ticket.cashStatus==='requested'?'已提交，等待独立复核':ticket.refundId?'已进入原渠道退款流程':ticket.caseStatus==='review'?'待核算':'已登记'}</p>}
+      {ticket.caseId && <p>原案 {ticket.caseId} · {receiptLabel ?? (ticket.caseStatus==='review'?'待核算':'已登记')}</p>}
       {ticket.autoReviewError && <p role="alert">{ticket.autoReviewError}</p>}
       {planned && ticket.caseStatus==='review' && <p>拟退票款 ¥{yuan(ticket.plannedRefundMinor!)}，顾客确认且补款收齐后自动提交复核。</p>}
       {!ticket.ticketClosed && (ticket.personalRefundClosed && !canMerchant?<p>本票已验票入场，仅可由门店负责人按门店原因办理。</p>:ticket.unresolved?<p>{ticket.detailsMissing?'补款明细待核对，暂停收款。请核对原餐单、积分与菜品份次的关联。':'积分归属或消费状态待核对，请由主管核对原票后继续。'}</p>:!ticket.refundId && (!ticket.caseId || ticket.caseStatus==='review') && <>

@@ -104,3 +104,4 @@
 .ticket-refund-siblings ul { margin: 3px 0 0; padding: 0; list-style: none; }
 .ticket-refund-siblings li + li { margin-top: 5px; }
 .ticket-refund-siblings li strong { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.ticket-refund-receipt[data-final="false"] { background: #f6eddc; color: #634516; }

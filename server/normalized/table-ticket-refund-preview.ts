@@ -16,6 +16,7 @@ export async function ticketRefundPreview(tx:ScopedTransaction,reference:string)
     c.masked_value AS "maskedPhone",tab.display_name AS "tableName",o.price_minor AS "priceMinor",o.gift_points AS "giftPoints",
     r.refund_policy_snapshot->>'schedule' AS "refundSchedule",${personalRefundClosedSql} AS "personalRefundClosed",pay.public_id AS receipt,
     ${closedTicketSql} AS "ticketClosed",
+    cash.amount_minor::int AS "refundReceiptMinor",
     CASE WHEN cash.status='succeeded' THEN cash.amount_minor::int END AS "refundedMinor",
     CASE WHEN ${closedTicketSql} AND p.quantity>1 THEN (
       SELECT jsonb_agg(jsonb_build_object('ticketNo',other.ticket_no,'ordinal',other.ordinal,
@@ -29,7 +30,7 @@ export async function ticketRefundPreview(tx:ScopedTransaction,reference:string)
         AND other_case.status NOT IN ('cancelled','rejected')
       WHERE (other.tenant_id,other.store_id,other.registration_id)=(k.tenant_id,k.store_id,k.registration_id) AND other.id<>k.id
     ) END AS "otherTickets",
-    CASE WHEN NOT ${closedTicketSql} AND pay.status IN('succeeded','partially_refunded') THEN greatest(0,least(o.price_minor,pay.amount_minor-reserved.amount)) ELSE 0 END::int AS "refundLimit",
+    CASE WHEN f.refund_id IS NULL AND NOT ${closedTicketSql} AND pay.status IN('succeeded','partially_refunded') THEN greatest(0,least(o.price_minor,pay.amount_minor-reserved.amount)) ELSE 0 END::int AS "refundLimit",
     CASE WHEN lot.membership_id=p.membership_id AND lot.status IN('available','ticket_hold') AND lot.expires_at>statement_timestamp()
       THEN lot.remaining_points ELSE 0 END AS recoverable,
     basis.consumed_minor::text AS "consumedMinor",basis.unresolved,

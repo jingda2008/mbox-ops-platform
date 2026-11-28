@@ -226,9 +226,13 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await assignTicketTable(tx,second.id,secondDesk.id,employee,null)
       const request=await requestTicketRefund(tx,order.id,second.id,customer,'现金原票退第二张')
       const submitted=await submitTicketCashRefund(tx,request.caseId,employee,50000,null)
+      const previewSecond=()=>ticketRefundPreview(tx,second.ticket_no.toLowerCase())
+      expect(await previewSecond()).toMatchObject([{id:second.id,cashStatus:'requested',refundReceiptMinor:50000,ticketClosed:false,refundedMinor:null,refundLimit:0}])
+      expect(await ticketRefundPreview(tx,first.ticket_no)).toMatchObject([{id:first.id,refundLimit:50000}])
       const refunds=new RefundRepository(tx)
       await refunds.approve(submitted.refundId,cashier,'核对现金收据与原票')
       await refunds.beginExecution(submitted.refundId)
+      expect(await previewSecond()).toMatchObject([{id:second.id,cashStatus:'processing',refundReceiptMinor:50000,ticketClosed:false,refundedMinor:null,refundLimit:0}])
       const manualRefund={...meta,refundId:submitted.refundId,idempotencyKey:randomUUID(),requestFingerprint:randomUUID(),succeeded:true,receiptReference:'',providerSnapshot:{source:'isolated_cash_test'}}
       const back=(await service.recordManualRefundResult(manualRefund)).value
       expect((await service.recordManualRefundResult(manualRefund)).replayed).toBe(true)

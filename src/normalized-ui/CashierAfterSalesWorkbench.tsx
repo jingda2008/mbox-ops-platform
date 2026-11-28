@@ -351,6 +351,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   }, [api, onLoginRequired, refreshQueue])
 
   const [ticketLookup,setTicketLookup]=useState('')
+  const [ticketSearchRevision,setTicketSearchRevision]=useState(0)
   const [handoffs,setHandoffs]=useState<{ticket:string;ticketNo:string;caseId:string;step:string;orderNo:string|null;amount:string|null}[]>([])
   const [handoffError,setHandoffError]=useState(false)
   const mayReadHandoffs=auth.permissions.some(p=>['refund.request','refund.approve','community.activity.cashier','payment.collect.all_tables'].includes(p))
@@ -371,7 +372,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   },[api,auth.employee.id,collectionScope,mayReadHandoffs])
   const financePanel=auth.permissions.includes('reconciliation.view')?<PaymentFinanceReviewPanel api={api} canManage={auth.permissions.includes('reconciliation.manage')}/>:null
   const ticketLookupPanel = ticketLookup && auth.permissions.some(p => p === 'refund.request' || p === 'refund.approve')
-    ? <TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup} onClose={() => setTicketLookup('')}/>
+    ? <TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup} searchRevision={ticketSearchRevision} onClose={() => setTicketLookup('')}/>
     : null
   return <><nav className="cashier-action-row" aria-label="账款范围">{([['workbench','收银待办'],['unsettled','未结账款'],['history','历史账单']] as const).map(([scope,label])=><button key={scope} type="button" className={collectionScope===scope?'cashier-primary-action':'cashier-secondary-action'} aria-pressed={collectionScope===scope} disabled={busyKey!==null} onClick={()=>{setCollectionScope(scope);setDebtPage(0);setPaymentState('all');setQuery('');setFromDate('');setToDate('')}}>{label}</button>)}</nav>
     {auth.permissions.includes('order.create') && <ExistingTabPoints api={api}/>}
@@ -421,7 +422,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       await load(query,true)
       return false
     }}
-    onSearch={value=>{setDebtPage(0);setQuery(value);setTicketLookup(/^(?:[a-z][0-9]{6}|(?:TT|AP)[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[0-9A-F]{12})$/i.test(value.trim())?value.trim():'')}}
+    onSearch={value=>{setDebtPage(0);setQuery(value);setTicketSearchRevision(n=>n+1);setTicketLookup(/^(?:[a-z][0-9]{6}|(?:TT|AP)[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[0-9A-F]{12})$/i.test(value.trim())?value.trim():'')}}
     onAreaId={value=>{setDebtPage(0);setAreaId(value)}}
     onPaymentState={value=>{setDebtPage(0);setPaymentState(value)}}
     onReload={() => void load(query)}

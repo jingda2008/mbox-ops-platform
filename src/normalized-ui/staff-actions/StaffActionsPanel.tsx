@@ -242,7 +242,7 @@ export function StaffActionsPanel({
   useEffect(()=>{window.dispatchEvent(new CustomEvent('mbox:fulfillment-read',{detail:fulfillmentStale?null:fulfillment}))},[fulfillment,fulfillmentStale])
   const fulfillmentStaleRef = useRef(false)
   const [historyRefreshRevision, setHistoryRefreshRevision] = useState(0)
-  const guestCountReadRevision = useRef(0)
+  const tableReceiptRevision = useRef(0)
   const operationsRef = useRef<StaffOperationsData | null>(null)
   const fulfillmentRevisionRef = useRef(0)
   const [orderSheetMode, setOrderSheetMode] = useState<'paid' | 'gift' | null>(null)
@@ -323,7 +323,7 @@ export function StaffActionsPanel({
     }
     const fulfillmentQueue = new RefreshQueue(readFulfillment)
     const operationsQueue = new RefreshQueue(async (signal) => {
-      const countRevision = guestCountReadRevision.current
+      const receiptRevision = tableReceiptRevision.current
       const previousOperations = operationsRef.current
       const accessAtStart = accessRevision
       const couldRead = previousOperations && FULFILLMENT_READ_PERMISSIONS.some(permission => previousOperations.actor.capabilities.includes(permission))
@@ -335,8 +335,8 @@ export function StaffActionsPanel({
           denySession()
           return
         }
-        // A count receipt arrived after this read began. Its post-save refresh is already queued.
-        if (countRevision !== guestCountReadRevision.current) return
+        // A table mutation was acknowledged after this read began. Its post-save refresh is already queued.
+        if (receiptRevision !== tableReceiptRevision.current) return
         operationsRef.current = nextOperations
         setOperations(nextOperations)
         const { paymentDue, refunds } = staffTableFinancialSummary(nextOperations.tables)
@@ -693,6 +693,22 @@ export function StaffActionsPanel({
         ...validated,
         guestProfileSnapshot: recommendationSceneSnapshot(openTableRecommendationScene),
       })
+      // Ignore reads started before the receipt. Only this table needs a
+      // placeholder, and a fresher read may already have its real session.
+      tableReceiptRevision.current += 1
+      const openedAt = new Date().toISOString()
+      setOperations(current => {
+        if (!current || current.actor.id !== operations.actor.id) return current
+        const table = current.tables.find(row => row.id === selectedTable.id)
+        if (!table || table.activeSession !== null) return current
+        return replaceTableSession(current, table.id, {
+          id: `optimistic-${table.id}`, status: 'open', openedAt,
+          guestCount: validated.guestCount, capacityAtOpen: table.capacity,
+          guestProfileSnapshot: recommendationSceneSnapshot(openTableRecommendationScene),
+          latestMood: null, guestCartWritesFrozen: false, financialState: 'no_order',
+          orderCount: 0, unpaidOrderCount: 0, pendingPaymentCount: 0, refundAttentionCount: 0,
+        })
+      })
       showNotice({ kind: 'success', message: `${selectedTable.code} 已开台，${validated.guestCount}人` })
       await load(true)
     } catch (error) {
@@ -708,7 +724,7 @@ export function StaffActionsPanel({
     if (!session) throw new Error('请重新打开桌台')
     try {
       const confirmedCount = await api.updateGuestCount(session.id, change, key)
-      guestCountReadRevision.current += 1
+      tableReceiptRevision.current += 1
       setOperations(current => {
         const active = current?.tables.find(table => table.id === change.tableId)?.activeSession
         if (!current || current.actor.id !== operations?.actor.id || active?.id !== session.id ||

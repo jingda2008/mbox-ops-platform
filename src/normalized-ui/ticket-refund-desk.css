@@ -115,3 +115,8 @@
 .ticket-retry-check .ticket-retry-confirm input { width: 18px; min-height: 18px; height: 18px; flex: none; }
 .ticket-retry-check button { width: 100%; }
 .ticket-retry-check small { display: block; margin-top: 6px; }
+
+.ticket-retry-check label:not(.ticket-retry-confirm) { display: grid; gap: 4px; margin-top: 10px; }
+.ticket-retry-check label:not(.ticket-retry-confirm) input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 44px; }
+.ticket-retry-note { margin: 8px 0; padding: 12px; border: 1px solid #c5d6cb; border-radius: 10px; background: #f4f8f4; overflow-wrap: anywhere; }
+.ticket-retry-note summary { padding: 6px 0; cursor: pointer; }

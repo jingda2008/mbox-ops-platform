@@ -267,7 +267,11 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       expect(tickets.rows).toEqual([{ordinal:1,refunded:false},{ordinal:2,refunded:true}])
       await expect(admitTicketBatch(tx,second.id,second.door_code,1,employee,randomUUID())).rejects.toMatchObject({code:'TICKET_DOOR_INVALID'})
       await assignTicketTable(tx,first.id,firstDesk.id,employee,null)
-      expect(await admitTicketBatch(tx,first.id,first.door_code,1,employee,randomUUID())).toMatchObject({id:first.id,quantity:1})
+      const arrivalKey=randomUUID()
+      await expect(admitTicketBatch(tx,second.id,{expectedArrived:0},1,employee,randomUUID())).rejects.toMatchObject({code:'TICKET_DOOR_INVALID'})
+      expect(await admitTicketBatch(tx,first.id,{expectedArrived:0},1,employee,arrivalKey)).toMatchObject({id:first.id,quantity:1})
+      expect(await admitTicketBatch(tx,first.id,{expectedArrived:0},1,employee,arrivalKey)).toMatchObject({id:first.id,quantity:1})
+      await expect(admitTicketBatch(tx,first.id,{expectedArrived:0},1,employee,randomUUID())).rejects.toMatchObject({code:'TICKET_ARRIVAL_CHANGED'})
       expect(await ticketRefundPreview(tx,second.ticket_no.toLowerCase())).toMatchObject([{
         id:second.id,ordinal:2,quantity:2,ticketClosed:true,refundLimit:0,refundedMinor:50000,
         otherTickets:[{ticketNo:first.ticket_no,ordinal:1,returned:false,underReview:false,admitted:1}],
@@ -343,7 +347,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     const v=(await run(tx=>ticketOfferCatalog(tx,activity)))[0]?.version??0
     const offer=await run(tx=>saveTicketOffer(tx,activity,employee,{...offerInput,expectedVersion:Number(v)}))
     const terms=(await run(publicTableTickets)).find(row=>row.id===offer.id)!
-    expect(terms.refundSchedule).toContain('首次验票入场后')
+    expect(terms.refundSchedule).toContain('首次登记到场后')
     await expect(run(tx=>buyTableTickets(tx,customer,{offerId:offer.id,quantity:1,safetyVersion:terms.safetyVersion,refundVersion:'activity-refund-v1'},randomUUID(),randomUUID(),randomUUID(),protection))).rejects.toMatchObject({code:'TICKET_OFFER_CHANGED'})
     const buy=(quantity:number)=>run(tx=>buyTableTickets(tx,customer,{offerId:offer.id,quantity,safetyVersion:'activity-safety-v1',refundVersion:terms.refundVersion},randomUUID(),randomUUID(),randomUUID(),protection))
     await expect(buy(1)).rejects.toMatchObject({code:'TICKET_MEMBERSHIP_PHONE_REQUIRED'})
@@ -669,7 +673,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       const beforeScan=await seat()
       expect(beforeScan.statusCode,beforeScan.body).toBe(409)
       expect(beforeScan.json().error.code).toBe('TICKET_SEATING_UNAVAILABLE')
-      expect((await candidates()).json().data.ticketGuidance).toContain('入场码')
+      expect((await candidates()).json().data.ticketGuidance).toContain('手动登记实际到场人数')
       await run(tx=>admitTicketBatch(tx,first.id,first.door_code,2,employee,admissionKey))
       await run(tx=>admitTicketBatch(tx,first.id,first.door_code,2,employee,admissionKey))
       await run(tx=>admitTicketBatch(tx,first.id,first.door_code,1,employee,randomUUID()))
@@ -809,7 +813,9 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     expect(adopted.quote).toMatchObject({subtotalMinor:26000,payableMinor:6000,pointsUsed:200})
     const order=await placeDining(session,customer,ref,adopted)
     const collect=()=>collectDining(order.id)
-    const pendingTicket=(await admin.query('SELECT * FROM mbox.table_tickets WHERE tenant_id=$1 AND refunded_at IS NULL',[scope.tenantId])).rows[0]
+    const pendingTicket=(await admin.query(`SELECT k.* FROM mbox.table_tickets k JOIN mbox.checkout_point_lots l
+      ON (l.tenant_id,l.store_id,l.lot_id)=(k.tenant_id,k.store_id,k.point_lot_id)
+      WHERE l.quote_id=$1 AND k.refunded_at IS NULL`,[adopted.quote.id])).rows[0]
     await run(async tx=>{
       await tx.query('SAVEPOINT pending_dining_capture')
       const pendingCase=await requestTicketRefund(tx,pendingTicket.registration_id,pendingTicket.id,customer,'餐饮款仍在途时申请退票')
@@ -834,7 +840,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     })
     const initialReceipt=await collect()
     expect(initialReceipt.amountMinor).toBe(6000)
-    const k=(await admin.query('SELECT * FROM mbox.table_tickets WHERE tenant_id=$1 AND refunded_at IS NULL',[scope.tenantId])).rows[0]
+    const k=pendingTicket
     const missing=await admin.query(`DELETE FROM mbox.checkout_portion_order_items map USING mbox.order_items item
       WHERE item.id=map.order_item_id AND item.order_id=$1 RETURNING map.*`,[order.id])
     expect(missing.rowCount).toBe(1)

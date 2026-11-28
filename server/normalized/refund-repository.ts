@@ -409,8 +409,12 @@ export class RefundRepository {
         throw new ActivityServiceError('原单已有补偿退款，请继续明确保留履约或停止未做的售后方案，不能按普通整份退订处理','ACTIVITY_COMPENSATION_DISPOSITION_REQUIRED')
       await assertActivityUnusedRefund(this.transaction,payment.activity_registration_id)
     }
-    const existing = await this.transaction.query<ExistingRefundTotalRow>(`
-      SELECT COALESCE(SUM(amount_minor), 0)::text AS reserved_total_minor
+    const existing = await this.transaction.query<ExistingRefundTotalRow & {failed_hold:boolean}>(`
+      SELECT COALESCE(SUM(amount_minor), 0)::text AS reserved_total_minor,
+        coalesce(bool_or(${failedActivityRefundReservesSql('refunds')} OR (ticket_retry_of IS NOT NULL AND status IN ('requested','approved','processing'))),false) AND EXISTS (
+          SELECT 1 FROM mbox.community_activity_registrations reg
+          WHERE reg.tenant_id=$1 AND reg.store_id=$2 AND reg.id=$5 AND reg.admission_ticket_no IS NOT NULL
+        ) AS failed_hold
       FROM mbox.refunds
       WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND payment_id=$3::uuid
         AND ${ACTIVITY_REFUND_RESERVES_AMOUNT_SQL}
@@ -419,11 +423,13 @@ export class RefundRepository {
       this.transaction.scope.storeId,
       payment.id,
       RESERVING_REFUND_STATUSES,
+      payment.activity_registration_id,
     ])
     const remainingMinor = toSafeMinor(payment.amount_minor, 'activity payment amount')
       - toSafeMinor(existing.rows[0]?.reserved_total_minor ?? 0, 'activity refund reserved amount')
     const amountMinor = input.disposition ? input.amountMinor! : remainingMinor
     if (amountMinor > remainingMinor) throw new RefundLimitError('Activity refund exceeds the remaining original payment balance')
+    if (existing.rows[0]?.failed_hold) throw new ActivityServiceError('原退款正在核对或重试，请查看原案进度，暂停新申请','ACTIVITY_REFUND_REVIEW_REQUIRED',409)
     if(input.requestedByCustomerId && amountMinor!==toSafeMinor(payment.amount_minor,'activity payment amount')) throw new ActivityServiceError('原单已有退款申请，请查看处理状态，不要重复申请','ACTIVITY_REFUND_PENDING')
     if (amountMinor <= 0) throw new RefundLimitError('Activity payment has no refundable balance')
     const inserted = await this.transaction.query<RefundStoredRow>(`

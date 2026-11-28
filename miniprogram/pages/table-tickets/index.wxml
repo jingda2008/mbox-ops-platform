@@ -106,6 +106,7 @@
       <text wx:if="{{item.activityPackage.name}}">{{item.activityPackage.name}}</text><text class="admission-type">票号</text><text class="admission-serial">{{item.ticketNo}}</text>
       <text wx:if="{{item.partySize}}" class="admission-type">报名人数 {{item.partySize}} 人</text>
       <text wx:if="{{item.remainingSeats != null}}" class="admission-type">套餐名额 {{item.reservedSeats}} 人 · 已到场 {{item.admittedCount}} 人 · 剩余 {{item.remainingSeats}} 人</text>
+      <view wx:if="{{item.refundHold}}" class="admission-compensation"><text wx:if="{{item.pendingRefundText}}">退款办理中 {{item.pendingRefundText}}</text><text wx:if="{{item.failedRefundText}}">退款待门店核对 {{item.failedRefundText}}</text><text>暂停到场登记</text></view>
       <view wx:if="{{item.fulfillmentText}}" class="admission-compensation"><text>已补偿退款 {{item.compensationText}}</text><text>{{item.fulfillmentText}}</text></view>
       <text wx:if="{{item.status === 'refunded'}}" class="admission-type">整份已退订，到场登记已关闭</text>
     </navigator>
@@ -144,10 +145,6 @@
         <view wx:if="{{ticket.move}}"><view>{{ticket.move.reason}}</view><view>拟改至 {{ticket.move.title}} · {{ticket.moveTime}} · {{ticket.move.tableName}}</view>
           <button size="mini" data-id="{{ticket.move.id}}" data-action="accept" bindtap="changeShow" disabled="{{busy}}">接受新场次和桌号</button>
           <button size="mini" data-id="{{ticket.move.id}}" data-action="decline" bindtap="changeShow" disabled="{{busy}}">保留原安排</button></view>
-        <view wx:if="{{ticket.doorCode && !ticket.refundStatus}}" class="ticket-door">
-          <text>现场入场码</text>
-          <text class="ticket-door-value" user-select="true">{{ticket.doorCode}}</text>
-        </view>
         <view wx:if="{{item.giftPoints && !ticket.refundStatus}}" class="ticket-points">
           <view class="ticket-points-row">
             <text>{{ticket.pointsPosted ? '赠分已到账' : '赠分待入账'}} {{item.giftPoints}} 分</text>

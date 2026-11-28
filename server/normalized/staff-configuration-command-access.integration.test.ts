@@ -154,6 +154,7 @@ const database=process.env.TEST_NORMALIZED_DATABASE_URL,runtimeUrl=process.env.T
   await new NormalizedCommandExecutor(runner).execute({scope,operationScope:'activity.service.door',idempotencyKey:key,retainReceipt:true,requestFingerprint:JSON.stringify({employeeId:actor,publicId,command}),resultCodec:{encode:v=>v,decode:v=>v as typeof result}},async()=>({result,auditEvents:[],outboxMessages:[]}))
   await grant(['community.activity.verify']);const before=await snapshot()
   expect(await activities.serviceCommand(context,publicId,command,key)).toEqual({value:result,replayed:true})
+  await expect(activities.serviceCommand(context,publicId,command,randomUUID())).rejects.toMatchObject({original:{code:'MANUAL_ARRIVAL_REQUIRED'}})
   await expect(activities.serviceCommand({...context,employeeId:approver},publicId,command,key)).rejects.toMatchObject({name:'IdempotencyConflictError'})
   await expect(activities.serviceCommand(context,publicId,{action:'restore_plaque'},randomUUID())).rejects.toThrow()
   expect(await snapshot()).toEqual(before)

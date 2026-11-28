@@ -212,9 +212,9 @@ test('回访身份读取失败时隐藏原会员入场码、手机号和原单�
   await page.authorize({detail:{code:'phone-code'}})
   page.agree({detail:{value:['yes']}})
   await page.buy()
-  api.getMyTableTickets=async()=>[{totalMinor:50000,tickets:[{doorCode:'FIRST-MEMBER',expiresAt:'2027-11-23T08:00:00Z'}]}]
+  api.getMyTableTickets=async()=>[{totalMinor:50000,tickets:[{ticketNo:'A000011',expiresAt:'2027-11-23T08:00:00Z'}]}]
   await page.refresh()
-  assert.equal(page.data.mine[0].tickets[0].doorCode,'FIRST-MEMBER')
+  assert.equal(page.data.mine[0].tickets[0].ticketNo,'A000011')
   const bootstrap=api.getMiniBootstrap
   page.onHide()
   api.getMiniBootstrap=async()=>{throw Error('身份暂时无法读取')}
@@ -430,7 +430,7 @@ test('代选和在售场次读取异常时，已识别会员仍能查票，单�
   api.getTableTicketOffers=async()=>{throw Error('offline')}
   api.getMyTableTickets=async()=>{
     ticketReads++
-    return ['2099-12-05','2020-01-01','2099-12-01'].map(startsAt=>({startsAt:startsAt+'T19:00:00Z',endsAt:startsAt+'T23:00:00Z',registrationPublicId:startsAt,tickets:[{doorCode:'DEMO',expiresAt:'2100-01-01'}]}))
+    return ['2099-12-05','2020-01-01','2099-12-01'].map(startsAt=>({startsAt:startsAt+'T19:00:00Z',endsAt:startsAt+'T23:00:00Z',registrationPublicId:startsAt,tickets:[{ticketNo:'A000012',expiresAt:'2100-01-01'}]}))
   }
   const loading=page.refresh()
   await new Promise(resolve=>setImmediate(resolve))
@@ -439,7 +439,7 @@ test('代选和在售场次读取异常时，已识别会员仍能查票，单�
   release([]);await loading
   api.getTicketProposals=async()=>{throw Error('offline')}
   await page.refresh()
-  assert.equal(page.data.mine[0].tickets[0].doorCode,'DEMO')
+  assert.equal(page.data.mine[0].tickets[0].ticketNo,'A000012')
   assert.match(page.data.proposalError,/代选/)
   api.getTicketProposals=async()=>[]
   await page.retryProposals()

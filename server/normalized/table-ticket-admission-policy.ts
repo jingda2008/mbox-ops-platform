@@ -14,5 +14,5 @@ export async function requirePersonalTicketRefund(tx:ScopedTransaction,id:string
     JOIN mbox.community_activity_registrations r ON (r.tenant_id,r.store_id,r.id)=(k.tenant_id,k.store_id,k.registration_id)
     ${viaCase} WHERE k.tenant_id=$1 AND k.store_id=$2 AND ${lookup==='case'?'f.id':'k.id'}=$3
     AND ${personalRefundClosedSql}`,[tx.scope.tenantId,tx.scope.storeId,id])
-  if(blocked.rowCount)throw new CustomerExperienceRequestError('本票已验票入场，无法办理个人原因退票。','TICKET_ALREADY_ADMITTED',409)
+  if(blocked.rowCount)throw new CustomerExperienceRequestError('本票已有到场登记，无法办理个人原因退票。','TICKET_ALREADY_ADMITTED',409)
 }

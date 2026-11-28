@@ -110,7 +110,7 @@ export function TicketRefundDesk({api,auth,reference,onClose,searchRevision=0}:{
           <b>同单其他票</b>
           <ul>{ticket.otherTickets.map(other => <li key={other.ticketNo}>
             <span>第 {other.ordinal} 张 · <strong>{other.ticketNo}</strong></span>
-            <span>{other.returned ? '已退票' : other.underReview ? '退票办理中' : other.admitted > 0 ? `未退票 · 已验票 ${other.admitted} 人` : '未退票 · 未验票'}</span>
+            <span>{other.returned ? '已退票' : other.underReview ? '退票办理中' : other.admitted > 0 ? `未退票 · 已到场 ${other.admitted} 人` : '未退票 · 尚无到场登记'}</span>
           </li>)}</ul>
         </div>}
         <div className="ticket-refund-terms"><b>购票时约定</b><span>{ticket.refundSchedule || '原单未保存可计算条款，需人工核实'}</span></div>
@@ -132,9 +132,9 @@ export function TicketRefundDesk({api,auth,reference,onClose,searchRevision=0}:{
       {ticket.caseId && <p>原案 {ticket.caseId} · {receiptLabel ?? (ticket.caseStatus==='review'?'待核算':'已登记')}</p>}
       {ticket.autoReviewError && <p role="alert">{ticket.autoReviewError}</p>}
       {planned && ticket.caseStatus==='review' && <p>拟退票款 ¥{yuan(ticket.plannedRefundMinor!)}，顾客确认且补款收齐后自动提交复核。</p>}
-      {!ticket.ticketClosed && (ticket.personalRefundClosed && !canMerchant?<p>本票已验票入场，仅可由门店负责人按门店原因办理。</p>:ticket.unresolved?<p>{ticket.detailsMissing?'补款明细待核对，暂停收款。请核对原餐单、积分与菜品份次的关联。':'积分归属或消费状态待核对，请由主管核对原票后继续。'}</p>:!ticket.refundId && (!ticket.caseId || ticket.caseStatus==='review') && <>
+      {!ticket.ticketClosed && (ticket.personalRefundClosed && !canMerchant?<p>本票已有到场登记，仅可由门店负责人按门店原因办理。</p>:ticket.unresolved?<p>{ticket.detailsMissing?'补款明细待核对，暂停收款。请核对原餐单、积分与菜品份次的关联。':'积分归属或消费状态待核对，请由主管核对原票后继续。'}</p>:!ticket.refundId && (!ticket.caseId || ticket.caseStatus==='review') && <>
         <label>退票原因<select value={cause} disabled={busy} onChange={e=>setCause(e.target.value)}><option value="customer">顾客原因</option>{canMerchant && <option value="merchant">门店原因</option>}</select></label>
-        {personalBlocked?<p>本票已验票入场，无法办理个人原因退票。</p>:<>
+        {personalBlocked?<p>本票已有到场登记，无法办理个人原因退票。</p>:<>
         <label>办理依据<input value={reason} maxLength={500} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>
         {canRequest && (needsPlan || (ticket.caseId && (used===0 || cause==='merchant'))) && amountField}
         {!ticket.caseId?canRequest && <button disabled={busy||reason.trim().length<2||(needsPlan&&!validAmount&&!zeroCash)} onClick={()=>void command('table-tickets/'+ticket.id+'/refund-request',{reason:reason.trim(),previewVersion:ticket.previewVersion,...(cause==='merchant'?{cause:'merchant'}:{}),...(needsPlan&&validAmount?{refundAmountMinor:amount}:{})})}>受理本票退票</button>:<>
@@ -157,7 +157,9 @@ export function TicketRefundDesk({api,auth,reference,onClose,searchRevision=0}:{
   </section>
 }
 
-function FailedRefundCheck({ticket,canRequest,busy,onRetry}:{ticket:RefundTicket;canRequest:boolean;busy:boolean;onRetry:(evidence:string)=>Promise<void>}){
+export function FailedRefundCheck({ticket,canRequest,busy,onRetry,eligible=true}:{ticket:Pick<RefundTicket,
+  'paymentProvider'|'paymentTransaction'|'paymentReference'|'refundPublicId'|'channelReference'|'refundReceiptMinor'>;
+  canRequest:boolean;busy:boolean;eligible?:boolean;onRetry:(evidence:string)=>Promise<unknown>}){
   const [evidence,setEvidence]=useState(''),[confirmed,setConfirmed]=useState(false)
   return <section className="ticket-retry-check" aria-label="核对失败退款">
     <h4>核对失败退款</h4>
@@ -166,7 +168,8 @@ function FailedRefundCheck({ticket,canRequest,busy,onRetry}:{ticket:RefundTicket
       {ticket.paymentProvider!=='cash' && ticket.paymentTransaction && <><dt>渠道流水</dt><dd>{ticket.paymentTransaction}</dd></>}
       <dt>原支付单</dt><dd>{ticket.paymentReference}</dd><dt>原退款单</dt><dd>{ticket.refundPublicId}</dd>
       <dt>失败回执</dt><dd>{ticket.channelReference || '回执待核对'}</dd></dl>
-    {canRequest && ticket.channelReference && <>
+    {!eligible && <p role="status">原渠道结果或失败凭据待核对，暂停重试。</p>}
+    {eligible && canRequest && ticket.channelReference && <>
       <label>核对凭据<input value={evidence} disabled={busy} maxLength={500} placeholder="填写渠道查询单号或现金交接记录" onChange={e=>{setEvidence(e.target.value);setConfirmed(false)}}/></label>
       <label className="ticket-retry-confirm"><input type="checkbox" checked={confirmed} disabled={busy || evidence.trim().length<4} onChange={e=>setConfirmed(e.target.checked)}/>已核对原渠道，确认这笔款未退给顾客</label>
       <button type="button" disabled={busy || !confirmed || evidence.trim().length<4} onClick={()=>void onRetry(evidence.trim())}>重新提交复核 · ¥{yuan(ticket.refundReceiptMinor??0)}</button>

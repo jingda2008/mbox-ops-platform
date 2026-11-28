@@ -66,17 +66,17 @@
     </view>
     <view wx:if="{{!previewOnly && (!creatingPurchase || parentCredentialRequired)}}" class="section detail-section">
       <button class="status-secondary" bindtap="scanParentForAddon" disabled="{{busy || activity.addonBlocked}}">{{parentCredentialRequired ? '重新扫码恢复原加购' : '扫码给同行人的这一份加菜'}}</button>
-      <text class="detail-summary">经原票持有人同意，扫描其活动票核销码。只关联送餐，本人付款并使用本人的可用权益，不增加入场资格。</text>
+      <text class="detail-summary">经原票持有人同意，扫描其套餐服务码。只关联送餐，本人付款并使用本人的可用权益，不增加入场资格。</text>
     </view>
     <view wx:if="{{creatingPurchase}}" class="section detail-section">
       <text class="detail-heading">{{purchaseKind === 'single_dish' ? '加购单点菜品' : purchaseKind === 'meal_package' ? '加购套餐 · 仅加餐' : '新买一份含入场套餐'}}</text>
       <text class="detail-summary">{{purchaseKind === 'single_dish' ? '单独付款，沿用所选套餐取餐号；不会新增入场名额。' : purchaseKind === 'meal_package' ? '单独付款，核销后另领一个取餐号；不会新增入场名额。' : '一次购买一份，需要多份可在本份付款完成后继续购买。'}}</text>
       <text wx:if="{{parentRegistrationPublicId && !parentCredentialRequired}}" class="detail-summary">关联报名 {{registration.referenceText}}{{serviceCode.service.meal ? ' · 取餐号 ' + serviceCode.service.meal.number : ''}}</text>
-      <text wx:if="{{parentCredentialRequired}}" class="detail-summary">关联 {{parentPreview.packageName || '原活动票'}}{{parentPreview.number ? ' · 取餐号 ' + parentPreview.number : ' · 尚未领号，请原票持有人到服务点核销领牌'}}。原票持有人仍保留入场和核销权限。</text>
+      <text wx:if="{{parentCredentialRequired}}" class="detail-summary">关联 {{parentPreview.packageName || '原活动票'}}{{parentPreview.number ? ' · 取餐号 ' + parentPreview.number : ' · 尚未领号，请原票持有人到服务点核销领牌'}}。原票持有人的套餐名额和取餐安排仍按原单办理。</text>
       <button class="status-secondary" bindtap="stopCreatingPurchase" disabled="{{busy}}">返回订单</button>
     </view>
     <view wx:if="{{creatingPurchase && purchaseKind === 'single_dish'}}" class="section detail-section">
-      <text wx:if="{{!serviceCode.service.hasMeal && serviceCode.service.includesAdmission}}" class="detail-summary">首次加菜付款后，请到服务点出示原活动票核销码，核销后领取号码牌；付款不会提前发号或制作。</text>
+      <text wx:if="{{!serviceCode.service.hasMeal && serviceCode.service.includesAdmission}}" class="detail-summary">首次加菜付款后，请到服务点出示套餐服务码，核销后领取号码牌；付款不会提前发号或制作。</text>
       <text class="detail-heading">当前可加购菜品</text>
       <text wx:if="{{!addonProducts.length}}" class="detail-summary">当前没有可加购菜品，可能尚未开售、已停售或售罄。</text>
       <button wx:for="{{addonProducts}}" wx:key="id" class="activity-order-row {{selectedAddonProduct.id === item.id ? 'activity-order-row--selected' : ''}}" data-product-id="{{item.id}}" bindtap="chooseAddonProduct" disabled="{{busy || !item.sellable}}"><image wx:if="{{item.imageUrl}}" class="activity-addon-image" src="{{item.imageUrl}}" mode="aspectFill" /><text>{{item.name}}</text><text>{{item.priceText}}</text><text>{{item.statusText}}</text></button>
@@ -122,22 +122,22 @@
       <text wx:for="{{registration.selectionSummary}}" wx:key="*this">本份已选：{{item}}</text>
       <text wx:if="{{registration.note}}">本份备注：{{registration.note}}</text>
       <view wx:if="{{!creatingPurchase && registration.hasServiceFlow && registration.canUseService}}" class="activity-service-card">
-        <text class="detail-heading">{{registration.purchaseKind === 'single_dish' ? '本份加菜配送信息' : '本份核销码'}}</text>
-        <text wx:if="{{registration.purchaseKind !== 'single_dish'}}" class="detail-summary">到门口出示此码，请勿出示会员码。仅供工作人员核销。</text>
-        <text wx:else class="detail-summary">单点沿用原票的取餐号。尚无号码时，请原票持有人到服务点出示原票核销码，核销后领牌；付款不会提前发号或制作。</text>
-        <button wx:if="{{registration.purchaseKind === 'single_dish' && ownParentRegistrationPublicId}}" class="status-secondary" data-registration-id="{{ownParentRegistrationPublicId}}" bindtap="selectRegistration" disabled="{{busy}}">查看我的原票核销码</button>
+        <text class="detail-heading">{{registration.purchaseKind === 'single_dish' ? '本份加菜配送信息' : '本份套餐服务码'}}</text>
+        <text wx:if="{{registration.purchaseKind !== 'single_dish'}}" class="detail-summary">到场由员工在原订单登记。办理套餐取餐或关联加菜时，可向服务点出示此码。</text>
+        <text wx:else class="detail-summary">单点沿用原票的取餐号。尚无号码时，请原票持有人到服务点出示套餐服务码，核销后领牌；付款不会提前发号或制作。</text>
+        <button wx:if="{{registration.purchaseKind === 'single_dish' && ownParentRegistrationPublicId}}" class="status-secondary" data-registration-id="{{ownParentRegistrationPublicId}}" bindtap="selectRegistration" disabled="{{busy}}">查看我的套餐服务码</button>
         <image wx:if="{{serviceCode.qrDataUrl && registration.purchaseKind !== 'single_dish'}}" class="activity-service-qr" src="{{serviceCode.qrDataUrl}}" mode="aspectFit" />
         <text wx:if="{{serviceCode.service.meal}}" class="activity-meal-number">取餐号 {{serviceCode.service.meal.number}}</text>
-        <text wx:if="{{serviceCode.service.meal}}">{{serviceCode.service.meal.plaqueState === 'pending' ? '请到门口领取同号号码牌' : serviceCode.service.meal.plaqueState === 'returned' ? '号码牌已归还' : '请保管同号号码牌，供送餐时核对'}}</text>
+        <text wx:if="{{serviceCode.service.meal}}">{{serviceCode.service.meal.plaqueState === 'pending' ? '请到服务点领取同号号码牌' : serviceCode.service.meal.plaqueState === 'returned' ? '号码牌已归还' : '请保管同号号码牌，供送餐时核对'}}</text>
         <text wx:elif="{{serviceCode}}">{{serviceCode.service.hasMeal ? '核销成功后生成取餐号，届时领取同号牌。' : '本份没有餐食，不生成取餐号。'}}</text>
-        <text wx:if="{{serviceCode.service.includesAdmission}}">实际参加 {{serviceCode.service.partySize}} 人 · 已入场 {{serviceCode.service.admittedCount}} 人</text>
+        <text wx:if="{{serviceCode.service.includesAdmission}}">报名人数 {{serviceCode.service.partySize}} 人 · 已到场 {{serviceCode.service.admittedCount}} 人</text>
         <view wx:if="{{serviceCode.service.includesAdmission && !serviceCode.service.meal}}" class="activity-party-edit">
           <text>实际参加人数（{{serviceCode.service.admittedCount > 0 ? serviceCode.service.admittedCount : 1}} 至 {{serviceCode.service.maxParticipants}} 人）</text>
           <input type="number" value="{{registeredPartySizeDraft}}" maxlength="3" bindinput="onRegisteredPartySizeInput" disabled="{{busy}}" />
           <button class="status-secondary" bindtap="saveRegisteredPartySize" loading="{{busy}}" disabled="{{busy}}">保存本份实际人数</button>
         </view>
         <text wx:if="{{serviceError}}" class="blocked-copy">{{serviceError}}</text>
-        <button class="status-secondary" loading="{{serviceBusy}}" disabled="{{serviceBusy || busy}}" bindtap="loadServiceCode">刷新本份核销码与取餐号</button>
+        <button class="status-secondary" loading="{{serviceBusy}}" disabled="{{serviceBusy || busy}}" bindtap="loadServiceCode">刷新套餐服务码与取餐号</button>
       </view>
 
       <text wx:if="{{registration.paymentAmountMinor > 0}}">本次应付 {{registration.amountDueText}}<text wx:if="{{registration.paymentMethodText}}"> · {{registration.paymentMethodText}}</text></text>

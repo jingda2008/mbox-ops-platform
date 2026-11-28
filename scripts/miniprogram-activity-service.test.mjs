@@ -86,7 +86,7 @@ for(const platform of ['miniprogram','alipay-miniprogram']){
   await page.loadServiceCode();await page.beginPurchase(event({kind:'single_dish'}))
   assert.equal(page.data.creatingPurchase,true);assert.equal(page.data.parentRegistrationPublicId,'old');assert.equal(page.data.serviceCode.service.meal,null)
   const template=await readFile(new URL('../'+platform+'/pages/community-detail/index.'+(platform==='miniprogram'?'wxml':'axml'),import.meta.url),'utf8')
-  assert.match(template,/首次加菜付款后，请到服务点出示原活动票核销码/);assert.match(template,/付款不会提前发号或制作/)
+  assert.match(template,/首次加菜付款后，请到服务点出示套餐服务码/);assert.match(template,/付款不会提前发号或制作/)
  })
  test(platform+': a paid single dish reads only delivery information without a redeemable QR',async()=>{
   const {page,helpers:h}=await fixture(platform,{getActivityRegistrationServiceCode:async id=>({service:{...code(id).service,purchaseKind:'single_dish',includesAdmission:false,meal:{number:9}}})})

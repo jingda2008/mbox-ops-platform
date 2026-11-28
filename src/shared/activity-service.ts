@@ -1,3 +1,8 @@
+export interface ActivityRefundHold {
+  pendingMinor: number
+  failedMinor: number
+}
+
 /** Activity meals share KDS and pickup screens without pretending to be table orders. */
 export interface ActivityServiceLine {
     id: string;

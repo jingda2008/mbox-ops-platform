@@ -109,6 +109,14 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
       body.reservationPublicId?publicId(body.reservationPublicId):null,idempotencyKey(request))
     return reply.send({data:result.value,meta:{replayed:result.replayed}})
   }))
+  app.post<{Params:{id:string}}>('/staff/activity-operations/registrations/:id/compensation-retry',async(request,reply)=>handle(reply,async()=>{
+    const ctx=await authorized(options,request,['refund.request'])
+    const body=object(request.body,'核对原套餐退款')
+    if(body.confirmedUnpaid!==true)throw new ActivityOperationsError('请先核实原渠道确实未退款','PACKAGE_RETRY_CONFIRMATION',400)
+    const result=await options.service.retryPackageRefund(ctx,publicId(request.params.id),uuid(body.failedRefundId,'失败退款'),
+      text(body.evidence,'核对凭据',4,500),idempotencyKey(request))
+    return reply.code(result.replayed?200:201).send({data:result.value,meta:{replayed:result.replayed}})
+  }))
   app.post<{Params:{id:string}}>('/staff/activity-operations/table-ticket-refunds/:id/retry',async(request,reply)=>handle(reply,async()=>{
     const ctx=await authorized(options,request,['refund.request'])
     const body=object(request.body,'原案核对')
@@ -161,6 +169,13 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
     const body=object(request.body,'代客选票'),phone=text(body.phone,'本人手机号',11,11)
     if(!/^1[3-9][0-9]{9}$/.test(phone))throw invalid('请核对本人手机号')
     const result=await options.service.offerTicketToMember(ctx,uuid(request.params.id,'票档'),integer(body.quantity,'桌数',1,2147483647),phone,idempotencyKey(request))
+    return reply.send({data:result.value,meta:{replayed:result.replayed}})
+  }))
+  app.post<{Params:{id:string}}>('/staff/activity-operations/table-tickets/:id/arrivals',async(request,reply)=>handle(reply,async()=>{
+    const ctx=await authorizedAny(options,request,['community.activity.verify','community.activity.manage'])
+    const body=object(request.body,'原票到场登记')
+    const input={quantity:integer(body.quantity,'本次到场人数',1,2147483647),expectedArrived:integer(body.expectedArrived,'原单已到人数',0,2147483647)}
+    const result=await options.service.ticketFrontDesk(ctx,uuid(request.params.id,'原票'),input,idempotencyKey(request))
     return reply.send({data:result.value,meta:{replayed:result.replayed}})
   }))
   app.post<{Params:{id:string}}>('/staff/activity-operations/table-tickets/:id/admit',async(request,reply)=>handle(reply,async()=>{

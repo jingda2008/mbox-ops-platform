@@ -108,7 +108,7 @@ export async function updateTicketContact(tx:ScopedTransaction,orderNo:string,st
   return {id:result.rows[0]!.registration_id,status}
 }
 
-export async function admitTicketBatch(tx:ScopedTransaction,ticketId:string,code:string,quantity:number,employee:string,key:string){
+export async function admitTicketBatch(tx:ScopedTransaction,ticketId:string,reference:string|{expectedArrived:number},quantity:number,employee:string,key:string){
   await lockReservationPolicy(tx)
   const args=[tx.scope.tenantId,tx.scope.storeId,ticketId]
   const k=(await tx.query<{activity_id:string;capacity:number}>(`SELECT a.id activity_id,a.capacity FROM mbox.table_tickets k
@@ -117,18 +117,23 @@ export async function admitTicketBatch(tx:ScopedTransaction,ticketId:string,code
     LEFT JOIN mbox.ticket_reschedule_offers move ON move.id=k.reschedule_id
     JOIN mbox.community_activities a ON (a.tenant_id,a.store_id,a.id)=(r.tenant_id,r.store_id,coalesce(move.activity_id,r.activity_id))
     JOIN mbox.reservation_table_locks l ON (l.tenant_id,l.store_id,l.id)=(k.tenant_id,k.store_id,k.reservation_lock_id)
-    WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.id=$3 AND k.door_code=$4 AND k.refunded_at IS NULL AND a.status IN ('published','completed')
+    WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.id=$3 AND ($4::text IS NULL OR k.door_code=$4) AND k.refunded_at IS NULL AND a.status IN ('published','completed')
       AND coalesce(move.starts_at,p.starts_at)<=clock_timestamp() AND coalesce(move.ends_at,p.ends_at)>clock_timestamp() AND NOT EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id) WHERE NOT active)
       AND (l.status='confirmed' OR (l.status='released' AND mbox.ticket_lock_active(l.tenant_id,l.store_id,l.id)))
       AND NOT EXISTS(SELECT 1 FROM mbox.table_ticket_refund_requests f WHERE(f.tenant_id,f.store_id,f.ticket_id)=(k.tenant_id,k.store_id,k.id) AND f.status NOT IN('cancelled','rejected'))
-    FOR UPDATE OF a,k`,[...args,code])).rows[0]
-  if(!k)throw new ActivityOperationsError('请核对客人出示的本场票码、已排桌号及售后状态','TICKET_DOOR_INVALID',409)
+    FOR UPDATE OF a,k`,[...args,typeof reference==='string'?reference:null])).rows[0]
+  if(!k)throw new ActivityOperationsError('请核对原票的场次、桌号及售后状态','TICKET_DOOR_INVALID',409)
   // Re-read after taking the ticket lock if a refund transaction was ahead of us.
   const refund=await tx.query(`SELECT 1 FROM mbox.table_ticket_refund_requests
     WHERE tenant_id=$1 AND store_id=$2 AND ticket_id=$3 AND status NOT IN('cancelled','rejected')`,args)
   if(refund.rowCount)throw new ActivityOperationsError('该票正在办理售后，请核对原案','TICKET_DOOR_INVALID',409)
   const previous=(await tx.query<{quantity:number}>('SELECT quantity FROM mbox.ticket_admission_batches WHERE tenant_id=$1 AND store_id=$2 AND ticket_id=$3 AND request_key=$4',[...args,key])).rows[0]
   if(previous)return {id:ticketId,quantity:previous.quantity}
+  if(typeof reference!=='string'){
+    const {rows:[current]}=await tx.query<{arrived:number}>(`SELECT coalesce(sum(quantity),0)::int AS arrived
+      FROM mbox.ticket_admission_batches WHERE tenant_id=$1 AND store_id=$2 AND ticket_id=$3`,args)
+    if(current!.arrived!==reference.expectedArrived)throw new ActivityOperationsError('到场人数已更新，请刷新原单后核对','TICKET_ARRIVAL_CHANGED',409)
+  }
   const counts=(await tx.query<{total:number}>(`SELECT (
     (SELECT coalesce(sum(b.quantity),0) FROM mbox.ticket_admission_batches b JOIN mbox.table_tickets k ON k.id=b.ticket_id
       JOIN mbox.community_activity_registrations r ON r.id=k.registration_id LEFT JOIN mbox.ticket_reschedule_offers m ON m.id=k.reschedule_id

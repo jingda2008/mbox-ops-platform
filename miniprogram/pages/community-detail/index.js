@@ -1120,13 +1120,13 @@ Page({
       const result = await getActivityRegistrationServiceCode(registration.publicId)
       if (generation !== this.serviceGeneration || !this.data.registration || this.data.registration.publicId !== registration.publicId) return
       const service = result && result.service
-      if (!service || service.registrationPublicId !== registration.publicId || (registration.purchaseKind !== 'single_dish' && (!result.code || !result.qrDataUrl))) throw new Error('本份核销码暂时无法读取')
+      if (!service || service.registrationPublicId !== registration.publicId || (registration.purchaseKind !== 'single_dish' && (!result.code || !result.qrDataUrl))) throw new Error('套餐服务码暂时无法读取')
       const changes = storageObject(PARTY_SIZE_ATTEMPTS_KEY)
       const pending = changes[registration.publicId]
       if (pending && pending.partySize === service.partySize) { delete changes[registration.publicId]; wx.setStorageSync(PARTY_SIZE_ATTEMPTS_KEY, changes) }
       this.setData({ serviceCode: result, ownParentRegistrationPublicId: this.data.registrations.some(item => item.publicId === registration.parentRegistrationPublicId) ? registration.parentRegistrationPublicId : '', registeredPartySizeDraft: String(pending && pending.partySize !== service.partySize ? pending.partySize : service.partySize) })
     } catch (error) {
-      if (generation === this.serviceGeneration) this.setData({ serviceError: customerErrorMessage(error, '本份核销码暂时无法读取，请刷新或联系门口工作人员。') })
+      if (generation === this.serviceGeneration) this.setData({ serviceError: customerErrorMessage(error, '套餐服务码暂时无法读取，请刷新或联系餐饮服务点。') })
     } finally {
       if (generation === this.serviceGeneration) this.setData({ serviceBusy: false })
     }

@@ -1,4 +1,5 @@
-import {settledPackageCompensationSql,packageAdmittedCountSql} from './activity-package-summary-sql.js'
+import type {ActivityRefundHold} from '../../src/shared/activity-service.js'
+import {settledPackageCompensationSql,packageAdmittedCountSql,packageRefundHoldSql} from './activity-package-summary-sql.js'
 import { verifiedCaptureSql } from './verified-capture-sql.js'
 import type {ActivityPackageChoiceGroup} from '../../src/shared/activity-service.js'
 import {prepareActivityPurchase,reserveActivityMealInventory,type ActivityPurchaseOptions} from './activity-purchase-support.js'
@@ -351,6 +352,7 @@ export interface RegistrationHistoryQuery { id?: string; before?: string; admiss
 export interface PublicActivityRegistration {
   endsAt?: string
   ticketNo?: string | null
+  refundHold?: ActivityRefundHold
   compensationMinor?: number | null
   admittedCount?: number
   reservedSeats?: number
@@ -1264,7 +1266,7 @@ export class CustomerExperienceRepository {
   async publicActivityRegistrations(customerId: string, history?: RegistrationHistoryQuery): Promise<PublicActivityRegistration[]> {
     const result = await this.transaction.query<{
       ends_at: string; live_detail_available: boolean; assembly_location: string; activity_description: string; refund_summary: string
-      reserved_seats:number;admitted_count:number|null;compensation_minor:string|number|null;admission_ticket_no:string|null;service_items_snapshot:Array<{productId:string;name:string;quantity:number;note?:string;selectionLabel?:string}>;idempotency_key:string;service_refund_disposition:string|null;service_version:number;purchase_kind:string|null;parent_registration_public_id:string|null;max_participants:number|null;includes_admission:boolean;registered_at:string
+      refund_hold:ActivityRefundHold|null;reserved_seats:number;admitted_count:number|null;compensation_minor:string|number|null;admission_ticket_no:string|null;service_items_snapshot:Array<{productId:string;name:string;quantity:number;note?:string;selectionLabel?:string}>;idempotency_key:string;service_refund_disposition:string|null;service_version:number;purchase_kind:string|null;parent_registration_public_id:string|null;max_participants:number|null;includes_admission:boolean;registered_at:string
       public_id: string
       activity_public_id: string
       activity_title: string
@@ -1300,7 +1302,7 @@ export class CustomerExperienceRepository {
         SELECT child.id FROM mbox.customers child JOIN family parent ON child.merged_into_customer_id=parent.id
         WHERE child.tenant_id=$1::uuid AND child.store_id=$2::uuid
       )
-      SELECT registration.public_id,registration.admission_ticket_no,${settledPackageCompensationSql} AS compensation_minor,registration.reserved_seats,${packageAdmittedCountSql} AS admitted_count,registration.service_items_snapshot, registration.idempotency_key,registration.service_version,registration.service_refund_disposition,registration.purchase_kind,registration.max_participants,registration.includes_admission,registration.registered_at::text,
+      SELECT registration.public_id,registration.admission_ticket_no,${settledPackageCompensationSql} AS compensation_minor,registration.reserved_seats,${packageAdmittedCountSql} AS admitted_count,${packageRefundHoldSql} AS refund_hold,registration.service_items_snapshot, registration.idempotency_key,registration.service_version,registration.service_refund_disposition,registration.purchase_kind,registration.max_participants,registration.includes_admission,registration.registered_at::text,
  (SELECT parent.public_id FROM mbox.community_activity_registrations parent WHERE (parent.tenant_id,parent.store_id,parent.id)=(registration.tenant_id,registration.store_id,registration.parent_registration_id)) parent_registration_public_id,activity.public_id AS activity_public_id,
         activity.title AS activity_title, activity.starts_at::text,
         ${history ? `activity.ends_at::text, (activity.ends_at>statement_timestamp() AND activity.status IN ('published','full')
@@ -1355,6 +1357,7 @@ export class CustomerExperienceRepository {
         ...(history ? { endsAt: row.ends_at, liveDetailAvailable: row.live_detail_available } : {}),
         ...(history?.id ? { location: row.assembly_location, activityDescription: row.activity_description,
           refundSummary: row.refund_summary, purchasedItems: (row.service_items_snapshot ?? []).map(item => ({ name: item.name, quantity: item.quantity })) } : {}),
+        ...(row.refund_hold && {refundHold:row.refund_hold}),
         ...(row.admitted_count!=null && {admittedCount:row.admitted_count,reservedSeats:row.reserved_seats}),
         compensationMinor:row.compensation_minor==null?null:money(row.compensation_minor,'settled compensation'),
         publicId: row.public_id,ticketNo:row.admission_ticket_no,note:row.service_items_snapshot?.find(item=>item.note)?.note??'',selections:(row.service_items_snapshot??[]).filter(item=>item.selectionLabel).map(item=>({label:item.selectionLabel!,productId:item.productId,name:item.name,quantity:item.quantity})),registrationRequestIdempotencyKey:row.idempotency_key,serviceVersion:row.service_version,serviceRefundDisposition:row.service_refund_disposition,purchaseKind:row.purchase_kind,parentRegistrationPublicId:row.parent_registration_public_id,maxParticipants:row.max_participants,includesAdmission:row.includes_admission,registeredAt:row.registered_at,

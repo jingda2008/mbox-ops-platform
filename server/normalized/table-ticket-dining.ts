@@ -10,11 +10,24 @@ export interface DiningSplit { customerMinor:number; merchantMinor:number }
 
 const unavailable=(message:string)=>new ActivityOperationsError(message,'TICKET_DINING_REVIEW',409)
 
+// Already-confirmed historical snapshots have no unit evidence. Compare only fields they recorded.
+const comparableDiningSnapshotSql = `(SELECT coalesce(jsonb_agg(CASE WHEN (line_snapshot->(ordinal::int-1)) ? 'unitStates'
+  THEN current_line ELSE current_line-'unitStates' END ORDER BY ordinal), '[]'::jsonb)
+  FROM jsonb_array_elements($5::jsonb) WITH ORDINALITY AS current_lines(current_line,ordinal))`
+
 export async function ticketDiningLines(tx:ScopedTransaction,id:string,lookup:'case'|'ticket'='case') {
   const ticketMatch=lookup==='ticket'?'k.id=$3':`k.id=(SELECT f.ticket_id FROM mbox.table_ticket_refund_requests f
     WHERE f.tenant_id=$1 AND f.store_id=$2 AND f.id=$3)`
-  return (await tx.query<{orderId:string;orderNo:string;portionId:string;productId:string;name:string;eligible:boolean;priceMinor:number;usedMinor:number;review:boolean}>(`
-    SELECT link.order_id AS "orderId",o.public_id AS "orderNo",s.portion_id AS "portionId",q.product_id AS "productId",coalesce(original.product_snapshot->>'name',pr.name) AS name,
+  return (await tx.query<{orderId:string;orderNo:string;portionId:string;productId:string;name:string;eligible:boolean;priceMinor:number;usedMinor:number;review:boolean;unitStates:('made'|'unfinished'|'stopped')[]|null}>(`
+    SELECT link.order_id AS "orderId",o.public_id AS "orderNo",s.portion_id AS "portionId",q.product_id AS "productId",coalesce(CASE WHEN mapped.order_item_id=original.id THEN original.product_snapshot->>'name' END,pr.name) AS name,
+      CASE WHEN original.quantity>1 AND NOT EXISTS (SELECT 1 FROM mbox.order_items child WHERE child.parent_order_item_id=original.id)
+        THEN (SELECT array_agg(CASE WHEN u.operationally_stopped THEN 'stopped'
+          WHEN u.production_state IN ('ready','delivered') OR EXISTS (SELECT 1 FROM mbox.quantity_remake_units remake
+            WHERE remake.unit_id=u.id AND remake.cancelled_at IS NULL AND remake.production_state IN ('ready','delivered'))
+          THEN 'made' ELSE 'unfinished' END ORDER BY u.unit_index)
+          FROM mbox.order_item_quantity_units u WHERE (u.tenant_id,u.store_id,u.order_item_id)=(o.tenant_id,o.store_id,original.id)
+          HAVING count(*)=original.quantity AND min(unit_index)=0 AND max(unit_index)=original.quantity-1)
+        END AS "unitStates",
       (SELECT bool_and(i.loyalty_eligible_at_submission) FROM mbox.order_items i WHERE (i.tenant_id,i.store_id,i.order_id,i.product_id)=(o.tenant_id,o.store_id,o.id,q.product_id) AND i.parent_order_item_id IS NULL) AS eligible,
       coalesce((SELECT i.total_amount_minor FROM mbox.order_items i WHERE i.id=q.tab_item_id),q.standard_minor)::int AS "priceMinor" ,mbox.ticket_prepared_source_minor(s.tenant_id,s.store_id,s.quote_id,s.portion_id,s.amount_minor,ret.returned_minor)::int AS "usedMinor",
       (a.restored_points<>coalesce((SELECT floor(sum(x.returned_minor)/100) FROM mbox.checkout_returned_sources(a.tenant_id,a.store_id,a.quote_id) x WHERE x.lot_id=a.lot_id),0)
@@ -35,9 +48,9 @@ export async function ticketDiningLines(tx:ScopedTransaction,id:string,lookup:'c
     JOIN mbox.checkout_point_holds h ON (h.tenant_id,h.store_id,h.quote_id)=(s.tenant_id,s.store_id,s.quote_id) AND h.status='consumed'
     JOIN mbox.orders o ON (o.tenant_id,o.store_id,o.id)=(link.tenant_id,link.store_id,link.order_id)
     LEFT JOIN mbox.checkout_portion_order_items mapped ON (mapped.tenant_id,mapped.store_id,mapped.quote_id,mapped.portion_id)=(s.tenant_id,s.store_id,s.quote_id,s.portion_id)
-    LEFT JOIN mbox.order_items original ON original.id=mapped.order_item_id
+    LEFT JOIN mbox.order_items original ON original.id=coalesce(q.tab_item_id,mapped.order_item_id)
     JOIN mbox.products pr ON (pr.tenant_id,pr.store_id,pr.id)=(q.tenant_id,q.store_id,q.product_id)
-    WHERE k.tenant_id=$1 AND k.store_id=$2 AND ${ticketMatch} ORDER BY link.order_id,q.request_index,q.portion_id,s.lot_id`,[tx.scope.tenantId,tx.scope.storeId,id])).rows
+    WHERE k.tenant_id=$1 AND k.store_id=$2 AND ${ticketMatch} ORDER BY link.order_id,q.request_index,q.portion_id,s.lot_id`,[tx.scope.tenantId,tx.scope.storeId,id])).rows.map(({unitStates,...line}) => unitStates ? {...line,unitStates} : line)
 }
 
 // The proposal is not a receivable until the buyer confirms it on the original refund.
@@ -77,7 +90,7 @@ export async function proposeTicketDining(tx:ScopedTransaction,caseId:string,emp
     const merchant=split?items.reduce((total,l)=>total+l.usedMinor,0)-due:null
     const snapshot=JSON.stringify(items)
     const changed=await tx.query(`SELECT 1 FROM mbox.ticket_dining_collections WHERE tenant_id=$1 AND store_id=$2 AND case_id=$3
-      AND order_id=$4 AND consented_at IS NOT NULL AND (line_snapshot<>$5::jsonb OR ((merchant_minor IS NOT NULL OR $6::boolean) AND reason<>$7))`,[...scope,caseId,orderId,snapshot,Boolean(split),reason])
+      AND order_id=$4 AND consented_at IS NOT NULL AND (line_snapshot<>${comparableDiningSnapshotSql} OR ((merchant_minor IS NOT NULL OR $6::boolean) AND reason<>$7))`,[...scope,caseId,orderId,snapshot,Boolean(split),reason])
     if(changed.rowCount)throw unavailable('会员已确认的菜款有变动，请先从原案撤回并核对已收款，再按新明细确认')
     // Keep confirmed receipts immutable. Retire an unaccepted proposal if its original dishes changed.
     await tx.query(`UPDATE mbox.ticket_dining_collections SET superseded_at=clock_timestamp()
@@ -100,7 +113,7 @@ export async function consentTicketDining(tx:ScopedTransaction,id:string,custome
   if(!c)throw new CustomerExperienceRequestError('请用原购票会员查看最新补款明细，原确认记录已变更或不可用','TICKET_DINING_REVIEW',409)
   if(c.consented_at)return {id,amountMinor:Number(c.amount_minor)}
   const lines=(await ticketDiningLines(tx,c.case_id)).filter(l=>l.orderId===c.order_id && l.usedMinor>0)
-  const blocked=(await tx.query(`SELECT 1 WHERE EXISTS(SELECT 1 FROM mbox.ticket_dining_collections WHERE tenant_id=$1 AND store_id=$2 AND id=$4 AND (SELECT jsonb_agg(item-'customerMinor' ORDER BY n) FROM jsonb_array_elements(line_snapshot) WITH ORDINALITY AS x(item,n))<>$5::jsonb) OR mbox.order_collection_due_amount($1,$2,$3)<>0 OR EXISTS(
+  const blocked=(await tx.query(`SELECT 1 WHERE EXISTS(SELECT 1 FROM mbox.ticket_dining_collections WHERE tenant_id=$1 AND store_id=$2 AND id=$4 AND (SELECT jsonb_agg(item-'customerMinor' ORDER BY n) FROM jsonb_array_elements(line_snapshot) WITH ORDINALITY AS x(item,n))<>${comparableDiningSnapshotSql}) OR mbox.order_collection_due_amount($1,$2,$3)<>0 OR EXISTS(
     SELECT 1 FROM mbox.order_payment_facts p WHERE p.tenant_id=$1 AND p.store_id=$2 AND p.order_id=$3 AND p.status IN('created','pending'))
     OR EXISTS(SELECT 1 FROM mbox.ticket_dining_collections c JOIN mbox.table_ticket_refund_requests f
       ON (f.tenant_id,f.store_id,f.id)=(c.tenant_id,c.store_id,c.case_id) WHERE c.tenant_id=$1 AND c.store_id=$2 AND c.order_id=$3 AND c.consented_at IS NOT NULL AND f.status='review')`,

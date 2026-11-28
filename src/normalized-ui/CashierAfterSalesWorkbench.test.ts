@@ -95,6 +95,15 @@ describe('CashierAfterSalesWorkbenchView', () => {
     expect(render(view)).not.toContain('顾客待补收')
     expect(render(view)).not.toContain('本次补收')
   })
+  it('shows the confirmed charge against the specific completed portion of a two-portion dish',()=>{
+    const view=workbench([]),order=view.orders[0]!,item=order.items[0]!
+    Object.assign(order,{confirmedTicketDiningMinor:4800,outstandingAmountMinor:4800,paymentStatus:'partially_paid'})
+    Object.assign(item,{quantity:2,ticketSupplementMinor:4800,ticketPortions:{first:1,total:2,states:['unfinished','made']}})
+    const html=render(view).replaceAll('<!-- -->','')
+    expect(html).toMatch(/第 1 份 · 未制作完成<\/span><strong>无需补收/)
+    expect(html).toMatch(/第 2 份 · 制作完成<\/span><strong[^>]*>本次补收 ¥48.00/)
+    expect(html).toContain('顾客待补收 ¥48.00')
+  })
   it('explains unavailable collection methods instead of hiding the unpaid collection panel',()=>{
     const view=workbench([])
     Object.assign(view.orders[0]!,{paymentStatus:'unpaid',outstandingAmountMinor:6800,tableSessionStatus:'open'})

@@ -1446,6 +1446,28 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       const kitchen=async()=>(await tx.query('SELECT k.id FROM mbox.kds_tasks k JOIN mbox.order_items i ON i.id=k.order_item_id WHERE i.order_id=$1 ORDER BY k.id',[original.id])).rows
       const tasks=await kitchen()
       expect(tasks.length).toBeGreaterThan(0)
+      await tx.query('SAVEPOINT two_portion_supplement')
+      const pairContext=await new AssistedOrderContextRepository(tx).issue({...binding,tableSessionId:session})
+      const pair=(await commerce.submitOrderInTransaction(tx,{scope,actor:{type:'employee',employeeId:employee},createdByEmployeeId:employee,
+        assistedOrderContext:{...binding,token:pairContext.token},businessDate:new Date().toISOString().slice(0,10),idempotencyKey:randomUUID(),
+        publicId:'O'+randomUUID(),tableSessionId:session,channel:'staff_assisted',settlementMode:'table_tab',lines:[{productId:product,quantity:2}]})).result.order
+      const points=await offerTabPoints(tx,employee,pair.publicId,'MBX-TWO-TABLES',96,randomUUID())
+      await confirmTabPoints(tx,points.id!,buyer)
+      await collectDining(pair.id,tx)
+      const pairItem=(await tx.query('SELECT id FROM mbox.order_items WHERE order_id=$1',[pair.id])).rows[0]!.id
+      const {units}=await new ItemQuantityRepository(tx).initialize(pairItem)
+      await tx.query("UPDATE mbox.order_item_quantity_units SET production_state='ready' WHERE id=$1",[units[1]!.id])
+      const pairCase=await requestTicketRefund(tx,sale.id,tickets[0].id,buyer,'两份仅第二份制作完成')
+      expect(pairCase.consumedMinor).toBe(4800)
+      await proposeTicketDining(tx,pairCase.caseId,employee,'核对第二份已制作的菜款')
+      const pairBill=(await tx.query('SELECT id,line_snapshot FROM mbox.ticket_dining_collections WHERE case_id=$1',[pairCase.caseId])).rows[0]!
+      expect(pairBill.line_snapshot).toMatchObject([{unitStates:['unfinished','made'],usedMinor:4800}])
+      await tx.query('SAVEPOINT another_portion_completed')
+      await tx.query("UPDATE mbox.order_item_quantity_units SET production_state='ready' WHERE order_item_id=$1 AND unit_index=0",[pairItem])
+      await expect(consentTicketDining(tx,pairBill.id,buyer)).rejects.toMatchObject({code:'TICKET_DINING_REVIEW'})
+      await tx.query('ROLLBACK TO SAVEPOINT another_portion_completed')
+      await consentTicketDining(tx,pairBill.id,buyer)
+      await tx.query('ROLLBACK TO SAVEPOINT two_portion_supplement')
       await tx.query('SAVEPOINT tab_bundle')
       const root=randomUUID(),part=randomUUID()
       for(const [id,kind,price] of [[root,'bundle',26000],[part,'single',13000]] as const){

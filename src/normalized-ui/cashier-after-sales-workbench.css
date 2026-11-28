@@ -212,3 +212,8 @@
 
 .cashier-item-supplement { justify-items: end; text-align: right; }
 .cashier-line .cashier-item-supplement strong { font-size: 14px; }
+
+.cashier-line .cashier-portion-number { display: block; color: #425449; font-weight: 650; }
+.cashier-line.cashier-portioned-dish { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.cashier-portion-list { grid-column: 1 / -1; border-top: 1px solid #d7dbd4; }
+.cashier-portion-list > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding-top: 6px; }

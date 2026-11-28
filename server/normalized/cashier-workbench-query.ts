@@ -80,6 +80,8 @@ interface OrderRow extends Record<string, unknown> {
 }
 
 interface ItemRow extends Record<string, unknown> {
+  product_id?: string
+  unit_states?: NonNullable<CashierWorkbenchItem['ticketPortions']>['states']
   ticket_item_minor?: string | number | null
   fully_waived_quantity?:boolean
   id: string
@@ -712,10 +714,11 @@ export class PostgresCashierWorkbenchQuery {
       const itemResult = await transaction.query<ItemRow>(`
           ${diningIds.length ? `WITH dining_items AS (
             SELECT c.order_id, coalesce(q.tab_item_id, m.order_item_id) AS item_id,
-              sum(coalesce(line."customerMinor", line."usedMinor")) AS amount_minor
+              sum(coalesce(line."customerMinor", line."usedMinor")) AS amount_minor,
+              (jsonb_agg(line."unitStates") FILTER (WHERE line."unitStates" IS NOT NULL))->0 AS unit_states
             FROM mbox.ticket_dining_collections c
             CROSS JOIN LATERAL jsonb_to_recordset(c.line_snapshot)
-              AS line("portionId" uuid, "customerMinor" bigint, "usedMinor" bigint)
+              AS line("portionId" uuid, "customerMinor" bigint, "usedMinor" bigint, "unitStates" jsonb)
             JOIN mbox.checkout_coupon_order_links link USING (tenant_id, store_id, order_id)
             JOIN mbox.checkout_coupon_quote_lines q ON (q.tenant_id,q.store_id,q.quote_id,q.portion_id)
               = (c.tenant_id,c.store_id,link.quote_id,line."portionId")
@@ -724,7 +727,8 @@ export class PostgresCashierWorkbenchQuery {
             WHERE (c.tenant_id,c.store_id)=($1,$2) AND c.id=ANY($4::uuid[])
             GROUP BY c.order_id, coalesce(q.tab_item_id, m.order_item_id)
           )` : ''}
-          SELECT item.id, item.order_id,
+          SELECT item.id, item.order_id, item.product_id,
+            ${diningIds.length ? 'dining_items.unit_states' : 'NULL::jsonb'} AS unit_states,
             ${diningIds.length ? 'dining_items.amount_minor' : 'NULL::bigint'} AS ticket_item_minor,
             COALESCE(NULLIF(item.product_snapshot ->> 'name', ''), product.name) AS product_name,
             item.quantity, item.total_amount_minor, item.status,${fullyWaivedQuantityItemSql('item')} AS fully_waived_quantity
@@ -908,7 +912,22 @@ function assembleView(
       const amounts = rows.map(row => asSafeMinor(row.ticket_item_minor ?? 0, 'confirmed dining item'))
       // A legacy snapshot can lack the original portion mapping. Never turn unknown amounts into a waiver.
       if (sumMinor(amounts) === asSafeMinor(order.ticket_dining_minor, 'confirmed dining supplement')) {
-        items.forEach((item, index) => { item.ticketSupplementMinor = amounts[index]! })
+        // Number equal dishes in the same stable order as the original order lines.
+        const totals = new Map<string, number>()
+        const numbered = new Map<string, number>()
+        for (const row of rows) {
+          if (row.product_id) totals.set(row.product_id, (totals.get(row.product_id) ?? 0) + row.quantity)
+        }
+        items.forEach((item, index) => {
+          item.ticketSupplementMinor = amounts[index]!
+          const row = rows[index]!
+          if (!row.product_id) return
+          const total = totals.get(row.product_id)!
+          if (total < 2) return
+          const first = (numbered.get(row.product_id) ?? 0) + 1
+          numbered.set(row.product_id, first + item.quantity - 1)
+          item.ticketPortions = {first, total, ...(row.unit_states?.length === item.quantity ? {states:row.unit_states} : {})}
+        })
       }
     }
     const payments = (paymentsByOrder.get(order.id) ?? []).map((payment) => {

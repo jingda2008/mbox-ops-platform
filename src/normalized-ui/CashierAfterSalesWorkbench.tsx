@@ -745,7 +745,7 @@ export function CashierAfterSalesWorkbenchView({
                 onClick={() => setExpandedOrderId(expanded ? null : order.id)}
               >
                 <span><b>{order.tableCode}</b><small>{order.carryover ? `${order.businessDate ?? '前一营业日'}遗留 · ` : ''}{shortReference(order.publicId)} · {formatTime(order.submittedAt ?? order.createdAt)}</small></span>
-                <span><strong>{hasTicketSupplement ? '账单合计 ¥' : cancelledWithoutCollection || order.carryoverReview ? '原单 ¥' : '¥'}{formatAmount(cancelledWithoutCollection || order.carryoverReview ? order.originalAmountMinor ?? order.totalAmountMinor : order.totalAmountMinor)}</strong>{cancelledWithoutCollection && <small>当前可收 ¥0.00</small>}<em>{order.carryoverReview ? (order.carryoverReview.canCollect?'未支付':'挂账待核对') : cancelledWithoutCollection ? '已取消 · 未收款' : order.totalAmountMinor === 0 && order.status !== 'cancelled' ? '无需收款' : paymentStatusLabel(order.paymentStatus)}</em>{order.points&&<small>积分{order.points.state==='held'?'占用':'抵扣'} {order.points.used} 分 / ¥{formatAmount(order.points.used*100)}；已返 {order.points.credited} 分{order.points.restored>order.points.credited?`，${order.points.restored-order.points.credited} 分原批次已过期`:''}。不计入现金实收。</small>}{!hasTicketSupplement && (order.receivableIncreaseMinor??0)>0&&<small>原单 ¥{formatAmount(order.originalAmountMinor??order.totalAmountMinor)} · 套餐按单点价补差 ¥{formatAmount(order.receivableIncreaseMinor!)}</small>}{(order.stoppedAmountMinor??0)>0&&!order.carryoverReviewDecision&&<small>原单 ¥{formatAmount(order.originalAmountMinor??order.totalAmountMinor)} · 已停止减免 ¥{formatAmount(order.stoppedAmountMinor!)}</small>}{(order.couponRefundReviewCount??0)>0&&<small>权益待复核 {order.couponRefundReviewCount} 项</small>}</span>
+                <span><strong>{hasTicketSupplement ? '账单合计 ¥' : cancelledWithoutCollection || order.carryoverReview ? '原单 ¥' : '¥'}{formatAmount(cancelledWithoutCollection || order.carryoverReview ? order.originalAmountMinor ?? order.totalAmountMinor : order.totalAmountMinor)}</strong>{cancelledWithoutCollection && <small>当前可收 ¥0.00</small>}<em>{order.carryoverReview ? (order.carryoverReview.canCollect?'未支付':'挂账待核对') : cancelledWithoutCollection ? '已取消 · 未收款' : order.totalAmountMinor === 0 && order.status !== 'cancelled' ? '无需收款' : paymentStatusLabel(order.paymentStatus)}</em>{order.points&&<small>积分{order.points.state==='held'?'占用':'抵扣'} {order.points.used} 分 / ¥{formatAmount(order.points.used*100)}；已返 {order.points.credited} 分{order.points.restored>order.points.credited?`，${order.points.restored-order.points.credited} 分原批次已过期`:''}。不计入现金实收。</small>}{!hasTicketSupplement && (order.receivableIncreaseMinor??0)>0&&<small>原单 ¥{formatAmount(order.originalAmountMinor??order.totalAmountMinor)} · 套餐按单点价补差 ¥{formatAmount(order.receivableIncreaseMinor!)}</small>}{!hasTicketSupplement && (order.stoppedAmountMinor??0)>0&&!order.carryoverReviewDecision&&<small>原单 ¥{formatAmount(order.originalAmountMinor??order.totalAmountMinor)} · 已停止减免 ¥{formatAmount(order.stoppedAmountMinor!)}</small>}{(order.couponRefundReviewCount??0)>0&&<small>权益待复核 {order.couponRefundReviewCount} 项</small>}</span>
                 <ChevronDown size={18} className={expanded ? 'is-open' : ''} />
               </button>
               {hasTicketSupplement && <div className="cashier-ticket-amount" aria-label="退票菜款">
@@ -783,15 +783,8 @@ export function CashierAfterSalesWorkbenchView({
                 {order.tableSessionId&&order.tableSessionStatus==='open'&&<StaffTableCreditPanel sessionId={order.tableSessionId} initialOrderId={order.id} staffSessionId={auth.session.id} permissions={auth.permissions} onUpdated={onReload}/>}
                 <section>
                   <h3>原订单商品</h3>
-                  {order.items.map((item) => <div className="cashier-line" key={item.id}>
-                    <span><b>{item.productName}</b><small>{item.quantity} 件 · {hasTicketSupplement && item.status === 'ready' ? '制作完成，待送达' : itemStatusLabel(item.status)}</small></span>
-                    {hasTicketSupplement ? <span className="cashier-item-supplement">
-                      {item.ticketSupplementMinor == null ? <strong>补收明细待核对</strong>
-                        : item.ticketSupplementMinor === 0 ? <strong>无需补收</strong>
-                        : <strong className="cashier-ticket-supplement">{supplementNeedsCheck ? '原补款待核对' : '本次补收'} ¥{formatAmount(item.ticketSupplementMinor)}</strong>}
-                      <small>{order.points && '抵扣后 '}¥{formatAmount(item.totalAmountMinor)}</small>
-                    </span> : <strong>¥{formatAmount(item.totalAmountMinor)}</strong>}
-                  </div>)}
+                  {order.items.map(item => <CashierDishLine key={item.id} item={item} supplement={hasTicketSupplement}
+                    needsCheck={supplementNeedsCheck}/>)}
                 </section>
                 <section>
                   <h3>收款与退款</h3>
@@ -990,6 +983,33 @@ export function CashierAfterSalesWorkbenchView({
         </div>}
 
     <p className="cashier-workbench-boundary">线上退款只有支付渠道回传成功后才入账；现金和实体POS必须登记独立退款凭证。</p>
+  </div>
+}
+
+function CashierDishLine({item,supplement,needsCheck}:{
+  item: CashierWorkbenchOrder['items'][number]; supplement:boolean; needsCheck:boolean
+}) {
+  const portions = supplement ? item.ticketPortions : undefined
+  const amount = item.ticketSupplementMinor
+  const unitLabel = portions && item.quantity === 1 ? `第 ${portions.first} 份 / 共 ${portions.total} 份` : null
+  const states = portions?.states
+  const made = states?.filter(state => state === 'made').length ?? 0
+  const chargeLabel = needsCheck ? '原补款待核对' : '本次补收'
+  const price = `${supplement ? '原餐单行金额 ' : ''}¥${formatAmount(item.totalAmountMinor)}`
+  return <div className={states ? 'cashier-line cashier-portioned-dish' : 'cashier-line'}>
+    <span><b>{item.productName}{unitLabel && <small className="cashier-portion-number">{unitLabel}</small>}</b>
+      <small>{states ? `共 ${item.quantity} 份 · 按补款确认时的制作记录` :
+        `${item.quantity} 件 · ${supplement && item.status === 'ready' ? '制作完成，待送达' : itemStatusLabel(item.status)}`}</small></span>
+    {supplement ? <span className="cashier-item-supplement">
+      {amount == null ? <strong>补收明细待核对</strong> : amount === 0 ? <strong>无需补收</strong>
+        : <strong className="cashier-ticket-supplement">{item.quantity > 1 && !needsCheck ? '菜品补收合计' : chargeLabel} ¥{formatAmount(amount)}</strong>}
+      <small>{price}</small>
+      {amount != null && amount > 0 && item.quantity > 1 && !states && <small>无逐份核算明细</small>}
+    </span> : <strong>{price}</strong>}
+    {states && portions && <div className="cashier-portion-list">{states.map((state,index) =>
+      <div key={index}><span>第 {portions.first+index} 份 · {state === 'made' ? '制作完成' : state === 'stopped' ? '已停止' : '未制作完成'}</span>
+        <strong className={state === 'made' && made === 1 && (amount ?? 0) > 0 ? 'cashier-ticket-supplement' : undefined}>{state !== 'made' || amount === 0 ? '无需补收' : amount == null ? '补收明细待核对' :
+          made === 1 ? `${chargeLabel} ¥${formatAmount(amount)}` : '计入上方合计'}</strong></div>)}</div>}
   </div>
 }
 

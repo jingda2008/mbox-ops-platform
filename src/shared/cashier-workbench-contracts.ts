@@ -27,6 +27,7 @@ export type CashierWorkbenchKdsStatus =
 
 export interface CashierWorkbenchItem {
   ticketSupplementMinor?: number
+  ticketPortions?: { first: number; total: number; states?: ('made' | 'unfinished' | 'stopped')[] }
   id: string
   productName: string
   quantity: number

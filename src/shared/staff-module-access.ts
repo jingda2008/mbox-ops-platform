@@ -146,7 +146,7 @@ export const staffModuleAccessDefinitions: readonly StaffModuleAccessDefinition[
     ],
   },
   {
-    code: 'scan', label: '扫码与活动核销', route: '/staff/scan', sortOrder: 225,
+    code: 'scan', label: '扫码与套餐餐饮', route: '/staff/scan', sortOrder: 225,
     permissionCodes: ['loyalty.account.view', 'community.activity.view', 'community.activity.manage', 'community.activity.verify'],
   },
 ])

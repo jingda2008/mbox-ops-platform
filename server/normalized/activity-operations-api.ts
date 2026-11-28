@@ -163,6 +163,13 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
     const result=await options.service.offerTicketToMember(ctx,uuid(request.params.id,'票档'),integer(body.quantity,'桌数',1,2147483647),phone,idempotencyKey(request))
     return reply.send({data:result.value,meta:{replayed:result.replayed}})
   }))
+  app.post<{Params:{id:string}}>('/staff/activity-operations/table-tickets/:id/arrivals',async(request,reply)=>handle(reply,async()=>{
+    const ctx=await authorizedAny(options,request,['community.activity.verify','community.activity.manage'])
+    const body=object(request.body,'原票到场登记')
+    const input={quantity:integer(body.quantity,'本次到场人数',1,2147483647),expectedArrived:integer(body.expectedArrived,'原单已到人数',0,2147483647)}
+    const result=await options.service.ticketFrontDesk(ctx,uuid(request.params.id,'原票'),input,idempotencyKey(request))
+    return reply.send({data:result.value,meta:{replayed:result.replayed}})
+  }))
   app.post<{Params:{id:string}}>('/staff/activity-operations/table-tickets/:id/admit',async(request,reply)=>handle(reply,async()=>{
     const ctx=await authorizedAny(options,request,['community.activity.verify','community.activity.manage'])
     const body=object(request.body,'验票')

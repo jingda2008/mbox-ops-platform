@@ -233,9 +233,9 @@ async function ticketSeatingRule(tx:ScopedTransaction,reservationId:string,lock=
       WHERE (p.tenant_id,p.store_id)=($1,$2) AND r.status='payment_pending'`,args)
   if(!result.rowCount)return null
   const row=result.rows[0]!
-  const message=row.awaiting_payment?'请先核对关联的原购票单，出票后确认桌号并验票；购票单取消后可按原预约入座。'
+  const message=row.awaiting_payment?'请先核对关联的原购票单，出票后确认桌号并登记到场人数；购票单取消后可按原预约入座。'
     :result.rowCount!==1||!row.valid?'请核对场次、入场时段及原票退票状态。'
-    :!row.table_id?'请先在门票接待确认本票的具体桌号。':!row.admitted?'请先在门票接待核验客人出示的入场码。':null
+    :!row.table_id?'请先在门票接待确认本票的具体桌号。':!row.admitted?'请先在门票接待找到原票，手动登记实际到场人数。':null
   return {tableId:row.table_id,message}
 }
 

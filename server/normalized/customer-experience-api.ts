@@ -640,7 +640,7 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
             LEFT JOIN LATERAL(SELECT coalesce(sum(rb.amount_minor),0) amount FROM mbox.refunds rb
               WHERE(rb.tenant_id,rb.store_id,rb.payment_id)=(c.tenant_id,c.store_id,c.payment_id) AND rb.status='succeeded') back ON true
             WHERE (f.tenant_id,f.store_id,f.ticket_id)=(k.tenant_id,k.store_id,k.id) AND c.superseded_at IS NULL),'[]'::jsonb),
-          'doorCode',CASE WHEN k.refunded_at IS NULL AND NOT EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id) WHERE NOT active) THEN k.door_code END,'pointsPosted',own_lot.id IS NOT NULL,'remainingPoints',own_lot.remaining_points,'expiresAt',mbox.table_ticket_expiry(k.paid_at)) ORDER BY k.ordinal)
+          'pointsPosted',own_lot.id IS NOT NULL,'remainingPoints',own_lot.remaining_points,'expiresAt',mbox.table_ticket_expiry(k.paid_at)) ORDER BY k.ordinal)
           FROM mbox.table_tickets k LEFT JOIN mbox.loyalty_point_lots own_lot ON (own_lot.tenant_id,own_lot.store_id,own_lot.id,own_lot.membership_id)=(k.tenant_id,k.store_id,k.point_lot_id,p.membership_id)
           LEFT JOIN mbox.reservation_table_locks l ON (l.tenant_id,l.store_id,l.id)=(k.tenant_id,k.store_id,k.reservation_lock_id)
           LEFT JOIN mbox.tables tab ON (tab.tenant_id,tab.store_id,tab.id)=(l.tenant_id,l.store_id,mbox.ticket_current_table(l.tenant_id,l.store_id,l.id))
@@ -711,6 +711,7 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
     const items = rows.slice(0, 20).map(row => {
       const { publicId, activityTitle, startsAt, endsAt, status, activityPackage } = row
       const summary = { ...(row.ticketNo ? {ticketNo:row.ticketNo,partySize:row.partySize,admittedCount:row.admittedCount,reservedSeats:row.reservedSeats,
+        ...(row.refundHold && {refundHold:row.refundHold}),
         ...(row.serviceRefundDisposition && {serviceRefundDisposition:row.serviceRefundDisposition,compensationMinor:row.compensationMinor})} : {}), publicId, activityTitle, startsAt, endsAt, status, activityPackage }
       if (!id) return summary
       const { activityPublicId, liveDetailAvailable, location, activityDescription, refundSummary, purchasedItems,

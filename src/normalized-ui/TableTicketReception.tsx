@@ -90,15 +90,15 @@ export function TableTicketReception({api,activityId,initiallyOpen=false,canRefu
   async function frontDesk(event:FormEvent<HTMLFormElement>,ticket:Ticket,door:boolean){
     event.preventDefault()
     const form=event.currentTarget,fields=new FormData(form)
-    const payload=door?{quantity:Number(fields.get('quantity')),code:String(fields.get('code')).toUpperCase()}:{status:fields.get('status')}
+    const payload=door?{quantity:Number(fields.get('quantity')),expectedArrived:ticket.arrived}:{status:fields.get('status')}
     const fingerprint=JSON.stringify(payload)
     if(form.dataset.fingerprint!==fingerprint){form.dataset.operation=crypto.randomUUID();form.dataset.fingerprint=fingerprint}
     setWorking(true)
     try {
-      const path=door?'table-tickets/'+ticket.id+'/admit':'ticket-reception/'+encodeURIComponent(ticket.orderId)+'/contact'
+      const path=door?'table-tickets/'+ticket.id+'/arrivals':'ticket-reception/'+encodeURIComponent(ticket.orderId)+'/contact'
       await api.postEndpoint('/api/staff/activity-operations/'+path,payload,{idempotencyKey:form.dataset.operation!})
       form.reset();delete form.dataset.fingerprint;setRefresh(v=>v+1);setMessage(door?'本批已登记到场':'接待进度已保存')
-    }catch(e){setMessage(e instanceof Error?e.message:'办理失败，请核对原记录')}
+    }catch(e){setRefresh(v=>v+1);setMessage(e instanceof Error?e.message:'办理失败，请核对原记录')}
     finally{setWorking(false)}
   }
   async function disposition(event:FormEvent<HTMLFormElement>,ticket:Ticket){
@@ -173,8 +173,8 @@ export function TableTicketReception({api,activityId,initiallyOpen=false,canRefu
       </section>}
       {queue.orders.find(row=>row.orderId===ticket.orderId)?.id===ticket.id && <form onSubmit={e=>void frontDesk(e,ticket,false)}><label>本单接待 · {ticket.contactOwner??'待认领'}
         <select key={ticket.contactStatus} name="status" defaultValue={ticket.contactStatus}><option value="waiting">待联系或交班</option><option value="claimed">接单中</option><option value="called">已电话联系</option><option value="unreachable">未接通，待回拨</option><option value="onsite">现场安排</option></select></label><button disabled={working}>更新接待</button></form>}
-      {!ticket.showEnded && ticket.tableName && !ticket.refundCase && <form onSubmit={e=>void frontDesk(e,ticket,true)}><label>客人出示的入场码<input name="code" required maxLength={12} minLength={12}/></label>
-        <label>本批到场人数<input name="quantity" type="number" min={1} step={1} required/></label><button disabled={working}>登记到场</button> 已到 {ticket.arrived} 人</form>}
+      {!ticket.deskClosed && !ticket.refundedAt && !ticket.showEnded && ticket.tableName && !ticket.refundCase && <form onSubmit={e=>void frontDesk(e,ticket,true)}>
+        <label>本次到场人数<input name="quantity" type="number" min={1} step={1} required/></label><button disabled={working}>登记到场</button> 已到 {ticket.arrived} 人</form>}
       {!ticket.deskClosed && !ticket.showEnded && !ticket.tableName && !ticket.refundCase && <form onSubmit={e=>void handle(e,ticket,'assign')}>
         <label>桌号<select name="tableId" required defaultValue={ticket.originalTable??''}><option value="" disabled>选择本票档可排桌号</option>
           {queue.tables.filter(t=>t.areaId===ticket.areaId && (!ticket.assignableDeskIds || ticket.assignableDeskIds.includes(t.id))).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>

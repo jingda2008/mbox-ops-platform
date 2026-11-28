@@ -16,8 +16,6 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
   const [memberCode, setMemberCode] = useState<string | null>(null)
   const [credential, setCredential] = useState('')
   const [service, setService] = useState<ActivityServiceView | null>(null)
-  const [arrivals, setArrivals] = useState('1')
-  const [admit, setAdmit] = useState(true)
   const [redeem, setRedeem] = useState(true)
   const [location, setLocation] = useState('')
   const [busy, setBusy] = useState(false)
@@ -70,8 +68,6 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
       const data = await api.postEndpoint<ActivityServiceView>('/api/staff/activity-operations/scan', { code })
       if (revision.current !== generation) return
       setCredential(code); setService(data); setLocation(data.meal?.location ?? '')
-      setArrivals(String(Math.max(1, Math.min(data.partySize, data.remainingAdmission))))
-      setAdmit(data.includesAdmission && data.remainingAdmission > 0)
       setRedeem(data.hasMeal === true && data.meal === null)
       const key = activityDoorRecoveryKey(auth.employee.id, data.registrationPublicId)
       let attempt = attempts.current.get(key) ?? null
@@ -103,8 +99,8 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
       if (revision.current !== generation) return
       keepAttempt(null, attempt.registrationPublicId)
       setService(data)
-      setAdmit(false); setRedeem(false)
-      setNotice(data.meal ? `办理完成，餐号 ${data.meal.number}` : '本批入场已登记')
+      setRedeem(false)
+      setNotice(data.meal ? `办理完成，餐号 ${data.meal.number}` : '已读取原操作回执')
       if (next) reset(true)
     } catch (cause) {
       if (revision.current !== generation) return
@@ -112,7 +108,9 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
       const notCommitted = cause && typeof cause === 'object' && 'commitDisposition' in cause && cause.commitDisposition === 'not_committed'
       // A definitive validation refusal can be corrected. Unknown and access
       // failures retain the original command; reading counts is not a retry.
-      if (!pending && typeof status === 'number' && ([400, 404, 422].includes(status) || status === 409 && notCommitted)) {
+      if (cause && typeof cause==='object' && 'code' in cause && cause.code==='MANUAL_ARRIVAL_REQUIRED') {
+        try { keepAttempt(null, attempt.registrationPublicId) } catch { setRecoveryBlocked(true) }
+      } else if (!pending && typeof status === 'number' && ([400, 404, 422].includes(status) || status === 409 && notCommitted)) {
         try { keepAttempt(null, attempt.registrationPublicId) } catch { setRecoveryBlocked(true) }
       }
       setError(cause instanceof Error ? cause.message : '办理结果待核对，请恢复原操作，不要重复登记。')
@@ -120,10 +118,8 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
   }
 
   const remaining = service?.remainingAdmission ?? 0
-  const count = Number(arrivals)
-  const validCount = !admit || (Number.isInteger(count) && count >= 1 && count <= remaining)
-  return <section className="staff-scan-panel" aria-label="连续扫码与活动核销">
-    <header><div><h1>扫码与活动核销</h1><p>会员码查询；套餐码办理入场与出餐。</p></div>
+  return <section className="staff-scan-panel" aria-label="扫码与套餐餐饮">
+    <header><div><h1>扫码与套餐餐饮</h1><p>套餐服务码用于出餐和领牌。到场人数由员工在原订单登记。</p></div>
       <button type="button" disabled={busy} onClick={() => setCamera(true)}><ScanLine size={20}/>扫码</button></header>
     <form onSubmit={event => { event.preventDefault(); void lookup(input) }}>
       <label>会员号或套餐码<input value={input} maxLength={280} disabled={busy} autoComplete="off" onChange={event => setInput(event.target.value)}/></label>
@@ -144,12 +140,9 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
         <button type="button" disabled={busy || !canHandle || recoveryBlocked} onClick={() => void command(pending.command)}>恢复原操作</button>{!canHandle && <p>当前账号无权恢复，请交有活动办理权限的同事或领班核对原操作，勿重新登记。</p>}</div> : <>
         {!canHandle && <p>当前账号可查询，请由有活动办理权限的同事完成核销。</p>}
         <fieldset disabled={busy || !canHandle || recoveryBlocked}>
-          {service.includesAdmission && remaining > 0 && <label><input type="checkbox" checked={admit} onChange={event => setAdmit(event.target.checked)}/>登记本批首次入场
-            {admit && <input aria-label="本批首次入场人数" type="number" min={1} max={remaining} step={1} value={arrivals} onChange={event => setArrivals(event.target.value)}/>}</label>}
           {service.hasMeal === true && service.meal === null && <label><input type="checkbox" checked={redeem} onChange={event => setRedeem(event.target.checked)}/>本份套餐现在开始出餐</label>}
           {redeem && !service.meal && <label>收餐区域（可选）<input maxLength={100} value={location} onChange={event => setLocation(event.target.value)}/></label>}
-          {admit && !validCount && <p role="alert">请填写 1 至 {remaining} 的整数人数；仅登记本批实际首次入场人数。</p>}
-          {(admit || redeem) && <button type="button" disabled={!validCount} onClick={() => void command({ action: admit && redeem ? 'admit_and_redeem' : admit ? 'admit' : 'redeem', ...(admit ? { arrivedCount: count } : {}), ...(location.trim() ? { location: location.trim() } : {}) })}>确认本次办理</button>}
+          {redeem && <button type="button" onClick={() => void command({ action: 'redeem', ...(location.trim() ? { location: location.trim() } : {}) })}>确认开始出餐</button>}
           {service.meal?.plaqueState === 'issued' && <button type="button" onClick={() => void command({ action: 'return_plaque' })}>已收回号码牌</button>}
           {service.meal?.plaqueState === 'returned' && !canManage && <p>恢复原号码牌需领班或活动管理人员处理，请保留原号。</p>}
           {service.meal?.plaqueState === 'returned' && canManage && <button type="button" onClick={() => void command({ action: 'restore_plaque' })}>恢复原号码牌</button>}

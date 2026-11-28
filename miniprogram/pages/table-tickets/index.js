@@ -31,7 +31,7 @@ function presentOrders(orders, historyFirst) {
     let nextAdmission = Infinity
     const tickets = order.tickets.map(ticket => {
       const show = ticket.currentShow || order
-      if (ticket.doorCode && !ticket.refundStatus && !ticket.deskClosed && parseInstant(show.endsAt) > now) {
+      if (ticket.ticketNo && !ticket.refundStatus && !ticket.deskClosed && parseInstant(show.endsAt) > now) {
         const start = parseInstant(show.startsAt)
         if (Number.isFinite(start)) nextAdmission = Math.min(nextAdmission, start)
       }
@@ -122,6 +122,8 @@ Page({
       if(current())this.setData({admissions:(before?this.data.admissions:[]).concat(result.items.map(row=>({
         ...row,remainingSeats:['confirmed','checked_in'].includes(row.status) && Number.isInteger(row.reservedSeats) && Number.isInteger(row.admittedCount)
           ? Math.max(0,row.reservedSeats-row.admittedCount) : null,
+        pendingRefundText:row.refundHold && row.refundHold.pendingMinor>0 ? money(row.refundHold.pendingMinor) : '',
+        failedRefundText:row.refundHold && row.refundHold.failedMinor>0 ? money(row.refundHold.failedMinor) : '',
         compensationText:row.compensationMinor==null?'金额待核对':money(row.compensationMinor),
         fulfillmentText:({retain_fulfillment:'按原约定继续履约',stop_unstarted:'停止尚未制作部分'})[row.serviceRefundDisposition],
         statusText:({confirmed:'已确认报名',checked_in:'已签到',refunded:'已退款',cancelled:'已取消',no_show:'未到场'})[row.status] || '查看报名状态'

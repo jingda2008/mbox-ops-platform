@@ -1,3 +1,5 @@
+import type {ActivityRefundHold} from './activity-service.js'
+
 export type CashierPaymentProvider = 'wechat' | 'postar' | 'cash' | 'physical_pos' | 'external_manual' | 'simulation'
 export type CashierPaymentMethod = 'jsapi' | 'native_qr' | 'auth_code' | 'cash' | 'card' | 'manual'
 export type CashierPaymentStatus =
@@ -134,6 +136,7 @@ export interface CashierWorkbenchPayment {
  */
 export interface CashierWorkbenchActivityRegistration {
   ticketNo?: string | null
+  refundHold?: ActivityRefundHold
   admittedCount?: number
   reservedSeats?: number
   compensationMinor?: number | null

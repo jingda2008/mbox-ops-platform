@@ -26,6 +26,7 @@ export type CashierWorkbenchKdsStatus =
   | 'failed'
 
 export interface CashierWorkbenchItem {
+  ticketSupplementMinor?: number
   id: string
   productName: string
   quantity: number

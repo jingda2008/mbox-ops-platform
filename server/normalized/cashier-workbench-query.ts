@@ -80,6 +80,7 @@ interface OrderRow extends Record<string, unknown> {
 }
 
 interface ItemRow extends Record<string, unknown> {
+  ticket_item_minor?: string | number | null
   fully_waived_quantity?:boolean
   id: string
   order_id: string
@@ -706,11 +707,29 @@ export class PostgresCashierWorkbenchQuery {
         ))
       }
 
+      // Read the same confirmed proposal as the order header, including any merchant share.
+      const diningIds = orderResult.rows.flatMap(order => order.ticket_dining_id ? [order.ticket_dining_id] : [])
       const itemResult = await transaction.query<ItemRow>(`
+          ${diningIds.length ? `WITH dining_items AS (
+            SELECT c.order_id, coalesce(q.tab_item_id, m.order_item_id) AS item_id,
+              sum(coalesce(line."customerMinor", line."usedMinor")) AS amount_minor
+            FROM mbox.ticket_dining_collections c
+            CROSS JOIN LATERAL jsonb_to_recordset(c.line_snapshot)
+              AS line("portionId" uuid, "customerMinor" bigint, "usedMinor" bigint)
+            JOIN mbox.checkout_coupon_order_links link USING (tenant_id, store_id, order_id)
+            JOIN mbox.checkout_coupon_quote_lines q ON (q.tenant_id,q.store_id,q.quote_id,q.portion_id)
+              = (c.tenant_id,c.store_id,link.quote_id,line."portionId")
+            LEFT JOIN mbox.checkout_portion_order_items m ON (m.tenant_id,m.store_id,m.quote_id,m.portion_id)
+              = (q.tenant_id,q.store_id,q.quote_id,q.portion_id)
+            WHERE (c.tenant_id,c.store_id)=($1,$2) AND c.id=ANY($4::uuid[])
+            GROUP BY c.order_id, coalesce(q.tab_item_id, m.order_item_id)
+          )` : ''}
           SELECT item.id, item.order_id,
+            ${diningIds.length ? 'dining_items.amount_minor' : 'NULL::bigint'} AS ticket_item_minor,
             COALESCE(NULLIF(item.product_snapshot ->> 'name', ''), product.name) AS product_name,
             item.quantity, item.total_amount_minor, item.status,${fullyWaivedQuantityItemSql('item')} AS fully_waived_quantity
           FROM mbox.order_items AS item
+          ${diningIds.length ? 'LEFT JOIN dining_items ON (dining_items.order_id,dining_items.item_id)=(item.order_id,item.id)' : ''}
           JOIN mbox.products AS product
             ON product.tenant_id = item.tenant_id
            AND product.store_id = item.store_id
@@ -720,7 +739,7 @@ export class PostgresCashierWorkbenchQuery {
             AND item.order_id = ANY($3::uuid[])
             AND item.parent_order_item_id IS NULL
           ORDER BY item.created_at, item.id
-        `, [input.scope.tenantId, input.scope.storeId, orderIds])
+        `, [input.scope.tenantId, input.scope.storeId, orderIds, ...(diningIds.length ? [diningIds] : [])])
       const paymentResult = await transaction.query<PaymentRow>(`
           WITH selected_cashier_payments AS MATERIALIZED (
             SELECT * FROM mbox.order_payment_facts
@@ -883,7 +902,15 @@ function assembleView(
     )
   }
   const orders = orderRows.map((order): CashierWorkbenchOrder => {
-    const items = (itemsByOrder.get(order.id) ?? []).map(mapItem)
+    const rows = itemsByOrder.get(order.id) ?? []
+    const items = rows.map(mapItem)
+    if (order.ticket_dining_minor != null) {
+      const amounts = rows.map(row => asSafeMinor(row.ticket_item_minor ?? 0, 'confirmed dining item'))
+      // A legacy snapshot can lack the original portion mapping. Never turn unknown amounts into a waiver.
+      if (sumMinor(amounts) === asSafeMinor(order.ticket_dining_minor, 'confirmed dining supplement')) {
+        items.forEach((item, index) => { item.ticketSupplementMinor = amounts[index]! })
+      }
+    }
     const payments = (paymentsByOrder.get(order.id) ?? []).map((payment) => {
       const refunds = (refundsByPayment.get(payment.id) ?? []).filter(refund=>refund.order_id===undefined||refund.order_id===order.id).map((refund) => mapRefund(
         refund,

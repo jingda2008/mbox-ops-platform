@@ -728,6 +728,7 @@ export function CashierAfterSalesWorkbenchView({
           {filteredOrders.map((order) => {
             const action = orderListAction(order,view.actions)
             const hasTicketSupplement = (order.confirmedTicketDiningMinor ?? 0) > 0 && order.outstandingAmountMinor > 0
+            const supplementNeedsCheck = phase !== 'ready' || Boolean(unresolvedOriginalPayment(order))
             const captured = order.payments.filter(p => ['succeeded','partially_refunded','refunded'].includes(p.status))
             const gross = captured.reduce((sum,p)=>sum+p.amountMinor,0)
             const refunded = order.payments.reduce((sum,p)=>sum+p.refunds.reduce((total,r)=>total+(r.status==='succeeded'?r.amountMinor:0),0),0)
@@ -749,7 +750,7 @@ export function CashierAfterSalesWorkbenchView({
               </button>
               {hasTicketSupplement && <div className="cashier-ticket-amount" aria-label="退票菜款">
                 <span>退票菜款</span>
-                <strong>{phase !== 'ready' || unresolvedOriginalPayment(order) ? '待核对原收款' : '顾客待补收'} ¥{formatAmount(order.confirmedTicketDiningMinor!)}</strong>
+                <strong>{supplementNeedsCheck ? '待核对原收款' : '顾客待补收'} ¥{formatAmount(order.confirmedTicketDiningMinor!)}</strong>
               </div>}
               <div className="cashier-original-money">本单已收 ¥{formatAmount(gross)} · 已退 ¥{formatAmount(refunded)} · 净收 ¥{formatAmount(gross-refunded)}
                 {captured.map(p=><small key={p.id}>{providerLabel(p.provider)}{p.provider==='cash'?'（收银登记）':''} · {shortReference(p.publicId)} · {p.payableKind==='table_prepayment'?'本单预收抵扣 ':p.payableKind==='order_batch'?'本单分摊 ':''}¥{formatAmount(p.amountMinor)}</small>)}
@@ -784,7 +785,12 @@ export function CashierAfterSalesWorkbenchView({
                   <h3>原订单商品</h3>
                   {order.items.map((item) => <div className="cashier-line" key={item.id}>
                     <span><b>{item.productName}</b><small>{item.quantity} 件 · {hasTicketSupplement && item.status === 'ready' ? '制作完成，待送达' : itemStatusLabel(item.status)}</small></span>
-                    <strong>{hasTicketSupplement && order.points && '抵扣后 '}¥{formatAmount(item.totalAmountMinor)}</strong>
+                    {hasTicketSupplement ? <span className="cashier-item-supplement">
+                      {item.ticketSupplementMinor == null ? <strong>补收明细待核对</strong>
+                        : item.ticketSupplementMinor === 0 ? <strong>无需补收</strong>
+                        : <strong className="cashier-ticket-supplement">{supplementNeedsCheck ? '原补款待核对' : '本次补收'} ¥{formatAmount(item.ticketSupplementMinor)}</strong>}
+                      <small>{order.points && '抵扣后 '}¥{formatAmount(item.totalAmountMinor)}</small>
+                    </span> : <strong>¥{formatAmount(item.totalAmountMinor)}</strong>}
                   </div>)}
                 </section>
                 <section>

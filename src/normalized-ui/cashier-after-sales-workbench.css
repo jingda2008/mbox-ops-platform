@@ -209,3 +209,6 @@
 .cashier-ticket-amount { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin: 0 10px 8px; padding: 10px 12px; border-left: 4px solid #97500c; border-radius: 5px; background: #fff0cb; color: #693500; }
 .cashier-ticket-amount span { font-size: 14px; font-weight: 700; }
 .cashier-ticket-amount strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+
+.cashier-item-supplement { justify-items: end; text-align: right; }
+.cashier-line .cashier-item-supplement strong { font-size: 14px; }

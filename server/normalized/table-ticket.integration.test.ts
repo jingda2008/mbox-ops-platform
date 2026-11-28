@@ -877,7 +877,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     await grantFixtureStaffPermissions(admin,scope,[employee],['payment.recollect.authorize'])
     const workbench=await new PostgresCashierWorkbenchQuery(runner).get({scope,employeeId:employee,
       businessDate:new Date().toISOString().slice(0,10),query:order.publicId,limit:20,capabilities:['payment.collect.all_tables','payment.recollect.authorize','payment.manual.cash.record']})
-    expect(workbench.orders.find(o=>o.id===order.id)).toMatchObject({confirmedTicketDiningMinor:20000,outstandingAmountMinor:20000,
+    expect(workbench.orders.find(o=>o.id===order.id)).toMatchObject({confirmedTicketDiningMinor:20000,outstandingAmountMinor:20000,items:[{ticketSupplementMinor:20000}],
       closedDebtRecovery:{kind:'ticket_dining',status:'available',confirmationId:bill}})
     await expect(collectClosed(19900)).rejects.toThrow()
     const supplement=(await collectClosed(20000)).value

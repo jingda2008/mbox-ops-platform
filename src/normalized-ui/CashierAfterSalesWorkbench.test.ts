@@ -83,10 +83,17 @@ describe('CashierAfterSalesWorkbenchView', () => {
     const html=render(view)
     expect(html).toMatch(/cashier-ticket-amount[^>]*>[\s\S]*?顾客待补收 ¥(?:<!-- -->)?68\.00/)
     expect(html).not.toContain('套餐按单点价补差')
+    expect(html).toContain('补收明细待核对')
+    const made=order.items[0]!
+    made.ticketSupplementMinor=6800
+    order.items.push({...made,id:'unmade',productName:'薯条',status:'submitted',ticketSupplementMinor:0})
+    expect(render(view)).toMatch(/本次补收 ¥(?:<!-- -->)?68\.00/)
+    expect(render(view)).toMatch(/薯条[\s\S]*?无需补收/)
     const pending={...payment('postar',[]),status:'pending' as const}
     order.payments.push(pending)
     expect(render(view)).toContain('待核对原收款')
     expect(render(view)).not.toContain('顾客待补收')
+    expect(render(view)).not.toContain('本次补收')
   })
   it('explains unavailable collection methods instead of hiding the unpaid collection panel',()=>{
     const view=workbench([])

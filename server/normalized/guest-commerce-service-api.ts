@@ -427,8 +427,15 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     const opportunity=await options.transactions.run(context.scope,async tx=>{
       await tx.query("SET LOCAL lock_timeout='150ms'")
       await tx.query("SET LOCAL statement_timeout='500ms'")
-      if(!await lockBoundGuestTablePosition(tx,context))throw new GuestAuthenticationRequiredError()
-      return new CheckoutUpgradeCandidateRepository(tx,reason=>{preparationReason=reason}).prepare({customerId:context.customerId,tableSessionId:context.tableSessionId,expectedGeneration,expectedVersion,occasion,alcoholPreference,selections,requestKey})
+      const authorizePosition = async () => {
+        if (!await lockBoundGuestTablePosition(tx,context)) throw new GuestAuthenticationRequiredError()
+      }
+      return new CheckoutUpgradeCandidateRepository(tx,reason=>{preparationReason=reason},authorizePosition).prepare({customerId:context.customerId,tableSessionId:context.tableSessionId,expectedGeneration,expectedVersion,occasion,alcoholPreference,selections,requestKey})
+    }).catch((error:unknown)=>{
+      // The transaction has rolled back. A contended optional offer may be omitted.
+      if (!(error instanceof Error) || !('code' in error) || error.code !== '55P03') throw error
+      preparationReason='lock_timeout'
+      return null
     })
     try{request.log.info({event:'checkout_upgrade_preparation',reason:preparationReason},'Checkout upgrade preparation decision')}catch{/* Logging is not a checkout dependency. */}
     reply.header('cache-control','no-store')
@@ -2735,6 +2742,9 @@ async function handleRoute(reply: FastifyReply, operation: () => Promise<unknown
       return reply.code(409).send({error:{code:'CHECKOUT_COUPON_RECONFIRM_REQUIRED',message:error instanceof BenefitOwnershipError?'优惠券不属于当前会员，请重新选择':error.message}})
     }
     if (error instanceof GuestApiRequestError) {
+      if (reply.request.routeOptions.url?.endsWith('/guest/shared-cart/checkout')) {
+        reply.log.info({ event: 'guest_checkout_rejected', code: error.code }, 'Guest checkout rejected')
+      }
       return reply.code(error.statusCode).send({ error: { code: error.code, message: error.message } })
     }
     if (error instanceof GuestAuthenticationRequiredError
@@ -2850,6 +2860,9 @@ async function handleRoute(reply: FastifyReply, operation: () => Promise<unknown
       return reply.code(409).send({ error: { code: 'PROVIDER_PAYMENT_REJECTED', message: '支付机构未受理本次付款，请核对后重试' } })
     }
     if (error instanceof TypeError) {
+      if (reply.request.routeOptions.url?.endsWith('/guest/shared-cart/checkout')) {
+        reply.log.info({ event: 'guest_checkout_rejected', code: 'INVALID_REQUEST' }, 'Guest checkout rejected')
+      }
       return reply.code(400).send({ error: { code: 'INVALID_REQUEST', message: error.message } })
     }
     reply.log.error({ err: error }, 'normalized guest commerce/service API failed')

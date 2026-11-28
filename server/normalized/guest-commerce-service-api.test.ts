@@ -190,6 +190,22 @@ describe('guest commerce/service API trust boundaries', () => {
       expect(response.headers['cache-control']).toBe('no-store')
     }finally{prepare.mockRestore()}
   })
+  it('omits the optional offer when the guest position lock times out', async () => {
+    const value = fixture()
+    const query = value.query.getMockImplementation()!
+    value.query.mockImplementation(async sql => {
+      if (sql.includes(' AS enabled')) return { rows: [{ enabled: true }], rowCount: 1 } as Awaited<ReturnType<typeof query>>
+      if (sql.includes('lock_active_table_guest_session_position')) {
+        throw Object.assign(new Error('lock timeout'), { code: '55P03' })
+      }
+      return query(sql)
+    })
+    const response = await value.app.inject({ method: 'POST', url: '/api/guest/shared-cart/upgrade-opportunity',
+      headers: { 'idempotency-key': 'contended-upgrade-request' }, payload: { expectedGeneration: 1, expectedVersion: 2 } })
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({ data: null })
+    expect(value.commerce.submitOrder).not.toHaveBeenCalled()
+  })
   it('maps upgrade rejection independently from payment uncertainty and coupon conflict',async()=>{
     const accept=vi.spyOn(CheckoutUpgradeOpportunityRepository.prototype,'accept').mockRejectedValue(new CheckoutCartPricingError('价格变化，未更改原购物车'))
     try{

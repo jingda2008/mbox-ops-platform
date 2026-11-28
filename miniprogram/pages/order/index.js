@@ -48,6 +48,11 @@ const CHECKOUT_ATTEMPT_KEY = 'mbox.pending.guest.checkout.v1'
 // order or payment. They must release the local checkout guard so a customer
 // is not trapped by a deterministic validation or configuration rejection.
 const CHECKOUT_REJECTED_BEFORE_ORDER = new Set([
+  // These payload checks run before an order is created. Recovery of an
+  // earlier unknown submission is handled separately and keeps its key.
+  'INVALID_NUMBER', 'INVALID_UUID', 'INVALID_TEXT', 'UNTRUSTED_FIELD',
+  'CART_NOTE_INVALID', 'DUPLICATE_CONFIRMATION_INVALID', 'RECOMMENDATION_ATTRIBUTION_INVALID',
+  'CART_NOTE_STALE', 'PRODUCT_SALE_QUANTITY_UNAVAILABLE', 'NATIVE_BUSINESS_NOT_COMMITTED',
   'GUEST_CHECKOUT_CONFIGURATION_UNAVAILABLE',
   'ONLINE_PAYMENT_UNAVAILABLE',
   'WECHAT_IDENTITY_REQUIRED',
@@ -1687,8 +1692,11 @@ Page({
   },
 
   async addProduct(event) {
+    if (this.data.checkoutLocked) {
+      wx.showToast({ title: '上一笔提交待确认，请点购物车「继续确认」', icon: 'none' })
+      return false
+    }
     if (this.data.orderReady === false) return false
-    if (this.data.checkoutLocked) return
     const productId = event.currentTarget.dataset.id
     const product = this.data.products.find((item) => item.productId === productId)
     if (!product || !product.available) {

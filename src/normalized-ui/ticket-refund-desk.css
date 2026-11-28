@@ -84,3 +84,23 @@
   font: inherit;
   font-size: 16px;
 }
+
+.ticket-refund-receipt, .ticket-refund-siblings li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.ticket-refund-receipt {
+  padding: 9px 15px;
+  background: #e6efe8;
+  color: #1d4838;
+  font-variant-numeric: tabular-nums;
+}
+.ticket-refund-receipt strong { font-size: 19px; }
+.ticket-refund-siblings { padding: 10px 14px; border-top: 1px solid #dce4db; background: #f5f8f5; }
+.ticket-refund-siblings > b { color: #46564d; font-size: 12px; }
+.ticket-refund-siblings ul { margin: 3px 0 0; padding: 0; list-style: none; }
+.ticket-refund-siblings li + li { margin-top: 5px; }
+.ticket-refund-siblings li strong { font-family: ui-monospace, Menlo, Consolas, monospace; }

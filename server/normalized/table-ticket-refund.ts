@@ -72,6 +72,7 @@ export async function submitTicketCashRefund(tx:ScopedTransaction,caseId:string,
     if(!original.rowCount)throw new CustomerExperienceRequestError('原退款已提交，本次金额或退票原因与原申请不一致，请查询原退款','TICKET_REFUND_CHANGED',409)
     return {caseId,refundId:row.refund_id}
   }
+  if(row.status==='refunded')throw new CustomerExperienceRequestError('本票已退票结案','TICKET_REFUND_UNAVAILABLE',409)
   if(!merchantReason)await requirePersonalTicketRefund(tx,caseId,'case')
   const confirmed=await hasDiningConfirmationOrRevision(tx,caseId)
   if(!merchantReason && (row.unresolved || ((row.source_review_required || confirmed) && !await diningDifferencePaid(tx,caseId,row.consumed_minor))))throw new CustomerExperienceRequestError('请先核对本票关联菜款及收款记录','TICKET_DINING_REVIEW_REQUIRED',409)

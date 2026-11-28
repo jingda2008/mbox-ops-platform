@@ -3,6 +3,8 @@ import {refundApprovalLimitsSql} from './refund-approval-limits.js'
 import {createHash} from 'node:crypto'
 import type {ScopedTransaction} from './transaction-runner.js'
 
+const closedTicketSql = "(k.refunded_at IS NOT NULL OR coalesce(f.status='refunded',false) OR coalesce(cash.status='succeeded',false))"
+
 // Resolve an exact original receipt, ticket identifier or admission code. Reading it never admits a guest.
 export async function ticketRefundPreview(tx:ScopedTransaction,reference:string) {
   reference=reference.trim()
@@ -13,7 +15,21 @@ export async function ticketRefundPreview(tx:ScopedTransaction,reference:string)
   const result=await tx.query(`SELECT r.public_id AS "orderNo",k.id,k.ticket_no AS "ticketNo",k.ordinal,p.quantity,o.name,m.member_no AS "memberNo",
     c.masked_value AS "maskedPhone",tab.display_name AS "tableName",o.price_minor AS "priceMinor",o.gift_points AS "giftPoints",
     r.refund_policy_snapshot->>'schedule' AS "refundSchedule",${personalRefundClosedSql} AS "personalRefundClosed",pay.public_id AS receipt,
-    CASE WHEN pay.status IN('succeeded','partially_refunded') THEN greatest(0,least(o.price_minor,pay.amount_minor-reserved.amount)) ELSE 0 END::int AS "refundLimit",
+    ${closedTicketSql} AS "ticketClosed",
+    CASE WHEN cash.status='succeeded' THEN cash.amount_minor::int END AS "refundedMinor",
+    CASE WHEN ${closedTicketSql} AND p.quantity>1 THEN (
+      SELECT jsonb_agg(jsonb_build_object('ticketNo',other.ticket_no,'ordinal',other.ordinal,
+        'returned',other.refunded_at IS NOT NULL OR coalesce(other_case.status='refunded',false),
+        'underReview',other_case.id IS NOT NULL,
+        'admitted',(SELECT coalesce(sum(batch.quantity),0) FROM mbox.ticket_admission_batches batch
+          WHERE (batch.tenant_id,batch.store_id,batch.ticket_id)=(other.tenant_id,other.store_id,other.id))) ORDER BY other.ordinal)
+      FROM mbox.table_tickets other
+      LEFT JOIN mbox.table_ticket_refund_requests other_case
+        ON (other_case.tenant_id,other_case.store_id,other_case.ticket_id)=(other.tenant_id,other.store_id,other.id)
+        AND other_case.status NOT IN ('cancelled','rejected')
+      WHERE (other.tenant_id,other.store_id,other.registration_id)=(k.tenant_id,k.store_id,k.registration_id) AND other.id<>k.id
+    ) END AS "otherTickets",
+    CASE WHEN NOT ${closedTicketSql} AND pay.status IN('succeeded','partially_refunded') THEN greatest(0,least(o.price_minor,pay.amount_minor-reserved.amount)) ELSE 0 END::int AS "refundLimit",
     CASE WHEN lot.membership_id=p.membership_id AND lot.status IN('available','ticket_hold') AND lot.expires_at>statement_timestamp()
       THEN lot.remaining_points ELSE 0 END AS recoverable,
     basis.consumed_minor::text AS "consumedMinor",basis.unresolved,

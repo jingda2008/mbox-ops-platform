@@ -221,8 +221,10 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       expect(await hasCheckoutTicket(tx,customer)).toBe(true)
       await tx.query('ROLLBACK TO SAVEPOINT checkout_audience')
       expect((await tx.query('SELECT 1 FROM mbox.payments WHERE activity_registration_id=$1',[order.id])).rowCount).toBe(1)
-      const first=(await tx.query('SELECT id FROM mbox.table_tickets WHERE registration_id=$1 AND ordinal=1',[order.id])).rows[0].id
-      const request=await requestTicketRefund(tx,order.id,first,customer,'现金原票退一桌')
+      const [first,second]=(await tx.query('SELECT id,ticket_no,door_code FROM mbox.table_tickets WHERE registration_id=$1 ORDER BY ordinal',[order.id])).rows
+      const [firstDesk,secondDesk]=(await tx.query("SELECT id FROM mbox.tables WHERE area_id=$1 AND code IN ('T1','T2') ORDER BY code",[area])).rows
+      await assignTicketTable(tx,second.id,secondDesk.id,employee,null)
+      const request=await requestTicketRefund(tx,order.id,second.id,customer,'现金原票退第二张')
       const submitted=await submitTicketCashRefund(tx,request.caseId,employee,50000,null)
       const refunds=new RefundRepository(tx)
       await refunds.approve(submitted.refundId,cashier,'核对现金收据与原票')
@@ -234,7 +236,15 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       expect((await ticketFinanceDay(tx,null)).amounts).toMatchObject({ticketCash:'100000',ticketRefund:'50000'})
       expect(back).toMatchObject({paymentId:received.id,amountMinor:50000,status:'succeeded'})
       const tickets=await tx.query('SELECT ordinal,refunded_at IS NOT NULL AS refunded FROM mbox.table_tickets WHERE registration_id=$1 ORDER BY ordinal',[order.id])
-      expect(tickets.rows).toEqual([{ordinal:1,refunded:true},{ordinal:2,refunded:false}])
+      expect(tickets.rows).toEqual([{ordinal:1,refunded:false},{ordinal:2,refunded:true}])
+      await expect(admitTicketBatch(tx,second.id,second.door_code,1,employee,randomUUID())).rejects.toMatchObject({code:'TICKET_DOOR_INVALID'})
+      await assignTicketTable(tx,first.id,firstDesk.id,employee,null)
+      expect(await admitTicketBatch(tx,first.id,first.door_code,1,employee,randomUUID())).toMatchObject({id:first.id,quantity:1})
+      expect(await ticketRefundPreview(tx,second.ticket_no.toLowerCase())).toMatchObject([{
+        id:second.id,ordinal:2,quantity:2,ticketClosed:true,refundLimit:0,refundedMinor:50000,
+        otherTickets:[{ticketNo:first.ticket_no,ordinal:1,returned:false,underReview:false,admitted:1}],
+      }])
+      expect(await ticketRefundPreview(tx,first.ticket_no)).toMatchObject([{id:first.id,ticketClosed:false,refundedMinor:null,refundLimit:50000}])
       expect((await tx.query('SELECT available_points FROM mbox.loyalty_accounts WHERE customer_id=$1',[customer])).rows[0].available_points).toBe(550)
       await tx.query('ROLLBACK TO SAVEPOINT cash_ticket_test')
     })
@@ -948,6 +958,8 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await tx.query('SAVEPOINT zero_cash')
       await decideTicketCase(tx,k.id,{employee},'zero','依原条款核定应退现金零元')
       expect((await tx.query('SELECT status,refund_id,closed_without_receipt FROM mbox.table_ticket_refund_requests WHERE id=$1',[f.caseId])).rows[0]).toEqual({status:'refunded',refund_id:null,closed_without_receipt:true})
+      expect(await ticketRefundPreview(tx,k.id)).toMatchObject([{ticketClosed:true,refundedMinor:null,refundLimit:0}])
+      await expect(submitTicketCashRefund(tx,f.caseId,employee,50000,'门店复查')).rejects.toMatchObject({code:'TICKET_REFUND_UNAVAILABLE'})
       expect((await tx.query('SELECT return_refund_id FROM mbox.ticket_dining_collections WHERE id=$1',[bill])).rows[0].return_refund_id).toBeNull()
       expect((await tx.query('SELECT status,remaining_points FROM mbox.loyalty_point_lots WHERE id=$1',[k.point_lot_id])).rows[0]).toEqual({status:'reversed',remaining_points:0})
       await tx.query('ROLLBACK TO SAVEPOINT zero_cash')

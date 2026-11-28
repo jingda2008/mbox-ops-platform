@@ -5,6 +5,8 @@ import type {NormalizedApiClient,StaffAuthView} from '../normalized-api'
 interface RefundTicket {
   id:string;ticketNo:string;previewVersion:string;ordinal:number;quantity:number;orderNo:string;name:string;memberNo:string;maskedPhone:string;tableName:string|null
   priceMinor:number;giftPoints:number;recoverable:number;consumedMinor:string;refundSchedule:string|null;refundLimit:number
+  ticketClosed:boolean;refundedMinor:number|null
+  otherTickets:{ticketNo:string;ordinal:number;returned:boolean;underReview:boolean;admitted:number}[]|null
   personalRefundClosed:boolean;plannedRefundMinor:number|null;autoReviewError:string|null;caseId:string|null;caseStatus:string|null;refundId:string|null;cashStatus:string|null;unresolved:boolean;detailsMissing?:boolean;diningChanged?:boolean;awaitingZeroConsent?:boolean
 }
 interface TicketStatement {
@@ -84,14 +86,25 @@ export function TicketRefundDesk({api,auth,reference,onClose}:{api:NormalizedApi
           <div><span>票号</span><strong className="ticket-refund-serial">{ticket.ticketNo}</strong></div>
           <b className="ticket-refund-position">第 {ticket.ordinal} 张／共 {ticket.quantity} 张</b>
         </div>
+        {ticket.ticketClosed && <div className="ticket-refund-receipt">
+          <strong>{ticket.refundedMinor != null ? '已退款' : '已退票'}</strong>
+          {ticket.refundedMinor != null && <span>本票已退 ¥{yuan(ticket.refundedMinor)}</span>}
+        </div>}
         <dl className="ticket-refund-money">
           <div><dt>本票实付</dt><dd><small>¥</small>{yuan(ticket.priceMinor)}</dd></div>
-          <div><dt>原支付可退上限</dt><dd><small>¥</small>{yuan(ticket.refundLimit)}</dd></div>
+          <div><dt>{ticket.ticketClosed ? '本票还能退' : '原支付可退上限'}</dt><dd><small>¥</small>{yuan(ticket.refundLimit)}</dd></div>
         </dl>
+        {!!ticket.otherTickets?.length && <div className="ticket-refund-siblings">
+          <b>同单其他票</b>
+          <ul>{ticket.otherTickets.map(other => <li key={other.ticketNo}>
+            <span>第 {other.ordinal} 张 · <strong>{other.ticketNo}</strong></span>
+            <span>{other.returned ? '已退票' : other.underReview ? '退票办理中' : other.admitted > 0 ? `未退票 · 已验票 ${other.admitted} 人` : '未退票 · 未验票'}</span>
+          </li>)}</ul>
+        </div>}
         <div className="ticket-refund-terms"><b>购票时约定</b><span>{ticket.refundSchedule || '原单未保存可计算条款，需人工核实'}</span></div>
       </div>
       <dl className="ticket-refund-meta">
-        <div><dt>票档</dt><dd>{ticket.name} · {ticket.tableName ?? '待排桌'}</dd></div>
+        <div><dt>票档</dt><dd>{ticket.name}{ticket.tableName ? ' · '+ticket.tableName : !ticket.ticketClosed && ' · 待排桌'}</dd></div>
         <div><dt>会员</dt><dd>{ticket.memberNo} · {ticket.maskedPhone}</dd></div>
         <div><dt>购票单</dt><dd>{ticket.orderNo}</dd></div>
       </dl>
@@ -103,7 +116,7 @@ export function TicketRefundDesk({api,auth,reference,onClose}:{api:NormalizedApi
       {ticket.caseId && <p>原案 {ticket.caseId} · {ticket.cashStatus==='succeeded'?'已退款':ticket.cashStatus==='requested'?'已提交，等待独立复核':ticket.refundId?'已进入原渠道退款流程':ticket.caseStatus==='review'?'待核算':'已登记'}</p>}
       {ticket.autoReviewError && <p role="alert">{ticket.autoReviewError}</p>}
       {planned && ticket.caseStatus==='review' && <p>拟退票款 ¥{yuan(ticket.plannedRefundMinor!)}，顾客确认且补款收齐后自动提交复核。</p>}
-      {ticket.personalRefundClosed && !canMerchant?<p>本票已验票入场，仅可由门店负责人按门店原因办理。</p>:ticket.unresolved?<p>{ticket.detailsMissing?'补款明细待核对，暂停收款。请核对原餐单、积分与菜品份次的关联。':'积分归属或消费状态待核对，请由主管核对原票后继续。'}</p>:!ticket.refundId && (!ticket.caseId || ticket.caseStatus==='review') && <>
+      {!ticket.ticketClosed && (ticket.personalRefundClosed && !canMerchant?<p>本票已验票入场，仅可由门店负责人按门店原因办理。</p>:ticket.unresolved?<p>{ticket.detailsMissing?'补款明细待核对，暂停收款。请核对原餐单、积分与菜品份次的关联。':'积分归属或消费状态待核对，请由主管核对原票后继续。'}</p>:!ticket.refundId && (!ticket.caseId || ticket.caseStatus==='review') && <>
         <label>退票原因<select value={cause} disabled={busy} onChange={e=>setCause(e.target.value)}><option value="customer">顾客原因</option>{canMerchant && <option value="merchant">门店原因</option>}</select></label>
         {personalBlocked?<p>本票已验票入场，无法办理个人原因退票。</p>:<>
         <label>办理依据<input value={reason} maxLength={500} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>
@@ -121,7 +134,7 @@ export function TicketRefundDesk({api,auth,reference,onClose}:{api:NormalizedApi
           <button disabled={busy||reason.trim().length<2||!Number.isSafeInteger(amount)||amount<=0||amount>ticket.refundLimit} onClick={()=>void command('table-ticket-refunds/'+ticket.caseId+'/submit',{amountMinor:amount,...(cause==='merchant'?{merchantReason:reason.trim()}:{})})}>提交原路退款复核</button></>}
         </>}
         </>}
-      </>}
+      </>)}
     </>}
     {notice && <p role="status">{notice}</p>}
     <button disabled={busy} onClick={()=>setRevision(n=>n+1)}>刷新原案</button>

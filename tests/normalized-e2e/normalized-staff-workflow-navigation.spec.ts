@@ -68,7 +68,15 @@ test('table primary actions, more actions and return navigation preserve the lis
 for (const width of [320, 390]) {
   test(`open-table headcount and more actions work on the first screen at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 568 })
+    await page.route('**/api/hardware/print-alerts', async route => {
+      const response = await route.fetch()
+      const snapshot = await response.json()
+      snapshot.data.alerts = [{station: 'generation', failed: 1, stalled: 0, oldestAt: new Date().toISOString(),
+        newestKey: '12345678-1234-4234-8234-123456789012', escalated: false}]
+      await route.fulfill({response, json: snapshot})
+    })
     await login(page)
+    await expect(page.getByRole('button', {name: '收起提醒'})).toBeVisible()
     await page.getByRole('button', { name: '现场', exact: true }).first().click()
     await page.getByRole('group', { name: '桌台显示范围' }).getByRole('button', { name: /^全部/ }).click()
     await page.getByLabel('搜索桌号或区域').fill('W1')

@@ -11,6 +11,28 @@
 .print-alert-compact[open]>.print-alert-content{position:absolute;top:100%;left:0;right:0;max-height:45vh;overflow:auto;padding:12px;background:#fff0d8;border:2px solid #b95b13;box-shadow:0 8px 18px #0003}
 @media(max-width:480px){.staff-print-alert-notice{padding:6px 8px}.print-alert-heading>span{min-width:150px}.print-alert-heading button{flex-shrink:0;font-size:12px}.print-alert-actions button{flex:1 1 140px}}
 
-@media(max-width:480px){.staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading{display:grid;grid-template-columns:minmax(0,1fr) auto}.staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading>span{grid-column:1/-1;min-width:0}.staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading>button{justify-self:start}}
+@media (max-width: 480px) {
+  .staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading > span {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading > :not(span) {
+    grid-row: 2;
+  }
+}
+
+@media (max-width: 759px) and (max-height: 600px) {
+  .staff-print-alert-notice.needs-attention ~ .normalized-staff-action-shell > header {
+    position: static;
+  }
+  html:has(.staff-print-alert-notice.needs-attention:not(.is-dedicated)) {
+    scroll-padding-block: var(--staff-print-notice-height, 0px) calc(62px + env(safe-area-inset-bottom));
+  }
+}
 
 .order-production-notices{min-width:0;max-height:32vh;overflow:auto;overflow-wrap:anywhere}.order-production-notices summary{cursor:pointer;font-weight:600;min-height:44px;min-width:44px;box-sizing:border-box;align-content:center}.order-production-notices p{margin:.4rem 0}

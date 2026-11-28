@@ -179,7 +179,7 @@ Page({
     } catch(e){if(current())this.setData({purchaseReady:false,purchaseError:'购票所需的联系方式或订桌信息暂时无法读取，请刷新重试。'})}
   },
   forOffer(offer,rows){
-    return offer?rows.filter(r=>r.areaId===offer.areaId&&parseInstant(r.startsAt)<=parseInstant(offer.startsAt)&&parseInstant(r.endsAt)>=parseInstant(offer.endsAt)):[]
+    return offer?rows.filter(r=>r.areaId===offer.areaId&&(!offer.deskIds || offer.deskIds.includes(r.tableId))&&parseInstant(r.startsAt)<=parseInstant(offer.startsAt)&&parseInstant(r.endsAt)>=parseInstant(offer.endsAt)):[]
   },
   chooseReservation(e){if(!this.data.busy)this.setData({reservationLockId:e.detail.value||null,agreed:false})},
   openProposal(event){

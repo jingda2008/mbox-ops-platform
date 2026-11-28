@@ -39,7 +39,7 @@
         <text class="rule-title">退票请联系门店</text>
         <view wx:if="{{selected.refundSchedule}}" class="ticket-refund-terms">{{selected.refundSchedule}}</view>
         <view wx:if="{{selected.refundSummary && selected.refundSummary !== selected.refundSchedule}}" class="ticket-refund-terms">{{selected.refundSummary}}</view>
-        <view wx:if="{{selected.giftPoints}}">退哪张票，就收回该票剩余的有效赠分。已抵扣的菜款按原餐单核算。如需补款，门店会列明菜品、你应补的金额和门店承担的金额，经你确认后再收款。</view>
+        <view wx:if="{{selected.giftPoints}}">退哪张票，就收回该票剩余的有效赠分。只有已制作完成的菜品计入补款核算。如需补款，门店会列明菜品、你应补的金额和门店承担的金额，经你确认后再收款。</view>
         <view wx:if="{{selected.serviceContact}}" class="auth-note">本场客服：{{selected.serviceContact}}</view>
         <navigator class="ticket-contact" url="/pages/profile-contact/index">联系门店 ›</navigator>
       </view>

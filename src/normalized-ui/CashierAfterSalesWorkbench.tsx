@@ -346,7 +346,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   const [ticketLookup,setTicketLookup]=useState('')
   const [handoffs,setHandoffs]=useState<{ticket:string;caseId:string;step:string;orderNo:string|null;amount:string|null}[]>([])
   const [handoffError,setHandoffError]=useState(false)
-  const mayReadHandoffs=auth.permissions.some(p=>['refund.request','refund.approve','community.activity.cashier'].includes(p))
+  const mayReadHandoffs=auth.permissions.some(p=>['refund.request','refund.approve','community.activity.cashier','payment.collect.all_tables'].includes(p))
   useEffect(()=>{
     if(!mayReadHandoffs || collectionScope!=='workbench')return
     let active=true,running=false
@@ -370,7 +370,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
         {phase==='error'&&<strong role="status">当前结果待核对。上次读取 {lastReadAt?.toLocaleTimeString('zh-CN',{hour12:false})}，请先查原付款。</strong>}</section>}
     <CashierPageUpdateNotice blocked={busyKey!==null||mutationCoordinator.current.hasPending()}/>
     {collectionScope==='workbench' && mayReadHandoffs && (handoffError?<p role="status">门票补款待办读取失败，正在重试。</p>:handoffs.map(row=>row.step==='collect'||row.step==='check_receipt'?
-      <button key={row.caseId+row.orderNo} onClick={()=>{setDebtPage(0);setQuery(row.orderNo!);setCollectionScope('history');setFromDate('');setToDate('');setPaymentState('all')}}>{row.step==='collect'?'收补菜款':'核对原补款回执'} ¥{(Number(row.amount)/100).toFixed(2)} · 原餐单 {row.orderNo}</button>:
+      <button key={row.caseId+row.orderNo} onClick={()=>{setDebtPage(0);setQuery(row.orderNo!);setCollectionScope('history');setFromDate('');setToDate('');setPaymentState('all')}}><strong className={row.step==='collect'?'cashier-ticket-supplement':undefined}>{row.step==='collect'?'顾客待补收':'原补款待查账'} ¥{(Number(row.amount)/100).toFixed(2)}</strong>{row.step==='check_receipt'?' · 请先核对原回执':''} · 原餐单 {row.orderNo}</button>:
       auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <button key={row.caseId} onClick={()=>setTicketLookup(row.ticket)}>{row.step==='issue'?'自动送审待核对':'补款已收齐，核定原案票款'} · 原票 {row.ticket}</button>))}
     {collectionScope==='workbench' && auth.permissions.includes('refund.approve') && view && <TicketRefundReviewQueue key={'ticket-review-'+auth.employee.id} api={api} employeeId={auth.employee.id} actions={view.actions} busy={busyKey!==null} onOpenTicket={setTicketLookup} onMutation={mutate}/>}
     {ticketLookup && auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <div><button onClick={()=>setTicketLookup('')}>关闭原票办理单</button><TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup}/></div>}
@@ -1174,6 +1174,8 @@ function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutatio
     && typeof onlineAction.payload?.qrCodeUrl === 'string' ? onlineAction.payload.qrCodeUrl : null
 
   return <div className="cashier-manual-collection">
+    {!!order.confirmedTicketDiningMinor && order.outstandingAmountMinor>0 && !activeOnlinePayment &&
+      <strong className="cashier-ticket-supplement">退票菜款 · 顾客待补收 ¥{formatAmount(order.confirmedTicketDiningMinor)}</strong>}
     <div><strong>{closedTableSession ? '已关桌订单补收' : '现场收款'}</strong><small>{directBasis?'按原单金额发起收款 ¥':'剩余应收 ¥'}{formatAmount(order.outstandingAmountMinor)}；{closedTableSession ? recoveryDescription : order.recollectionAuthorization != null ? '退款后重新收款授权已生效，请在到期前完成一次实际收款。' : '可让顾客扫二维码、扫顾客付款码，或登记已实际收到的现金/POS/其他款项。'}</small></div>
     {directBasis&&<p className="cashier-guidance">发起收款将按上方原单金额保留应收，可分次支付；无需先完成制作或核对流程。原订单商品及桌次状态保持。{directBasis.orderNote?`原单备注：${directBasis.orderNote}`:''}</p>}
     {consumptionDebt&&<label className="cashier-field"><span>本次收款金额（元，留空收取全部剩余欠款）</span><input inputMode="decimal" value={collectionAmount} placeholder={formatAmount(order.outstandingAmountMinor)} onChange={event=>{setCollectionAmount(event.target.value);setConfirmed(false);setOnlineAction(null)}}/>{!validAmount&&<small role="alert">请输入不超过剩余欠款的正数金额</small>}</label>}

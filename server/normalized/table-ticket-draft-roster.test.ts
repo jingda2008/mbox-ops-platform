@@ -25,7 +25,7 @@ describe('confirmed table roster ticket drafts',()=>{
     const {tx,query}=fixture()
     await expect(saveTicketOffer(tx,'show','writer',{...input,draftTableIds:[selected]})).resolves.toMatchObject({status:'draft',version:2})
     const version=query.mock.calls.find(([sql])=>sql.includes('INSERT INTO mbox.table_ticket_offers'))
-    expect(version?.[1]?.at(-1)).toEqual([selected])
+    expect(version?.[1]?.at(-2)).toEqual([selected])
   })
   it.each([[old],[selected,old]])('rejects a table not in the current scope before persistence',async (...ids)=>{
     const {tx,query}=fixture()
@@ -37,17 +37,17 @@ describe('confirmed table roster ticket drafts',()=>{
     await expect(saveTicketOffer(tx,'show','writer',input)).rejects.toMatchObject({code:'TICKET_TABLE_SCOPE_INVALID'})
     await expect(saveTicketOffer(tx,'show','writer',{...input,draftTableIds:[selected,selected]})).rejects.toMatchObject({code:'TICKET_TABLE_SCOPE_INVALID'})
   })
-  it('blocks old clients, explicit and batch publishing; withdrawal stays available',async()=>{
+  it('retains validated selections on direct and batch publish and rejects removed desks',async()=>{
     const {tx}=fixture({prior:[selected]})
-    await expect(saveTicketOffer(tx,'show','reviewer',{...input,status:'published'})).rejects.toMatchObject({code:'TICKET_TABLE_SCOPE_DRAFT_ONLY'})
-    await expect(publishTicketDrafts(tx,'show','reviewer',[{areaId:'area',version:1}],1)).rejects.toMatchObject({code:'TICKET_TABLE_SCOPE_DRAFT_ONLY'})
+    await expect(saveTicketOffer(tx,'show','reviewer',{...input,status:'published'})).resolves.toMatchObject({status:'published'})
+    await expect(publishTicketDrafts(tx,'show','reviewer',[{areaId:'area',version:1}],1)).resolves.toMatchObject([{status:'published'}])
     await expect(saveTicketOffer(tx,'show','reviewer',{...input,status:'withdrawn'})).resolves.toMatchObject({status:'withdrawn'})
-    const removed=fixture({configured:false,prior:[selected]})
-    await expect(saveTicketOffer(removed.tx,'show','reviewer',{...input,status:'published'})).rejects.toMatchObject({code:'TICKET_TABLE_SCOPE_DRAFT_ONLY'})
+    const removed=fixture({configured:false,prior:[selected],eligible:[]})
+    await expect(saveTicketOffer(removed.tx,'show','reviewer',{...input,status:'published'})).rejects.toMatchObject({code:'TICKET_TABLE_SCOPE_STALE'})
   })
   it('preserves the separately authorized historic area-wide behavior when unconfigured',async()=>{
     const {tx,query}=fixture({configured:false})
     await expect(saveTicketOffer(tx,'show','reviewer',{...input,status:'published'})).resolves.toMatchObject({status:'published'})
-    expect(query.mock.calls.find(([sql])=>sql.includes('INSERT INTO mbox.table_ticket_offers'))?.[1]?.at(-1)).toBeNull()
+    expect(query.mock.calls.find(([sql])=>sql.includes('INSERT INTO mbox.table_ticket_offers'))?.[1]?.at(-2)).toBeNull()
   })
 })

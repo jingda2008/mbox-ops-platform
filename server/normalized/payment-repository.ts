@@ -1381,13 +1381,23 @@ export class PaymentRepository {
     if (payment.status === 'succeeded' || payment.status === 'partially_refunded') {
       // A late callback is not a late payment. Compare the verified channel time
       // with the original held deadline, and keep real funds even when fulfilment is no longer valid.
-      const service = (await this.transaction.query<{status:string;service_version:number;deadline:string|null}>(`
-        SELECT r.status,r.service_version,LEAST(r.payment_due_at,(SELECT action.expires_at FROM mbox.payment_provider_actions action
+      const service = (await this.transaction.query<{status:string;service_version:number;lost_desk:boolean;deadline:string|null}>(`
+        SELECT r.status,r.service_version,EXISTS (
+          SELECT 1 FROM mbox.table_ticket_purchases p JOIN mbox.table_ticket_offers o ON o.id=p.offer_id
+          WHERE (p.tenant_id,p.store_id,p.registration_id)=(r.tenant_id,r.store_id,r.id)
+            AND o.draft_table_ids IS NOT NULL AND NOT o.allow_waitlist AND r.status='payment_pending'
+            AND p.quantity<>(SELECT count(*) FROM (
+              SELECT l.id FROM mbox.reservation_table_locks l WHERE (l.tenant_id,l.store_id)=(p.tenant_id,p.store_id)
+                AND ((l.id=p.original_lock_id AND l.status='confirmed') OR (l.status='held' AND EXISTS (
+                  SELECT 1 FROM mbox.scoped_ticket_hold_identity h
+                  WHERE (h.tenant_id,h.store_id,h.registration_id,h.reservation_lock_id)=(p.tenant_id,p.store_id,p.registration_id,l.id))))
+              ORDER BY l.id FOR UPDATE OF l) retained)
+        ) AS lost_desk,LEAST(r.payment_due_at,(SELECT action.expires_at FROM mbox.payment_provider_actions action
           WHERE action.tenant_id=r.tenant_id AND action.store_id=r.store_id AND action.payment_id=$4 LIMIT 1))::text deadline
         FROM mbox.community_activity_registrations r WHERE r.tenant_id=$1 AND r.store_id=$2 AND r.id=$3
           AND r.payment_id=$4 AND r.service_version IN(3,4) FOR UPDATE OF r`,
         [this.transaction.scope.tenantId,this.transaction.scope.storeId,payment.activityRegistrationId,payment.id])).rows[0];
-      if(service && (service.status==='cancelled' || (service.status==='payment_pending' && service.deadline!==null
+      if(service && (service.lost_desk || service.status==='cancelled' || (service.status==='payment_pending' && service.deadline!==null
         && Date.parse(payment.succeededAt??new Date().toISOString())>=Date.parse(service.deadline)))){
         await this.transaction.query(`UPDATE mbox.community_activity_registrations SET status='cancelled',payment_status='paid',
           paid_amount_minor=LEAST(fee_amount_minor,$4::bigint),amount_due_minor=0,cancelled_at=COALESCE(cancelled_at,clock_timestamp()),

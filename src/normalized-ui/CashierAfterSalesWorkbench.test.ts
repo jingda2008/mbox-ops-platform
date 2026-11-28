@@ -75,6 +75,11 @@ describe('CashierAfterSalesWorkbenchView', () => {
     const html=render(view)
     for(const label of ['出示付款二维码','扫顾客付款码','登记现金收款','登记实体POS收款'])expect(html).toContain(label)
   })
+  it('labels the confirmed ticket supplement with the amount still to collect',()=>{
+    const view=workbench([])
+    Object.assign(view.orders[0]!,{paymentStatus:'unpaid',outstandingAmountMinor:6800,confirmedTicketDiningMinor:6800,tableSessionStatus:'open'})
+    expect(render(view)).toMatch(/顾客待补收 ¥(?:<!-- -->)?68\.00/)
+  })
   it('explains unavailable collection methods instead of hiding the unpaid collection panel',()=>{
     const view=workbench([])
     Object.assign(view.orders[0]!,{paymentStatus:'unpaid',outstandingAmountMinor:6800,tableSessionStatus:'open'})

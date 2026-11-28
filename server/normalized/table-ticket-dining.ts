@@ -16,7 +16,7 @@ export async function ticketDiningLines(tx:ScopedTransaction,id:string,lookup:'c
   return (await tx.query<{orderId:string;orderNo:string;portionId:string;productId:string;name:string;eligible:boolean;priceMinor:number;usedMinor:number;review:boolean}>(`
     SELECT link.order_id AS "orderId",o.public_id AS "orderNo",s.portion_id AS "portionId",q.product_id AS "productId",coalesce(original.product_snapshot->>'name',pr.name) AS name,
       (SELECT bool_and(i.loyalty_eligible_at_submission) FROM mbox.order_items i WHERE (i.tenant_id,i.store_id,i.order_id,i.product_id)=(o.tenant_id,o.store_id,o.id,q.product_id) AND i.parent_order_item_id IS NULL) AS eligible,
-      coalesce((SELECT i.total_amount_minor FROM mbox.order_items i WHERE i.id=q.tab_item_id),q.standard_minor)::int AS "priceMinor" ,(s.amount_minor-coalesce(ret.returned_minor,0))::int AS "usedMinor",
+      coalesce((SELECT i.total_amount_minor FROM mbox.order_items i WHERE i.id=q.tab_item_id),q.standard_minor)::int AS "priceMinor" ,mbox.ticket_prepared_source_minor(s.tenant_id,s.store_id,s.quote_id,s.portion_id,s.amount_minor,ret.returned_minor)::int AS "usedMinor",
       (a.restored_points<>coalesce((SELECT floor(sum(x.returned_minor)/100) FROM mbox.checkout_returned_sources(a.tenant_id,a.store_id,a.quote_id) x WHERE x.lot_id=a.lot_id),0)
        OR EXISTS(SELECT 1 FROM mbox.item_after_sales_cases y WHERE
          (y.tenant_id,y.store_id,y.order_id)=(link.tenant_id,link.store_id,link.order_id) AND y.status IN('requested','approved'))

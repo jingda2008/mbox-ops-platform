@@ -2058,8 +2058,11 @@ function TableActionSheet(props: TableActionSheetProps) {
 
       {table.activeSession && !sessionSyncing && <div className="staff-dining-detail">
         {table.activeSession.diningTicket && <strong>持票桌</strong>}
-        {table.activeSession.diningOriginalMinor != null && <span>餐饮原价 ¥{(table.activeSession.diningOriginalMinor / 100).toFixed(2)}</span>}
+        {!!table.activeSession.diningRestoredPoints && table.activeSession.netCollectedAmountMinor != null && table.activeSession.diningPoints != null &&
+          <strong>餐饮净实付（含积分） ¥{(table.activeSession.netCollectedAmountMinor / 100 + table.activeSession.diningPoints).toFixed(2)}</strong>}
+        {table.activeSession.diningOriginalMinor != null && <span>{table.activeSession.diningRestoredPoints ? '点单时餐饮原价' : '餐饮原价'} ¥{(table.activeSession.diningOriginalMinor / 100).toFixed(2)}</span>}
         {table.activeSession.diningPoints != null && <span>积分抵扣 ¥{table.activeSession.diningPoints.toFixed(2)}</span>}
+        {!!table.activeSession.diningRestoredPoints && <span>已退回 {table.activeSession.diningRestoredPoints} 积分</span>}
       </div>}
       {table.activeSession && !sessionSyncing && (table.activeSession.orderCount>0 || !!table.activeSession.prepaidReceivedMinor) && <SessionMoneySummary money={table.activeSession}/>}
       {table.activeSession&&!sessionSyncing&&(

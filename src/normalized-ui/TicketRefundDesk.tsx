@@ -78,10 +78,11 @@ export function TicketRefundDesk({api,auth,reference}:{api:NormalizedApiClient;a
       <p>{ticket.name} · 第 {ticket.ordinal}／{ticket.quantity} 张 · 会员 {ticket.memberNo} · {ticket.maskedPhone} · {ticket.tableName??'待排桌'}</p>
       <p>票号 {ticket.id} · 购票单 {ticket.orderNo}</p>
       <p>本票实付 ¥{yuan(ticket.priceMinor)} · 原支付当前可退上限 ¥{yuan(ticket.refundLimit)}</p>
-      <p>本票赠 {ticket.giftPoints} 分 · 当前可收回 {ticket.recoverable} 分 · 原餐单净抵扣 ¥{yuan(used)}</p>
+      <p>本票赠 {ticket.giftPoints} 分 · 当前可收回 {ticket.recoverable} 分 · 已制作完成菜品可核算 ¥{yuan(used)}</p>
+      {used===0 && !ticket.unresolved && <p><strong>菜品无需补款 ¥0.00</strong></p>}
       <p>购票时约定：{ticket.refundSchedule || '原单未保存可计算条款，需人工核实'}</p>
       <button type="button" aria-expanded={showDetails} onClick={()=>setShowDetails(!showDetails)}>{showDetails?'收起核算明细':'查看核算明细'}</button>
-      {showDetails && statement && <div><strong>本票原餐单</strong>{statement.originalDishes.length?statement.originalDishes.map((line,index)=><p key={index}>{line.orderNo} · {line.name} · 原价 ¥{yuan(line.priceMinor)} · 本票实抵 ¥{yuan(line.usedMinor)}</p>):<p>无已生效的菜品抵扣</p>}
+      {showDetails && statement && <div><strong>本票原餐单</strong>{statement.originalDishes.length?statement.originalDishes.map((line,index)=><p key={index}>{line.orderNo} · {line.name} · 原价 ¥{yuan(line.priceMinor)} · 已制作完成计入 ¥{yuan(line.usedMinor)}</p>):<p>无已制作完成的抵扣菜品</p>}
         <strong>本票积分流水</strong>{statement.points.map((line,index)=><p key={index}>本次 {line.delta>0?'+':''}{line.delta} 分 · 结余 {line.remaining} 分</p>)}</div>}
       {ticket.caseId && <p>原案 {ticket.caseId} · {ticket.cashStatus==='succeeded'?'已退款':ticket.cashStatus==='requested'?'已提交，等待独立复核':ticket.refundId?'已进入原渠道退款流程':ticket.caseStatus==='review'?'待核算':'已登记'}</p>}
       {ticket.autoReviewError && <p role="alert">{ticket.autoReviewError}</p>}

@@ -203,3 +203,5 @@
   width: 100%;
   font: inherit;
 }
+
+.cashier-ticket-supplement { color: #854300; background: #fff0cb; padding: .2em .5em; border-radius: .3em; font-variant-numeric: tabular-nums; }

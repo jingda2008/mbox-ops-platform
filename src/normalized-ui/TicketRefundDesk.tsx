@@ -4,7 +4,7 @@ import type {NormalizedApiClient,StaffAuthView} from '../normalized-api'
 interface RefundTicket {
   id:string;previewVersion:string;ordinal:number;quantity:number;orderNo:string;name:string;memberNo:string;maskedPhone:string;tableName:string|null
   priceMinor:number;giftPoints:number;recoverable:number;consumedMinor:string;refundSchedule:string|null;refundLimit:number
-  personalRefundClosed:boolean;plannedRefundMinor:number|null;autoReviewError:string|null;caseId:string|null;caseStatus:string|null;refundId:string|null;cashStatus:string|null;unresolved:boolean
+  personalRefundClosed:boolean;plannedRefundMinor:number|null;autoReviewError:string|null;caseId:string|null;caseStatus:string|null;refundId:string|null;cashStatus:string|null;unresolved:boolean;detailsMissing?:boolean;diningChanged?:boolean;awaitingZeroConsent?:boolean
 }
 interface TicketStatement {
   originalDishes:{orderNo:string;name:string;priceMinor:number;usedMinor:number}[]
@@ -78,16 +78,16 @@ export function TicketRefundDesk({api,auth,reference}:{api:NormalizedApiClient;a
       <p>{ticket.name} · 第 {ticket.ordinal}／{ticket.quantity} 张 · 会员 {ticket.memberNo} · {ticket.maskedPhone} · {ticket.tableName??'待排桌'}</p>
       <p>票号 {ticket.id} · 购票单 {ticket.orderNo}</p>
       <p>本票实付 ¥{yuan(ticket.priceMinor)} · 原支付当前可退上限 ¥{yuan(ticket.refundLimit)}</p>
-      <p>本票赠 {ticket.giftPoints} 分 · 当前可收回 {ticket.recoverable} 分 · 已制作完成菜品可核算 ¥{yuan(used)}</p>
-      {used===0 && !ticket.unresolved && <p><strong>菜品无需补款 ¥0.00</strong></p>}
+      <p>本票赠 {ticket.giftPoints} 分 · 当前可收回 {ticket.recoverable} 分 · {ticket.detailsMissing?'补款明细待核对':`已制作完成菜品可核算 ¥${yuan(used)}`}</p>
+      {used===0 && !ticket.unresolved && <p><strong>{ticket.diningChanged?'补款已重算为 ¥0.00，需发给顾客确认':ticket.awaitingZeroConsent?'零元明细已发出，待顾客确认':'菜品无需补款 ¥0.00'}</strong></p>}
       <p>购票时约定：{ticket.refundSchedule || '原单未保存可计算条款，需人工核实'}</p>
       <button type="button" aria-expanded={showDetails} onClick={()=>setShowDetails(!showDetails)}>{showDetails?'收起核算明细':'查看核算明细'}</button>
-      {showDetails && statement && <div><strong>本票原餐单</strong>{statement.originalDishes.length?statement.originalDishes.map((line,index)=><p key={index}>{line.orderNo} · {line.name} · 原价 ¥{yuan(line.priceMinor)} · 已制作完成计入 ¥{yuan(line.usedMinor)}</p>):<p>无已制作完成的抵扣菜品</p>}
+      {showDetails && statement && <div><strong>本票原餐单</strong>{statement.originalDishes.length?statement.originalDishes.map((line,index)=><p key={index}>{line.orderNo} · {line.name} · 原价 ¥{yuan(line.priceMinor)} · {ticket.detailsMissing?'补款待核对':`已制作完成计入 ¥${yuan(line.usedMinor)}`}</p>):<p>{ticket.detailsMissing?'原餐单份次关联待核对':'无已制作完成的抵扣菜品'}</p>}
         <strong>本票积分流水</strong>{statement.points.map((line,index)=><p key={index}>本次 {line.delta>0?'+':''}{line.delta} 分 · 结余 {line.remaining} 分</p>)}</div>}
       {ticket.caseId && <p>原案 {ticket.caseId} · {ticket.cashStatus==='succeeded'?'已退款':ticket.cashStatus==='requested'?'已提交，等待独立复核':ticket.refundId?'已进入原渠道退款流程':ticket.caseStatus==='review'?'待核算':'已登记'}</p>}
       {ticket.autoReviewError && <p role="alert">{ticket.autoReviewError}</p>}
       {planned && ticket.caseStatus==='review' && <p>拟退票款 ¥{yuan(ticket.plannedRefundMinor!)}，顾客确认且补款收齐后自动提交复核。</p>}
-      {ticket.personalRefundClosed && !canMerchant?<p>本票已验票入场，仅可由门店负责人按门店原因办理。</p>:ticket.unresolved?<p>积分归属或消费状态待核对，请由主管核对原票后继续。</p>:!ticket.refundId && (!ticket.caseId || ticket.caseStatus==='review') && <>
+      {ticket.personalRefundClosed && !canMerchant?<p>本票已验票入场，仅可由门店负责人按门店原因办理。</p>:ticket.unresolved?<p>{ticket.detailsMissing?'补款明细待核对，暂停收款。请核对原餐单、积分与菜品份次的关联。':'积分归属或消费状态待核对，请由主管核对原票后继续。'}</p>:!ticket.refundId && (!ticket.caseId || ticket.caseStatus==='review') && <>
         <label>退票原因<select value={cause} disabled={busy} onChange={e=>setCause(e.target.value)}><option value="customer">顾客原因</option>{canMerchant && <option value="merchant">门店原因</option>}</select></label>
         {personalBlocked?<p>本票已验票入场，无法办理个人原因退票。</p>:<>
         <label>办理依据<input value={reason} maxLength={500} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>
@@ -96,10 +96,12 @@ export function TicketRefundDesk({api,auth,reference}:{api:NormalizedApiClient;a
           {needsPlan && canRequest && <button disabled={busy||!validAmount||reason.trim().length<2} onClick={()=>void command('table-tickets/'+ticket.id+'/refund-request',{reason:reason.trim(),refundAmountMinor:amount})}>核定原票款，收齐后自动送审</button>}
           {needsPlan && !canRequest && <p>请有退款申请权限的同事在原案核定票款。</p>}
 
+          {ticket.diningChanged && used===0 && canReview && <button disabled={busy||reason.trim().length<2}
+            onClick={()=>void command('table-ticket-refunds/'+ticket.caseId+'/dining',{customerMinor:0,merchantMinor:0,reason:reason.trim()})}>发送零元明细给顾客重新确认</button>}
           {used>0 && cause==='customer' && canReview && <div><label>核定顾客应补（元）<input type="number" min="0" max={yuan(used)} step=".01" value={share} onChange={e=>setShare(e.target.value)}/></label>
             {share!=='' && customer>=0 && customer<=used && <p>门店承担 ¥{yuan(used-customer)}</p>}
             <button disabled={busy||(needsPlan&&!validAmount)||!share||!Number.isSafeInteger(customer)||customer<0||customer>used||reason.trim().length<2} onClick={()=>void command('table-ticket-refunds/'+ticket.caseId+'/dining',{customerMinor:customer,merchantMinor:used-customer,reason:reason.trim(),...(needsPlan?{refundAmountMinor:amount}:{})})}>确认分摊并发给顾客</button></div>}
-          {canRequest && (used===0 || cause==='merchant') && <>
+          {canRequest && ((used===0 && !ticket.diningChanged && !ticket.awaitingZeroConsent) || cause==='merchant') && <>
           <button disabled={busy||reason.trim().length<2||!Number.isSafeInteger(amount)||amount<=0||amount>ticket.refundLimit} onClick={()=>void command('table-ticket-refunds/'+ticket.caseId+'/submit',{amountMinor:amount,...(cause==='merchant'?{merchantReason:reason.trim()}:{})})}>提交原路退款复核</button></>}
         </>}
         </>}

@@ -237,6 +237,13 @@ export interface CashierWorkbenchOrder {
   originalAmountMinor?: number
   receivableIncreaseMinor?:number; stoppedAmountMinor?: number
   totalAmountMinor: number
+  ticketDiningReview?: {
+    step: 'details_missing' | 'amount_changed' | 'awaiting_confirmation'
+    ticket: string
+    previousMinor: number | null
+    currentMinor: number | null
+  }
+  ticketDiningConfirmationId?: string
   confirmedTicketDiningMinor?: number
   outstandingAmountMinor: number
   /** Confirmed net receipts above the order total; resolve from this order's refund controls. */

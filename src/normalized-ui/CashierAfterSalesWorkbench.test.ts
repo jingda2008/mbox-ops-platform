@@ -95,6 +95,17 @@ describe('CashierAfterSalesWorkbenchView', () => {
     expect(render(view)).not.toContain('顾客待补收')
     expect(render(view)).not.toContain('本次补收')
   })
+  it.each([
+    ['amount_changed',9600,14400,'原确认补收 ¥96.00','当前可核算菜款 ¥144.00'],
+    ['awaiting_confirmation',null,14400,'待顾客确认补款','已发给顾客确认 ¥144.00'],
+    ['details_missing',null,null,'补款明细待核对','请核对原餐单和积分记录'],
+  ] as const)('blocks every tender while the ticket bill is under review: %s',(step,previousMinor,currentMinor,title,description)=>{
+    const view=workbench([])
+    view.orders[0]!.ticketDiningReview={ticket:'original-ticket',step,previousMinor,currentMinor}
+    const html=render(view).replaceAll('<!-- -->','')
+    for(const label of ['暂停收款',title,description])expect(html).toContain(label)
+    for(const label of ['顾客待补收','无需补收','出示付款二维码','登记现金收款','登记实体POS收款'])expect(html).not.toContain(label)
+  })
   it('shows the confirmed charge against the specific completed portion of a two-portion dish',()=>{
     const view=workbench([]),order=view.orders[0]!,item=order.items[0]!
     Object.assign(order,{confirmedTicketDiningMinor:4800,outstandingAmountMinor:4800,paymentStatus:'partially_paid'})

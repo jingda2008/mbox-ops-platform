@@ -44,9 +44,9 @@ export async function requestTicketRefund(tx:ScopedTransaction,registrationId:st
   return {caseId:saved.id,status:'review',ticketId,amountMinor:ticket.price_minor,consumedMinor}
 }
 
-async function hasConfirmedDining(tx:ScopedTransaction,caseId:string){
+async function hasDiningConfirmationOrRevision(tx:ScopedTransaction,caseId:string){
   return Boolean((await tx.query(`SELECT 1 FROM mbox.ticket_dining_collections WHERE tenant_id=$1 AND store_id=$2
-    AND case_id=$3 AND consented_at IS NOT NULL LIMIT 1`,[tx.scope.tenantId,tx.scope.storeId,caseId])).rowCount)
+    AND case_id=$3 AND superseded_at IS NULL AND (consented_at IS NOT NULL OR replaces_id IS NOT NULL) LIMIT 1`,[tx.scope.tenantId,tx.scope.storeId,caseId])).rowCount)
 }
 
 async function diningDifferencePaid(tx:ScopedTransaction,caseId:string,consumed:string){
@@ -73,7 +73,7 @@ export async function submitTicketCashRefund(tx:ScopedTransaction,caseId:string,
     return {caseId,refundId:row.refund_id}
   }
   if(!merchantReason)await requirePersonalTicketRefund(tx,caseId,'case')
-  const confirmed=await hasConfirmedDining(tx,caseId)
+  const confirmed=await hasDiningConfirmationOrRevision(tx,caseId)
   if(!merchantReason && (row.unresolved || ((row.source_review_required || confirmed) && !await diningDifferencePaid(tx,caseId,row.consumed_minor))))throw new CustomerExperienceRequestError('请先核对本票关联菜款及收款记录','TICKET_DINING_REVIEW_REQUIRED',409)
   if(!merchantReason && row.planned_refund_minor!==null && (origin!=='automatic' || row.planned_refund_minor!==amountMinor || row.planned_refund_employee!==employee))
     throw new CustomerExperienceRequestError('本案已安排自动送审，请从原案查看进度','TICKET_AUTO_REVIEW_PLANNED',409)
@@ -111,7 +111,7 @@ export async function decideTicketCase(tx:ScopedTransaction,ticket:string,actor:
   if(!r || (r.cash_status && !['cancelled','rejected'].includes(r.cash_status)) || ('customer' in actor && action!=='cancelled'))
     throw new CustomerExperienceRequestError('退款已进入原收款渠道，请查询原退款状态','TICKET_CASE_STATE',409)
   if(r.close_intent && r.close_intent!==action)throw new CustomerExperienceRequestError('正在处理原售后决定','TICKET_CASE_STATE',409)
-  if(action==='zero' && (r.unresolved || ((r.source_review_required || await hasConfirmedDining(tx,r.id)) && !await diningDifferencePaid(tx,r.id,r.consumed_minor))))throw new CustomerExperienceRequestError('有消费或归属争议，须先核实原菜款','TICKET_DINING_REVIEW_REQUIRED',409)
+  if(action==='zero' && (r.unresolved || ((r.source_review_required || await hasDiningConfirmationOrRevision(tx,r.id)) && !await diningDifferencePaid(tx,r.id,r.consumed_minor))))throw new CustomerExperienceRequestError('有消费或归属争议，须先核实原菜款','TICKET_DINING_REVIEW_REQUIRED',409)
   await tx.query(`UPDATE mbox.table_ticket_refund_requests SET close_intent=$4,close_reason=coalesce(close_reason,$5),close_actor=coalesce(close_actor,$6)
     WHERE tenant_id=$1 AND store_id=$2 AND id=$3`,[...scope,r.id,action,reason,'employee' in actor?'employee:'+actor.employee:'customer:'+actor.customer])
   const bills=(await tx.query<{id:string;order_id:string;payment_id:string|null;amount_minor:string;status:string|null;refund_status:string|null}>(`

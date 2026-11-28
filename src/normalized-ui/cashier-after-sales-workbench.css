@@ -217,3 +217,9 @@
 .cashier-line.cashier-portioned-dish { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .cashier-portion-list { grid-column: 1 / -1; border-top: 1px solid #d7dbd4; }
 .cashier-portion-list > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding-top: 6px; }
+
+.cashier-dining-review, .cashier-review-handoff { display: grid; gap: 5px; margin: 0 10px 10px; padding: 12px; border-left: 4px solid #9a6215; border-radius: 5px; color: #52360f; background: #fff1cf; }
+.cashier-dining-review > strong { font-size: 19px; }
+.cashier-dining-review > small { font-weight: 700; }
+.cashier-dining-review p { margin: 2px 0; }
+.cashier-dining-review button, .cashier-review-handoff button { justify-self: start; }

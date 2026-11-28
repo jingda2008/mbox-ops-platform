@@ -68,6 +68,7 @@ interface OrderRow extends Record<string, unknown> {
   channel: string
   status: string
   payment_status: string
+  dining_review?: CashierWorkbenchOrder['ticketDiningReview']
   ticket_dining_id?: string | null
   ticket_dining_minor?: string | number | null
   collection_due_minor: string | number
@@ -277,7 +278,7 @@ export class PostgresCashierWorkbenchQuery {
       // SET LOCAL restores pooled connections on both commit and rollback.
       await transaction.query('SET LOCAL jit = off')
       const refundApprovalLimits=input.capabilities.includes('refund.approve')?await readRefundApprovalLimits(transaction,input.employeeId):{}
-      const schema=(await transaction.query<{present:boolean;direct:boolean;ticket_dining:boolean}>(`SELECT to_regclass('mbox.order_carryover_reviews') IS NOT NULL AS present, to_regprocedure('mbox.employee_can_collect_carryover(uuid,uuid,uuid,uuid)') IS NOT NULL AS direct, ${ticketDiningAvailableSql} AS ticket_dining`)).rows[0]
+      const schema=(await transaction.query<{present:boolean;direct:boolean;ticket_dining:boolean;dining_attention:boolean}>(`SELECT to_regclass('mbox.order_carryover_reviews') IS NOT NULL AS present, to_regprocedure('mbox.employee_can_collect_carryover(uuid,uuid,uuid,uuid)') IS NOT NULL AS direct, ${ticketDiningAvailableSql} AS ticket_dining, to_regprocedure('mbox.ticket_dining_attention(uuid,uuid,uuid[])') IS NOT NULL AS dining_attention`)).rows[0]
       const ticketDiningAvailable=schema?.ticket_dining===true
       const reviewSchema=schema?.present===true
       const directCollectionSchema=schema?.direct===true
@@ -300,6 +301,12 @@ export class PostgresCashierWorkbenchQuery {
           ) carryover_payment ON true
           WHERE carryover_refund.tenant_id=$1 AND carryover_refund.store_id=$2
             AND carryover_refund.status IN ('requested','approved','processing')
+        ), dining_reviews AS MATERIALIZED (
+          ${schema?.dining_attention ? `SELECT DISTINCT ON(order_id) order_id,
+            jsonb_build_object('ticket',ticket,'step',step,'previousMinor',previous_minor,'currentMinor',current_minor) AS review
+            FROM mbox.ticket_dining_collection_attention($1,$2,NULL)
+            ORDER BY order_id,CASE step WHEN 'details_missing' THEN 0 WHEN 'amount_changed' THEN 1 ELSE 2 END,case_id`
+          : 'SELECT NULL::uuid AS order_id,NULL::jsonb AS review WHERE false'}
         ), table_filter AS (SELECT ${historyTableIdSql('$4','$11')} AS id)
         SELECT orders.id, orders.public_id, table_row.code AS table_code,
           area.id AS area_id,area.name AS area_name,
@@ -309,7 +316,7 @@ export class PostgresCashierWorkbenchQuery {
           ${directCollectionSchema?"CASE WHEN session.status='closed' THEN mbox.employee_can_collect_carryover(orders.tenant_id,orders.store_id,$6::uuid,orders.id) ELSE false END":'NULL::boolean'} AS carryover_collection_allowed,
           ${pendingReview} AS tab_review_pending,
           ${reviewSchema ? "(SELECT jsonb_build_object('amountMinor',decision.amount_minor,'reason',decision.reason,'createdAt',decision.created_at) FROM mbox.order_carryover_review_decisions decision WHERE (decision.tenant_id,decision.store_id,decision.order_id)=(orders.tenant_id,orders.store_id,orders.id))" : 'NULL::jsonb'} AS tab_review_decision,
-          count(*) OVER()::text AS matched_count,sum(orders.amount) OVER()::text AS matched_due_minor,
+          count(*) OVER()::text AS matched_count,sum(CASE WHEN dr.order_id IS NULL THEN orders.amount ELSE 0 END) OVER()::text AS matched_due_minor,
           (SELECT jsonb_build_object('eligibility',mbox.carryover_collection_eligibility(d.tenant_id,d.store_id,d.order_id),'receivableMinor',d.receivable_minor,'reviewReason',COALESCE(d.review_reason,'存在退款或关桌后金额调整，请核对原单及实收后处理')) FROM mbox.order_carryover_debts d WHERE (d.tenant_id,d.store_id,d.order_id)=(orders.tenant_id,orders.store_id,orders.id)) AS carryover_debt,
           CASE WHEN session.status='closed' THEN ${closedDebtEligibilitySql()} ELSE false END AS closed_debt_eligible,
           ARRAY(SELECT payment.id FROM mbox.order_payment_facts payment WHERE (payment.tenant_id,payment.store_id,payment.order_id)=(orders.tenant_id,orders.store_id,orders.id)
@@ -338,7 +345,7 @@ export class PostgresCashierWorkbenchQuery {
             WHERE (fact.tenant_id,fact.store_id,fact.order_id)=(orders.tenant_id,orders.store_id,orders.id)
               AND session.status='closed' AND ${localUnpresentedPaymentSql()}
           ),'[]'::jsonb) AS closable_unpresented_payments,
-          dining.id AS ticket_dining_id,dining.amount_minor AS ticket_dining_minor,
+          dr.review AS dining_review,dining.id AS ticket_dining_id,dining.amount_minor AS ticket_dining_minor,
           orders.amount AS persistent_due_minor,
           orders.total_amount_minor, orders.effective_minor AS effective_amount_minor, orders.currency,
           CASE WHEN ${carryoverDebtSql('orders')} THEN orders.amount
@@ -346,6 +353,7 @@ export class PostgresCashierWorkbenchQuery {
           orders.submitted_at::text, orders.created_at::text,
           orders.business_date::text,${cashierCouponRefundReviewCountSql} AS coupon_refund_review_count
         FROM collection_balances AS orders CROSS JOIN table_filter
+        LEFT JOIN dining_reviews dr ON dr.order_id=orders.id
         LEFT JOIN LATERAL ${ticketDiningAvailable?'mbox.ticket_pending_dining(orders.tenant_id,orders.store_id,orders.id)':'(SELECT NULL::uuid AS id,NULL::bigint AS amount_minor WHERE false)'} dining ON true
         JOIN mbox.table_sessions AS session
           ON session.tenant_id = orders.tenant_id
@@ -368,7 +376,7 @@ export class PostgresCashierWorkbenchQuery {
             OR (($4::text <> '' OR $9::text IS NOT NULL)
               AND orders.business_date < $3::date)
             OR (orders.business_date < $3::date AND (
-              ${pendingReview} OR ${bulkOrderFinancialAttentionSql('orders')} OR
+              dr.order_id IS NOT NULL OR ${pendingReview} OR ${bulkOrderFinancialAttentionSql('orders')} OR
               ${cashierCouponRefundReviewCountSql}>0 OR
               ${bulkOrderNeedsCollectionSql('orders')}
               -- Keep a just-collected carryover visible long enough for the
@@ -387,7 +395,7 @@ export class PostgresCashierWorkbenchQuery {
           -- late capture is intentionally retained here for refund handling.
           AND (
             orders.status <> 'cancelled'
-            OR $13::text='history' OR ${carryoverDebtSql('orders')} OR ${pendingReview}
+            OR dr.order_id IS NOT NULL OR $13::text='history' OR ${carryoverDebtSql('orders')} OR ${pendingReview}
             OR ($4::text<>'' AND orders.channel='staff_assisted' AND orders.settlement_mode='table_tab')
             OR EXISTS (
               SELECT 1 FROM mbox.order_payment_facts abandoned_payment
@@ -465,7 +473,7 @@ export class PostgresCashierWorkbenchQuery {
               OR (orders.total_amount_minor=0 AND orders.status NOT IN ('draft','cancelled'))))
             OR ($9='refunded' AND orders.payment_status IN ('partially_refunded','refunded'))
           )
-          AND ($13::text<>'unsettled' OR ${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview})
+          AND ($13::text<>'unsettled' OR dr.order_id IS NOT NULL OR ${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview})
           AND ($15::date IS NULL OR orders.business_date >= $15::date)
           AND ($16::date IS NULL OR orders.business_date <= $16::date)
         ORDER BY ${bulkOrderNeedsCollectionSql('orders')} DESC,
@@ -908,7 +916,7 @@ function assembleView(
   const orders = orderRows.map((order): CashierWorkbenchOrder => {
     const rows = itemsByOrder.get(order.id) ?? []
     const items = rows.map(mapItem)
-    if (order.ticket_dining_minor != null) {
+    if (!order.dining_review && order.ticket_dining_minor != null) {
       const amounts = rows.map(row => asSafeMinor(row.ticket_item_minor ?? 0, 'confirmed dining item'))
       // A legacy snapshot can lack the original portion mapping. Never turn unknown amounts into a waiver.
       if (sumMinor(amounts) === asSafeMinor(order.ticket_dining_minor, 'confirmed dining supplement')) {
@@ -1014,7 +1022,7 @@ function assembleView(
       ...(order.table_session_status==='closed'?{closedDebtRecovery:{
         ...(order.carryover_debt?{kind:'consumption' as const,reviewReason:order.carryover_debt.reviewReason}:{}),
         ...(order.ticket_dining_id?{kind:'ticket_dining' as const,confirmationId:order.ticket_dining_id}:{}),
-        status:order.ticket_dining_id?((order.closed_debt_pending_payment_ids?.length??0)>0?'pending_payment':
+        status:order.dining_review?'ineligible':order.ticket_dining_id?((order.closed_debt_pending_payment_ids?.length??0)>0?'pending_payment':
           ['payment.collect.all_tables','payment.recollect.authorize'].every(capability=>input.capabilities.includes(capability))?'available':'permission_required'):order.carryover_debt?(Number(order.persistent_due_minor)<=0?'settled':order.carryover_debt.eligibility!=='confirmed'?'ineligible':!(order.carryover_collection_allowed??input.capabilities.includes('payment.history.collect'))?'permission_required':'available'):!order.closed_debt_eligible?'ineligible':Number(order.persistent_due_minor)<=0?'settled':
           (order.closed_debt_pending_payment_ids?.length??0)>0?'pending_payment':
           !['payment.collect.all_tables','payment.recollect.authorize'].every(capability=>input.capabilities.includes(capability))?'permission_required':
@@ -1032,8 +1040,9 @@ function assembleView(
       originalAmountMinor,
       stoppedAmountMinor: Math.max(0,originalAmountMinor - totalAmountMinor),
       ...(totalAmountMinor>originalAmountMinor?{receivableIncreaseMinor:totalAmountMinor-originalAmountMinor}:{}),
-      ...(order.ticket_dining_minor!=null?{confirmedTicketDiningMinor:asSafeMinor(order.ticket_dining_minor,'confirmed dining supplement')}:{}),
-      outstandingAmountMinor: asSafeMinor(order.ticket_dining_minor??order.collection_due_minor, 'collectible balance'),
+      ...(order.dining_review?{ticketDiningReview:order.dining_review}:{}),
+      ...(!order.dining_review && order.ticket_dining_minor!=null?{ticketDiningConfirmationId:order.ticket_dining_id??undefined,confirmedTicketDiningMinor:asSafeMinor(order.ticket_dining_minor,'confirmed dining supplement')}:{}),
+      outstandingAmountMinor: order.dining_review ? 0 : asSafeMinor(order.ticket_dining_minor??order.collection_due_minor, 'collectible balance'),
       overCollectedAmountMinor: order.carryover_debt?.eligibility==='review_required'?0:Math.max(0, netCollectedMinor - totalAmountMinor),
       currency: order.currency,
       submittedAt: order.submitted_at,

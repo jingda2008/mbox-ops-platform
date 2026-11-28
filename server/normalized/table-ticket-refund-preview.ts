@@ -15,6 +15,10 @@ export async function ticketRefundPreview(tx:ScopedTransaction,reference:string)
     CASE WHEN lot.membership_id=p.membership_id AND lot.status IN('available','ticket_hold') AND lot.expires_at>statement_timestamp()
       THEN lot.remaining_points ELSE 0 END AS recoverable,
     basis.consumed_minor::text AS "consumedMinor",basis.unresolved,
+    EXISTS(SELECT 1 FROM mbox.ticket_dining_missing_orders(k.tenant_id,k.store_id,k.id)) AS "detailsMissing",
+    EXISTS(SELECT 1 FROM mbox.ticket_dining_attention(k.tenant_id,k.store_id,NULL) issue WHERE issue.case_id=f.id AND step='amount_changed') AS "diningChanged",
+    EXISTS(SELECT 1 FROM mbox.ticket_dining_collections bill WHERE (bill.tenant_id,bill.store_id,bill.case_id)=(k.tenant_id,k.store_id,f.id)
+      AND bill.replaces_id IS NOT NULL AND bill.amount_minor=0 AND bill.superseded_at IS NULL AND bill.consented_at IS NULL) AS "awaitingZeroConsent",
     f.planned_refund_minor AS "plannedRefundMinor",f.auto_review_error AS "autoReviewError",f.id AS "caseId",f.status AS "caseStatus",f.refund_id AS "refundId",cash.status AS "cashStatus"
     FROM mbox.table_ticket_purchases p JOIN mbox.community_activity_registrations r ON(r.tenant_id,r.store_id,r.id)=(p.tenant_id,p.store_id,p.registration_id)
     JOIN mbox.table_ticket_offers o ON(o.tenant_id,o.store_id,o.id)=(p.tenant_id,p.store_id,p.offer_id)
@@ -34,12 +38,12 @@ export async function ticketRefundPreview(tx:ScopedTransaction,reference:string)
     WHERE p.tenant_id=$1 AND p.store_id=$2 AND ${lookup}
     ORDER BY k.ordinal`,[tx.scope.tenantId,tx.scope.storeId,reference])
   return result.rows.map(row=>({...row,previewVersion:createHash('sha256').update(JSON.stringify([
-    row.id,row.memberNo,row.priceMinor,row.giftPoints,row.recoverable,row.consumedMinor,row.unresolved,row.personalRefundClosed,row.refundLimit,row.caseId,row.caseStatus,row.cashStatus,
+    row.id,row.memberNo,row.priceMinor,row.giftPoints,row.recoverable,row.consumedMinor,row.unresolved,row.detailsMissing,row.diningChanged,row.awaitingZeroConsent,row.personalRefundClosed,row.refundLimit,row.caseId,row.caseStatus,row.cashStatus,
   ])).digest('hex')}))
 }
 
 export async function ticketDiningHandoffs(tx:ScopedTransaction){
-  return (await tx.query(`WITH pending AS (
+  return (await tx.query(`WITH attention AS MATERIALIZED (SELECT * FROM mbox.ticket_dining_attention($1,$2,NULL)), pending AS (
     SELECT f.id AS case_id,c.order_id,o.public_id AS order_no,k.id AS ticket,c.amount_minor AS due,c.merchant_minor,f.planned_refund_minor,f.auto_review_error,
       c.consented_at IS NOT NULL AS confirmed,
       pay.id IS NULL OR pay.status IN('failed','closed') AS collectable,
@@ -57,7 +61,11 @@ export async function ticketDiningHandoffs(tx:ScopedTransaction){
   )
   SELECT p.ticket,p.case_id AS "caseId",CASE WHEN p.collectable THEN 'collect' ELSE 'check_receipt' END AS step,
     p.order_no AS "orderNo",p.due::text AS amount
-  FROM pending p WHERE p.confirmed AND p.due>0 AND NOT p.paid
+  FROM pending p WHERE p.confirmed AND p.due>0 AND NOT p.paid AND NOT EXISTS(
+    SELECT 1 FROM attention a WHERE a.case_id=p.case_id AND (a.order_id=p.order_id OR a.order_id IS NULL))
+  UNION ALL
+  SELECT a.ticket,a.case_id,a.step,o.public_id,NULL FROM attention a
+  LEFT JOIN mbox.orders o ON (o.tenant_id,o.store_id,o.id)=($1,$2,a.order_id)
   UNION ALL
   SELECT c.ticket,c.case_id,CASE WHEN c.issue THEN 'issue' ELSE 'review' END,NULL,NULL FROM per_case c
   CROSS JOIN LATERAL mbox.ticket_refund_basis($1,$2,c.ticket) b

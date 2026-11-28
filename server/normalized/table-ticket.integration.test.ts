@@ -785,6 +785,25 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     const initialReceipt=await collect()
     expect(initialReceipt.amountMinor).toBe(6000)
     const k=(await admin.query('SELECT * FROM mbox.table_tickets WHERE tenant_id=$1 AND refunded_at IS NULL',[scope.tenantId])).rows[0]
+    const missing=await admin.query(`DELETE FROM mbox.checkout_portion_order_items map USING mbox.order_items item
+      WHERE item.id=map.order_item_id AND item.order_id=$1 RETURNING map.*`,[order.id])
+    expect(missing.rowCount).toBe(1)
+    try {
+      expect((await run(tx=>ticketRefundPreview(tx,k.id)))[0]).toMatchObject({detailsMissing:true,unresolved:true})
+      await run(async tx=>{
+        await tx.query('SAVEPOINT missing_link')
+        const review=await requestTicketRefund(tx,k.registration_id,k.id,customer,'积分份次待核对')
+        expect(await ticketDiningHandoffs(tx)).toContainEqual(expect.objectContaining({caseId:review.caseId,step:'details_missing'}))
+        await expect(proposeTicketDining(tx,review.caseId,employee,'核对缺失关联')).rejects.toThrow()
+        await expect(submitTicketCashRefund(tx,review.caseId,employee,50000,null)).rejects.toThrow()
+        await tx.query('ROLLBACK TO SAVEPOINT missing_link')
+      })
+    } finally {
+      const link=missing.rows[0]
+      await admin.query(`INSERT INTO mbox.checkout_portion_order_items(tenant_id,store_id,quote_id,portion_id,order_item_id)
+        VALUES($1,$2,$3,$4,$5)`,[link.tenant_id,link.store_id,link.quote_id,link.portion_id,link.order_item_id])
+    }
+    expect((await run(tx=>ticketRefundPreview(tx,k.id)))[0]).toMatchObject({detailsMissing:false,unresolved:false,consumedMinor:'20000'})
     await run(async tx=>{
       await tx.query('SAVEPOINT partial_dish_first')
       const originalCase=await requestTicketRefund(tx,k.registration_id,k.id,customer,'先申请退票再退部分菜款')
@@ -803,7 +822,14 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await tx.query('SAVEPOINT confirmed_before_dish_return')
       await consentTicketDining(tx,oldProposal,customer)
       await returnHalfOfOriginal()
+      await tx.query('SAVEPOINT stale_collection')
       await expect(collectDining(order.id,tx)).rejects.toThrow('原菜款或退菜记录已变化')
+      await tx.query('ROLLBACK TO SAVEPOINT stale_collection')
+      await returnHalfOfOriginal()
+      expect(await proposeTicketDining(tx,originalCase.caseId,employee,'全部退菜后重新确认')).toMatchObject({amountMinor:0})
+      await expect(submitTicketCashRefund(tx,originalCase.caseId,employee,50000,null)).rejects.toThrow()
+      expect(await consentTicketDining(tx,await findProposal(),customer)).toMatchObject({amountMinor:0})
+      expect((await submitTicketCashRefund(tx,originalCase.caseId,employee,50000,null)).caseId).toBe(originalCase.caseId)
       await tx.query('ROLLBACK TO SAVEPOINT confirmed_before_dish_return')
       await returnHalfOfOriginal()
       const f=await requestTicketRefund(tx,k.registration_id,k.id,customer,'先部分退菜后退本票')
@@ -1301,7 +1327,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await expect(consentTicketDining(tx,bill,randomUUID())).rejects.toThrow()
       await expect(collectDining(meal.id,tx)).rejects.toThrow('no outstanding balance')
       expect(await processTicketRefundReviews(tx)).toMatchObject({submitted:0})
-      expect((await ticketDiningHandoffs(tx)).some(r=>r.caseId===personal.caseId)).toBe(false)
+      expect((await ticketDiningHandoffs(tx)).filter(r=>r.caseId===personal.caseId)).toMatchObject([{step:'awaiting_confirmation'}])
       expect((await consentTicketDining(tx,bill,buyer)).amountMinor).toBe(50000)
       expect((await ticketDiningHandoffs(tx)).filter(r=>r.caseId===personal.caseId)).toMatchObject([{step:'collect',amount:'50000'}])
       const mealBalance=async()=>(await tx.query(`WITH ${orderCollectionBalancesCtesSql}
@@ -1467,6 +1493,17 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await expect(consentTicketDining(tx,pairBill.id,buyer)).rejects.toMatchObject({code:'TICKET_DINING_REVIEW'})
       await tx.query('ROLLBACK TO SAVEPOINT another_portion_completed')
       await consentTicketDining(tx,pairBill.id,buyer)
+      await tx.query("UPDATE mbox.order_item_quantity_units SET production_state='ready' WHERE id=$1",[units[0]!.id])
+      expect((await ticketDiningHandoffs(tx)).filter(row=>row.caseId===pairCase.caseId)).toMatchObject([{step:'amount_changed'}])
+      await proposeTicketDining(tx,pairCase.caseId,employee,'两份已完成，发新明细确认')
+      const nextBill=(await tx.query('SELECT id FROM mbox.ticket_dining_collections WHERE replaces_id=$1',[pairBill.id])).rows[0]!
+      await expect(consentTicketDining(tx,pairBill.id,buyer)).rejects.toThrow()
+      expect((await ticketDiningHandoffs(tx)).filter(row=>row.caseId===pairCase.caseId)).toMatchObject([{step:'awaiting_confirmation'}])
+      expect((await consentTicketDining(tx,nextBill.id,buyer)).amountMinor).toBe(9600)
+      await expect(new PaymentRepository(tx).createForOrder({orderId:pair.id,publicId:'STALE'+randomUUID(),provider:'postar',
+        method:'native_qr',principal:{type:'employee',employeeId:employee},ticketDiningConfirmationId:pairBill.id}))
+        .rejects.toThrow('补款确认记录已更新')
+      expect((await collectDining(pair.id,tx)).amountMinor).toBe(9600)
       await tx.query('ROLLBACK TO SAVEPOINT two_portion_supplement')
       await tx.query('SAVEPOINT tab_bundle')
       const root=randomUUID(),part=randomUUID()

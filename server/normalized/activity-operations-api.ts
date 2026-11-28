@@ -74,7 +74,7 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
     return reply.header('cache-control','no-store').send({data:await options.transactions.run(ctx.scope,tx=>ticketRefundReviewQueue(tx,ctx.employeeId),{readOnly:true})})
   }))
   app.get('/staff/activity-operations/ticket-dining-handoffs',async(request,reply)=>handle(reply,async()=>{
-    const ctx=await authorizedAny(options,request,['refund.request','refund.approve','community.activity.cashier'])
+    const ctx=await authorizedAny(options,request,['refund.request','refund.approve','community.activity.cashier','payment.collect.all_tables'])
     return reply.header('cache-control','no-store').send({data:await options.transactions.run(ctx.scope,ticketDiningHandoffs,{readOnly:true})})
   }))
   app.get<{Querystring:{reference:string}}>('/staff/activity-operations/ticket-refund-preview',async(request,reply)=>handle(reply,async()=>{
@@ -107,6 +107,14 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
     const body=object(request.body,'排桌')
     const result=await options.service.assignTicket(ctx,uuid(request.params.id,'票号'),uuid(body.tableId,'桌号'),
       body.reservationPublicId?publicId(body.reservationPublicId):null,idempotencyKey(request))
+    return reply.send({data:result.value,meta:{replayed:result.replayed}})
+  }))
+  app.post<{Params:{id:string}}>('/staff/activity-operations/table-ticket-refunds/:id/retry',async(request,reply)=>handle(reply,async()=>{
+    const ctx=await authorized(options,request,['refund.request'])
+    const body=object(request.body,'原案核对')
+    if(body.confirmedUnpaid!==true)throw new ActivityOperationsError('请先核实原渠道确实未退款','TICKET_RETRY_CONFIRMATION',400)
+    const result=await options.service.retryTicketRefund(ctx,uuid(request.params.id,'退票案'),uuid(body.failedRefundId,'失败退款'),
+      text(body.evidence,'核对凭据',4,500),idempotencyKey(request))
     return reply.send({data:result.value,meta:{replayed:result.replayed}})
   }))
   app.post<{Params:{id:string}}>('/staff/activity-operations/table-ticket-refunds/:id/submit',async(request,reply)=>handle(reply,async()=>{
@@ -260,6 +268,7 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
     const saleUntil=body.saleUntil===undefined?undefined:body.saleUntil?timestamp(body.saleUntil,'停售时间'):null
     if(saleFrom && saleUntil && saleUntil<=saleFrom)throw invalid('停售时间须晚于开售时间')
     if(body.recommendInCommunity!==undefined && typeof body.recommendInCommunity!=='boolean')throw invalid('请选择是否在超嗨推荐')
+    if(body.allowWaitlist!==undefined && typeof body.allowWaitlist!=='boolean')throw invalid('请选择是否允许等位售票')
     let draftTableIds:string[]|undefined
     if(body.draftTableIds!==undefined){
       if(!Array.isArray(body.draftTableIds) || body.draftTableIds.length<1 || body.draftTableIds.length>200)
@@ -268,6 +277,7 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
       if(new Set(draftTableIds.map(id=>id.toLowerCase())).size!==draftTableIds.length)throw invalid('桌台不能重复选择')
     }
     const offer = {
+      ...(body.allowWaitlist===undefined?{}:{allowWaitlist:body.allowWaitlist}),
       ...(draftTableIds===undefined?{}:{draftTableIds}),
       ...(body.expectedTermsVersion===undefined?{}:{expectedTermsVersion:integer(body.expectedTermsVersion,'公示版本',1,2147483647)}),
       ...(body.recommendInCommunity===undefined?{}:{recommendInCommunity:body.recommendInCommunity}),
@@ -288,6 +298,15 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
     }
     const result=await options.service.saveTicketOffer(context,activityId,offer,key)
     return reply.code(result.replayed?200:201).send({data:result.value,meta:{replayed:result.replayed}})
+  }))
+  app.post<{Params:{registrationPublicId:string}}>('/staff/activity-operations/registrations/:registrationPublicId/arrivals',async(request,reply)=>handle(reply,async()=>{
+    const ctx=await authorizedAny(options,request,['community.activity.manage','community.activity.verify'])
+    const body=object(request.body,'原单到场登记')
+    const result=await options.service.serviceCommand(ctx,publicId(request.params.registrationPublicId),{
+      action:'register_arrival',arrivedCount:integer(body.arrivedCount,'本次到场人数',1,50),
+      expectedAdmittedCount:integer(body.expectedAdmittedCount,'原已到场人数',0,2147483647),
+    },idempotencyKey(request))
+    return reply.send({data:result.value,meta:{replayed:result.replayed}})
   }))
   app.post('/staff/activity-operations/scan',async(request,reply)=>handle(reply,async()=>{const context=await authorizedAny(options,request,['community.activity.view','community.activity.manage','community.activity.verify']);return reply.send({data:await options.service.scanService(context,text(object(request.body,'扫码').code,'套餐核销码',10,300))})}))
   app.get<{Params:{registrationPublicId:string}}>('/staff/activity-operations/registrations/:registrationPublicId/service',async(request,reply)=>handle(reply,async()=>{const context=await authorizedAny(options,request,['community.activity.view','community.activity.manage','community.activity.verify']);return reply.send({data:await options.service.serviceView(context,publicId(request.params.registrationPublicId))})}))

@@ -112,6 +112,7 @@
     <view a:if="{{registration && !creatingPurchase}}" class="registration-status">
       <view class="registration-status__head"><text>{{registration.statusText}}</text><text a:if="{{registration.resolutionText}}">付款：{{registration.resolutionText}}</text></view>
       <text a:if="{{registration.stateGuide}}" class="registration-state-guide">{{registration.stateGuide}}</text>
+      <view a:if="{{registration.ticketNo}}" class="admission-number"><text>入场套餐票号</text><text class="admission-serial">{{registration.ticketNo}}</text></view>
       <text>报名编号 {{registration.referenceText}}</text>
       <text a:for="{{registration.selectionSummary}}" a:key="*this">本份已选：{{item}}</text>
       <text a:if="{{registration.note}}">本份备注：{{registration.note}}</text>

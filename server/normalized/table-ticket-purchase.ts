@@ -1,3 +1,4 @@
+import {ScopedTicketHoldRepository} from './scoped-ticket-hold-repository.js'
 import {createHash,randomUUID} from 'node:crypto'
 import type {ActivityContactProtectionKeyring} from './personal-contact-protection.js'
 import {CustomerExperienceRequestError} from './customer-experience-repository.js'
@@ -21,25 +22,33 @@ const currentOffers = `
     (SELECT array_agg(d.code ORDER BY d.code) FROM mbox.scoped_ticket_offer_membership frozen
       JOIN mbox.tables d ON (d.tenant_id,d.store_id)=(frozen.tenant_id,frozen.store_id) AND d.id=ANY(frozen.table_ids)
       WHERE (frozen.tenant_id,frozen.store_id,frozen.offer_id)=(o.tenant_id,o.store_id,o.id)) AS "deskCodes",
-    o.name, ar.name AS "areaName", a.title, a.cover_url AS "coverUrl", a.activity_details AS "activityDetails",
+    o.allow_waitlist AS "allowWaitlist",o.draft_table_ids AS "deskIds",o.name, ar.name AS "areaName", a.title, a.cover_url AS "coverUrl", a.activity_details AS "activityDetails",
     c.code AS "categoryCode", c.display_name AS "categoryName", c.sort_order AS "categorySortOrder",
     p.code AS "categoryParentCode", p.display_name AS "categoryParentName", coalesce(p.sort_order,c.sort_order) AS "topCategorySortOrder", a.starts_at::text AS "startsAt",a.ends_at::text AS "endsAt",
     o.recommend_in_community AS "recommendInCommunity",o.price_minor AS "priceMinor",o.gift_points AS "giftPoints", a.assembly_location AS location,
-    et.version AS "eventTermsVersion",concat_ws(chr(10),'本票首次验票入场后，不支持因个人原因退票。',et.refund_schedule) AS "refundSchedule",et.organizer,et.seller,et.approval_reference AS "approvalReference",et.performers,et.duration_minutes AS "durationMinutes",et.program_note AS "programNote",et.service_contact AS "serviceContact",a.refund_policy_summary AS "refundSummary",md5(concat_ws(':','first_admission',a.refund_policy_version,et.id::text)) AS "refundVersion",
+    et.version AS "eventTermsVersion",concat_ws(chr(10),'本票首次验票入场后，不支持因个人原因退票。',CASE WHEN o.allow_waitlist THEN '本票允许等位售卖，付款后不保证立即有桌，满桌时由门店安排等位。' END,et.refund_schedule) AS "refundSchedule",et.organizer,et.seller,et.approval_reference AS "approvalReference",et.performers,et.duration_minutes AS "durationMinutes",et.program_note AS "programNote",et.service_contact AS "serviceContact",a.refund_policy_summary AS "refundSummary",md5(concat_ws(':','first_admission',a.refund_policy_version,et.id::text)) AS "refundVersion",
     a.safety_policy_version AS "safetyVersion",a.safety_acknowledgement_text AS "safetySummary",
     a.capacity,a.payment_deadline_minutes AS "paymentMinutes",
     to_char((mbox.table_ticket_expiry(statement_timestamp())-interval '1 second') AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS "validThroughIfPaidToday",
-    mbox.table_ticket_area_remaining(o.tenant_id,o.store_id,o.area_id,a.starts_at,a.ends_at) AS remaining,
-    (SELECT max(t.capacity) FROM mbox.tables t WHERE (t.tenant_id,t.store_id,t.area_id)=(o.tenant_id,o.store_id,o.area_id)
-      AND t.status='available') AS "seatsPerTable"
+    CASE WHEN o.allow_waitlist THEN greatest(0,(a.capacity-mbox.ticket_event_committed(o.tenant_id,o.store_id,a.id))/nullif(desks.seats,0))::int
+      ELSE least(mbox.table_ticket_area_remaining(o.tenant_id,o.store_id,o.area_id,a.starts_at,a.ends_at),
+        CASE WHEN o.draft_table_ids IS NOT NULL THEN desks.free END) END AS remaining,
+    desks.seats AS "seatsPerTable"
   FROM current_offers o JOIN mbox.community_activities a ON (a.tenant_id,a.store_id,a.id)=(o.tenant_id,o.store_id,o.activity_id)
   JOIN mbox.table_ticket_event_terms et ON(et.tenant_id,et.store_id,et.activity_id,et.id)=(o.tenant_id,o.store_id,o.activity_id,o.event_terms_id)
   JOIN mbox.areas ar ON (ar.tenant_id,ar.store_id,ar.id)=(o.tenant_id,o.store_id,o.area_id)
+  CROSS JOIN LATERAL (SELECT max(t.capacity) AS seats,count(*) FILTER (WHERE NOT EXISTS (
+    SELECT 1 FROM mbox.reservation_table_locks l WHERE (l.tenant_id,l.store_id,l.table_id)=(t.tenant_id,t.store_id,t.id)
+      AND l.status IN('held','confirmed') AND l.reserved_during && tstzrange(a.starts_at,a.ends_at,'[)'))
+    AND NOT EXISTS (SELECT 1 FROM mbox.table_sessions s WHERE (s.tenant_id,s.store_id,s.table_id)=(t.tenant_id,t.store_id,t.id)
+      AND s.status IN('open','closing') AND s.opened_at<a.ends_at AND a.starts_at<=statement_timestamp()))::int AS free
+    FROM mbox.tables t WHERE (t.tenant_id,t.store_id,t.area_id)=(o.tenant_id,o.store_id,o.area_id)
+      AND t.status='available' AND (o.draft_table_ids IS NULL OR t.id=ANY(o.draft_table_ids))) desks
   LEFT JOIN mbox.menu_categories c ON (c.tenant_id,c.store_id,c.code)=(o.tenant_id,o.store_id,o.category_code)
   LEFT JOIN mbox.menu_categories p ON (p.tenant_id,p.store_id,p.code)=(c.tenant_id,c.store_id,c.parent_code)
   WHERE o.status='published'
-    AND NOT EXISTS (SELECT 1 FROM mbox.scoped_ticket_offer_membership frozen
-      WHERE (frozen.tenant_id,frozen.store_id,frozen.offer_id)=(o.tenant_id,o.store_id,o.id))
+    AND (o.draft_table_ids IS NOT NULL OR NOT EXISTS (SELECT 1 FROM mbox.scoped_ticket_offer_membership frozen
+      WHERE (frozen.tenant_id,frozen.store_id,frozen.offer_id)=(o.tenant_id,o.store_id,o.id)))
     AND NOT (SELECT latest.requires_named_attendees FROM mbox.table_ticket_event_terms latest
     WHERE(latest.tenant_id,latest.store_id,latest.activity_id)=(o.tenant_id,o.store_id,o.activity_id) ORDER BY latest.version DESC LIMIT 1)
     AND ar.status='active' AND a.visibility='public' AND a.status='published'
@@ -48,7 +57,7 @@ const currentOffers = `
     AND (o.visible_from IS NULL OR o.visible_from<=clock_timestamp()) AND (o.visible_until IS NULL OR o.visible_until>clock_timestamp())
 `
 interface Offer extends Record<string,unknown> {
-  id:string;activityId:string;activityPublicId:string;areaId:string;name:string;areaName:string;deskCodes:string[]|null;startsAt:string;endsAt:string
+  id:string;activityId:string;activityPublicId:string;areaId:string;name:string;areaName:string;allowWaitlist:boolean;deskIds:string[]|null;deskCodes:string[]|null;startsAt:string;endsAt:string
   title:string;priceMinor:number;giftPoints:number;capacity:number;paymentMinutes:number;remaining:number
   ticketPaymentsEnabled:boolean;seatsPerTable:number|null;refundSummary:string;refundVersion:string;safetyVersion:string;safetySummary:string;serviceContact:string;eventTermsVersion:number
 }
@@ -56,8 +65,8 @@ export async function publicTableTickets(tx:ScopedTransaction,recommendedOnly=fa
   return (await tx.query<Offer>(currentOffers+(recommendedOnly?' AND o.recommend_in_community':'')+' ORDER BY a.starts_at,o.price_minor,o.id',[tx.scope.tenantId,tx.scope.storeId])).rows
 }
 export async function memberTicketReservations(tx:ScopedTransaction,customer:string){
-  return (await tx.query<{id:string;reservationId:string;reference:string;tableName:string;areaId:string;startsAt:string;endsAt:string}>(`
-    SELECT l.id,r.id AS "reservationId",r.public_id AS reference,t.display_name AS "tableName",t.area_id AS "areaId",
+  return (await tx.query<{id:string;reservationId:string;reference:string;tableId:string;tableName:string;areaId:string;startsAt:string;endsAt:string}>(`
+    SELECT l.id,r.id AS "reservationId",r.public_id AS reference,t.id AS "tableId",t.display_name AS "tableName",t.area_id AS "areaId",
       lower(l.reserved_during)::text AS "startsAt",upper(l.reserved_during)::text AS "endsAt"
     FROM mbox.reservations r JOIN mbox.reservation_table_locks l ON (l.tenant_id,l.store_id,l.reservation_id)=(r.tenant_id,r.store_id,r.id)
     JOIN mbox.tables t ON(t.tenant_id,t.store_id,t.id)=(l.tenant_id,l.store_id,l.table_id)
@@ -108,13 +117,13 @@ export async function buyTableTickets(tx:ScopedTransaction,customerId:string,inp
     if (!policy.rows[0]?.online_payment_enabled) throw new CustomerExperienceRequestError('本场线上收款尚未启用','ACTIVITY_PAYMENT_AUTHORITY_NOT_CONFIGURED',503)
   }
   const original=input.reservationLockId?(await memberTicketReservations(tx,customerId)).find(r=>r.id===input.reservationLockId
-    && r.areaId===offer.areaId && Date.parse(r.startsAt)<=Date.parse(offer.startsAt) && Date.parse(r.endsAt)>=Date.parse(offer.endsAt)):null
+    && (!offer.deskIds || offer.deskIds.includes(r.tableId)) && r.areaId===offer.areaId && Date.parse(r.startsAt)<=Date.parse(offer.startsAt) && Date.parse(r.endsAt)>=Date.parse(offer.endsAt)):null
   if(input.reservationLockId && !original)throw new CustomerExperienceRequestError('原预约的会员、桌区、时段或占用情况已变化','TICKET_RESERVATION_MISMATCH',409)
   const capacity=await readReservationCapacity(tx,offer.startsAt,offer.endsAt,original?.reservationId??null)
   const committed=(await tx.query<{seats:number}>(`SELECT mbox.ticket_event_committed($1,$2,$3)::int seats`,[...scope,offer.activityId])).rows[0]!.seats
   const seats=input.quantity*(offer.seatsPerTable??0)
   if (!Number.isSafeInteger(input.quantity)||input.quantity<1 || !seats || input.quantity>offer.remaining+(original?1:0) ||
-      committed+seats>offer.capacity || seats+Number(capacity.committed_guests)>Number(capacity.total_capacity))
+      committed+seats>offer.capacity || (!offer.allowWaitlist && seats+Number(capacity.committed_guests)>Number(capacity.total_capacity)))
     throw new CustomerExperienceRequestError('该场次或桌区余量不足，请调整桌数','TICKET_CAPACITY_FULL',409)
   const total=offer.priceMinor*input.quantity
   const registered=(await tx.query<{id:string}>(`
@@ -127,9 +136,10 @@ export async function buyTableTickets(tx:ScopedTransaction,customerId:string,inp
       least(clock_timestamp()+make_interval(mins=>$9),$10::timestamptz),least(clock_timestamp()+make_interval(mins=>$9),$10::timestamptz),
       $11::jsonb,$12,$13,clock_timestamp(),$16,'full',$15,$7,4,$14,true) RETURNING id`,
     [...scope,registrationPublicId,offer.activityId,buyer.customer_id,buyer.membership_id,total,key,offer.paymentMinutes,offer.endsAt,
-      JSON.stringify({personalRefundUntil:'first_admission',policyVersion:offer.refundVersion,summary:offer.refundSummary,schedule:offer.refundSchedule,serviceContact:offer.serviceContact,eventTermsVersion:offer.eventTermsVersion,priceMinor:offer.priceMinor,giftPoints:offer.giftPoints,offerId:offer.id,area:offer.areaName,...(offer.deskCodes?.length?{deskCodes:offer.deskCodes}:{}),startsAt:offer.startsAt,endsAt:offer.endsAt}),offer.safetyVersion,offer.refundVersion,seats,cash?'cash':'jsapi',cash?'staff_assisted':'mini_program'])).rows[0]!
+      JSON.stringify({personalRefundUntil:'first_admission',policyVersion:offer.refundVersion,summary:offer.refundSummary,schedule:offer.refundSchedule,serviceContact:offer.serviceContact,eventTermsVersion:offer.eventTermsVersion,priceMinor:offer.priceMinor,giftPoints:offer.giftPoints,offerId:offer.id,allowWaitlist:offer.allowWaitlist,area:offer.areaName,...(offer.deskCodes?.length?{deskCodes:offer.deskCodes}:{}),startsAt:offer.startsAt,endsAt:offer.endsAt}),offer.safetyVersion,offer.refundVersion,seats,cash?'cash':'jsapi',cash?'staff_assisted':'mini_program'])).rows[0]!
   await tx.query(`INSERT INTO mbox.table_ticket_purchases(tenant_id,store_id,registration_id,offer_id,quantity,membership_id,contact_id,starts_at,ends_at,original_lock_id)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[...scope,registered.id,offer.id,input.quantity,buyer.membership_id,buyer.contact_id,offer.startsAt,offer.endsAt,original?.id??null])
+  if(offer.deskIds && !offer.allowWaitlist)await new ScopedTicketHoldRepository(tx).acquirePending(registered.id)
   if (!protection.revealPhone) throw new CustomerExperienceRequestError('会员联系方式服务暂不可用','TICKET_CONTACT_UNAVAILABLE',503)
   const phone=protection.revealPhone({encryptedValue:buyer.encrypted_value,contactHash:buyer.contact_hash,encryptionKeyId:buyer.contact_encryption_key_id})
   const captured=protection.protect(phone.replace(/^\+86/,''))

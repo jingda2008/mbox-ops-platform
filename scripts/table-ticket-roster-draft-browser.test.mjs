@@ -32,8 +32,8 @@ const api={
       return {data:{areaId:'new',tableIds:body.tableIds}}
     }
     requests.push(body)
-    if(body.status !== 'draft')throw Error('非草稿调用')
-    rows=rows.map(row=>row.areaId===body.areaId?{...row,id:'draft',version:(row.version??0)+1,status:'draft',name:body.name,
+    if(!['published','draft'].includes(body.status))throw Error('无效状态')
+    rows=rows.map(row=>row.areaId===body.areaId?{...row,id:'draft',version:(row.version??0)+1,status:body.status,allowWaitlist:body.allowWaitlist,name:body.name,
       priceMinor:body.priceMinor,giftPoints:body.giftPoints,draftTableIds:body.draftTableIds}:row)
     document.querySelector('output').textContent=JSON.stringify(requests)
     return {data:{}}
@@ -67,7 +67,7 @@ test('desktop and mobile explicitly select and persist only confirmed tables; st
         const save=page.getByRole('button',{name:'保存草稿',exact:true})
         await save.waitFor()
         assert.equal(await page.getByText(/OLD9[89]|99 桌/).count(),0)
-        assert.equal(await page.getByRole('button',{name:/发布|上架/}).count(),0)
+        assert.equal(await page.getByRole('button',{name:'保存并发布票档'}).count(),1)
         assert.equal(await page.getByRole('checkbox',{name:'A01',exact:true}).isChecked(),false)
         await page.getByLabel('每桌售价（元）').fill('500')
         await save.click()
@@ -106,11 +106,13 @@ test('desktop and mobile explicitly select and persist only confirmed tables; st
         await page.getByRole('status').filter({hasText:'本区名单已保存'}).waitFor()
         assert.equal(await page.getByLabel('N01',{exact:true}).isChecked(),false)
         await page.getByLabel('N01',{exact:true}).check()
-        assert.equal(await page.getByRole('button',{name:'保存并发布票档'}).count(),0)
-        await save.click()
-        await page.getByRole('status').filter({hasText:'票档草稿已保存'}).waitFor()
+        await page.getByLabel('每张赠送积分').fill('0')
+        await page.getByLabel('允许满桌时售票，顾客到店等位').check()
+        await page.getByRole('button',{name:'保存并发布票档'}).click()
+        await page.getByRole('status').filter({hasText:'票档版本已发布'}).waitFor()
+        assert.equal(JSON.parse(await page.locator('output').textContent()).at(-1).allowWaitlist,true)
         assert.deepEqual(JSON.parse(await page.locator('output').textContent()).at(-1).draftTableIds,['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'])
-        assert.equal(await page.getByRole('button',{name:/发布|上架/}).count(),0)
+        assert.equal(await page.getByRole('button',{name:'保存并发布票档'}).count(),1)
       }finally{await page.close()}
     }
   }finally{await browser?.close();await server.close()}

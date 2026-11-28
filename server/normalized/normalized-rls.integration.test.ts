@@ -151,9 +151,9 @@ integration('normalized runtime role and RLS integration', () => {
           JOIN pg_namespace namespace ON namespace.oid = sequence.relnamespace
           WHERE namespace.nspname = 'mbox'
             AND sequence.relkind = 'S'
-            -- Financial stamping and channel ledger identity counters are private.
+            -- Financial, channel ledger and ticket identity counters are private.
             -- Identity inserts do not need direct sequence access; assert denial below.
-            AND sequence.relname NOT IN ('financial_fact_sequence', 'channel_ledger_sequence_seq')
+            AND sequence.relname NOT IN ('financial_fact_sequence', 'channel_ledger_sequence_seq', 'table_tickets_ticket_serial_seq')
             AND (
               NOT has_sequence_privilege(
                 'mbox_runtime', format('%I.%I', namespace.nspname, sequence.relname), 'USAGE'
@@ -197,10 +197,10 @@ integration('normalized runtime role and RLS integration', () => {
       JOIN pg_roles runtime ON runtime.rolname = 'mbox_runtime'
       WHERE namespace.nspname = 'mbox'
         AND sequence.relkind = 'S'
-        AND sequence.relname IN ('financial_fact_sequence', 'channel_ledger_sequence_seq')
+        AND sequence.relname IN ('financial_fact_sequence', 'channel_ledger_sequence_seq', 'table_tickets_ticket_serial_seq')
       ORDER BY sequence.relname
     `)
-    expect(privateCounter.rows).toEqual(['channel_ledger_sequence_seq', 'financial_fact_sequence'].map(name => ({
+    expect(privateCounter.rows).toEqual(['channel_ledger_sequence_seq', 'financial_fact_sequence', 'table_tickets_ticket_serial_seq'].map(name => ({
       name,
       owner_not_runtime: true,
       runtime_usage: false,

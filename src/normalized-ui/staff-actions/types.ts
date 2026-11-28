@@ -54,6 +54,7 @@ export interface StaffActionTableSession {
   netCollectedAmountMinor?: number
   diningOriginalMinor?:number
   diningPoints?:number
+  diningRestoredPoints?:number
   diningTicket?:boolean
   orderAmountMinor?: number
 }

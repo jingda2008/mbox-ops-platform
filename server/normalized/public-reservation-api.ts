@@ -1204,7 +1204,11 @@ export async function readReservationCapacity(
             OR (
               reservation.status = 'pending'
               AND (
-                (reservation.source NOT IN ('wechat', 'online') AND (
+                (reservation.source NOT IN ('wechat', 'online')
+                 AND NOT EXISTS (SELECT 1 FROM mbox.reservation_table_locks l
+                   JOIN mbox.scoped_ticket_hold_identity h ON (h.tenant_id,h.store_id,h.reservation_lock_id)=(l.tenant_id,l.store_id,l.id)
+                   WHERE (l.tenant_id,l.store_id,l.reservation_id)=(reservation.tenant_id,reservation.store_id,reservation.id))
+                 AND (
                   -- Legacy native pending bookings lose their capacity claim when
                   -- every physical hold expires. Keep unassigned admissions counted.
                   NOT EXISTS (SELECT 1 FROM mbox.reservation_table_locks physical

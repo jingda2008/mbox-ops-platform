@@ -25,7 +25,7 @@ export class CashierMutationCoordinator {
     // A read refresh may replace the original carryover basis with a remaining
     // balance after the server committed but the response was lost. Recover
     // that original collection, never turn the refreshed body into a second receipt.
-    if(action.startsWith('manual-payment-')||action.startsWith('cashier-online-payment-')){
+    if(action.startsWith('manual-payment-')||action.startsWith('cashier-online-payment-')||action.startsWith('package-arrival-')){
       const original=[...this.pending.entries()].find(([signature])=>signature.startsWith(`${action}:`))
       if(original)return {signature:original[0],...original[1]}
     }

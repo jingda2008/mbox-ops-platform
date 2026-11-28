@@ -8,7 +8,8 @@ import {readCheckoutPoints,type CheckoutPointsView} from './checkout-points-view
 import {closedDebtEligibilitySql,localUnpresentedPaymentSql} from './closed-debt-recovery.js'
 import {canonicalTableCode} from '../../src/shared/table-code-alias.js'
 import {historyTableIdSql} from './history-table-filter.js'
-import {approvedFailedRefundReservesSql} from './refund-attempt-sql.js'
+import {approvedFailedRefundReservesSql,failedActivityRefundReservesSql} from './refund-attempt-sql.js'
+import {settledPackageCompensationSql,packageAdmittedCountSql} from './activity-package-summary-sql.js'
 import {fullyWaivedQuantityItemSql,unreservedOrderExcessSql} from './quantity-late-capture-refund.js'
 import type {
   CashierPaymentMethod as PaymentMethod,
@@ -68,6 +69,7 @@ interface OrderRow extends Record<string, unknown> {
   channel: string
   status: string
   payment_status: string
+  dining_review?: CashierWorkbenchOrder['ticketDiningReview']
   ticket_dining_id?: string | null
   ticket_dining_minor?: string | number | null
   collection_due_minor: string | number
@@ -80,6 +82,9 @@ interface OrderRow extends Record<string, unknown> {
 }
 
 interface ItemRow extends Record<string, unknown> {
+  product_id?: string
+  unit_states?: NonNullable<CashierWorkbenchItem['ticketPortions']>['states']
+  ticket_item_minor?: string | number | null
   fully_waived_quantity?:boolean
   id: string
   order_id: string
@@ -166,6 +171,10 @@ interface RecollectionAuthorizationRow extends Record<string, unknown> {
 }
 
 interface ActivityRegistrationRow extends Record<string, unknown> {
+  reserved_seats: number
+  admitted_count: number | null
+  compensation_minor: string | number | null
+  admission_ticket_no: string | null
   cash_ticket_pending: boolean
   cash_ticket_due_at: string | null
   service_version: number
@@ -198,6 +207,7 @@ interface ActivityRegistrationRow extends Record<string, unknown> {
   payment_succeeded_at: string | null
   payment_created_at: string | null
   refund_id: string | null
+  refund_ticket_no: string | null
   refund_public_id: string | null
   refund_provider_refund_id: string | null
   refund_amount_minor: string | number | null
@@ -267,14 +277,16 @@ export class PostgresCashierWorkbenchQuery {
     const canViewStoreWide = STORE_WIDE_WORKBENCH_CAPABILITIES.some((capability) =>
       input.capabilities.includes(capability),
     )
-    const canUseActivityCashier = (input.collectionScope??'workbench')==='workbench'&&input.capabilities.includes('community.activity.cashier')
+    const byTicketNumber=/^[a-z][0-9]{6}$/i.test(normalizedQuery)
+    const canUseActivityCashier = input.capabilities.includes('community.activity.cashier')
+      && ((input.collectionScope??'workbench')==='workbench' || byTicketNumber)
     return this.transactions.run(input.scope, async (transaction) => {
       // Statistics refreshes can push this RLS-heavy interactive read above
       // JIT's cost threshold, spending seconds compiling a millisecond query.
       // SET LOCAL restores pooled connections on both commit and rollback.
       await transaction.query('SET LOCAL jit = off')
       const refundApprovalLimits=input.capabilities.includes('refund.approve')?await readRefundApprovalLimits(transaction,input.employeeId):{}
-      const schema=(await transaction.query<{present:boolean;direct:boolean;ticket_dining:boolean}>(`SELECT to_regclass('mbox.order_carryover_reviews') IS NOT NULL AS present, to_regprocedure('mbox.employee_can_collect_carryover(uuid,uuid,uuid,uuid)') IS NOT NULL AS direct, ${ticketDiningAvailableSql} AS ticket_dining`)).rows[0]
+      const schema=(await transaction.query<{present:boolean;direct:boolean;ticket_dining:boolean;dining_attention:boolean}>(`SELECT to_regclass('mbox.order_carryover_reviews') IS NOT NULL AS present, to_regprocedure('mbox.employee_can_collect_carryover(uuid,uuid,uuid,uuid)') IS NOT NULL AS direct, ${ticketDiningAvailableSql} AS ticket_dining, to_regprocedure('mbox.ticket_dining_attention(uuid,uuid,uuid[])') IS NOT NULL AS dining_attention`)).rows[0]
       const ticketDiningAvailable=schema?.ticket_dining===true
       const reviewSchema=schema?.present===true
       const directCollectionSchema=schema?.direct===true
@@ -297,6 +309,12 @@ export class PostgresCashierWorkbenchQuery {
           ) carryover_payment ON true
           WHERE carryover_refund.tenant_id=$1 AND carryover_refund.store_id=$2
             AND carryover_refund.status IN ('requested','approved','processing')
+        ), dining_reviews AS MATERIALIZED (
+          ${schema?.dining_attention ? `SELECT DISTINCT ON(order_id) order_id,
+            jsonb_build_object('ticket',ticket,'step',step,'previousMinor',previous_minor,'currentMinor',current_minor) AS review
+            FROM mbox.ticket_dining_collection_attention($1,$2,NULL)
+            ORDER BY order_id,CASE step WHEN 'details_missing' THEN 0 WHEN 'amount_changed' THEN 1 ELSE 2 END,case_id`
+          : 'SELECT NULL::uuid AS order_id,NULL::jsonb AS review WHERE false'}
         ), table_filter AS (SELECT ${historyTableIdSql('$4','$11')} AS id)
         SELECT orders.id, orders.public_id, table_row.code AS table_code,
           area.id AS area_id,area.name AS area_name,
@@ -306,7 +324,7 @@ export class PostgresCashierWorkbenchQuery {
           ${directCollectionSchema?"CASE WHEN session.status='closed' THEN mbox.employee_can_collect_carryover(orders.tenant_id,orders.store_id,$6::uuid,orders.id) ELSE false END":'NULL::boolean'} AS carryover_collection_allowed,
           ${pendingReview} AS tab_review_pending,
           ${reviewSchema ? "(SELECT jsonb_build_object('amountMinor',decision.amount_minor,'reason',decision.reason,'createdAt',decision.created_at) FROM mbox.order_carryover_review_decisions decision WHERE (decision.tenant_id,decision.store_id,decision.order_id)=(orders.tenant_id,orders.store_id,orders.id))" : 'NULL::jsonb'} AS tab_review_decision,
-          count(*) OVER()::text AS matched_count,sum(orders.amount) OVER()::text AS matched_due_minor,
+          count(*) OVER()::text AS matched_count,sum(CASE WHEN dr.order_id IS NULL THEN orders.amount ELSE 0 END) OVER()::text AS matched_due_minor,
           (SELECT jsonb_build_object('eligibility',mbox.carryover_collection_eligibility(d.tenant_id,d.store_id,d.order_id),'receivableMinor',d.receivable_minor,'reviewReason',COALESCE(d.review_reason,'存在退款或关桌后金额调整，请核对原单及实收后处理')) FROM mbox.order_carryover_debts d WHERE (d.tenant_id,d.store_id,d.order_id)=(orders.tenant_id,orders.store_id,orders.id)) AS carryover_debt,
           CASE WHEN session.status='closed' THEN ${closedDebtEligibilitySql()} ELSE false END AS closed_debt_eligible,
           ARRAY(SELECT payment.id FROM mbox.order_payment_facts payment WHERE (payment.tenant_id,payment.store_id,payment.order_id)=(orders.tenant_id,orders.store_id,orders.id)
@@ -335,7 +353,7 @@ export class PostgresCashierWorkbenchQuery {
             WHERE (fact.tenant_id,fact.store_id,fact.order_id)=(orders.tenant_id,orders.store_id,orders.id)
               AND session.status='closed' AND ${localUnpresentedPaymentSql()}
           ),'[]'::jsonb) AS closable_unpresented_payments,
-          dining.id AS ticket_dining_id,dining.amount_minor AS ticket_dining_minor,
+          dr.review AS dining_review,dining.id AS ticket_dining_id,dining.amount_minor AS ticket_dining_minor,
           orders.amount AS persistent_due_minor,
           orders.total_amount_minor, orders.effective_minor AS effective_amount_minor, orders.currency,
           CASE WHEN ${carryoverDebtSql('orders')} THEN orders.amount
@@ -343,6 +361,7 @@ export class PostgresCashierWorkbenchQuery {
           orders.submitted_at::text, orders.created_at::text,
           orders.business_date::text,${cashierCouponRefundReviewCountSql} AS coupon_refund_review_count
         FROM collection_balances AS orders CROSS JOIN table_filter
+        LEFT JOIN dining_reviews dr ON dr.order_id=orders.id
         LEFT JOIN LATERAL ${ticketDiningAvailable?'mbox.ticket_pending_dining(orders.tenant_id,orders.store_id,orders.id)':'(SELECT NULL::uuid AS id,NULL::bigint AS amount_minor WHERE false)'} dining ON true
         JOIN mbox.table_sessions AS session
           ON session.tenant_id = orders.tenant_id
@@ -365,7 +384,7 @@ export class PostgresCashierWorkbenchQuery {
             OR (($4::text <> '' OR $9::text IS NOT NULL)
               AND orders.business_date < $3::date)
             OR (orders.business_date < $3::date AND (
-              ${pendingReview} OR ${bulkOrderFinancialAttentionSql('orders')} OR
+              dr.order_id IS NOT NULL OR ${pendingReview} OR ${bulkOrderFinancialAttentionSql('orders')} OR
               ${cashierCouponRefundReviewCountSql}>0 OR
               ${bulkOrderNeedsCollectionSql('orders')}
               -- Keep a just-collected carryover visible long enough for the
@@ -384,7 +403,7 @@ export class PostgresCashierWorkbenchQuery {
           -- late capture is intentionally retained here for refund handling.
           AND (
             orders.status <> 'cancelled'
-            OR $13::text='history' OR ${carryoverDebtSql('orders')} OR ${pendingReview}
+            OR dr.order_id IS NOT NULL OR $13::text='history' OR ${carryoverDebtSql('orders')} OR ${pendingReview}
             OR ($4::text<>'' AND orders.channel='staff_assisted' AND orders.settlement_mode='table_tab')
             OR EXISTS (
               SELECT 1 FROM mbox.order_payment_facts abandoned_payment
@@ -462,7 +481,7 @@ export class PostgresCashierWorkbenchQuery {
               OR (orders.total_amount_minor=0 AND orders.status NOT IN ('draft','cancelled'))))
             OR ($9='refunded' AND orders.payment_status IN ('partially_refunded','refunded'))
           )
-          AND ($13::text<>'unsettled' OR ${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview})
+          AND ($13::text<>'unsettled' OR dr.order_id IS NOT NULL OR ${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview})
           AND ($15::date IS NULL OR orders.business_date >= $15::date)
           AND ($16::date IS NULL OR orders.business_date <= $16::date)
         ORDER BY ${bulkOrderNeedsCollectionSql('orders')} DESC,
@@ -490,12 +509,14 @@ export class PostgresCashierWorkbenchQuery {
       const totals=orderResult.rows[0]??((input.page??0)>0?(await transaction.query<OrderRow>(orderQuery,orderParams.map((value,index)=>index===4?1:index===13?0:value))).rows[0]:undefined)
       const activityResult = canUseActivityCashier
         ? await transaction.query<ActivityRegistrationRow>(`
-            SELECT registration.id,registration.public_id,registration.service_version,
+            SELECT registration.id,registration.public_id,registration.admission_ticket_no,registration.service_version,
               (registration.requested_payment_method='cash' AND registration.service_version=4 AND registration.payment_status='pending') AS cash_ticket_pending,
               registration.payment_due_at::text AS cash_ticket_due_at,registration.service_refund_disposition,
+              ${settledPackageCompensationSql} AS compensation_minor,registration.reserved_seats,
+              ${packageAdmittedCountSql} AS admitted_count,
               (SELECT COALESCE(SUM(reserved.amount_minor),0) FROM mbox.refunds reserved
                WHERE (reserved.tenant_id,reserved.store_id,reserved.payment_id)=(registration.tenant_id,registration.store_id,registration.payment_id)
-                AND (reserved.status IN('requested','approved','processing','succeeded') OR (reserved.status='failed' AND reserved.approved_by_employee_id IS NOT NULL))) AS activity_refund_reserved_minor,
+                AND (reserved.status IN('requested','approved','processing','succeeded') OR ${failedActivityRefundReservesSql('reserved')})) AS activity_refund_reserved_minor,
               refund.activity_disposition AS refund_activity_disposition,refund.activity_customer_confirmed AS refund_activity_customer_confirmed,
               activity.public_id AS activity_public_id,activity.title AS activity_title,
               activity.starts_at::text,registration.party_size,registration.status,registration.payment_status,
@@ -509,7 +530,7 @@ export class PostgresCashierWorkbenchQuery {
               payment.amount_minor AS payment_amount_minor,payment.currency AS payment_currency,
               payment.status AS payment_status_value,payment.succeeded_at::text AS payment_succeeded_at,
               payment.created_at::text AS payment_created_at,
-              refund.id AS refund_id,refund.public_id AS refund_public_id,
+              refund.id AS refund_id,refund.public_id AS refund_public_id,refund.ticket_no AS refund_ticket_no,
               refund.provider_refund_id AS refund_provider_refund_id,refund.amount_minor AS refund_amount_minor,
               refund.currency AS refund_currency,refund.status AS refund_status,
               refund.provider_submission_state AS refund_provider_submission_state,refund.reason AS refund_reason,
@@ -536,9 +557,14 @@ export class PostgresCashierWorkbenchQuery {
               ON provider_action.tenant_id=payment.tenant_id AND provider_action.store_id=payment.store_id
              AND provider_action.payment_id=payment.id
             LEFT JOIN LATERAL (
-              SELECT candidate.* FROM mbox.refunds candidate
+              SELECT candidate.*,issued.ticket_no FROM mbox.refunds candidate
+              LEFT JOIN mbox.table_ticket_refund_requests ticket_case
+                ON (ticket_case.tenant_id,ticket_case.store_id,ticket_case.refund_id)=(candidate.tenant_id,candidate.store_id,candidate.id)
+              LEFT JOIN mbox.table_tickets issued
+                ON (issued.tenant_id,issued.store_id,issued.id,issued.registration_id)=(candidate.tenant_id,candidate.store_id,ticket_case.ticket_id,registration.id)
               WHERE candidate.tenant_id=registration.tenant_id AND candidate.store_id=registration.store_id
                 AND candidate.payment_id=registration.payment_id
+                ${byTicketNumber ? 'AND (registration.admission_ticket_no=upper($4) OR issued.ticket_no=upper($4))' : ''}
               ORDER BY candidate.created_at DESC,candidate.id DESC LIMIT 1
             ) refund ON true
             LEFT JOIN mbox.employees requester
@@ -649,16 +675,18 @@ export class PostgresCashierWorkbenchQuery {
                 OR $4::text <> ''
               )
               AND (
-                $4::text=''
+                ${byTicketNumber ? `registration.admission_ticket_no=upper($4) OR EXISTS(SELECT 1 FROM mbox.table_tickets ticket
+                  WHERE (ticket.tenant_id,ticket.store_id,ticket.registration_id)=(registration.tenant_id,registration.store_id,registration.id)
+                    AND ticket.ticket_no=upper($4))` : `$4::text=''
                 OR registration.public_id ILIKE '%' || $4 || '%'
                 OR activity.public_id ILIKE '%' || $4 || '%'
                 OR activity.title ILIKE '%' || $4 || '%'
                 OR payment.public_id ILIKE '%' || $4 || '%'
                 OR late_payments.payments::text ILIKE '%' || $4 || '%'
                 OR refund.public_id ILIKE '%' || $4 || '%'
-                OR refund.provider_refund_id ILIKE '%' || $4 || '%'
+                OR refund.provider_refund_id ILIKE '%' || $4 || '%'`}
               )
-              AND ${historyTableIdSql('$4','$6')} IS NULL
+              AND (${byTicketNumber?'true':'false'} OR ${historyTableIdSql('$4','$6')} IS NULL)
               AND ($7::text IS NULL
                 OR ($7='unpaid' AND (registration.status='payment_pending' OR registration.payment_status='pending'))
                 OR ($7='requested' AND refund.status='requested')
@@ -673,7 +701,7 @@ export class PostgresCashierWorkbenchQuery {
             normalizedQuery,
             input.limit,
             canonicalTableCode(normalizedQuery),
-            input.activityFilter ?? null,
+            byTicketNumber ? null : input.activityFilter ?? null,
           ])
         : { rows: [] as ActivityRegistrationRow[] }
       // A table lookup includes its current visit even when no original matches the page or payment filter.
@@ -706,11 +734,31 @@ export class PostgresCashierWorkbenchQuery {
         ))
       }
 
+      // Read the same confirmed proposal as the order header, including any merchant share.
+      const diningIds = orderResult.rows.flatMap(order => order.ticket_dining_id ? [order.ticket_dining_id] : [])
       const itemResult = await transaction.query<ItemRow>(`
-          SELECT item.id, item.order_id,
+          ${diningIds.length ? `WITH dining_items AS (
+            SELECT c.order_id, coalesce(q.tab_item_id, m.order_item_id) AS item_id,
+              sum(coalesce(line."customerMinor", line."usedMinor")) AS amount_minor,
+              (jsonb_agg(line."unitStates") FILTER (WHERE line."unitStates" IS NOT NULL))->0 AS unit_states
+            FROM mbox.ticket_dining_collections c
+            CROSS JOIN LATERAL jsonb_to_recordset(c.line_snapshot)
+              AS line("portionId" uuid, "customerMinor" bigint, "usedMinor" bigint, "unitStates" jsonb)
+            JOIN mbox.checkout_coupon_order_links link USING (tenant_id, store_id, order_id)
+            JOIN mbox.checkout_coupon_quote_lines q ON (q.tenant_id,q.store_id,q.quote_id,q.portion_id)
+              = (c.tenant_id,c.store_id,link.quote_id,line."portionId")
+            LEFT JOIN mbox.checkout_portion_order_items m ON (m.tenant_id,m.store_id,m.quote_id,m.portion_id)
+              = (q.tenant_id,q.store_id,q.quote_id,q.portion_id)
+            WHERE (c.tenant_id,c.store_id)=($1,$2) AND c.id=ANY($4::uuid[])
+            GROUP BY c.order_id, coalesce(q.tab_item_id, m.order_item_id)
+          )` : ''}
+          SELECT item.id, item.order_id, item.product_id,
+            ${diningIds.length ? 'dining_items.unit_states' : 'NULL::jsonb'} AS unit_states,
+            ${diningIds.length ? 'dining_items.amount_minor' : 'NULL::bigint'} AS ticket_item_minor,
             COALESCE(NULLIF(item.product_snapshot ->> 'name', ''), product.name) AS product_name,
             item.quantity, item.total_amount_minor, item.status,${fullyWaivedQuantityItemSql('item')} AS fully_waived_quantity
           FROM mbox.order_items AS item
+          ${diningIds.length ? 'LEFT JOIN dining_items ON (dining_items.order_id,dining_items.item_id)=(item.order_id,item.id)' : ''}
           JOIN mbox.products AS product
             ON product.tenant_id = item.tenant_id
            AND product.store_id = item.store_id
@@ -720,7 +768,7 @@ export class PostgresCashierWorkbenchQuery {
             AND item.order_id = ANY($3::uuid[])
             AND item.parent_order_item_id IS NULL
           ORDER BY item.created_at, item.id
-        `, [input.scope.tenantId, input.scope.storeId, orderIds])
+        `, [input.scope.tenantId, input.scope.storeId, orderIds, ...(diningIds.length ? [diningIds] : [])])
       const paymentResult = await transaction.query<PaymentRow>(`
           WITH selected_cashier_payments AS MATERIALIZED (
             SELECT * FROM mbox.order_payment_facts
@@ -883,7 +931,30 @@ function assembleView(
     )
   }
   const orders = orderRows.map((order): CashierWorkbenchOrder => {
-    const items = (itemsByOrder.get(order.id) ?? []).map(mapItem)
+    const rows = itemsByOrder.get(order.id) ?? []
+    const items = rows.map(mapItem)
+    if (!order.dining_review && order.ticket_dining_minor != null) {
+      const amounts = rows.map(row => asSafeMinor(row.ticket_item_minor ?? 0, 'confirmed dining item'))
+      // A legacy snapshot can lack the original portion mapping. Never turn unknown amounts into a waiver.
+      if (sumMinor(amounts) === asSafeMinor(order.ticket_dining_minor, 'confirmed dining supplement')) {
+        // Number equal dishes in the same stable order as the original order lines.
+        const totals = new Map<string, number>()
+        const numbered = new Map<string, number>()
+        for (const row of rows) {
+          if (row.product_id) totals.set(row.product_id, (totals.get(row.product_id) ?? 0) + row.quantity)
+        }
+        items.forEach((item, index) => {
+          item.ticketSupplementMinor = amounts[index]!
+          const row = rows[index]!
+          if (!row.product_id) return
+          const total = totals.get(row.product_id)!
+          if (total < 2) return
+          const first = (numbered.get(row.product_id) ?? 0) + 1
+          numbered.set(row.product_id, first + item.quantity - 1)
+          item.ticketPortions = {first, total, ...(row.unit_states?.length === item.quantity ? {states:row.unit_states} : {})}
+        })
+      }
+    }
     const payments = (paymentsByOrder.get(order.id) ?? []).map((payment) => {
       const refunds = (refundsByPayment.get(payment.id) ?? []).filter(refund=>refund.order_id===undefined||refund.order_id===order.id).map((refund) => mapRefund(
         refund,
@@ -968,7 +1039,7 @@ function assembleView(
       ...(order.table_session_status==='closed'?{closedDebtRecovery:{
         ...(order.carryover_debt?{kind:'consumption' as const,reviewReason:order.carryover_debt.reviewReason}:{}),
         ...(order.ticket_dining_id?{kind:'ticket_dining' as const,confirmationId:order.ticket_dining_id}:{}),
-        status:order.ticket_dining_id?((order.closed_debt_pending_payment_ids?.length??0)>0?'pending_payment':
+        status:order.dining_review?'ineligible':order.ticket_dining_id?((order.closed_debt_pending_payment_ids?.length??0)>0?'pending_payment':
           ['payment.collect.all_tables','payment.recollect.authorize'].every(capability=>input.capabilities.includes(capability))?'available':'permission_required'):order.carryover_debt?(Number(order.persistent_due_minor)<=0?'settled':order.carryover_debt.eligibility!=='confirmed'?'ineligible':!(order.carryover_collection_allowed??input.capabilities.includes('payment.history.collect'))?'permission_required':'available'):!order.closed_debt_eligible?'ineligible':Number(order.persistent_due_minor)<=0?'settled':
           (order.closed_debt_pending_payment_ids?.length??0)>0?'pending_payment':
           !['payment.collect.all_tables','payment.recollect.authorize'].every(capability=>input.capabilities.includes(capability))?'permission_required':
@@ -986,8 +1057,9 @@ function assembleView(
       originalAmountMinor,
       stoppedAmountMinor: Math.max(0,originalAmountMinor - totalAmountMinor),
       ...(totalAmountMinor>originalAmountMinor?{receivableIncreaseMinor:totalAmountMinor-originalAmountMinor}:{}),
-      ...(order.ticket_dining_minor!=null?{confirmedTicketDiningMinor:asSafeMinor(order.ticket_dining_minor,'confirmed dining supplement')}:{}),
-      outstandingAmountMinor: asSafeMinor(order.ticket_dining_minor??order.collection_due_minor, 'collectible balance'),
+      ...(order.dining_review?{ticketDiningReview:order.dining_review}:{}),
+      ...(!order.dining_review && order.ticket_dining_minor!=null?{ticketDiningConfirmationId:order.ticket_dining_id??undefined,confirmedTicketDiningMinor:asSafeMinor(order.ticket_dining_minor,'confirmed dining supplement')}:{}),
+      outstandingAmountMinor: order.dining_review ? 0 : asSafeMinor(order.ticket_dining_minor??order.collection_due_minor, 'collectible balance'),
       overCollectedAmountMinor: order.carryover_debt?.eligibility==='review_required'?0:Math.max(0, netCollectedMinor - totalAmountMinor),
       currency: order.currency,
       submittedAt: order.submitted_at,
@@ -1121,7 +1193,9 @@ function mapRefund(
 
 function mapActivityRegistration(row: ActivityRegistrationRow): CashierWorkbenchActivityRegistration {
   return {
-    id: row.id, cashTicketPending: row.cash_ticket_pending===true, cashTicketDueAt: row.cash_ticket_pending ? row.cash_ticket_due_at : null, serviceVersion: row.service_version, serviceRefundDisposition: row.service_refund_disposition,
+    ...(row.admitted_count!=null && {admittedCount:row.admitted_count,reservedSeats:row.reserved_seats}),
+    compensationMinor:row.compensation_minor==null?null:asSafeMinor(row.compensation_minor,'settled compensation'),
+    id: row.id, ticketNo:row.admission_ticket_no??null, cashTicketPending: row.cash_ticket_pending===true, cashTicketDueAt: row.cash_ticket_pending ? row.cash_ticket_due_at : null, serviceVersion: row.service_version, serviceRefundDisposition: row.service_refund_disposition,
     publicId: row.public_id,
     activityPublicId: row.activity_public_id,
     activityTitle: row.activity_title,
@@ -1156,6 +1230,7 @@ function mapActivityPayment(row: ActivityRegistrationRow): CashierWorkbenchPayme
     : [{
         id: row.refund_id, activityDisposition: row.refund_activity_disposition, activityCustomerConfirmed: row.refund_activity_customer_confirmed,
         publicId: requireText(row.refund_public_id, 'activity refund public id'),
+        ...(row.refund_ticket_no ? {ticketNo:row.refund_ticket_no} : {}),
         paymentId: id,
         providerRefundId: row.refund_provider_refund_id,
         amountMinor: asSafeMinor(requireMinor(row.refund_amount_minor, 'activity refund amount'), 'activity refund amount'),

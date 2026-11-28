@@ -1,3 +1,4 @@
+import {providerLabel} from '../shared/payment-provider-label'
 import {TicketRefundReviewQueue} from './TicketRefundReviewQueue'
 import {TicketRefundDesk} from './TicketRefundDesk'
 import {SessionMoneySummary} from './SessionMoneySummary'
@@ -13,7 +14,7 @@ import {ItemAfterSalesPanel} from './ItemAfterSalesPanel'
 import {PaymentFinanceReviewPanel} from './PaymentFinanceReviewPanel'
 import {REFUND_PURPOSE_LABELS} from '../shared/refund-purpose'
 import {CashierDaySummary} from './CashierDaySummary'
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import {
   Check,
   ChevronRight,
@@ -85,6 +86,7 @@ interface KdsCancellationDraft {
 }
 
 interface CashierOnlinePaymentInput {
+  ticketDiningConfirmationId?:string
   carryoverCollection?: {basis: NonNullable<CashierWorkbenchOrder['carryoverReview']>['basis'];receivableMinor:number}
   expectedOutstandingMinor?:number
   amountMinor?:number
@@ -115,6 +117,12 @@ function ExistingTabPoints({api}:{api:NormalizedApiClient}) {
     <button disabled={busy} value="maximum">填入本单最多可用的积分</button><button disabled={busy} value="offer">发给会员核对</button>
     <p role="status">{result}</p></form></details>
 }
+
+const diningReviewLabels = {
+  details_missing: '补款明细待核对',
+  amount_changed: '补款金额已变化',
+  awaiting_confirmation: '待顾客确认补款',
+} as const
 
 export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavigate, refreshToken }: {
   api: NormalizedApiClient
@@ -258,7 +266,16 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
         })
       }else{
         result=await mutationCoordinator.current.execute(key, body,
-          attempt => api.postEndpoint(endpoint, attempt.body, { idempotencyKey: attempt.idempotencyKey }),
+          async attempt => {
+            try { return await api.postEndpoint(endpoint, attempt.body, { idempotencyKey: attempt.idempotencyKey }) }
+            catch (error) {
+              if(key.startsWith('package-arrival-') && error instanceof NormalizedApiError && (error.commitDisposition==='not_committed' || ['ACTIVITY_ARRIVAL_CHANGED','ACTIVITY_ADMISSION_EXCEEDED','ACTIVITY_NOT_PAID','ACTIVITY_SERVICE_WINDOW','ACTIVITY_REFUND_PENDING'].includes(error.code))){
+                mutationCoordinator.current.complete(attempt.signature)
+                if(error.code==='ACTIVITY_ARRIVAL_CHANGED')await refreshQueue.requestConfirmed()
+              }
+              throw error
+            }
+          },
           () => refreshQueue.requestConfirmed())
       }
       setNotice({ kind: 'success', text: key.startsWith('payment-provider-query-')
@@ -271,7 +288,8 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       }
       setNotice({
         kind: 'error',
-        text: `${error instanceof Error ? error.message : '操作结果暂未确认'}；请核对原记录，重试将沿用原请求。`,
+        text: error instanceof NormalizedApiError && error.code==='ACTIVITY_ARRIVAL_CHANGED' ? error.message
+          : `${error instanceof Error ? error.message : '操作结果暂未确认'}；请核对原记录，重试将沿用原请求。`,
       })
       return false
     } finally {
@@ -344,9 +362,10 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   }, [api, onLoginRequired, refreshQueue])
 
   const [ticketLookup,setTicketLookup]=useState('')
-  const [handoffs,setHandoffs]=useState<{ticket:string;caseId:string;step:string;orderNo:string|null;amount:string|null}[]>([])
+  const [ticketSearchRevision,setTicketSearchRevision]=useState(0)
+  const [handoffs,setHandoffs]=useState<{ticket:string;ticketNo:string;caseId:string;step:string;orderNo:string|null;amount:string|null}[]>([])
   const [handoffError,setHandoffError]=useState(false)
-  const mayReadHandoffs=auth.permissions.some(p=>['refund.request','refund.approve','community.activity.cashier'].includes(p))
+  const mayReadHandoffs=auth.permissions.some(p=>['refund.request','refund.approve','community.activity.cashier','payment.collect.all_tables'].includes(p))
   useEffect(()=>{
     if(!mayReadHandoffs || collectionScope!=='workbench')return
     let active=true,running=false
@@ -363,17 +382,48 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     return ()=>{active=false;window.clearInterval(timer)}
   },[api,auth.employee.id,collectionScope,mayReadHandoffs])
   const financePanel=auth.permissions.includes('reconciliation.view')?<PaymentFinanceReviewPanel api={api} canManage={auth.permissions.includes('reconciliation.manage')}/>:null
+  const lookupResultReady=view?.query.toLowerCase()===ticketLookup.toLowerCase()
+  const waitingForTicketSearch=/^[a-z][0-9]{6}$/i.test(ticketLookup) && auth.permissions.includes('community.activity.cashier') && !lookupResultReady
+  const packageMatch=ticketLookup && lookupResultReady && view
+    ? view.activityRegistrations?.find(row=>row.ticketNo?.toLowerCase()===ticketLookup.toLowerCase()) : null
+  const packageReturned=packageMatch?.status==='refunded'
+  const returnedPayment=packageReturned && packageMatch?.payment?.status==='refunded' ? packageMatch.payment : null
+  const compensationTerms=packageMatch?.serviceRefundDisposition==='retain_fulfillment' ? '按原约定继续履约'
+    : packageMatch?.serviceRefundDisposition==='stop_unstarted' ? '停止尚未制作部分' : null
+  const refundedAmount=returnedPayment?.amountMinor ?? packageMatch?.compensationMinor
+  const ticketLookupPanel = packageMatch
+    ? <section className="ticket-refund-desk" aria-label="含入场套餐查询结果">
+      <div className="ticket-refund-heading"><h3>含入场套餐</h3></div>
+      <div className="ticket-refund-summary"><div className="ticket-refund-identity"><div><span>票号</span><strong className="ticket-refund-serial">{packageMatch.ticketNo}</strong></div>
+        <b className="ticket-refund-position">{packageReturned ? '整份已退款' : compensationTerms ? '已补偿退款' : paymentStatusLabel(packageMatch.paymentStatus)}</b></div>
+        <div className="ticket-refund-terms"><b>{packageMatch.activityTitle}</b><span>报名编号 {packageMatch.publicId}</span></div>
+        {compensationTerms && <div className="ticket-refund-receipt"><strong>{compensationTerms}</strong></div>}
+        {packageReturned && <div className="ticket-refund-receipt"><strong>本单已退订，到场登记已关闭</strong></div>}
+        <dl className="ticket-refund-money"><div><dt>{packageReturned || compensationTerms ? '原单实付' : '本单实付'}</dt><dd><small>¥</small>{formatAmount(packageMatch.paidAmountMinor)}</dd></div>
+          <div><dt>报名人数</dt><dd>{packageMatch.partySize} 人</dd></div></dl>
+        {refundedAmount!=null && packageMatch.payment && <dl className="ticket-refund-money"><div><dt>已退金额</dt><dd><small>¥</small>{formatAmount(refundedAmount)}</dd></div>
+          <div><dt>还能退</dt><dd><small>¥</small>{formatAmount(packageMatch.payment.remainingRefundableMinor)}</dd></div></dl>}
+        {(packageReturned || compensationTerms) && (refundedAmount==null || !packageMatch.payment) && <p>退款金额待核对</p>}</div>
+      <PackageAttendance key={packageMatch.id} registration={packageMatch} auth={auth} busyKey={busyKey} onMutation={mutate}/>
+      </section>
+    : ticketLookup && !waitingForTicketSearch && auth.permissions.some(p => p === 'refund.request' || p === 'refund.approve')
+    ? <TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup} searchRevision={ticketSearchRevision} onClose={() => setTicketLookup('')}/>
+    : null
   return <><nav className="cashier-action-row" aria-label="账款范围">{([['workbench','收银待办'],['unsettled','未结账款'],['history','历史账单']] as const).map(([scope,label])=><button key={scope} type="button" className={collectionScope===scope?'cashier-primary-action':'cashier-secondary-action'} aria-pressed={collectionScope===scope} disabled={busyKey!==null} onClick={()=>{setCollectionScope(scope);setDebtPage(0);setPaymentState('all');setQuery('');setFromDate('');setToDate('')}}>{label}</button>)}</nav>
     {auth.permissions.includes('order.create') && <ExistingTabPoints api={api}/>}
     {view?.selectedTable && view.query===query.trim()
       && <section aria-label="查询桌次实收"><b>{view.selectedTable.tableCode} · 当前桌次（{view.selectedTable.businessDate}）</b><SessionMoneySummary money={view.selectedTable.money}/>
         {phase==='error'&&<strong role="status">当前结果待核对。上次读取 {lastReadAt?.toLocaleTimeString('zh-CN',{hour12:false})}，请先查原付款。</strong>}</section>}
     <CashierPageUpdateNotice blocked={busyKey!==null||mutationCoordinator.current.hasPending()}/>
-    {collectionScope==='workbench' && mayReadHandoffs && (handoffError?<p role="status">门票补款待办读取失败，正在重试。</p>:handoffs.map(row=>row.step==='collect'||row.step==='check_receipt'?
-      <button key={row.caseId+row.orderNo} onClick={()=>{setDebtPage(0);setQuery(row.orderNo!);setCollectionScope('history');setFromDate('');setToDate('');setPaymentState('all')}}>{row.step==='collect'?'收补菜款':'核对原补款回执'} ¥{(Number(row.amount)/100).toFixed(2)} · 原餐单 {row.orderNo}</button>:
-      auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <button key={row.caseId} onClick={()=>setTicketLookup(row.ticket)}>{row.step==='issue'?'自动送审待核对':'补款已收齐，核定原案票款'} · 原票 {row.ticket}</button>))}
+    {collectionScope==='workbench' && mayReadHandoffs && (handoffError?<p role="status">门票补款待办读取失败，正在重试。</p>:handoffs.map(row=>Object.hasOwn(diningReviewLabels,row.step)?
+      <div className="cashier-review-handoff" key={row.caseId+row.orderNo}><strong>{diningReviewLabels[row.step as keyof typeof diningReviewLabels]} · 暂停收款</strong>
+        {row.orderNo && <span>原餐单 {row.orderNo}</span>}
+        {auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <button onClick={()=>setTicketLookup(row.ticket)}>查看原票</button>}</div>
+      :row.step==='collect'||row.step==='check_receipt'?
+      <button key={row.caseId+row.orderNo} onClick={()=>{setDebtPage(0);setQuery(row.orderNo!);setCollectionScope('history');setFromDate('');setToDate('');setPaymentState('all')}}><strong className={row.step==='collect'?'cashier-ticket-supplement':undefined}>{row.step==='collect'?'顾客待补收':'原补款待查账'} ¥{(Number(row.amount)/100).toFixed(2)}</strong>{row.step==='check_receipt'?' · 请先核对原回执':''} · 原餐单 {row.orderNo}</button>:
+      auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <button key={row.caseId} onClick={()=>setTicketLookup(row.ticket)}>{row.step==='issue'?'自动送审待核对':'补款已收齐，核定原案票款'} · 原票 {row.ticketNo}</button>))}
     {collectionScope==='workbench' && auth.permissions.includes('refund.approve') && view && <TicketRefundReviewQueue key={'ticket-review-'+auth.employee.id} api={api} employeeId={auth.employee.id} actions={view.actions} busy={busyKey!==null} onOpenTicket={setTicketLookup} onMutation={mutate}/>}
-    {ticketLookup && auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <div><button onClick={()=>setTicketLookup('')}>关闭原票办理单</button><TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup}/></div>}
+    {!view && ticketLookupPanel}
     {collectionScope!=='workbench'&&<div className="cashier-action-row"><label className="cashier-field"><span>起始营业日（留空不限）</span><input type="date" value={fromDate} onChange={event=>{setFromDate(event.target.value);setDebtPage(0)}}/></label><label className="cashier-field"><span>结束营业日（留空不限）</span><input type="date" value={toDate} onChange={event=>{setToDate(event.target.value);setDebtPage(0)}}/></label><p>按原营业日和原账单查询；已关闭桌次的欠款不会转给新客。</p></div>}
 
     {!view&&<CashierReadState phase={phase} message={message} onReload={()=>void load(query)}/>}
@@ -393,8 +443,21 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     activityFilter={activityFilter}
       activitySummary={activitySummary}
     areaOptions={areaOptions}
+    ticketLookupPanel={ticketLookupPanel}
     onOpenTicket={setTicketLookup}
-    onSearch={value=>{setDebtPage(0);setQuery(value);setTicketLookup(/^(?:(?:TT|AP)[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[0-9A-F]{12})$/i.test(value.trim())?value.trim():'')}}
+    onCheckDining={async order=>{
+      try {
+        const search=new URLSearchParams({collectionScope:'history',query:order.publicId,limit:'100'})
+        const {data}=await api.getEndpoint<{data:CashierWorkbenchView}>(`/api/payments/workbench?${search}`)
+        const fresh=data.orders.find(row=>row.id===order.id)
+        if(fresh && !fresh.ticketDiningReview && fresh.ticketDiningConfirmationId===order.ticketDiningConfirmationId &&
+          fresh.confirmedTicketDiningMinor===order.confirmedTicketDiningMinor && !unresolvedOriginalPayment(fresh))return true
+      }catch{ /* Require a fresh read before presenting a tender. */ }
+      setNotice({kind:'attention',text:'补款状态需要重新核对，请暂停收款并查看原单。'})
+      await load(query,true)
+      return false
+    }}
+    onSearch={value=>{setDebtPage(0);setQuery(value);setTicketSearchRevision(n=>n+1);setTicketLookup(/^(?:[a-z][0-9]{6}|(?:TT|AP)[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[0-9A-F]{12})$/i.test(value.trim())?value.trim():'')}}
     onAreaId={value=>{setDebtPage(0);setAreaId(value)}}
     onPaymentState={value=>{setDebtPage(0);setPaymentState(value)}}
     onReload={() => void load(query)}
@@ -430,13 +493,14 @@ export function CashierAfterSalesWorkbenchView({
   activityFilter = 'all',
   activitySummary = null,
   areaOptions = [],
+  ticketLookupPanel,
   initialExpandedOrderId = null,onOpenTicket,
   onSearch,
   onAreaId,
   onPaymentState,
   onReload,
   onMutation,
-  onCreateOnlinePayment,
+  onCreateOnlinePayment,onCheckDining,
   onClosePendingBusinessDays,
   onNavigate,
 }: {
@@ -453,6 +517,7 @@ export function CashierAfterSalesWorkbenchView({
   activityFilter?: string
   activitySummary?: ActivityTodoSummary | null
   areaOptions?: readonly { id: string; name: string }[]
+  ticketLookupPanel?: ReactNode
   onOpenTicket?:(reference:string)=>void
   initialExpandedOrderId?: string | null
   onSearch(query: string): void
@@ -460,6 +525,7 @@ export function CashierAfterSalesWorkbenchView({
   onPaymentState?: (state: 'all' | 'unpaid' | 'processing' | 'completed' | 'refunded') => void
   onReload(): void
   onMutation(key: string, endpoint: string, body: unknown, successMessage: string): Promise<boolean>
+  onCheckDining?: (order:CashierWorkbenchOrder)=>Promise<boolean>
   onCreateOnlinePayment?: (input: Readonly<CashierOnlinePaymentInput>) => Promise<OnlinePaymentAction | null>
   onClosePendingBusinessDays?: () => Promise<void>
   onNavigate?: (route: string, context?: BusinessDayNavigationContext) => void
@@ -614,11 +680,12 @@ export function CashierAfterSalesWorkbenchView({
         type="search"
         value={searchDraft}
         onChange={(event) => setSearchDraft(event.target.value)}
-        placeholder="完整桌号优先，也可查单号或金额"
+        placeholder="桌号、票号（如 A000001）、单号或金额"
         aria-label="查找收银订单"
       />
       <button type="submit">查找</button>
     </form>
+    {ticketLookupPanel}
     {auth.permissions.includes('business_day.close') && <section className="cashier-business-day-close" aria-label="上一营业日结束处理">
       <div><strong>上一营业日结束处理</strong><small>只关闭已经结清、出品和服务均完成的桌台；有未完成事项会保留并说明原因。</small></div>
       {onClosePendingBusinessDays && <button type="button" disabled={busyKey !== null} onClick={() => void onClosePendingBusinessDays()}>
@@ -714,7 +781,8 @@ export function CashierAfterSalesWorkbenchView({
     </p>}
 
     {activityFilter !== 'all' && <p className="cashier-guidance">活动筛选：{activityFilter === 'unpaid' ? '待收款' : activityFilter === 'requested' ? '待复核' : '待执行或核对退款'}；普通订单保持原筛选。<button type="button" disabled={!onNavigate} onClick={() => onNavigate?.('/staff/payments')}>显示全部活动事项</button></p>}
-    {view.actions.canUseActivityCashier === true && <ActivityCashierPanel onOpenTicket={onOpenTicket}
+    {view.actions.canUseActivityCashier === true && <ActivityCashierPanel onOpenTicket={onOpenTicket && (reference=>onOpenTicket(
+      /^[a-z][0-9]{6}$/i.test(view.query)?view.query:reference))}
       registrations={view.activityRegistrations ?? []}
       auth={auth}
       actions={view.actions}
@@ -723,10 +791,12 @@ export function CashierAfterSalesWorkbenchView({
     />}
 
     {filteredOrders.length === 0
-      ? <div className="cashier-workbench-state"><ReceiptText /><strong>{view.query || summaryFilter !== 'all' || areaId !== 'all' || paymentState !== 'all' ? '没有找到对应订单' : '本营业日暂无可处理订单'}</strong><p>可按桌号、订单号、金额、区域或支付状态查找，或切换上方筛选。</p></div>
+      ? (view.activityRegistrations?.length && /^[a-z][0-9]{6}$/i.test(view.query)) ? null : <div className="cashier-workbench-state"><ReceiptText /><strong>{view.query || summaryFilter !== 'all' || areaId !== 'all' || paymentState !== 'all' ? '没有找到对应订单' : '本营业日暂无可处理订单'}</strong><p>可按桌号、订单号、金额、区域或支付状态查找，或切换上方筛选。</p></div>
       : <div className="cashier-order-list">
           {filteredOrders.map((order) => {
-            const action = orderListAction(order,view.actions)
+            const action = order.ticketDiningReview ? null : orderListAction(order,view.actions)
+            const hasTicketSupplement = (order.confirmedTicketDiningMinor ?? 0) > 0 && order.outstandingAmountMinor > 0
+            const supplementNeedsCheck = phase !== 'ready' || Boolean(unresolvedOriginalPayment(order))
             const captured = order.payments.filter(p => ['succeeded','partially_refunded','refunded'].includes(p.status))
             const gross = captured.reduce((sum,p)=>sum+p.amountMinor,0)
             const refunded = order.payments.reduce((sum,p)=>sum+p.refunds.reduce((total,r)=>total+(r.status==='succeeded'?r.amountMinor:0),0),0)
@@ -743,9 +813,24 @@ export function CashierAfterSalesWorkbenchView({
                 onClick={() => setExpandedOrderId(expanded ? null : order.id)}
               >
                 <span><b>{order.tableCode}</b><small>{order.carryover ? `${order.businessDate ?? '前一营业日'}遗留 · ` : ''}{shortReference(order.publicId)} · {formatTime(order.submittedAt ?? order.createdAt)}</small></span>
-                <span><strong>{cancelledWithoutCollection || order.carryoverReview ? '原单 ¥' : '¥'}{formatAmount(cancelledWithoutCollection || order.carryoverReview ? order.originalAmountMinor ?? order.totalAmountMinor : order.totalAmountMinor)}</strong>{cancelledWithoutCollection && <small>当前可收 ¥0.00</small>}<em>{order.carryoverReview ? (order.carryoverReview.canCollect?'未支付':'挂账待核对') : cancelledWithoutCollection ? '已取消 · 未收款' : order.totalAmountMinor === 0 && order.status !== 'cancelled' ? '无需收款' : paymentStatusLabel(order.paymentStatus)}</em>{order.points&&<small>积分{order.points.state==='held'?'占用':'抵扣'} {order.points.used} 分 / ¥{formatAmount(order.points.used*100)}；已返 {order.points.credited} 分{order.points.restored>order.points.credited?`，${order.points.restored-order.points.credited} 分原批次已过期`:''}。不计入现金实收。</small>}{(order.receivableIncreaseMinor??0)>0&&<small>原单 ¥{formatAmount(order.originalAmountMinor??order.totalAmountMinor)} · 套餐按单点价补差 ¥{formatAmount(order.receivableIncreaseMinor!)}</small>}{(order.stoppedAmountMinor??0)>0&&!order.carryoverReviewDecision&&<small>原单 ¥{formatAmount(order.originalAmountMinor??order.totalAmountMinor)} · 已停止减免 ¥{formatAmount(order.stoppedAmountMinor!)}</small>}{(order.couponRefundReviewCount??0)>0&&<small>权益待复核 {order.couponRefundReviewCount} 项</small>}</span>
+                {order.ticketDiningReview ? <span><strong>退票菜款</strong></span> : <span><strong>{hasTicketSupplement ? '账单合计 ¥' : cancelledWithoutCollection || order.carryoverReview ? '原单 ¥' : '¥'}{formatAmount(cancelledWithoutCollection || order.carryoverReview ? order.originalAmountMinor ?? order.totalAmountMinor : order.totalAmountMinor)}</strong>{cancelledWithoutCollection && <small>当前可收 ¥0.00</small>}<em>{order.carryoverReview ? (order.carryoverReview.canCollect?'未支付':'挂账待核对') : cancelledWithoutCollection ? '已取消 · 未收款' : order.totalAmountMinor === 0 && order.status !== 'cancelled' ? '无需收款' : paymentStatusLabel(order.paymentStatus)}</em>{order.points&&<small>积分{order.points.state==='held'?'占用':'抵扣'} {order.points.used} 分 / ¥{formatAmount(order.points.used*100)}；已返 {order.points.credited} 分{order.points.restored>order.points.credited?`，${order.points.restored-order.points.credited} 分原批次已过期`:''}。不计入现金实收。</small>}{!hasTicketSupplement && (order.receivableIncreaseMinor??0)>0&&<small>原单 ¥{formatAmount(order.originalAmountMinor??order.totalAmountMinor)} · 套餐按单点价补差 ¥{formatAmount(order.receivableIncreaseMinor!)}</small>}{!hasTicketSupplement && (order.stoppedAmountMinor??0)>0&&!order.carryoverReviewDecision&&<small>原单 ¥{formatAmount(order.originalAmountMinor??order.totalAmountMinor)} · 已停止减免 ¥{formatAmount(order.stoppedAmountMinor!)}</small>}{(order.couponRefundReviewCount??0)>0&&<small>权益待复核 {order.couponRefundReviewCount} 项</small>}</span>}
                 <ChevronDown size={18} className={expanded ? 'is-open' : ''} />
               </button>
+              {order.ticketDiningReview && <div className="cashier-dining-review" role="status">
+                <small>暂停收款</small><strong>{diningReviewLabels[order.ticketDiningReview.step]}</strong>
+                {order.ticketDiningReview.step==='details_missing' ? <p>积分抵扣与原餐单份次无法对应。请核对原餐单和积分记录后再办理。</p>
+                  : order.ticketDiningReview.step==='amount_changed' ? <>
+                    {order.ticketDiningReview.previousMinor!=null && <span>原确认补收 ¥{formatAmount(order.ticketDiningReview.previousMinor)}</span>}
+                    <span>当前可核算菜款 ¥{formatAmount(order.ticketDiningReview.currentMinor!)}</span>
+                    <p>{unresolvedOriginalPayment(order)?'请先核对已发起的付款回执，再办理补款。':'请重新核定顾客应补金额并发给顾客，确认后再收款。'}</p></>
+                  : <><span>已发给顾客确认 ¥{formatAmount(order.ticketDiningReview.currentMinor!)}</span><p>顾客确认最新明细后，可在本单收款。</p></>}
+                {onOpenTicket && auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') &&
+                  <button className="cashier-secondary-action" onClick={()=>onOpenTicket(order.ticketDiningReview!.ticket)}>查看原票办理单</button>}
+              </div>}
+              {hasTicketSupplement && <div className="cashier-ticket-amount" aria-label="退票菜款">
+                <span>退票菜款</span>
+                <strong>{supplementNeedsCheck ? '待核对原收款' : '顾客待补收'} ¥{formatAmount(order.confirmedTicketDiningMinor!)}</strong>
+              </div>}
               <div className="cashier-original-money">本单已收 ¥{formatAmount(gross)} · 已退 ¥{formatAmount(refunded)} · 净收 ¥{formatAmount(gross-refunded)}
                 {captured.map(p=><small key={p.id}>{providerLabel(p.provider)}{p.provider==='cash'?'（收银登记）':''} · {shortReference(p.publicId)} · {p.payableKind==='table_prepayment'?'本单预收抵扣 ':p.payableKind==='order_batch'?'本单分摊 ':''}¥{formatAmount(p.amountMinor)}</small>)}
               </div>
@@ -774,26 +859,25 @@ export function CashierAfterSalesWorkbenchView({
                 {order.status==='cancelled'&&order.closedDebtRecovery?.kind!=='consumption'&&order.payments.some(payment=>payment.remainingRefundableMinor>0&&['succeeded','partially_refunded'].includes(payment.status))&&<p className="cashier-workflow-guidance" role="alert">订单已取消，原付款已到账。请核对商品是否已制作或送达，再按现场情况处理；确认需要退款时，从下方原付款发起。</p>}
                 {order.overCollectedAmountMinor > 0 && <p className="cashier-workflow-guidance" role="alert">本单已确认多收 ¥{formatAmount(order.overCollectedAmountMinor)}。请在下方对应收款记录发起退款；不要用新订单或手工改金额冲抵。</p>}
                 {orderWorkflowGuidance(order, view.actions) && <p className="cashier-workflow-guidance">{orderWorkflowGuidance(order, view.actions)}</p>}
-                {order.tableSessionId&&order.tableSessionStatus==='open'&&<StaffTableCreditPanel sessionId={order.tableSessionId} initialOrderId={order.id} staffSessionId={auth.session.id} permissions={auth.permissions} onUpdated={onReload}/>}
+                {!order.ticketDiningReview&&order.tableSessionId&&order.tableSessionStatus==='open'&&<StaffTableCreditPanel sessionId={order.tableSessionId} initialOrderId={order.id} staffSessionId={auth.session.id} permissions={auth.permissions} onUpdated={onReload}/>}
                 <section>
                   <h3>原订单商品</h3>
-                  {order.items.map((item) => <div className="cashier-line" key={item.id}>
-                    <span><b>{item.productName}</b><small>{item.quantity} 件 · {itemStatusLabel(item.status)}</small></span>
-                    <strong>¥{formatAmount(item.totalAmountMinor)}</strong>
-                  </div>)}
+                  {order.items.map(item => <CashierDishLine key={item.id} item={item} supplement={hasTicketSupplement}
+                    needsCheck={supplementNeedsCheck} reviewStep={order.ticketDiningReview?.step}/>)}
                 </section>
                 <section>
                   <h3>收款与退款</h3>
                   {order.carryoverReviewDecision && <p className="cashier-guidance">挂账核对结果：{order.carryoverReviewDecision.amountMinor===0?'无欠款':`确认欠款 ¥${formatAmount(order.carryoverReviewDecision.amountMinor)}`}；依据：{order.carryoverReviewDecision.reason}。此记录不是付款凭证。</p>}
-                  <ManualCollectionPanel
+                  {!order.ticketDiningReview && <ManualCollectionPanel
                     order={order}
                     actions={view.actions}
                     busyKey={busyKey}
                     onMutation={onMutation}
+                    onCheckDining={onCheckDining}
                     onCreateOnlinePayment={onCreateOnlinePayment}
-                  />
-                  {order.carryoverReview&&!order.carryoverReview.canCollect&&<CarryoverTabReviewPanel order={order} busyKey={busyKey} onMutation={onMutation}/> }
-                  {order.carryoverReview?.canCollect&&order.carryoverReview.canConfirm && <details><summary>调整原单应收或记录无欠款（可选）</summary><CarryoverTabReviewPanel key={`${order.id}:${JSON.stringify(order.carryoverReview?.basis)}`} order={order} busyKey={busyKey} onMutation={onMutation} /></details>}
+                  />}
+                  {!order.ticketDiningReview&&order.carryoverReview&&!order.carryoverReview.canCollect&&<CarryoverTabReviewPanel order={order} busyKey={busyKey} onMutation={onMutation}/> }
+                  {!order.ticketDiningReview&&order.carryoverReview?.canCollect&&order.carryoverReview.canConfirm && <details><summary>调整原单应收或记录无欠款（可选）</summary><CarryoverTabReviewPanel key={`${order.id}:${JSON.stringify(order.carryoverReview?.basis)}`} order={order} busyKey={busyKey} onMutation={onMutation} /></details>}
                   {order.payments.length === 0
                     ? <p className="cashier-guidance">{order.carryoverReview
                       ? (order.carryoverReview.canCollect?'本单没有支付记录；可直接选择收款方式。发起线上支付不代表已经到账。':'本单没有支付记录，请查看上方原单金额和处理说明。')
@@ -982,6 +1066,56 @@ export function CashierAfterSalesWorkbenchView({
   </div>
 }
 
+// A grouped dish has one confirmed customer charge. Split its cents only across its completed units.
+function confirmedPortionAmounts(item: CashierWorkbenchOrder['items'][number]): number[] | null {
+  const states = item.ticketPortions?.states
+  const total = item.ticketSupplementMinor
+  if (!states || states.length !== item.quantity || total == null || !Number.isSafeInteger(total) || total < 0) return null
+  const count = states.filter(state => state === 'made').length
+  if (count === 0) return total === 0 ? states.map(() => 0) : null
+  const base = Math.floor(total / count)
+  let extraCents = total % count
+  return states.map(state => {
+    if (state !== 'made') return 0
+    if (extraCents === 0) return base
+    extraCents -= 1
+    return base + 1
+  })
+}
+
+function CashierDishLine({item,supplement,needsCheck,reviewStep}:{
+  item: CashierWorkbenchOrder['items'][number]; supplement:boolean; needsCheck:boolean; reviewStep?:NonNullable<CashierWorkbenchOrder['ticketDiningReview']>['step']
+}) {
+  const portions = supplement ? item.ticketPortions : undefined
+  const amount = item.ticketSupplementMinor
+  const unitLabel = portions && item.quantity === 1 ? `第 ${portions.first} 份 / 共 ${portions.total} 份` : null
+  const states = portions?.states
+  const portionAmounts = confirmedPortionAmounts(item)
+  const chargeLabel = needsCheck ? '原补款待核对' : '本次补收'
+  const price = `${supplement || reviewStep ? '原餐单行金额 ' : ''}¥${formatAmount(item.totalAmountMinor)}`
+  return <div className={states ? 'cashier-line cashier-portioned-dish' : 'cashier-line'}>
+    <span><b>{item.productName}{unitLabel && <small className="cashier-portion-number">{unitLabel}</small>}</b>
+      <small>{states ? `共 ${item.quantity} 份 · 按补款确认时的制作记录` :
+        `${item.quantity} 件 · ${supplement && item.status === 'ready' ? '制作完成，待送达' : itemStatusLabel(item.status)}`}</small></span>
+    {reviewStep ? <span className="cashier-item-supplement">
+      <strong>{reviewStep==='details_missing'?'补款明细待核对':reviewStep==='awaiting_confirmation'?'待顾客确认':'待重新核定'}</strong>
+      <small>{price}</small>
+    </span> : supplement ? <span className="cashier-item-supplement">
+      {amount == null ? <strong>补收明细待核对</strong> : amount === 0 ? <strong>无需补收</strong>
+        : <strong className="cashier-ticket-supplement">{item.quantity > 1 && !needsCheck ? '菜品补收合计' : chargeLabel} ¥{formatAmount(amount)}</strong>}
+      <small>{price}</small>
+      {amount != null && amount > 0 && item.quantity > 1 && !states && <small>无逐份核算明细</small>}
+    </span> : <strong>{price}</strong>}
+    {states && portions && <div className="cashier-portion-list">{states.map((state,index) => {
+      const due = portionAmounts?.[index]
+      return <div key={index}><span>第 {portions.first+index} 份 · {state === 'made' ? '制作完成' : state === 'stopped' ? '已停止' : '未制作完成'}</span>
+        <strong className={due != null && due > 0 ? 'cashier-ticket-supplement' : undefined}>
+          {due == null ? '补收明细待核对' : due === 0 ? '无需补收' : `${chargeLabel} ¥${formatAmount(due)}`}
+        </strong></div>
+    })}</div>}
+  </div>
+}
+
 function unresolvedOriginalPayment(order: CashierWorkbenchOrder) {
   return order.payments.find((payment) => (
     (payment.provider === 'postar' || payment.provider === 'wechat' || payment.provider === 'simulation')
@@ -1017,11 +1151,12 @@ function orderListAction(order: CashierWorkbenchOrder, actions:CashierWorkbenchV
   return {label:'收款',hint:'按本单剩余应收收款。'}
 }
 
-function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutation, onCreateOnlinePayment }: {
+function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutation, onCreateOnlinePayment, onCheckDining }: {
   order: CashierWorkbenchOrder
   actions: CashierWorkbenchView['actions']
   busyKey: string | null
   onMutation(key: string, endpoint: string, body: unknown, successMessage: string): Promise<boolean>
+  onCheckDining?: (order:CashierWorkbenchOrder)=>Promise<boolean>
   onCreateOnlinePayment?: (input: Readonly<CashierOnlinePaymentInput>) => Promise<OnlinePaymentAction | null>
 }) {
   const directBasis=sourceOrder.carryoverReview?.canCollect?sourceOrder.carryoverReview.basis:null
@@ -1115,12 +1250,20 @@ function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutatio
       : null
   const mutationKey = provider === null ? '' : `manual-payment-${provider}-${order.id}`
 
+  async function currentDiningApproval(){
+    return !order.confirmedTicketDiningMinor || await onCheckDining?.(order) === true
+  }
+  async function chooseTender(next:'cash'|'physical_pos'|'external_manual'){
+    if(await currentDiningApproval())setProvider(next)
+  }
   async function createPayment(method: 'native_qr' | 'auth_code', customerAuthCode?: string) {
     if (!canCreateOnline || !validAmount || actions.onlinePaymentProvider === null) return false
+    if(!await currentDiningApproval())return false
     setOnlineError(null)
     const action = await onCreateOnlinePayment({
       orderId: order.id,
       ...(consumptionDebt?{expectedOutstandingMinor:order.outstandingAmountMinor,amountMinor}:{}),
+      ...(order.ticketDiningConfirmationId?{ticketDiningConfirmationId:order.ticketDiningConfirmationId}:{}),
       ...(directBasis?{carryoverCollection:{basis:directBasis,receivableMinor:directBasis.maximumAmountMinor}}:{}),
       provider: actions.onlinePaymentProvider,
       method,
@@ -1139,6 +1282,7 @@ function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutatio
     if (!canCollect || !validAmount || !selectedProviderAllowed || provider === null || (provider !== 'cash' && receiptReference.trim().length < 3)) return
     if (provider === 'physical_pos' && terminalId.trim().length < 2) return
     if (provider === 'external_manual' && collectionNote.trim().length < 2) return
+    if(!await currentDiningApproval())return
     if (!confirmed) { setConfirmed(true); return }
     const completed = await onMutation(
       mutationKey,
@@ -1147,6 +1291,7 @@ function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutatio
         orderId: order.id,
         ...(ticketDining?{closedDebtGuard:{amountMinor:order.outstandingAmountMinor,authorizationId:recovery.confirmationId}}:{}),
         ...(consumptionDebt?{expectedOutstandingMinor:order.outstandingAmountMinor,amountMinor}:{}),
+      ...(order.ticketDiningConfirmationId?{ticketDiningConfirmationId:order.ticketDiningConfirmationId}:{}),
       ...(directBasis?{carryoverCollection:{basis:directBasis,receivableMinor:directBasis.maximumAmountMinor}}:{}),
         provider,
         method: provider === 'cash' ? 'cash' : provider === 'physical_pos' ? 'card' : 'manual',
@@ -1174,6 +1319,8 @@ function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutatio
     && typeof onlineAction.payload?.qrCodeUrl === 'string' ? onlineAction.payload.qrCodeUrl : null
 
   return <div className="cashier-manual-collection">
+    {!!order.confirmedTicketDiningMinor && order.outstandingAmountMinor>0 && !activeOnlinePayment &&
+      <strong className="cashier-ticket-supplement">退票菜款 · 顾客待补收 ¥{formatAmount(order.confirmedTicketDiningMinor)}</strong>}
     <div><strong>{closedTableSession ? '已关桌订单补收' : '现场收款'}</strong><small>{directBasis?'按原单金额发起收款 ¥':'剩余应收 ¥'}{formatAmount(order.outstandingAmountMinor)}；{closedTableSession ? recoveryDescription : order.recollectionAuthorization != null ? '退款后重新收款授权已生效，请在到期前完成一次实际收款。' : '可让顾客扫二维码、扫顾客付款码，或登记已实际收到的现金/POS/其他款项。'}</small></div>
     {directBasis&&<p className="cashier-guidance">发起收款将按上方原单金额保留应收，可分次支付；无需先完成制作或核对流程。原订单商品及桌次状态保持。{directBasis.orderNote?`原单备注：${directBasis.orderNote}`:''}</p>}
     {consumptionDebt&&<label className="cashier-field"><span>本次收款金额（元，留空收取全部剩余欠款）</span><input inputMode="decimal" value={collectionAmount} placeholder={formatAmount(order.outstandingAmountMinor)} onChange={event=>{setCollectionAmount(event.target.value);setConfirmed(false);setOnlineAction(null)}}/>{!validAmount&&<small role="alert">请输入不超过剩余欠款的正数金额</small>}</label>}
@@ -1187,9 +1334,9 @@ function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutatio
       {provider === null || !selectedProviderAllowed ? <div className="cashier-action-row">
         {canCreateOnline && <button type="button" className="cashier-primary-action" disabled={busyKey !== null||!validAmount} onClick={() => void createPayment('native_qr')}><QrCode size={17} />出示付款二维码</button>}
         {canCreateOnline && <button type="button" className="cashier-secondary-action" disabled={busyKey !== null||!validAmount} onClick={() => setShowScanner(true)}><ScanLine size={17} />扫顾客付款码</button>}
-        {actions.canRecordManualCash && <button type="button" className="cashier-primary-action" disabled={busyKey !== null} onClick={() => setProvider('cash')}>登记现金收款</button>}
-        {actions.canRecordManualPos && <button type="button" className="cashier-secondary-action" disabled={busyKey !== null} onClick={() => setProvider('physical_pos')}>登记实体POS收款</button>}
-        {actions.canRecordManualExternal && <button type="button" className="cashier-secondary-action" disabled={busyKey !== null} onClick={() => setProvider('external_manual')}>登记其他线下收款</button>}
+        {actions.canRecordManualCash && <button type="button" className="cashier-primary-action" disabled={busyKey !== null} onClick={() => void chooseTender('cash')}>登记现金收款</button>}
+        {actions.canRecordManualPos && <button type="button" className="cashier-secondary-action" disabled={busyKey !== null} onClick={() => void chooseTender('physical_pos')}>登记实体POS收款</button>}
+        {actions.canRecordManualExternal && <button type="button" className="cashier-secondary-action" disabled={busyKey !== null} onClick={() => void chooseTender('external_manual')}>登记其他线下收款</button>}
       </div> : <div className="cashier-manual-result">
         <strong>{manualCollectionLabel(provider)}</strong>
         <p>只在款项已经实际收到后登记。系统将记录当前登录员工、时间和凭证，不允许代填他人身份。</p>
@@ -1250,6 +1397,25 @@ function ActivityCashierPanel({ registrations, auth, actions, busyKey, onMutatio
           onMutation={onMutation}
         />)}
       </div>}
+  </section>
+}
+
+function PackageAttendance({registration,auth,busyKey,onMutation}:{
+  registration:CashierWorkbenchActivityRegistration;auth:StaffAuthView;busyKey:string|null
+  onMutation(key:string,endpoint:string,body:unknown,successMessage:string):Promise<boolean>
+}){
+  const [quantity,setQuantity]=useState('1')
+  const {admittedCount,reservedSeats}=registration
+  if(!registration.ticketNo || admittedCount==null || reservedSeats==null || !['confirmed','checked_in'].includes(registration.status))return null
+  const remaining=Math.max(0,reservedSeats-admittedCount),count=Number(quantity)
+  const canRegister=auth.permissions.some(p=>p==='community.activity.verify'||p==='community.activity.manage')
+  return <section className="cashier-package-arrival" aria-label="原单到场登记">
+    <h4>到场登记</h4><p>套餐名额 {reservedSeats} 人 · 已到场 <b>{admittedCount}</b> 人 · 剩余 <b>{remaining}</b> 人</p>
+    {canRegister && remaining>0 && <div className="cashier-action-row"><label>本次到场人数
+      <input type="number" min={1} max={remaining} inputMode="numeric" value={quantity} disabled={busyKey!==null} onChange={e=>setQuantity(e.target.value)}/></label>
+      <button type="button" disabled={busyKey!==null || !Number.isSafeInteger(count) || count<1 || count>remaining}
+        onClick={()=>void onMutation('package-arrival-'+registration.id,'/api/staff/activity-operations/registrations/'+encodeURIComponent(registration.publicId)+'/arrivals',
+          {arrivedCount:count,expectedAdmittedCount:admittedCount},'已在原单登记到场 '+count+' 人。')}>登记到场</button></div>}
   </section>
 }
 
@@ -1333,12 +1499,13 @@ function ActivityCashierRegistrationCard({ registration, auth, actions, busyKey,
 
   return <article className="cashier-order cashier-activity-registration" data-cashier-activity-registration-id={registration.id}>
     <button type="button" className="cashier-order-toggle" aria-expanded={expanded} onClick={onToggle}>
-      <span><b>{registration.activityTitle}</b><small>{shortReference(registration.publicId)} · {registration.partySize} 人 · {formatTime(registration.startsAt)}</small></span>
+      <span><b>{registration.activityTitle}</b>{registration.ticketNo && <small>含入场套餐 · 票号 <b>{registration.ticketNo}</b></small>}<small>{shortReference(registration.publicId)} · {registration.partySize} 人 · {formatTime(registration.startsAt)}</small></span>
       <span><strong>¥{formatAmount(isRefunded ? registration.paidAmountMinor : dueMinor)}</strong><em>{hasUnrefundedLateSuccess ? `旧款待退款 ${lateSuccessPayments.length} 笔` : registration.cashTicketPending ? '门票待收现金' : paymentStatusLabel(registration.paymentStatus)}</em></span>
       <ChevronDown size={18} className={expanded ? 'is-open' : ''} />
     </button>
     {expanded && <div className="cashier-order-detail">
       <section>
+        {registration.ticketNo && <PackageAttendance registration={registration} auth={auth} busyKey={busyKey} onMutation={onMutation}/>}
         <h3>{registration.cashTicketPending ? '现金购票单' : '活动报名记录'}</h3>
         {registration.cashTicketPending && <p>购票单号 {registration.publicId}{registration.cashTicketDueAt && ' · 付款截止 '+formatTime(registration.cashTicketDueAt)}{cashExpired && ' · 已超时，请顾客重新选票。'}</p>}
         <div className="cashier-line"><span><b>活动编号</b><small>{shortReference(registration.activityPublicId)} · 报名状态：{businessStatus(registration.status,'registration')}</small></span><strong>{registration.partySize} 人</strong></div>
@@ -1425,7 +1592,7 @@ function ActivityCashierRegistrationCard({ registration, auth, actions, busyKey,
             '活动退款申请已提交，等待非申请人复核。',
           )}>{compensation?'提交补偿退款申请':'发起整份退款'}</button>
         </div>}
-        {refund !== null && <ActivityRefundBlock
+        {refund !== null && <ActivityRefundBlock key={refund.id}
           refund={refund}
           payment={payment!}
           auth={auth}
@@ -1737,6 +1904,7 @@ function RefundBlock({
     && actions.canExecuteRefund
   const canRecordManual = refund.status === 'processing' && actions.canExecuteRefund && manualProvider
   return <div className={`cashier-refund-row is-${refund.status}`} data-staff-todo-id={`refund:${refund.id}`}>
+    {refund.ticketNo && <strong>本次退款票号 {refund.ticketNo}</strong>}
     {refund.afterSalesCase&&<section aria-label="原商品售后">
       <p>商品售后退款 · 请通过原售后单统一处理。</p>
       <button type="button" onClick={()=>setCaseOpen(true)} disabled={!refund.afterSalesCase.orderItemId}>处理原售后单</button>
@@ -1939,9 +2107,6 @@ function shortReference(value: string): string {
 function formatAmount(value: number): string { return (Math.abs(value) / 100).toFixed(2) }
 function formatTime(value: string): string {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value))
-}
-function providerLabel(value: string): string {
-  return ({ postar: '星驿在线支付', wechat: '微信支付', cash: '现金', physical_pos: '实体POS', external_manual: '其他线下收款', simulation: '模拟支付' } as Record<string, string>)[value] ?? value
 }
 function manualCollectionLabel(provider: 'cash' | 'physical_pos' | 'external_manual'): string {
   return provider === 'cash' ? '登记现金收款' : provider === 'physical_pos' ? '登记实体POS收款' : '登记其他线下收款'

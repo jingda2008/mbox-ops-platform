@@ -16,6 +16,20 @@ const context = {
 }
 
 describe('activity operations API', () => {
+  it('lets authorised staff record arrivals on the original order without a credential',async()=>{
+    const service=serviceMock(),original='original-admission-package',key='manual-arrival-test-001'
+    const request={method:'POST' as const,url:'/staff/activity-operations/registrations/'+original+'/arrivals',
+      headers:{'idempotency-key':key},payload:{arrivedCount:1,expectedAdmittedCount:0}}
+    const denied=await application(service,{assertPermission:async()=>{throw new StaffAccessDeniedError('denied')}})
+    expect((await denied.inject(request)).statusCode).toBe(403)
+    expect(service.serviceCommand).not.toHaveBeenCalled()
+    await denied.close()
+    const app=await application(service)
+    expect((await app.inject({...request,payload:{arrivedCount:1}})).statusCode).toBe(400)
+    expect((await app.inject(request)).statusCode).toBe(200)
+    expect(service.serviceCommand).toHaveBeenCalledWith(context,original,{action:'register_arrival',arrivedCount:1,expectedAdmittedCount:0},key)
+    await app.close()
+  })
   it('stops new admissions only with management permission, a reason and an idempotency key',async()=>{
     const service=serviceMock()
     const permissions:string[]=[]
@@ -386,6 +400,7 @@ describe('activity operations API', () => {
 
 function serviceMock() {
   return {
+    serviceCommand:vi.fn(async()=>({value:{admittedCount:1},replayed:false})),
     draftRoster:vi.fn(async()=>({desks:[],revision:'a'.repeat(64)})),
     updateDraftRoster:vi.fn(async()=>({value:{tableIds:[]},replayed:false})),
     stopRegistration:vi.fn(async()=>({value:{publicId:'activity-stop-test',registrationClosedAt:'2026-09-10T06:00:00Z'},replayed:false})),

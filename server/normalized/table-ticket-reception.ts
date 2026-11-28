@@ -11,8 +11,8 @@ export async function ticketReception(tx:ScopedTransaction,activityPublicId:stri
     SELECT r.public_id AS "orderId",r.status AS "registrationStatus",
       (SELECT v.public_id FROM mbox.community_activity_registration_contact_versions v
        WHERE(v.tenant_id,v.store_id,v.registration_id,v.registration_cycle)=(r.tenant_id,r.store_id,r.id,r.registration_cycle)
-         AND v.status='active' ORDER BY v.version DESC LIMIT 1) AS "contactVersionPublicId",k.id,k.ordinal,o.name,pre.public_id AS "originalReservation",prelock.table_id AS "originalTable",task.status AS "contactStatus",owner.display_name AS "contactOwner",
-      (SELECT coalesce(sum(b.quantity),0)::int FROM mbox.ticket_admission_batches b WHERE(b.tenant_id,b.store_id,b.ticket_id)=(k.tenant_id,k.store_id,k.id)) AS arrived,c.masked_value AS "maskedPhone",p.quantity,
+         AND v.status='active' ORDER BY v.version DESC LIMIT 1) AS "contactVersionPublicId",k.id,k.ticket_no AS "ticketNo",k.ordinal,o.name,pre.public_id AS "originalReservation",prelock.table_id AS "originalTable",task.status AS "contactStatus",owner.display_name AS "contactOwner",
+      (SELECT coalesce(sum(b.quantity),0)::int FROM mbox.ticket_admission_batches b WHERE(b.tenant_id,b.store_id,b.ticket_id)=(k.tenant_id,k.store_id,k.id)) AS arrived,c.masked_value AS "maskedPhone",p.quantity,o.allow_waitlist AS "allowWaitlist",
       mbox.ticket_assignable_desk_ids(k.tenant_id,k.store_id,coalesce(move.offer_id,p.offer_id)) AS "assignableDeskIds",
       coalesce(move.ends_at,p.ends_at)<=statement_timestamp() AS "showEnded",
       EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id) WHERE NOT active) AS "deskClosed",

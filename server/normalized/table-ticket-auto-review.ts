@@ -50,7 +50,7 @@ export async function processTicketRefundReviews(tx:ScopedTransaction) {
         })
         return !isDeepStrictEqual(confirmed,current.filter(line=>line.orderId===bill.order_id))
       })
-      if(!current.length || current.some(line=>line.review) || new Set(current.map(line=>line.orderId)).size!==bills.length || linesChanged)
+      if(!bills.length || current.some(line=>line.review || !bills.some(bill=>bill.order_id===line.orderId)) || linesChanged)
         throw new CustomerExperienceRequestError('原菜品抵扣明细已变化，请核对原案','TICKET_DINING_CHANGED',409)
       await submitTicketCashRefund(tx,item.id,item.planned_refund_employee,item.planned_refund_minor,null,'automatic')
       submitted++

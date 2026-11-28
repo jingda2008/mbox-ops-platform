@@ -24,7 +24,6 @@
 .rule-title { font-weight: 600; }
 .ticket-area { overflow-wrap: anywhere; }
 .ticket-refund-terms { white-space: pre-line; overflow-wrap: anywhere; }
-.ticket-contact { display: inline-block; padding: 10rpx 0; color: #315940; }
 .rule-title { display: block; margin-bottom: 4rpx; }
 .disclosure, .offer-row, .refresh { box-sizing: border-box; margin: 0; background: transparent; color: #315940; font-size: 26rpx; line-height: 1.5; text-align: left; }
 .disclosure::after, .offer-row::after, .refresh::after, .stepper button::after { border: 0; }
@@ -46,8 +45,29 @@
 .switch-offers { padding: 0; margin: 0; border: 0; min-height: 66rpx; }
 .offer-row { color: #474e43; padding-bottom: 10rpx; } .offer-price { flex-shrink: 0; color: #39583f; }
 .empty-note { margin-top: 12rpx; }
-.ticket { padding: 20rpx 0; border-top: 1rpx solid #e6e3d7; }
-.ticket view, .ticket text { display: block; margin-top: 8rpx; }
+.sheet.history { padding: 0; border: 0; background: transparent; overflow: visible; }
+.history .sheet-title { margin: 8rpx 2rpx 22rpx; font-size: 40rpx; font-weight: 650; line-height: 1.25; }
+.ticket { overflow: hidden; margin-bottom: 26rpx; background: #fffdfa; border: 1rpx solid #dcd9cc; border-radius: 22rpx; }
+.order-heading { padding: 23rpx 28rpx; background: #243e32; color: #fffdf7; }
+.order-title-row, .ticket-caption { display: flex; align-items: baseline; justify-content: space-between; gap: 12rpx 20rpx; flex-wrap: wrap; }
+.order-title { font-size: 32rpx; font-weight: 600; line-height: 1.35; }
+.order-total { color: #f0dfb5; font-size: 29rpx; font-weight: 600; font-variant-numeric: tabular-nums; }
+.order-meta, .ticket-points-row { display: flex; flex-wrap: wrap; gap: 2rpx 22rpx; }
+.order-meta { margin-top: 8rpx; font-size: 24rpx; color: #d9e3d9; }
+.issued-ticket { padding: 22rpx 28rpx; }
+.issued-ticket + .issued-ticket { border-top: 2rpx dashed #d6d2c4; }
+.ticket-caption { align-items: center; color: #5e6159; font-size: 24rpx; }
+.ticket-desk { padding: 2rpx 12rpx; border-radius: 8rpx; background: #edf1e8; color: #3a5443; }
+.issued-ticket-number, .ticket-door-value { font-family: Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.issued-ticket-number { display: block; margin: 2rpx 0 8rpx; color: #19382b; font-size: 48rpx; font-weight: 600; letter-spacing: 1rpx; line-height: 1.15; }
+.ticket-door { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 16rpx; font-size: 25rpx; color: #55594f; }
+.ticket-door-value { color: #292e28; font-size: 28rpx; letter-spacing: .5rpx; }
+.ticket-points { margin-top: 12rpx; color: #51584e; font-size: 24rpx; line-height: 1.55; }
+.ticket-validity { color: #62665c; }
+.order-terms { padding: 16rpx 28rpx 20rpx; border-top: 1rpx solid #e3ded1; background: #f6f3ec; color: #59594f; font-size: 24rpx; line-height: 1.55; }
+.order-terms-title { display: block; font-weight: 600; color: #464a40; margin-bottom: 4rpx; }
+.order-terms text:last-child { white-space: pre-line; }
+.ticket .order-status, .ticket > button { margin: 16rpx 28rpx; }
 .history button { margin-top: 12rpx; }
 .refresh { margin: 0 auto; padding: 18rpx; text-align: center; }
 
@@ -59,7 +79,9 @@
 .purchase-recovery text { display: block; color: #634d35; }
 .original-receipt text { display: block; overflow-wrap: anywhere; }
 
-.ticket-consumption { margin: 12rpx 0; font-size: 26rpx; }
-.ticket-receipt + .ticket-receipt { border-top: 1rpx solid #e5dfd5; padding-top: 12rpx; }
-.ticket .ticket-receipt-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4rpx 12rpx; }
-.ticket-receipt-number { color: #66645f; font-size: 23rpx; overflow-wrap: anywhere; }
+.admission-ticket { display:flex; flex-direction:column; gap:10rpx; margin:18rpx 0; padding:26rpx; color:#173e31; background:#f0f6ef; border:1rpx solid #c3d5c9; border-radius:18rpx; }
+.admission-ticket .admission-type {font-size:24rpx;color:#426151;}
+.admission-ticket .admission-serial {font:700 52rpx/1.1 ui-monospace,monospace;letter-spacing:2rpx;}
+
+.admission-compensation { display: flex; flex-direction: column; gap: 6rpx; border-top: 1rpx solid #c3d5c9; padding-top: 14rpx; }
+.admission-compensation text:first-child { font-weight: 700; }

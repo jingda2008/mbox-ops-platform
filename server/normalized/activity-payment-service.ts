@@ -1,3 +1,4 @@
+import {failedActivityRefundReservesSql} from './refund-attempt-sql.js'
 import { unpostedCaptureSql } from './verified-capture-sql.js'
 import { createHash } from 'node:crypto'
 import type { AuditActor, JsonObject } from './command-executor.js'
@@ -407,7 +408,7 @@ async function ownedActivityPayment(
       WHERE refund.tenant_id=payment.tenant_id AND refund.store_id=payment.store_id
         AND refund.payment_id=payment.id
         AND (refund.status=ANY($5::text[])
-          OR (refund.status='failed' AND refund.approved_by_employee_id IS NOT NULL))
+          OR ${failedActivityRefundReservesSql('refund')})
     ) refund_reservations ON true
     WHERE registration.tenant_id=$1::uuid AND registration.store_id=$2::uuid
       AND registration.public_id=$4 AND registration.customer_id IN (SELECT id FROM family)

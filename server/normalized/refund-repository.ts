@@ -1,5 +1,5 @@
 import {ActivityServiceError,assertActivityUnusedRefund} from './activity-service-repository.js'
-import {approvedFailedRefundReservesSql} from './refund-attempt-sql.js'
+import {approvedFailedRefundReservesSql,failedActivityRefundReservesSql} from './refund-attempt-sql.js'
 import {fullyWaivedQuantityItemSql,unreservedOrderExcessSql} from './quantity-late-capture-refund.js'
 import type { JsonObject } from './command-executor.js'
 import type { PaymentProvider } from './payment-repository.js'
@@ -164,7 +164,7 @@ export const RESERVING_REFUND_STATUSES: readonly RefundStatus[] = [
 ]
 // Activity compensation has no item-after-sales case; its approved failed request
 // keeps the original amount reserved until the existing refund workflow resolves it.
-const ACTIVITY_REFUND_RESERVES_AMOUNT_SQL = "(status=ANY($4::text[]) OR (status='failed' AND approved_by_employee_id IS NOT NULL))"
+const ACTIVITY_REFUND_RESERVES_AMOUNT_SQL = `(status=ANY($4::text[]) OR ${failedActivityRefundReservesSql('refunds')})`
 
 export class RefundNotFoundError extends Error {
   constructor(id: string) {

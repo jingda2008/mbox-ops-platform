@@ -455,7 +455,7 @@ function viewRegistration(raw) {
   const refundComplete = resolutionState === 'refunded' || refundStatus === 'succeeded'
   const serviceRefundDisposition = raw.serviceRefundDisposition === undefined ? payment.serviceRefundDisposition : raw.serviceRefundDisposition
   const retainedService = ['retain_fulfillment', 'stop_unstarted'].includes(serviceRefundDisposition) && ['confirmed', 'checked_in'].includes(status)
-  const hasServiceFlow = raw.serviceVersion === 3 || Number(raw.maxParticipants) > 0 || Number(raw.activityPackage && raw.activityPackage.maxParticipants) > 0 || Boolean(raw.purchaseKind)
+  const hasServiceFlow = raw.serviceVersion !== 4 && (raw.serviceVersion === 3 || Number(raw.maxParticipants) > 0 || Number(raw.activityPackage && raw.activityPackage.maxParticipants) > 0 || Boolean(raw.purchaseKind))
   const refundEligibility = Object.prototype.hasOwnProperty.call(raw, 'canRequestFullRefund') ? raw.canRequestFullRefund : payment.canRequestFullRefund
   const refundRequestBlockReason = String((Object.prototype.hasOwnProperty.call(raw, 'refundRequestBlockReason') ? raw.refundRequestBlockReason : payment.refundRequestBlockReason) || '').trim()
   const refundRejectionReason = refundStatus === 'rejected' ? String((Object.prototype.hasOwnProperty.call(raw, 'refundRejectionReason') ? raw.refundRejectionReason : payment.refundRejectionReason) || '').trim() : ''
@@ -487,7 +487,7 @@ function viewRegistration(raw) {
     showRefundContact = true
   }
   const canAddPurchase = ['confirmed', 'checked_in'].includes(status) && !['refund_requested', 'refunding', 'unknown'].includes(resolutionState) && (resolutionState !== 'refunded' || retainedService) && !['requested', 'approved', 'processing'].includes(refundStatus)
-  const stateGuide = retainedService ? (serviceRefundDisposition === 'stop_unstarted' ? '补偿退款按已确认的停止未制作安排处理；原入场、餐号及已制作记录保留。' : '补偿退款与原约定履约分开记录；原入场与餐饮权益按约继续使用。') : status === 'confirmed'
+  const stateGuide = raw.serviceVersion === 4 ? '每张票的状态请在“我的门票”查看。' : retainedService ? (serviceRefundDisposition === 'stop_unstarted' ? '补偿退款按已确认的停止未制作安排处理；原入场、餐号及已制作记录保留。' : '补偿退款与原约定履约分开记录；原入场与餐饮权益按约继续使用。') : status === 'confirmed'
     ? '报名成功，名额已确认。'
     : ['reserved', 'payment_pending'].includes(status)
       ? '名额已暂留，完成付款后才算报名成功。'

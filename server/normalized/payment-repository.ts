@@ -74,6 +74,7 @@ export interface RecordManualPaymentForActivityRegistrationInput {
 }
 
 export interface CreatePaymentForOrderInput {
+  ticketDiningConfirmationId?:string
   amountMinor?:number
   orderId: string
   publicId: string
@@ -143,6 +144,7 @@ interface PaymentRow extends Record<string, unknown> {
 }
 
 interface OrderRow extends Record<string, unknown> {
+  ticket_dining_review_available?:boolean
   ticket_dining_available?:boolean
   pending_table_credit?:boolean
   id: string
@@ -495,7 +497,10 @@ export class PaymentRepository {
     // on collection. The order lock and confirmed settlement still bound new attempts.
     const dueMinor = toSafeMinor(settlement.collection_due_minor, 'collectible balance')
     if(dueMinor<=0)throw new OrderNotPayableError(order.id,'the order has no outstanding balance')
+    if(order.ticket_dining_review_available)await this.checkDiningCollection([order.id],false)
     const dining=order.ticket_dining_available?await pendingTicketDining(this.transaction,order.id):null
+    if(input.ticketDiningConfirmationId && dining?.id!==input.ticketDiningConfirmationId)
+      throw new PaymentEvidenceError('补款确认记录已更新，请刷新原单并核对顾客最新确认的金额')
     const supplementMinor=dining?toSafeMinor(dining.amount_minor,'confirmed dining supplement'):null
     const outstandingMinor = input.amountMinor??supplementMinor??dueMinor
     if(supplementMinor!==null && outstandingMinor!==supplementMinor)throw new PaymentEvidenceError('请按会员确认的原菜品补款金额单独收款')
@@ -560,7 +565,8 @@ export class PaymentRepository {
     validateCreateInput({...input,orderId:input.orderIds[0]!})
     for(const id of input.orderIds)if(!/^[0-9a-f-]{36}$/i.test(id))throw new TypeError('订单编号无效')
     // Match callback/refund order lock ordering before locking the payment row.
-    const orders=(await this.transaction.query<OrderRow&{submitted_at:string}>(`SELECT id,table_session_id,total_amount_minor,currency,status,COALESCE(submitted_at,created_at)::text AS submitted_at,${orderHasPendingTableCreditSql} AS pending_table_credit FROM mbox.orders WHERE tenant_id=$1 AND store_id=$2 AND id=ANY($3::uuid[]) ORDER BY id FOR UPDATE`,[this.transaction.scope.tenantId,this.transaction.scope.storeId,input.orderIds])).rows
+    const orders=(await this.transaction.query<OrderRow&{submitted_at:string}>(`SELECT id,table_session_id,total_amount_minor,currency,status,COALESCE(submitted_at,created_at)::text AS submitted_at,
+      to_regprocedure('mbox.ticket_dining_attention(uuid,uuid,uuid[])') IS NOT NULL AS ticket_dining_review_available,${orderHasPendingTableCreditSql} AS pending_table_credit FROM mbox.orders WHERE tenant_id=$1 AND store_id=$2 AND id=ANY($3::uuid[]) ORDER BY id FOR UPDATE`,[this.transaction.scope.tenantId,this.transaction.scope.storeId,input.orderIds])).rows
     if(orders.length!==input.orderIds.length)throw new OrderNotPayableError('batch','an order was not found')
     if(orders.some(order=>order.table_session_id!==orders[0]!.table_session_id||order.currency!==orders[0]!.currency))throw new TypeError('合并付款只支持同一桌次、同一币种的订单')
     const balances=[]
@@ -575,6 +581,7 @@ export class PaymentRepository {
       const refunded=toSafeMinor(balance.refunded_minor,'refunded')
       balances.push({id:order.id,submittedAt:order.submitted_at,outstandingMinor:toSafeMinor(balance.collection_due_minor,'collectible balance'),refundedMinor:refunded,hasPending:balance.has_pending})
     }
+    if(orders[0]?.ticket_dining_review_available)await this.checkDiningCollection(input.orderIds,true)
     const amount=input.amountMinor??balances.reduce((sum,row)=>sum+row.outstandingMinor,0)
     const allocations=allocateOrderPayment(balances,amount)
     if (balances.some(balance => balance.hasPending)) {
@@ -593,6 +600,17 @@ export class PaymentRepository {
     const payment=onePayment(inserted,'Creating batch payment did not insert one row')
     for(const authorization of authorizations)await recollections.consume(authorization.authorizationId,payment.id)
     return payment
+  }
+
+  private async checkDiningCollection(orderIds: readonly string[],batch: boolean) {
+    const scope=[this.transaction.scope.tenantId,this.transaction.scope.storeId,orderIds]
+    const issue=(await this.transaction.query<{step:string}>(`SELECT step FROM mbox.ticket_dining_collection_attention($1,$2,$3::uuid[])
+      ORDER BY CASE WHEN step='details_missing' THEN 0 ELSE 1 END LIMIT 1`,scope)).rows[0]
+    if(issue)throw new PaymentEvidenceError(issue.step==='details_missing'?'补款明细待核对，暂停收款':'原菜款或退菜记录已变化，请先让顾客确认最新明细')
+    if(batch && (await this.transaction.query(`SELECT 1 FROM unnest($3::uuid[]) o
+      CROSS JOIN LATERAL mbox.ticket_pending_dining($1,$2,o) d LIMIT 1`,scope)).rowCount){
+      throw new PaymentEvidenceError('退票补款须在原餐单单独收款')
+    }
   }
 
   private async findReusableOnlineAttempt(
@@ -1381,13 +1399,23 @@ export class PaymentRepository {
     if (payment.status === 'succeeded' || payment.status === 'partially_refunded') {
       // A late callback is not a late payment. Compare the verified channel time
       // with the original held deadline, and keep real funds even when fulfilment is no longer valid.
-      const service = (await this.transaction.query<{status:string;service_version:number;deadline:string|null}>(`
-        SELECT r.status,r.service_version,LEAST(r.payment_due_at,(SELECT action.expires_at FROM mbox.payment_provider_actions action
+      const service = (await this.transaction.query<{status:string;service_version:number;lost_desk:boolean;deadline:string|null}>(`
+        SELECT r.status,r.service_version,EXISTS (
+          SELECT 1 FROM mbox.table_ticket_purchases p JOIN mbox.table_ticket_offers o ON o.id=p.offer_id
+          WHERE (p.tenant_id,p.store_id,p.registration_id)=(r.tenant_id,r.store_id,r.id)
+            AND o.draft_table_ids IS NOT NULL AND NOT o.allow_waitlist AND r.status='payment_pending'
+            AND p.quantity<>(SELECT count(*) FROM (
+              SELECT l.id FROM mbox.reservation_table_locks l WHERE (l.tenant_id,l.store_id)=(p.tenant_id,p.store_id)
+                AND ((l.id=p.original_lock_id AND l.status='confirmed') OR (l.status='held' AND EXISTS (
+                  SELECT 1 FROM mbox.scoped_ticket_hold_identity h
+                  WHERE (h.tenant_id,h.store_id,h.registration_id,h.reservation_lock_id)=(p.tenant_id,p.store_id,p.registration_id,l.id))))
+              ORDER BY l.id FOR UPDATE OF l) retained)
+        ) AS lost_desk,LEAST(r.payment_due_at,(SELECT action.expires_at FROM mbox.payment_provider_actions action
           WHERE action.tenant_id=r.tenant_id AND action.store_id=r.store_id AND action.payment_id=$4 LIMIT 1))::text deadline
         FROM mbox.community_activity_registrations r WHERE r.tenant_id=$1 AND r.store_id=$2 AND r.id=$3
           AND r.payment_id=$4 AND r.service_version IN(3,4) FOR UPDATE OF r`,
         [this.transaction.scope.tenantId,this.transaction.scope.storeId,payment.activityRegistrationId,payment.id])).rows[0];
-      if(service && (service.status==='cancelled' || (service.status==='payment_pending' && service.deadline!==null
+      if(service && (service.lost_desk || service.status==='cancelled' || (service.status==='payment_pending' && service.deadline!==null
         && Date.parse(payment.succeededAt??new Date().toISOString())>=Date.parse(service.deadline)))){
         await this.transaction.query(`UPDATE mbox.community_activity_registrations SET status='cancelled',payment_status='paid',
           paid_amount_minor=LEAST(fee_amount_minor,$4::bigint),amount_due_minor=0,cancelled_at=COALESCE(cancelled_at,clock_timestamp()),
@@ -1574,7 +1602,7 @@ export class PaymentRepository {
   private async lockOrder(orderId: string): Promise<OrderRow> {
     const result = await this.transaction.query<OrderRow>(`
       SELECT id, table_session_id, total_amount_minor, currency, status,
-        ${ticketDiningAvailableSql} AS ticket_dining_available,
+        ${ticketDiningAvailableSql} AS ticket_dining_available,to_regprocedure('mbox.ticket_dining_attention(uuid,uuid,uuid[])') IS NOT NULL AS ticket_dining_review_available,
         ${orderHasPendingTableCreditSql} AS pending_table_credit
       FROM mbox.orders
       WHERE tenant_id = $1::uuid

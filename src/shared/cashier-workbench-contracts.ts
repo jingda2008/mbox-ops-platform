@@ -26,6 +26,8 @@ export type CashierWorkbenchKdsStatus =
   | 'failed'
 
 export interface CashierWorkbenchItem {
+  ticketSupplementMinor?: number
+  ticketPortions?: { first: number; total: number; states?: ('made' | 'unfinished' | 'stopped')[] }
   id: string
   productName: string
   quantity: number
@@ -45,6 +47,7 @@ export type CashierRefundProviderSubmissionState =
   | 'manual_review'
 
 export interface CashierWorkbenchRefund {
+  ticketNo?: string
   activityDisposition?: 'retain_fulfillment' | 'stop_unstarted' | null
   activityCustomerConfirmed?: boolean
   afterSalesCase?: {caseId:string;orderItemId:string;status:string} | null
@@ -130,6 +133,10 @@ export interface CashierWorkbenchPayment {
  * They intentionally expose no attendee contact fields in the cashier view.
  */
 export interface CashierWorkbenchActivityRegistration {
+  ticketNo?: string | null
+  admittedCount?: number
+  reservedSeats?: number
+  compensationMinor?: number | null
   cashTicketPending?: boolean
   cashTicketDueAt?: string | null
   serviceVersion?: number
@@ -235,6 +242,13 @@ export interface CashierWorkbenchOrder {
   originalAmountMinor?: number
   receivableIncreaseMinor?:number; stoppedAmountMinor?: number
   totalAmountMinor: number
+  ticketDiningReview?: {
+    step: 'details_missing' | 'amount_changed' | 'awaiting_confirmation'
+    ticket: string
+    previousMinor: number | null
+    currentMinor: number | null
+  }
+  ticketDiningConfirmationId?: string
   confirmedTicketDiningMinor?: number
   outstandingAmountMinor: number
   /** Confirmed net receipts above the order total; resolve from this order's refund controls. */

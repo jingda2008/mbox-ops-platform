@@ -54,8 +54,9 @@ export interface ActivityServiceView {
     };
 }
 export type ActivityDoorCommand = {
-    action: 'admit' | 'redeem' | 'admit_and_redeem' | 'plaque_issued' | 'return_plaque' | 'restore_plaque' | 'recover' | 'update_location';
+    action: 'register_arrival' | 'admit' | 'redeem' | 'admit_and_redeem' | 'plaque_issued' | 'return_plaque' | 'restore_plaque' | 'recover' | 'update_location';
     arrivedCount?: number;
+    expectedAdmittedCount?: number;
     location?: string;
     credential?: string;
 };

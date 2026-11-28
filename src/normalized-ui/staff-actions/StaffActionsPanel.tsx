@@ -126,6 +126,12 @@ function hasTableCollectionPermission(permissions: readonly string[]): boolean {
   return TABLE_COLLECTION_PERMISSIONS.some((permission) => permissions.includes(permission))
 }
 
+export function tableDiningPaidLabel(session: Pick<NonNullable<StaffActionTable['activeSession']>, 'netCollectedAmountMinor' | 'diningPoints'>): string {
+  if (session.netCollectedAmountMinor == null || session.diningPoints == null) return '餐饮净实付待更新'
+  const amountMinor = session.netCollectedAmountMinor + session.diningPoints * 100
+  return `餐饮净实付（含积分） ¥${(amountMinor / 100).toFixed(2)}`
+}
+
 export function tableFinancialLabel(state: StaffTableFinancialState): string {
   if (state === 'payment_exception') return '取消单已收款，待核对'
   if (state === 'refund_pending') return '退款待办'
@@ -1291,7 +1297,7 @@ export function StaffActionsPanel({
                       {session?.outstandingAmountMinor !== undefined && session.outstandingAmountMinor > 0 && (
                         <em className="staff-table-spend staff-table-due">待收 ¥{(session.outstandingAmountMinor / 100).toFixed(2)}</em>
                       )}
-                      {session && <em className="staff-table-spend">{session.diningOriginalMinor == null ? '餐饮待更新' : `餐饮 ¥${(session.diningOriginalMinor / 100).toFixed(2)}`}</em>}
+                      {session && <em className="staff-table-spend">{tableDiningPaidLabel(session)}</em>}
                       {table.activeSession?.grossCollectedAmountMinor === undefined && table.activeSession !== null && (table.activeSession.refundedAmountMinor ?? 0) > 0 && <em className="staff-table-financial-detail">已退 ¥{((table.activeSession.refundedAmountMinor ?? 0)/100).toFixed(2)} · 净收 ¥{((table.activeSession.netCollectedAmountMinor ?? 0)/100).toFixed(2)}</em>}
                       {notices.length > 0 && <em className="staff-table-financial-detail staff-table-notices">
                         {notices.map(notice => <span key={notice}>{notice}</span>)}
@@ -2058,8 +2064,10 @@ function TableActionSheet(props: TableActionSheetProps) {
 
       {table.activeSession && !sessionSyncing && <div className="staff-dining-detail">
         {table.activeSession.diningTicket && <strong>持票桌</strong>}
-        {table.activeSession.diningOriginalMinor != null && <span>餐饮原价 ¥{(table.activeSession.diningOriginalMinor / 100).toFixed(2)}</span>}
+        <strong>{tableDiningPaidLabel(table.activeSession)}</strong>
+        {table.activeSession.diningOriginalMinor != null && <span>点单时餐饮原价 ¥{(table.activeSession.diningOriginalMinor / 100).toFixed(2)}</span>}
         {table.activeSession.diningPoints != null && <span>积分抵扣 ¥{table.activeSession.diningPoints.toFixed(2)}</span>}
+        {!!table.activeSession.diningRestoredPoints && <span>已退回 {table.activeSession.diningRestoredPoints} 积分</span>}
       </div>}
       {table.activeSession && !sessionSyncing && (table.activeSession.orderCount>0 || !!table.activeSession.prepaidReceivedMinor) && <SessionMoneySummary money={table.activeSession}/>}
       {table.activeSession&&!sessionSyncing&&(

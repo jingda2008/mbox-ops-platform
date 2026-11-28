@@ -16,11 +16,25 @@ const code='MBOX_ACTIVITY_V3:b06-registration:12345678-1234-4234-8234-123456789a
 async function query(page){await page.getByLabel('会员号或套餐码',{exact:true}).fill(code);await page.getByRole('button',{name:'查询',exact:true}).click();await page.getByRole('heading',{name:'体验核对活动 · 固定套餐'}).waitFor()}
 async function run(name,fn){const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));try{await page.goto(url);await fn(page);assert.deepEqual(errors,[]);results.push({name,status:'passed'});console.log('PASS',name)}catch(e){results.push({name,status:'failed',message:String(e)});console.error('FAIL',name,e)}finally{await page.screenshot({path:join(output,`scan-${results.length}.png`),fullPage:true});await context.close()}}
 try{
- await run('invalid arrival counts explain the exact range and never submit',async page=>{
+ await run('a paid package is read without registering attendance and creates one meal on confirmation',async page=>{
   await query(page)
-  for(const value of ['0','1.5','6']){await page.getByLabel('本批首次入场人数').fill(value);await page.getByRole('alert').filter({hasText:'请填写 1 至 5 的整数人数'}).waitFor();assert.equal(await page.getByRole('button',{name:'确认本次办理'}).isDisabled(),true)}
-  await page.getByLabel('本批首次入场人数').fill('3');assert.equal(await page.getByRole('alert').count(),0);assert.equal(await page.getByRole('button',{name:'确认本次办理'}).isEnabled(),true)
+  assert.equal(await page.getByLabel('本批首次入场人数').count(),0)
+  assert.equal(await page.getByRole('button',{name:'确认本次办理'}).count(),0)
+  const meal=page.getByLabel('本份套餐现在开始出餐')
+  assert.equal(await meal.isChecked(),true)
+  await meal.uncheck()
+  assert.equal(await page.getByRole('button',{name:'确认开始出餐'}).count(),0)
   assert.deepEqual(await page.evaluate(()=>window.b06.calls),[])
+  await meal.check()
+  await page.getByLabel('收餐区域（可选）').fill('A区')
+  await page.getByRole('button',{name:'确认开始出餐'}).click()
+  await page.getByText('办理完成，餐号 18',{exact:true}).waitFor()
+  const calls=await page.evaluate(()=>window.b06.calls)
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].url,'/api/staff/activity-operations/registrations/b06-registration/service')
+  assert.deepEqual(calls[0].body,{action:'redeem',location:'A区',credential:code})
+  assert.match(calls[0].options.idempotencyKey,/^activity-door-[0-9a-f-]{36}$/)
+  assert.equal(await page.getByRole('button',{name:'确认开始出餐'}).count(),0)
  })
  await run('verifier sees the next responsible person for returned plaque and missing task recovery',async page=>{
   await page.evaluate(()=>window.b06.set({returned:true}));await query(page)

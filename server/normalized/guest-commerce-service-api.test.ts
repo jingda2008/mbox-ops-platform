@@ -42,7 +42,7 @@ import {CheckoutUpgradeCandidateRepository} from './checkout-upgrade-candidate-r
 import {CheckoutUpgradeOpportunityRepository} from './checkout-upgrade-opportunity-repository.js'
 import {CheckoutCartPricingError} from './checkout-cart-pricing.js'
 import { ReservationGuestSessionInvalidError } from './reservation-guest-session.js'
-import { GuestSessionInvalidError, GuestTableSessionEndedError } from './guest-session-repository.js'
+import { GuestTableTransferredError, GuestSessionInvalidError, GuestTableSessionEndedError } from './guest-session-repository.js'
 import { GuestSharedCartRepository } from './guest-shared-cart-repository.js'
 import {
   ScopedPostgresTransactionRunner,
@@ -189,6 +189,16 @@ describe('guest commerce/service API trust boundaries', () => {
       expect(prepare).toHaveBeenCalledWith({customerId,tableSessionId,expectedGeneration:1,expectedVersion:2,occasion:null,alcoholPreference:null,selections:[],requestKey:'upgrade-bound-request'})
       expect(response.headers['cache-control']).toBe('no-store')
     }finally{prepare.mockRestore()}
+  })
+  it('returns the verified destination when a transfer wins the race with a cart write',async()=>{
+    const resolveGuestContext=vi.fn().mockResolvedValueOnce(context).mockRejectedValueOnce(new GuestTableTransferredError('A11'))
+    const value=fixture({resolveGuestContext})
+    value.query.mockResolvedValue({rows:[{participation_id:null}],rowCount:1} as never)
+    const response=await value.app.inject({method:'POST',url:'/api/guest/shared-cart/lines',headers:{'idempotency-key':'old-cart-after-transfer'},
+      payload:{productId,delta:1,expectedGeneration:1,expectedVersion:0}})
+    expect(response.statusCode).toBe(409)
+    expect(response.json().error).toEqual({code:'GUEST_TABLE_TRANSFERRED',message:'本桌已转至 A11，请扫描 A11 桌上的桌码继续点单。'})
+    expect(resolveGuestContext).toHaveBeenCalledTimes(2)
   })
   it('omits the optional offer when the guest position lock times out', async () => {
     const value = fixture()

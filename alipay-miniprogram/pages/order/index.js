@@ -1,3 +1,4 @@
+const { currentTransfer, observeTransfers } = require('../../utils/table-transfer')
 const runtime = require('../../utils/platform')
 const {
   getGuestSession,
@@ -56,6 +57,9 @@ function alipayOnlinePaymentEnabled() {
 // order or payment. They must release the local checkout guard so a customer
 // is not trapped by a deterministic validation or configuration rejection.
 const CHECKOUT_REJECTED_BEFORE_ORDER = new Set([
+  'GUEST_TABLE_TRANSFERRED', 'FULFILLMENT_CAPACITY_EXCEEDED', 'FULFILLMENT_CAPACITY_CONFIGURATION_INCOMPLETE',
+  'CART_NOTE_STALE', 'CART_NOTE_INVALID', 'INVALID_NUMBER', 'INVALID_UUID', 'INVALID_TEXT', 'UNTRUSTED_FIELD',
+  'DUPLICATE_CONFIRMATION_INVALID', 'RECOMMENDATION_ATTRIBUTION_INVALID', 'PRODUCT_SALE_QUANTITY_UNAVAILABLE',
   'GUEST_CHECKOUT_CONFIGURATION_UNAVAILABLE',
   'ONLINE_PAYMENT_UNAVAILABLE',
   'WECHAT_IDENTITY_REQUIRED',
@@ -74,6 +78,11 @@ const CHECKOUT_REJECTED_BEFORE_ORDER = new Set([
   'GUEST_ORDER_RATE_LIMITED',
 ])
 const MEMBERSHIP_INVITE_DISMISSED_KEY = 'mbox.membership.invite.dismissed.until.v1'
+
+function showPendingCheckoutNotice() {
+  runtime.showToast({ title: '上一笔提交待确认，请点购物车「继续确认」', icon: 'none' })
+  return false
+}
 
 function repeatedQuantityLines(lines) {
   const grouped = new Map()
@@ -659,8 +668,23 @@ Page({
   },
 
   onLoad() { this.ensureTableRequestGuard() },
+  showTableTransfer(message) {
+    this.invalidateTableRequests()
+    this.stopSharedCartPolling()
+    this.stopServicePolling()
+    this.stopMenuWindowRefresh()
+    this.stopWaitingPoll()
+    this.stopShakeRecommendation()
+    this.finishQuantityReview(false)
+    this.setData({ connectionState: 'transferred', connectionMessage: message, loading: false,
+      orderReady: false, paymentStateReady: false, cartExpanded: false, checkoutConfirmVisible: false,
+      recommendationQuestionVisible: false, menuUpdatePending: false, detailProduct: null, checkoutMemberInviteVisible: false, error: '', success: '' })
+  },
   async onShow() {
+    if (this.stopTransferObserver) this.stopTransferObserver()
+    this.stopTransferObserver = observeTransfers(message => this.showTableTransfer(message))
     enablePublicShareMenu(); await this.preparePage()
+    if (this.data.connectionState === 'transferred') return
     this.restoreIssuedCouponAttempt()
     if (runtime.getStorageSync('mbox.issued-coupon-entry-request.v1')) {
       if (this.data.orderReady && this.data.connectionState === 'active') { runtime.removeStorageSync('mbox.issued-coupon-entry-request.v1'); await this.openIssuedCouponEntry() }
@@ -683,6 +707,7 @@ Page({
     })
   },
   onHide() {
+    if (this.stopTransferObserver) this.stopTransferObserver()
     this.invalidateCheckoutCoupons(true, this.data.couponSelections.length > 0 || !!this.data.pointsInput)
     const record = this.queuePendingGuestPaymentAbandonment()
     if (record) void this.executePendingGuestPaymentAbandonment(record)
@@ -690,6 +715,7 @@ Page({
     this.stopMenuWindowRefresh(); this.stopWaitingPoll(); this.stopSharedCartPolling(); this.stopServicePolling(); this.stopShakeRecommendation()
   },
   onUnload() {
+    if (this.stopTransferObserver) this.stopTransferObserver()
     this.invalidateCheckoutCoupons(true, false)
     const record = this.queuePendingGuestPaymentAbandonment()
     if (record) void this.executePendingGuestPaymentAbandonment(record)
@@ -954,6 +980,8 @@ Page({
     this.stopSharedCartPolling()
     this.stopServicePolling()
     const session = getTableSession()
+    const transfer = currentTransfer(session)
+    if (transfer) return this.showTableTransfer(transfer)
     const request = this.beginTableRequest(session)
     this.orderLoadStartedAt = Date.now()
     this.setData({ menuUpdateBusy: false, orderReady: false })
@@ -1600,7 +1628,7 @@ Page({
 
   async addProduct(event) {
     if (this.data.orderReady === false) return false
-    if (this.data.checkoutLocked) return
+    if (this.data.checkoutLocked) return showPendingCheckoutNotice()
     const productId = event.currentTarget.dataset.id
     const product = this.data.products.find((item) => item.productId === productId)
     if (!product || !product.available) {
@@ -1640,6 +1668,7 @@ Page({
   },
 
   async confirmBundleProduct(){
+    if (this.data.checkoutLocked) return showPendingCheckoutNotice()
     const product=this.data.detailProduct
     if(!product||product.productKind!=='bundle'||!this.data.detailSelectionsComplete)return
     const groups=(product.bundleChoiceGroups||[]).map((group)=>({
@@ -1794,7 +1823,7 @@ Page({
   },
 
   async changeQuantity(event) {
-    if (this.data.checkoutLocked) return
+    if (this.data.checkoutLocked) return showPendingCheckoutNotice()
     const productId = event.currentTarget.dataset.id
     const delta = Number(event.currentTarget.dataset.delta)
     const product = this.data.products.find((item) => item.productId === productId)
@@ -2314,9 +2343,11 @@ Page({
     }
     if (this.data.busy && !allowBusy) return
     if (!previousAttempt && (this.data.orderReady === false || this.data.cartSyncing || this.data.checkoutLocked)) return
+    const recovering = Boolean(previousAttempt && !previousAttempt.freshlyConfirmed)
     const attempt = previousAttempt || Object.assign({}, reviewedDraft || this.checkoutDraft(offerPublicId), {
       idempotencyKey: randomId('guest-order'), createdAt: new Date().toISOString(),
     })
+    delete attempt.freshlyConfirmed
     if (attempt.tableScope !== tableSessionCacheScope()) return
     const operation = this.checkoutOperation = {}
     this.setData({ busy: true })
@@ -2399,6 +2430,10 @@ Page({
       } catch (error) {
         if (!submitMeasured) this.recordOrderTiming('submit', submitStartedAt, false)
         if (!this.isCurrentTableRequest(tableRequest)) return
+        if (recovering) {
+          this.setData({ checkoutLocked: true, error: '暂时查不到这笔订单。请查看桌账或联系服务人员核对，不要重新提交订单。' })
+          return
+        }
         if (error && error.code === 'SHARED_CART_VERSION_CONFLICT') {
           runtime.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
           // A definite conflict did not submit this attempt. Release its lock
@@ -2429,7 +2464,7 @@ Page({
           await this.confirmDuplicateCheckout(error, attempt, tableRequest)
           return
         }
-        if (CHECKOUT_REJECTED_BEFORE_ORDER.has(String(error && error.code || ''))) {
+        if (!submitMeasured && CHECKOUT_REJECTED_BEFORE_ORDER.has(String(error && error.code || ''))) {
           runtime.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
           this.setData({
             error: customerErrorMessage(error, '本次没有创建订单，请确认后重新提交。'),
@@ -2477,7 +2512,7 @@ Page({
       return
     }
     const confirmedAttempt = Object.assign({}, attempt, {
-      idempotencyKey: randomId('guest-order'), confirmedDuplicateOrderId: conflictingOrderId,
+      idempotencyKey: randomId('guest-order'), confirmedDuplicateOrderId: conflictingOrderId, freshlyConfirmed: true,
     })
     await this.submitOrder(attempt.offerPublicId || null, true, confirmedAttempt, reviewedRequest)
   },

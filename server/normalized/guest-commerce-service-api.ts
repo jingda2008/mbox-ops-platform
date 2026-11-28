@@ -16,7 +16,7 @@ import { IdempotencyConflictError, IdempotencyInProgressError, IdempotencyReceip
 import { InventoryReturnCostProjectionBusyError } from './inventory-return-cost-projection.js'
 import { GuestServiceReceiptUnattributedError, readGuestServiceReceipt, saveGuestServiceReceipt } from './guest-service-command-receipt.js'
 import { publicProductTasteProfile } from '../../src/shared/product-taste-profile.js'
-import { checkoutLinesWithNotes, type CheckoutLineNote } from './checkout-line-notes.js'
+import { checkoutLinesWithNotes, StaleCheckoutLineNoteError, type CheckoutLineNote } from './checkout-line-notes.js'
 import {CheckoutPointsRepository} from './checkout-points-repository.js'
 import {hasCheckoutTicket} from './ticket-dining-session.js'
 import {CheckoutCouponQuoteRepository} from './checkout-coupon-quote-repository.js'
@@ -108,7 +108,7 @@ import {
   requireGuestSessionIdFromActorRef,
 } from './guest-table-authority.js'
 import { ReservationGuestSessionInvalidError } from './reservation-guest-session.js'
-import { GuestSessionInvalidError, GuestTableSessionEndedError } from './guest-session-repository.js'
+import { GuestTableTransferredError, GuestSessionInvalidError, GuestTableSessionEndedError } from './guest-session-repository.js'
 import { publicMiniProgramImageUrl } from './media-asset-url.js'
 import type {
   ScopedPostgresTransactionRunner,
@@ -791,9 +791,7 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
         actorSessionRef: context.actorRef,
         ...(input.couponQuoteId&&await checkoutPriceSource(transaction,input.couponQuoteId)==='checkout_quote'?{couponQuoteId:input.couponQuoteId}:{}),
       })
-      let checkoutLines
-      try { checkoutLines = checkoutLinesWithNotes(cart.lines, input.lineNotes, Boolean(input.couponQuoteId)) }
-      catch { throw new GuestApiRequestError('CART_NOTE_STALE', '菜品备注对应的份次已变化，请刷新购物车后重新核对', 409) }
+      const checkoutLines = checkoutLinesWithNotes(cart.lines, input.lineNotes, Boolean(input.couponQuoteId))
       const orderOutcome = await submitOrderInTransaction(transaction, {
         scope: context.scope,
         actor: guestActor(context),
@@ -1179,6 +1177,8 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
   }))
 }
 
+const verifiedGuestRequests = new WeakMap<FastifyRequest, GuestCommerceServiceApiOptions>()
+
 async function requireTableContext(
   options: GuestCommerceServiceApiOptions,
   request: FastifyRequest,
@@ -1189,6 +1189,7 @@ async function requireTableContext(
   if (context.sessionKind !== 'table' || context.tableSessionId === null || context.businessDate === null) {
     throw new GuestApiRequestError('TABLE_SESSION_REQUIRED', '请扫描已开台桌面的二维码后再继续', 409)
   }
+  verifiedGuestRequests.set(request,options)
   return context as GuestRequestContext & { tableSessionId: string; businessDate: string }
 }
 
@@ -2741,11 +2742,21 @@ async function handleRoute(reply: FastifyReply, operation: () => Promise<unknown
     if(error instanceof CheckoutCartPricingError||error instanceof CouponCalendarError||error instanceof StackingPricingError||error instanceof PricingAuthorizationDeniedError||error instanceof BenefitUnavailableError||error instanceof BenefitOwnershipError){
       return reply.code(409).send({error:{code:'CHECKOUT_COUPON_RECONFIRM_REQUIRED',message:error instanceof BenefitOwnershipError?'优惠券不属于当前会员，请重新选择':error.message}})
     }
+    if (error instanceof StaleCheckoutLineNoteError) return reply.code(409).send({error:{code:'CART_NOTE_STALE',message:error.message}})
     if (error instanceof GuestApiRequestError) {
       if (reply.request.routeOptions.url?.endsWith('/guest/shared-cart/checkout')) {
         reply.log.info({ event: 'guest_checkout_rejected', code: error.code }, 'Guest checkout rejected')
       }
       return reply.code(error.statusCode).send({ error: { code: error.code, message: error.message } })
+    }
+    // A transfer can commit between authentication and the write-side position lock.
+    const verified = verifiedGuestRequests.get(reply.request)
+    if (verified && (error instanceof GuestAuthenticationRequiredError || error instanceof GuestTablePositionChangedError)) {
+      try { await verified.resolveGuestContext(reply.request) }
+      catch (current) { if (current instanceof GuestTableTransferredError) return reply.code(409).send({error:{code:current.code,message:current.message}}) }
+    }
+    if (error instanceof GuestTableTransferredError) {
+      return reply.code(409).send({ error: { code: error.code, message: error.message } })
     }
     if (error instanceof GuestAuthenticationRequiredError
       || error instanceof GuestDeviceBindingError

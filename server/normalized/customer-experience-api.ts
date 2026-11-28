@@ -1,3 +1,4 @@
+import { GuestTableTransferredError } from './guest-session-repository.js'
 import {customerTicketDining} from './customer-ticket-dining.js'
 import type { DuplicateMembershipReviews } from './duplicate-membership-review.js'
 import {CheckoutCartPricingError} from './checkout-cart-pricing.js'
@@ -1977,6 +1978,7 @@ function errorResponse(error: unknown): { statusCode: number; code: string; mess
 }
 
 function knownErrorResponse(error: unknown): { statusCode: number; code: string; message: string } | null {
+  if (error instanceof GuestTableTransferredError) return { statusCode: 409, code: error.code, message: error.message }
   if(error instanceof CheckoutCartPricingError)return {statusCode:409,code:'TAB_POINTS_CHANGED',message:error.message}
   if(error instanceof ActivityOperationsError)return {statusCode:error.statusCode,code:error.code,message:error.message}
   if(error instanceof ReservationConflictError)return {statusCode:409,code:'TICKET_TABLE_CONFLICT',message:'该桌已有预约，请门店重新安排，原票仍有效'}

@@ -1,3 +1,4 @@
+import { GuestTableTransferredError } from './guest-session-repository.js'
 import {registerStaffTableCreditApi} from './staff-table-credit-api.js'
 import { ProductSaleQuantityUnavailableError } from './product-sale-quantity-repository.js'
 import { readCashierTodoSummary } from './cashier-todo-summary.js'
@@ -1624,6 +1625,7 @@ async function handleRoute(
 }
 
 function mapError(error: unknown): { statusCode: number; body: ApiErrorBody } {
+  if (error instanceof GuestTableTransferredError) return apiError(409, error.code, error.message)
   if (error instanceof Error && 'code' in error && error.code==='P0001'
     && error.message.startsWith('原菜款或退菜记录已变化')) {
     return apiError(409,'TICKET_DINING_AMOUNT_CHANGED','原菜款或退菜记录已变化。请回到原票核对补款并重新确认，本次收款未登记。','not_committed')

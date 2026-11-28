@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import {
-  GuestSessionInvalidError,
+  GuestTableTransferredError, GuestSessionInvalidError,
   GuestSessionBusyError,
   GuestCustomerAtAnotherTableError,
   GuestSessionRateLimitError,
@@ -215,6 +215,9 @@ function mapError(error: unknown): {
         },
       },
     }
+  }
+  if (error instanceof GuestTableTransferredError) {
+    return { statusCode: 409, body: { error: { code: error.code, message: error.message } } }
   }
   if (error instanceof GuestTableSessionEndedError) {
     return {

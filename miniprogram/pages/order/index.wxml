@@ -30,6 +30,14 @@
   <view wx:if="{{menuUpdatePending}}" class="error-banner"><text>菜单暂未更新，选择已保留。{{menuUpdatedAt ? '上次成功更新：' + menuUpdatedAt : ''}}</text><button class="secondary-button" bindtap="retryMenuWindow" loading="{{menuUpdateBusy}}" disabled="{{menuUpdateBusy}}">点此核对菜单</button></view>
   <state-panel wx:if="{{loading}}" type="loading" title="正在确认桌次与菜单" />
 
+  <view wx:elif="{{connectionState === 'transferred'}}" class="gate-wrap">
+    <view class="browse-intro">
+      <view class="browse-intro__copy"><text class="gate-title">桌位已变更</text><text class="gate-copy">{{connectionMessage}}</text></view>
+      <button class="primary-button gate-button" bindtap="scanTable">扫描新桌码</button>
+      <text wx:if="{{error}}" class="gate-error">{{error}}</text>
+    </view>
+  </view>
+
   <view wx:elif="{{connectionState === 'needs_scan' || connectionState === 'waiting' || connectionState === 'upgrade_required'}}" class="gate-wrap">
     <view wx:if="{{connectionState === 'waiting'}}" class="browse-intro">
       <view class="waiting-pulse"><view></view></view>
@@ -302,7 +310,7 @@
     </view>
   </view>
 
-  <view wx:if="{{paymentResult}}" class="payment-result sheet-mask">
+  <view wx:if="{{paymentResult}}" hidden="{{connectionState === 'transferred'}}" class="payment-result sheet-mask">
     <view class="payment-result__sheet"><button class="payment-result__close compact-text-action" aria-label="关闭付款提示" hover-class="payment-result__close--pressed" bindtap="closePaymentResult">关闭</button><view class="payment-result__mark payment-result__mark--{{paymentResult.kind}}">{{paymentResult.mark}}</view><text class="payment-result__title">{{paymentResult.title}}</text><text class="payment-result__copy">{{paymentResult.copy}}</text><view class="payment-result__actions"><button class="secondary-button" bindtap="openPaymentResultAccount">查看本桌账单</button><button wx:if="{{paymentResult.canRetry}}" class="primary-button" bindtap="retryPaymentFromResult" loading="{{busy}}">继续付款</button><button wx:else class="primary-button" bindtap="closePaymentResult">完成</button></view></view>
   </view>
 

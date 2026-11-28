@@ -167,6 +167,7 @@ async function loadRequestRaceModule(state) {
   const context = {
     module: { exports: {} }, exports: {},
     require(specifier) { if (specifier === './format') return actualMiniFormat;
+      if (specifier === './table-transfer') return loadActualDateModule(new URL('../miniprogram/utils/table-transfer.js', import.meta.url))
       if (specifier === '../../utils/checkout-coupons') return loadMiniModule(new URL('../miniprogram/utils/checkout-coupons.js', import.meta.url))
       if (specifier === '../../utils/checkout-upgrade') return loadMiniModule(new URL('../miniprogram/utils/checkout-upgrade.js', import.meta.url))
       if (specifier === '../config/index') return { getRuntimeConfig: () => ({
@@ -254,6 +255,7 @@ async function loadOrderPage(state) {
     module: { exports: {} }, exports: {}, Page: (value) => { definition = value },
     getApp: () => ({ refreshRuntime: () => state.session }),
     require(specifier) { if (specifier === './format') return actualMiniFormat;
+      if (specifier === '../../utils/table-transfer') return loadActualDateModule(new URL('../miniprogram/utils/table-transfer.js', import.meta.url))
       if (specifier === '../../utils/wechat-phone') return loadMiniModule(new URL('../miniprogram/utils/wechat-phone.js', import.meta.url))
       if (specifier === '../../utils/checkout-coupons') return loadMiniModule(new URL('../miniprogram/utils/checkout-coupons.js', import.meta.url))
       if (specifier === '../../utils/checkout-upgrade') return loadMiniModule(new URL('../miniprogram/utils/checkout-upgrade.js', import.meta.url))
@@ -1218,4 +1220,24 @@ test('微信桌账读取失败时清空金额和付款选择，重试成功才�
   recovered.resolve([]);await page.retryRead()
   assert.equal(page.data.readFailed,false)
   assert.equal(page.data.outstandingText,'¥0')
+})
+
+test('a verified transfer blocks old-cart writes and a late response cannot block the freshly scanned table', async () => {
+  const state = { session: {tableCode:'VIP5',tableToken:'old-token',cartScope:'visit',scanNonce:'first-scan'}, storage:new Map() }
+  const transport = await loadRequestRaceModule(state)
+  const path = '/api/guest/shared-cart/lines'
+  const write = () => transport.request(path,{method:'POST',data:{delta:1}})
+  const message = '本桌已转至 A11，请扫描 A11 桌上的桌码继续点单。'
+  const moved = {statusCode:409,data:{error:{code:'GUEST_TABLE_TRANSFERRED',message}}}
+  const first=write(),late=write()
+  transport.calls[0].success(moved)
+  await assert.rejects(first,{message})
+  await assert.rejects(write(),{message})
+  assert.equal(transport.calls.length,2)
+  state.session={...state.session,tableCode:'A11',tableToken:'new-token',scanNonce:'second-scan'}
+  transport.calls[1].success(moved)
+  await assert.rejects(late,{message})
+  const fresh=write()
+  transport.calls[2].success({statusCode:200,data:{ok:true}})
+  await fresh
 })

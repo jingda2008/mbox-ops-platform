@@ -92,7 +92,7 @@ import {
   HeaderGuestDeviceFingerprintResolver,
 } from './guest-request-context.js'
 import { guestSessionApiPlugin } from './guest-session-api.js'
-import { GuestSessionService, GuestTableSessionEndedError } from './guest-session-repository.js'
+import { GuestSessionService, GuestTableSessionEndedError, GuestTableTransferredError } from './guest-session-repository.js'
 import { hardwareApiPlugin } from './hardware-api.js'
 import { printBridgeApiPlugin } from './print-bridge-api.js'
 import { inventoryApiPlugin } from './inventory-api.js'
@@ -364,6 +364,7 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
     }
   })
   app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof GuestTableTransferredError) return reply.code(409).send({ error: { code: error.code, message: error.message } })
     if (error instanceof ReservationGuestSessionInvalidError || error instanceof GuestAuthenticationRequiredError) {
       return reply.code(401).send({ error: { code: 'AUTHENTICATION_REQUIRED', message: '登录状态已失效，请重新进入' } })
     }

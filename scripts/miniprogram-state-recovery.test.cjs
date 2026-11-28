@@ -14,6 +14,47 @@ for (const platform of ['miniprogram', 'alipay-miniprogram']) {
   const setup = (page, api) => fixture(page, api, platform)
   const check = (name, fn) => test(`${platform}: ${name}`, { timeout: 5000 }, fn)
 
+  check('whole-table transfer shows the destination and scan action without replaying the cart', async()=>{
+    const {page,state,load}=setup('order')
+    state.session.scanNonce='old-table-scan'
+    const transfer=load(path.join(ROOT,platform,'utils/table-transfer.js'))
+    const message='本桌已转至 A11，请扫描 A11 桌上的桌码继续点单。'
+    await page.onShow()
+    page.setData({recommendationQuestionVisible:true})
+    const quantityReview = new Promise(resolve => {page.quantityReviewResolve = resolve})
+    transfer.recordTransfer(state.session,message)
+    assert.equal(await quantityReview,false)
+    assert.equal(page.data.recommendationQuestionVisible,false)
+    assert.equal(page.data.connectionState,'transferred')
+    assert.equal(page.data.connectionMessage,message)
+    assert.equal(page.data.orderReady,false)
+    assert.equal(await page.adjustSharedCart('p1',1),false)
+    await page.preparePage()
+    assert.equal(page.data.connectionState,'transferred')
+    const markup=fs.readFileSync(path.join(ROOT,platform,'pages/order/index.'+(platform==='miniprogram'?'wxml':'axml')),'utf8')
+    assert.ok(markup.includes((platform==='miniprogram'?'bindtap':'onTap')+'="scanTable">扫描新桌码'))
+    assert.match(markup,/connectionState === 'transferred'[\s\S]{0,430}扫描新桌码/)
+    state.session={...secondTable,scanNonce:'new-table-scan'}
+    await page.preparePage()
+    assert.equal(page.data.orderReady,true)
+    assert.equal(page.data.connectionState,'active')
+    assert.equal(state.calls.length,0)
+    page.onHide()
+  })
+
+  for(const code of ['CART_NOTE_STALE','FULFILLMENT_CAPACITY_EXCEEDED','FULFILLMENT_CAPACITY_CONFIGURATION_INCOMPLETE']){
+    check('initial '+code+' releases the cart, uncertain recovery preserves the original key',async()=>{
+      const {page,state}=setup('order',{checkoutSharedCart:async()=>{throw Object.assign(Error('无法提交'),{code})}})
+      await page.submitOrder(null,false)
+      assert.equal(page.data.checkoutLocked,false)
+      assert.equal(state.storage.has(checkoutKey),false)
+      const attempt={...page.checkoutDraft(null),idempotencyKey:'original-uncertain'}
+      state.storage.set(checkoutKey,attempt)
+      await page.retryCheckout()
+      assert.equal(page.data.checkoutLocked,true)
+      assert.equal(state.storage.get(checkoutKey).idempotencyKey,'original-uncertain')
+    })
+  }
   check('01 unchanged confirmation preserves notes/quote and double click sends only once', async () => {
     const post = deferred(), calls = []
     const { page } = setup('order', { checkoutSharedCart: (body, key) => { calls.push({ body, key }); return post.promise } })
@@ -261,8 +302,8 @@ for (const platform of ['miniprogram', 'alipay-miniprogram']) {
       assert.equal(calls.length, 2)
       assert.deepEqual(calls[1], calls[0])
       assert.equal(page.data.busy, false)
-      assert.equal(page.data.checkoutLocked, platform === 'miniprogram')
-      if (platform === 'miniprogram') assert.equal(state.storage.get(checkoutKey).idempotencyKey, original.idempotencyKey)
+      assert.equal(page.data.checkoutLocked, true)
+      assert.equal(state.storage.get(checkoutKey).idempotencyKey, original.idempotencyKey)
     })
   }
 

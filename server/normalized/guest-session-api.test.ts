@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   GuestCustomerAtAnotherTableError,
   GuestSessionBusyError,
+  GuestTableTransferredError,
   type GuestSessionRecord,
   type TableScanResult,
 } from './guest-session-repository.js'
@@ -180,6 +181,14 @@ describe('guestSessionApiPlugin', () => {
     })
   })
 
+  it('asks the old device to scan the confirmed new table without issuing new access',async()=>{
+    const f=fixture()
+    f.authenticate.mockRejectedValueOnce(new GuestTableTransferredError('A11'))
+    const response=await f.app.inject({method:'GET',url:'/api/guest/session',headers:{authorization:`Bearer ${sessionToken}`,[GUEST_DEVICE_HEADER]:deviceKey}})
+    expect(response.statusCode).toBe(409)
+    expect(response.json()).toEqual({error:{code:'GUEST_TABLE_TRANSFERRED',message:'本桌已转至 A11，请扫描 A11 桌上的桌码继续点单。'}})
+    expect(response.headers['set-cookie']).toBeUndefined()
+  })
   it('returns only a safe public DTO for an authenticated session', async () => {
     const value = fixture()
     const response = await value.app.inject({

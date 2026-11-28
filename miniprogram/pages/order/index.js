@@ -1,3 +1,4 @@
+const { currentTransfer, observeTransfers } = require('../../utils/table-transfer')
 const { commandIdentityScope } = require('../../utils/recoverable-command')
 const {
   getGuestSession, getMiniLoyaltyLedger,
@@ -53,6 +54,7 @@ const CHECKOUT_REJECTED_BEFORE_ORDER = new Set([
   'INVALID_NUMBER', 'INVALID_UUID', 'INVALID_TEXT', 'UNTRUSTED_FIELD',
   'CART_NOTE_INVALID', 'DUPLICATE_CONFIRMATION_INVALID', 'RECOMMENDATION_ATTRIBUTION_INVALID',
   'CART_NOTE_STALE', 'PRODUCT_SALE_QUANTITY_UNAVAILABLE', 'NATIVE_BUSINESS_NOT_COMMITTED',
+  'GUEST_TABLE_TRANSFERRED', 'FULFILLMENT_CAPACITY_EXCEEDED', 'FULFILLMENT_CAPACITY_CONFIGURATION_INCOMPLETE',
   'GUEST_CHECKOUT_CONFIGURATION_UNAVAILABLE',
   'ONLINE_PAYMENT_UNAVAILABLE',
   'WECHAT_IDENTITY_REQUIRED',
@@ -791,13 +793,28 @@ Page({
     if(!answer.confirm){this.setData({busy:false});return}
     try{await confirmTabPoints(id);await this.readTabPoints();wx.showToast({title:'已记入原单'})}catch(e){this.setData({error:customerErrorMessage(e,'请联系服务员核对这笔餐单的积分抵扣结果')})}finally{this.setData({busy:false})}
   },
+  showTableTransfer(message) {
+    this.invalidateTableRequests()
+    this.stopSharedCartPolling()
+    this.stopServicePolling()
+    this.stopMenuWindowRefresh()
+    this.stopWaitingPoll()
+    this.stopShakeRecommendation()
+    this.finishQuantityReview(false)
+    this.setData({ connectionState: 'transferred', connectionMessage: message, loading: false,
+      orderReady: false, paymentStateReady: false, cartExpanded: false, checkoutConfirmVisible: false,
+      recommendationQuestionVisible: false, menuUpdatePending: false, detailProduct: null, checkoutMemberInviteVisible: false, error: '', success: '' })
+  },
   async onShow() {
+    if (this.stopTransferObserver) this.stopTransferObserver()
+    this.stopTransferObserver = observeTransfers(message => this.showTableTransfer(message))
     void this.readTabPoints()
 
     void this.loadTableTicketOffers()
     if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/order/index') }
     enablePublicShareMenu()
     await this.preparePage()
+    if (this.data.connectionState === 'transferred') return
     void this.readStaffPoints()
     this.restoreIssuedCouponAttempt()
     if (wx.getStorageSync('mbox.issued-coupon-entry-request.v1')) {
@@ -825,6 +842,7 @@ Page({
     })
   },
   onHide() {
+    if (this.stopTransferObserver) this.stopTransferObserver()
     this.ticketReadGeneration = (this.ticketReadGeneration || 0) + 1
     this.selectionNotificationPending = null
     this.setData({ checkoutMemberInviteVisible: false, membershipStatus: 'unknown' })
@@ -833,6 +851,7 @@ Page({
     this.stopMenuWindowRefresh(); this.stopWaitingPoll(); this.stopSharedCartPolling(); this.stopServicePolling(); this.stopShakeRecommendation()
   },
   onUnload() {
+    if (this.stopTransferObserver) this.stopTransferObserver()
     this.ticketReadGeneration = (this.ticketReadGeneration || 0) + 1
     this.invalidateCheckoutCoupons(true, false)
     this.invalidateTableRequests()
@@ -1025,6 +1044,8 @@ Page({
     this.stopSharedCartPolling()
     this.stopServicePolling()
     const session = getTableSession()
+    const transfer = currentTransfer(session)
+    if (transfer) return this.showTableTransfer(transfer)
     const request = this.beginTableRequest(session)
     this.orderLoadStartedAt = Date.now()
     this.setData({ menuUpdateBusy: false, orderReady: false, paymentStateReady: false, membershipStatus: 'unknown', checkoutMemberInviteVisible: false, membershipTerms: null })
@@ -2596,7 +2617,7 @@ Page({
           await this.confirmDuplicateCheckout(error, attempt, tableRequest)
           return
         }
-        if (CHECKOUT_REJECTED_BEFORE_ORDER.has(String(error && error.code || ''))) {
+        if (!submitMeasured && CHECKOUT_REJECTED_BEFORE_ORDER.has(String(error && error.code || ''))) {
           wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
           this.setData({
             error: customerErrorMessage(error, '本次没有创建订单，请确认后重新提交。'),

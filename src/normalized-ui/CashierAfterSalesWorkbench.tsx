@@ -1,4 +1,5 @@
 import {providerLabel} from '../shared/payment-provider-label'
+import {TicketReceiptButton} from './TicketReceiptButton'
 import {TicketRefundReviewQueue} from './TicketRefundReviewQueue'
 import {FailedRefundCheck,TicketRefundDesk} from './TicketRefundDesk'
 import {SessionMoneySummary} from './SessionMoneySummary'
@@ -448,7 +449,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       activitySummary={activitySummary}
     areaOptions={areaOptions}
     ticketLookupPanel={ticketLookupPanel}
-    onOpenTicket={setTicketLookup}
+    api={api} onOpenTicket={setTicketLookup}
     onCheckDining={async order=>{
       try {
         const search=new URLSearchParams({collectionScope:'history',query:order.publicId,limit:'100'})
@@ -498,7 +499,7 @@ export function CashierAfterSalesWorkbenchView({
   activitySummary = null,
   areaOptions = [],
   ticketLookupPanel,
-  initialExpandedOrderId = null,onOpenTicket,
+  initialExpandedOrderId = null,onOpenTicket,api,
   onSearch,
   onAreaId,
   onPaymentState,
@@ -522,6 +523,7 @@ export function CashierAfterSalesWorkbenchView({
   activitySummary?: ActivityTodoSummary | null
   areaOptions?: readonly { id: string; name: string }[]
   ticketLookupPanel?: ReactNode
+  api:NormalizedApiClient
   onOpenTicket?:(reference:string)=>void
   initialExpandedOrderId?: string | null
   onSearch(query: string): void
@@ -787,7 +789,7 @@ export function CashierAfterSalesWorkbenchView({
     {activityFilter !== 'all' && <p className="cashier-guidance">活动筛选：{activityFilter === 'unpaid' ? '待收款' : activityFilter === 'requested' ? '待复核' : '待执行或核对退款'}；普通订单保持原筛选。<button type="button" disabled={!onNavigate} onClick={() => onNavigate?.('/staff/payments')}>显示全部活动事项</button></p>}
     {view.actions.canUseActivityCashier === true && <ActivityCashierPanel onOpenTicket={onOpenTicket && (reference=>onOpenTicket(
       /^[a-z][0-9]{6}$/i.test(view.query)?view.query:reference))}
-      registrations={view.activityRegistrations ?? []}
+      api={api} registrations={view.activityRegistrations ?? []}
       auth={auth}
       actions={view.actions}
       busyKey={busyKey}
@@ -1373,7 +1375,8 @@ function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutatio
  * rendered as table orders and never reveal attendee contact data.  All
  * controls are capability-gated again by the server on command execution.
  */
-function ActivityCashierPanel({ registrations, auth, actions, busyKey, onMutation,onOpenTicket }: {
+function ActivityCashierPanel({ api,registrations, auth, actions, busyKey, onMutation,onOpenTicket }: {
+  api:NormalizedApiClient
   onOpenTicket?:(ref:string)=>void
   registrations: readonly CashierWorkbenchActivityRegistration[]
   auth: StaffAuthView
@@ -1391,7 +1394,7 @@ function ActivityCashierPanel({ registrations, auth, actions, busyKey, onMutatio
       ? <p className="cashier-guidance">本营业日没有待处理的活动收银事项。已完成的活动收款和退款会进入日结对账。</p>
       : <div className="cashier-order-list">
         {registrations.map((registration) => <ActivityCashierRegistrationCard
-          key={registration.id} onOpenTicket={onOpenTicket}
+          key={registration.id} api={api} onOpenTicket={onOpenTicket}
           registration={registration}
           auth={auth}
           actions={actions}
@@ -1446,7 +1449,8 @@ function PackageAttendance({registration,auth,busyKey,onMutation}:{
   </>
 }
 
-function ActivityCashierRegistrationCard({ registration, auth, actions, busyKey, expanded, onToggle, onMutation,onOpenTicket }: {
+function ActivityCashierRegistrationCard({ api,registration, auth, actions, busyKey, expanded, onToggle, onMutation,onOpenTicket }: {
+  api:NormalizedApiClient
   onOpenTicket?:(ref:string)=>void
   registration: CashierWorkbenchActivityRegistration
   auth: StaffAuthView
@@ -1540,6 +1544,7 @@ function ActivityCashierRegistrationCard({ registration, auth, actions, busyKey,
       </section>
       <section>
         <h3>收款、退款与再次收款</h3>
+        {registration.serviceVersion===4 && payment && ['succeeded','partially_refunded','refunded'].includes(payment.status) && auth.permissions.includes('order.bill.print') && <TicketReceiptButton key={payment.publicId} api={api} paymentId={payment.id}/>}
         {hasUnrefundedLateSuccess && <div className="cashier-channel-pending">
           <strong>旧报名付款晚到成功，需先退款处理</strong>
           <p>以下旧周期收款不会记入当前报名，也不能被忽略。所有仍有可退余额的旧款完成退款前，系统会阻止当前报名继续收款。</p>

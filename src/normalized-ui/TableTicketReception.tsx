@@ -1,3 +1,4 @@
+import {TicketReceiptButton} from './TicketReceiptButton'
 import {createPortal,flushSync} from 'react-dom'
 import './ticket-desk-slip.css'
 import {TicketRefundDesk} from './TicketRefundDesk'
@@ -6,6 +7,7 @@ import type {NormalizedApiClient} from '../normalized-api'
 
 export interface TicketContact { orderId:string;maskedPhone:string;registrationStatus:string;contactVersionPublicId:string|null }
 interface Ticket extends TicketContact {
+  paymentId:string|null
   id:string;ticketNo:string;orderId:string;ordinal:number;name:string;areaId:string;tableName:string|null;maskedPhone:string
   purchaseArea?:string;assignableDeskIds?:string[]|null;originalReservation:string|null;originalTable:string|null;contactStatus:string;contactOwner:string|null;arrived:number
   allowWaitlist?:boolean;deskClosed:boolean;showEnded:boolean;awaitingDuringShow:boolean;startsAt:string;endsAt:string;refundedAt:string|null;effectiveTitle:string|null;moveStatus:string|null;giftPoints:number;issuedPoints:number|null;remainingPoints:number|null;correctionId:string|null;correctionReason:string|null;correctionUsed:number|null;resolution:string|null;wrongGift:boolean
@@ -21,8 +23,8 @@ interface Statement {
 const money=(minor:number|string|null)=>'¥'+(Number(minor)/100).toFixed(2)
 const statusText:Record<string,string>={requested:'待复核',review:'待核算',approved:'已批准',processing:'处理中',succeeded:'已完成',refunded:'已退',partially_refunded:'部分已退',cancelled:'已取消',rejected:'已拒绝',pending:'待支付',failed:'失败',grant:'发放',redeem:'抵扣',restore:'退回',reverse:'冲回',expire:'到期'}
 type Queue={shows?:{id:string;activityPublicId:string;title:string;areaId:string;priceMinor:number;startsAt:string}[];orders:Ticket[];tables:{id:string;name:string;areaId:string}[]}
-export function TableTicketReception({api,activityId,initiallyOpen=false,canRefund,canManage,canCorrect,canApproveCorrection,canApproveRefund,renderContact}:{
-  initiallyOpen?:boolean
+export function TableTicketReception({api,activityId,initiallyOpen=false,canPrint,canRefund,canManage,canCorrect,canApproveCorrection,canApproveRefund,renderContact}:{
+  canPrint:boolean;initiallyOpen?:boolean
   renderContact:(contact:TicketContact)=>ReactNode
   api:NormalizedApiClient;activityId:string;canRefund:boolean;canManage:boolean;canCorrect:boolean;canApproveCorrection:boolean;canApproveRefund:boolean
 }){
@@ -161,6 +163,7 @@ export function TableTicketReception({api,activityId,initiallyOpen=false,canRefu
     {slip && createPortal(<section className="ticket-desk-slip"><h2>门票桌位确认单</h2><h1>桌号 {slip.desk}</h1><p>{slip.title} · {slip.offer}</p><p>第 {slip.ordinal} 张</p><p>购票单号 {slip.orderNo}</p><p>票号 {slip.ticketNo}</p>{slip.member && <><p>购票会员 {slip.member.memberNo} · {slip.member.level}</p><p>手机号 {slip.member.phone??'未留可打印号码'}</p></>}</section>,document.body)}
     {queue.orders.map(ticket=><article key={ticket.id}><strong>{ticket.name} · 第{ticket.ordinal}桌</strong>
       <p>票号 {ticket.ticketNo} · 购票单 {ticket.orderId} · {queue.orders.find(row=>row.orderId===ticket.orderId)?.id===ticket.id?renderContact(ticket):ticket.maskedPhone} · {ticket.deskClosed?'本桌已清台':ticket.showEnded?(ticket.arrived?'场次已结束 · 已登记 '+ticket.arrived+' 人':'场次已结束 · 无到场登记'):ticket.tableName??(ticket.allowWaitlist?'等位中，请安排空桌':ticket.awaitingDuringShow?'演出已开始，请尽快排桌':'待排桌')}</p>
+      {ticket.paymentId && canPrint && queue.orders.find(row=>row.orderId===ticket.orderId)?.id===ticket.id && <TicketReceiptButton api={api} paymentId={ticket.paymentId}/>}
       {canManage && ticket.tableName && !ticket.deskClosed && !ticket.refundedAt && <button type="button" disabled={working} onClick={()=>void printDesk(ticket.id)}>打印桌位单</button>}
       {(canRefund || canApproveRefund) && <button type="button" onClick={()=>setHandling(handling===ticket.id?'':ticket.id)}>办理退票</button>}
       {handling===ticket.id && <TicketRefundDesk key={ticket.id} api={api} auth={{permissions:[...(canRefund?['refund.request']:[]),...(canApproveRefund?['refund.approve']:[]),...(canManage?['community.activity.manage']:[])]}} reference={ticket.id}/>}

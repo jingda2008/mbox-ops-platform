@@ -1,3 +1,4 @@
+import {purchaseReceiptLines} from './ticket-receipt-format.js'
 import { staffAuthorizedCommands } from './staff-authorized-command.js'
 import {authorizeHardwarePrintSource, stockReturnSourceAccess, authorizeStockReturnReplay, HardwareSourceAccessDeniedError} from './hardware-source-access.js'
 import {InventoryReturnCostProjectionBusyError} from './inventory-return-cost-projection.js'
@@ -74,6 +75,31 @@ export const hardwareApiPlugin: FastifyPluginAsync<HardwareApiOptions> = async (
     const data = await options.transactions.run(context.scope,
       tx => readPrintAlerts(tx, context.employeeId), { readOnly: true })
     return reply.send({ data })
+  }))
+  app.post('/hardware/ticket-payments/:paymentId/receipt',async(request,reply)=>handle(reply,async()=>{
+    const context=await options.resolveContext(request)
+    const paymentId=readUuid(readObject(request.params).paymentId,'paymentId')
+    const body={paymentId}
+    const check=(tx:ScopedTransaction)=>authorizeHardwarePrintSource(tx,context.employeeId,{kind:'ticketPayment',id:paymentId})
+    const result=await options.commands.execute({...command(request,context,'ticket.receipt.print',body,codec()),
+      authorizeReplay:async tx=>{await check(tx)}},async tx=>{
+      const purchase=(await tx.query<{order_no:string;title:string}>(`SELECT r.public_id AS order_no,a.title
+        FROM mbox.payments pay JOIN mbox.community_activity_registrations r
+          ON (r.tenant_id,r.store_id,r.id)=(pay.tenant_id,pay.store_id,pay.activity_registration_id)
+        JOIN mbox.community_activities a ON (a.tenant_id,a.store_id,a.id)=(r.tenant_id,r.store_id,r.activity_id)
+        WHERE (pay.tenant_id,pay.store_id,pay.id)=($1,$2,$3)`,[tx.scope.tenantId,tx.scope.storeId,paymentId])).rows[0]
+      const printer=new PrintTicketSourceRepository(tx,true,options.receiptPhoneKeys)
+      const receipt=await printer.activityPaymentReceipt(paymentId)
+      if(!purchase||!receipt)throw new HardwarePolicyError('未找到已收款门票')
+      const requestId=randomUUID()
+      const source=await appendOutboxMessage(tx,{aggregateType:'manual_print_request',aggregateId:requestId,aggregateVersion:1,
+        eventType:'manual.ticket-receipt.requested.v1',payload:{paymentId,employeeId:context.employeeId}})
+      const jobs=await printer.materializePurchaseReceipt(source,{...receipt,subtitle:'门票收款小票',
+        lines:purchaseReceiptLines(receipt,purchase.order_no,purchase.title)})
+      return outcome(context,'manual.ticket-receipt.queued.v1','manual_print_request',requestId,'打印门票收款小票',
+        {requestId,jobIds:jobs.map(job=>job.id),status:'queued'})
+    },async tx=>{await check(tx)})
+    return reply.code(result.replayed?200:202).send({data:result.value,replayed:result.replayed})
   }))
   app.post('/hardware/operating-report', async(request,reply)=>handle(reply,async()=>{
     const context=await options.resolveContext(request)
@@ -283,7 +309,8 @@ export const hardwareApiPlugin: FastifyPluginAsync<HardwareApiOptions> = async (
       `,[context.scope.tenantId,context.scope.storeId,requestId,context.employeeId])).rows[0]
       if(!source)throw new HardwareAccessDeniedError()
       const payload=readObject(source.payload)
-      if(source.message_type==='manual.order-bill.requested.v1')await authorizeHardwarePrintSource(tx,context.employeeId,{kind:'order',id:readUuid(payload.orderId,'orderId')})
+      if(source.message_type==='manual.ticket-receipt.requested.v1')await authorizeHardwarePrintSource(tx,context.employeeId,{kind:'ticketPayment',id:readUuid(payload.paymentId,'paymentId')})
+      else if(source.message_type==='manual.order-bill.requested.v1')await authorizeHardwarePrintSource(tx,context.employeeId,{kind:'order',id:readUuid(payload.orderId,'orderId')})
       else if(source.message_type==='manual.table-bill.requested.v1')await authorizeHardwarePrintSource(tx,context.employeeId,{kind:'table',id:readUuid(payload.sessionId,'sessionId')})
       else if(source.message_type==='manual.daily-report.requested.v1')await authorizeHardwarePrintSource(tx,context.employeeId,{kind:'day',date:readString(payload.businessDate,'businessDate',10,10)})
       else if(source.message_type==='manual.operating-report.requested.v1')await authorizeHardwarePrintSource(tx,context.employeeId,{kind:'operating',period:readEnum(payload.period,['day','month','year']) as 'day'|'month'|'year',anchorDate:readString(payload.anchorDate,'anchorDate',10,10)})

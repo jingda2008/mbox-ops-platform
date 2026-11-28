@@ -11,6 +11,7 @@ export class HardwareSourceAccessDeniedError extends Error {
 }
 export type HardwarePrintSource =
  | {kind:'order';id:string}
+ | {kind:'ticketPayment';id:string}
  | {kind:'table';id:string}
  | {kind:'day';date:string}
  | {kind:'operating';period:'day'|'month'|'year';anchorDate:string}
@@ -31,6 +32,13 @@ function unresolvedOrderSql(alias:string){
 /** Shared by new commands, receipt replay and status tracking. Never generates a ticket. */
 export async function authorizeHardwarePrintSource(tx:ScopedTransaction,employeeId:string,source:HardwarePrintSource){
  const required=['order.bill.print',...(source.kind==='day'?['reconciliation.view']:source.kind==='operating'?['commercial.profit.view']:[])]
+ if(source.kind==='ticketPayment'){
+  const access=await new StaffAccessRepository(tx).resolve(employeeId)
+  if(!access.permissions.includes('order.bill.print') || !access.permissions.some(p=>['community.activity.cashier','community.activity.manage','community.activity.verify'].includes(p)))throw new HardwareSourceAccessDeniedError()
+  const row=await tx.query("SELECT 1 FROM mbox.table_tickets WHERE tenant_id=$1 AND store_id=$2 AND payment_id=$3 LIMIT 1",[tx.scope.tenantId,tx.scope.storeId,source.id])
+  if(!row.rowCount)throw new HardwareSourceAccessDeniedError()
+  return access.displayName
+ }
  const {access,current,earliest}=await historyAuthority(tx,employeeId,required,source.kind!=='operating')
  const scope=[tx.scope.tenantId,tx.scope.storeId]
  if(source.kind==='order'){

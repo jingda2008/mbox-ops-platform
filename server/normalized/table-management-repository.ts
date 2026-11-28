@@ -223,6 +223,7 @@ export interface EndAssignmentCommand extends TableManagementCommandBase {
 }
 
 export interface OpenManagedTableCommand extends TableManagementCommandBase {
+  forTicketHolder?: boolean
   minimumSpendMode?: 'order_gate'|'prepaid'
   minimumSpendMinor?: number
   primaryServiceEmployeeId?: string
@@ -735,10 +736,11 @@ export class TableManagementRepository {
     const table = requiredRow(tableResult.rows[0], '桌台')
     // Read the area after the table lock: a paused-area transaction may have
     // committed while the original joined statement waited for this table.
-    const freshArea = await this.transaction.query<{status: AreaStatus}>(`SELECT area.status FROM mbox.areas area
+    const freshArea = await this.transaction.query<{status: AreaStatus; ticket_held:boolean}>(`SELECT area.status, mbox.current_ticket_table_hold(t.tenant_id,t.store_id,t.id) AS ticket_held FROM mbox.areas area
       JOIN mbox.tables t ON (t.tenant_id,t.store_id,t.area_id)=(area.tenant_id,area.store_id,area.id)
       WHERE t.tenant_id=$1 AND t.store_id=$2 AND t.id=$3 FOR SHARE OF area`,
       [this.transaction.scope.tenantId,this.transaction.scope.storeId,input.tableId])
+    if (freshArea.rows[0]?.ticket_held && !input.forTicketHolder) throw new TableManagementConflictError('本桌已为桌票留位，请核对持票客后再开台')
     if (table.table_status !== 'available' || freshArea.rows[0]?.status !== 'active') {
       throw new TableManagementConflictError('当前桌台或所在区域已停用，不能开台')
     }

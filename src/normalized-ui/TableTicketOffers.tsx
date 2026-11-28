@@ -12,7 +12,8 @@ const ruleFields=[
 interface Offer {
   terms:(Record<string,string|number|boolean>&{version:number})|null
   draftAuthor:string|null;creatorId:string; activityStatus:string
-  allowWaitlist?:boolean;recommendInCommunity:boolean; isOnSale:boolean; ticketTables?:{id:string;code:string}[]; draftTableIds?:string[]|null; rosterConfigured?:boolean; remaining:number; categoryVisible:boolean
+  areaLabels?:string[];usageDeskIds?:string[]|null;physicalTables?:{id:string;code:string}[]
+  saleQuota?:number|null;allowWaitlist?:boolean;recommendInCommunity:boolean; isOnSale:boolean; ticketTables?:{id:string;code:string}[]; draftTableIds?:string[]|null; rosterConfigured?:boolean; remaining:number; categoryVisible:boolean
   id:string|null
   categoryCode:string|null;categories:{code:string;name:string}[]
   areaId:string; areaName:string; version:number|null; name:string|null
@@ -35,9 +36,29 @@ function TicketDeskSelection({area,busy,editor}:{area:Offer;busy:boolean;editor:
         {area.draftTableIds?.some(id=>!(area.ticketTables??[]).some(table=>table.id===id)) &&
           <p role="alert">原草稿有桌台已移出当期名单，请重新选择并保存。</p>}
         {codes.length>0 && <p aria-live="polite">购票须知 · 适用区域：{area.areaName} · {codes.join('、')}</p>}
-        {(codes.length>0 || area.rosterConfigured || area.draftTableIds) && <p>发布后仅在勾选的桌号内排桌。</p>}
+        {codes.length>0 && <p>到店排桌可使用已选桌号。售票张数由票档单独设置。</p>}
       </fieldset>
   )
+}
+
+function TicketUsagePicker({area,areas,busy}:{area:Offer;areas:Offer[];busy:boolean}){
+  const [selected,setSelected]=useState(area.usageDeskIds??area.draftTableIds??[])
+  const toggle=(ids:string[],add:boolean)=>setSelected(current=>add?[...new Set([...current,...ids])]:current.filter(id=>!ids.includes(id)))
+  return <fieldset disabled={busy}><legend>适用区域与桌号</legend>
+    {areas.filter(group=>group.physicalTables?.length).map(group=>{
+      const desks=group.physicalTables!
+      const all=desks.every(d=>selected.includes(d.id))
+      return <details key={group.areaId}><summary>{group.areaName}（已选 {desks.filter(d=>selected.includes(d.id)).length}）</summary>
+        <label><input type="checkbox" checked={all} onChange={e=>toggle(desks.map(d=>d.id),e.target.checked)}/>选择本区全部桌号</label>
+        {desks.map(d=><label key={d.id}><input type="checkbox" checked={selected.includes(d.id)} onChange={e=>toggle([d.id],e.target.checked)}/>{d.code}</label>)}
+      </details>
+    })}
+    {selected.some(id=>!areas.some(group=>group.physicalTables?.some(d=>d.id===id))) && <button type="button"
+      onClick={()=>setSelected(current=>current.filter(id=>areas.some(group=>group.physicalTables?.some(d=>d.id===id))))}>移除已停用的桌号</button>}
+    {selected.map(id=><input key={id} type="hidden" name="usageDesk" value={id}/>)}
+    <label>区域标签<input name="areaLabels" defaultValue={area.areaLabels?.join('、')??''} placeholder="VIP区域、舞台区域"/></label>
+    <small>多个标签用顿号或逗号分开。仅填标签时，由接待人员按标签排桌。</small>
+  </fieldset>
 }
 
 function localTime(value:string|null) {
@@ -95,7 +116,7 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
     const value=(name:string)=>String(fields.get(name)??'').trim()
     const name=value('name'), yuan=value('price'), points=value('points')
     const draftTableIds=fields.getAll('draftTables').map(String)
-    if(status!=='withdrawn' && (area.rosterConfigured || area.ticketTables?.length || area.draftTableIds) && !draftTableIds.length){
+    if(!area.physicalTables && status!=='withdrawn' && (area.rosterConfigured || area.ticketTables?.length || area.draftTableIds) && !draftTableIds.length){
       setNotice('请从本区已核对的桌台中至少选择一桌。')
       return
     }
@@ -116,7 +137,11 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
     }
     if (reviewActivity && !await confirmAction({title:'复核场次并发布票档',description:`${reviewSummary}。确认后发布“${name}”，${yuan} 元／桌，每张赠 ${points} 分。`,confirmLabel:'确认复核并发布'})) return
     const instant=(field:string)=>value(field)?new Date(value(field)+':00+08:00').toISOString():null
-    const payload={...(status!=='withdrawn' && draftTableIds.length?{draftTableIds}:{}),allowWaitlist:fields.has('waitlist'),recommendInCommunity:fields.has('recommend'),...(reviewActivity?{reviewActivity,activityUpdatedAt}:{}),
+    const usage=area.physicalTables && status!=='withdrawn' ? {
+      usageDeskIds:fields.getAll('usageDesk').map(String),
+      areaLabels:value('areaLabels').split(/[、，,\n]/).map(label=>label.trim()).filter(Boolean),
+    } : {}
+    const payload={...usage,...(status!=='withdrawn' && draftTableIds.length?{draftTableIds}:{}),...(value('quota')!==''?{saleQuota:Number(value('quota'))}:{}),recommendInCommunity:fields.has('recommend'),...(reviewActivity?{reviewActivity,activityUpdatedAt}:{}),
       ...(status==='published' && area.terms?{expectedTermsVersion:area.terms.version}:{}),areaId:area.areaId,expectedVersion:area.version??0,name,priceMinor:Math.round(Number(yuan)*100),
       saleFrom:instant('saleFrom'),saleUntil:instant('saleUntil'),categoryCode:value('category')||null,giftPoints:points===''?null:Number(points),visibleFrom:instant('from'),visibleUntil:instant('until'),status}
     const body=JSON.stringify(payload)
@@ -201,11 +226,11 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
         <label><input disabled={busy} type="checkbox" name="named" value="yes" defaultChecked={area.terms?.requires_named_attendees===true}/>本场要求逐人实名</label>
         <button disabled={busy}>确认资料并保存本场版本</button></form></details>}{canPublish && !ownDraft && reviewable.length>0 && <fieldset><legend>本场待复核票档</legend>
       {reviewable.map(row=><label key={row.id}><input type="checkbox" disabled={busy} checked={!skipDraftIds.includes(row.id!)} onChange={e=>setSkipDraftIds(ids=>e.target.checked?ids.filter(id=>id!==row.id):[...ids,row.id!])}/>
-      {row.areaName} · {row.name}{row.allowWaitlist ? ' · 允许等位售票' : ''} · {(row.priceMinor??0)/100} 元／桌 · 赠 {row.giftPoints??'待填写'} 分 · {row.draftTableIds?.length ? '指定桌号：'+(row.ticketTables??[]).filter(t=>row.draftTableIds?.includes(t.id)).map(t=>t.code).join('、') : '整区可售 '+row.remaining+' 桌'}{row.categoryVisible===false?' · 分类当前隐藏':''}</label>)}
+      {row.areaName} · {row.name}{row.areaLabels?.length ? ' · '+row.areaLabels.join('、') : ''}{row.usageDeskIds?.length ? ' · '+areas.flatMap(group=>group.physicalTables??[]).filter(d=>row.usageDeskIds?.includes(d.id)).map(d=>d.code).join('、') : ''}{row.allowWaitlist ? ' · 允许等位售票' : ''} · {row.saleQuota==null?'待填写票量':row.saleQuota+' 张'} · {(row.priceMinor??0)/100} 元／桌 · 赠 {row.giftPoints??'待填写'} 分 · {row.draftTableIds?.length ? '指定桌号：'+(row.ticketTables??[]).filter(t=>row.draftTableIds?.includes(t.id)).map(t=>t.code).join('、') : row.usageDeskIds?.length || row.areaLabels?.length ? '' : '全区可排桌'}{row.categoryVisible===false?' · 分类当前隐藏':''}</label>)}
       <button type="button" disabled={busy || !area?.terms || !checked.length} onClick={()=>void publishBatch()}>复核并上架所选票档（{checked.length}）</button>
     </fieldset>}<label>演出桌区<select value={selected} disabled={busy} onChange={e=>setSelected(e.target.value)}>
       {areas.map(row=><option key={row.areaId} value={row.areaId}>{row.areaName}</option>)}
-    </select></label>{area && !area.rosterConfigured && !area.draftTableIds && <p>整区估算可售 {area.remaining} 桌，勾选桌号后按所选范围售卖{area.categoryVisible===false?' · 当前分类未对客展示':''}</p>}{area && (canManage || canPublish) && <form key={area.areaId+':'+area.version} onInput={e=>{
+    </select></label>{area && !area.rosterConfigured && !area.draftTableIds && <p>剩余 {area.remaining} 张，勾选桌号可限定现场排桌范围{area.categoryVisible===false?' · 当前分类未对客展示':''}</p>}{area && (canManage || canPublish) && <form key={area.areaId+':'+area.version} onInput={e=>{
       if(invalidInput && (e.target as HTMLInputElement).name===invalidInput){setInvalidInput('');setNotice('')}
     }} onSubmit={e=>{
       e.preventDefault()
@@ -213,13 +238,14 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
       const button=(e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null
       void save(e.currentTarget,button?.value==='published'?'published':button?.value==='withdrawn'?'withdrawn':'draft')
     }}>
-      <TicketDeskSelection area={area} busy={busy} editor={canManage && <TicketDraftRosterEditor
+      {area.physicalTables ? <TicketUsagePicker area={area} areas={areas} busy={busy}/> : <TicketDeskSelection area={area} busy={busy} editor={canManage && <TicketDraftRosterEditor
         key={endpoint+area.areaId} api={api} areaId={area.areaId} areaName={area.areaName} disabled={busy}
-        onSaved={()=>reloadAfterSave('本区名单已保存，请在「本票档可排桌号」勾选本档适用的桌号。')}/>} />
+        onSaved={()=>reloadAfterSave('本区名单已保存，请在「本票档可排桌号」勾选本档适用的桌号。')}/>} />}
       <label>产品名称<textarea aria-label="产品名称" rows={2} disabled={busy} name="name" required maxLength={120} defaultValue={area.name??area.areaName+'整桌票'}/></label>
       <label>每桌售价（元）<input disabled={busy} required type="number" name="price" min=".01" step=".01" defaultValue={area.priceMinor===null?'':(area.priceMinor/100).toFixed(2)}/></label>
       <label>每张赠送积分<input disabled={busy} type="number" name="points" min="0" step="1" defaultValue={area.giftPoints??''}/></label>
-      <label><input disabled={busy} type="checkbox" name="waitlist" defaultChecked={area.allowWaitlist}/>允许满桌时售票，顾客到店等位</label>
+      <label>本场本票档总张数（含已售）<input disabled={busy} required type="number" name="quota" min="0" max="2147483647" step="1" defaultValue={area.saleQuota??''}/></label>
+      <small>售票不占桌，到店后安排桌位。</small>
       <label className="ticket-promotion"><input disabled={busy} type="checkbox" name="recommend" defaultChecked={area.recommendInCommunity}/>同时在超嗨推荐</label>
       <details><summary>分类、展示及售卖时间（选填，北京时间）</summary><label>大分类<select disabled={busy} name="category" defaultValue={area.categoryCode??''}><option value="">门票</option>{area.categories.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label><label>开始<input disabled={busy} type="datetime-local" name="from" defaultValue={localTime(area.visibleFrom)}/></label>
       <label>结束<input disabled={busy} type="datetime-local" name="until" defaultValue={localTime(area.visibleUntil)}/></label>
@@ -227,7 +253,7 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
       {ownDraft && <p>场次由你创建，保存票档草稿后由另一位发布人员复核上架。</p>}
       <div className="ticket-offer-actions">{canManage && <button disabled={busy} value="draft">{canPublish?'保存草稿':'保存并提交复核'}</button>}
       {canPublish && !ownDraft && !ownsTicketDraft && <button disabled={busy} value="published">{needsReview?'复核场次并发布票档':'保存并发布票档'}</button>}
-      {canPublish && area.isOnSale && <button disabled={busy} value="withdrawn">下架</button>}</div>
+      {canPublish && area.isOnSale && <button disabled={busy} formNoValidate value="withdrawn">下架</button>}</div>
     </form>}{canAssist && area?.status==='published' && <form onSubmit={e=>{e.preventDefault();void assist(e.currentTarget)}}>
       <label>本人手机号<input disabled={busy} name="phone" required pattern="1[3-9][0-9]{9}" inputMode="tel"/></label><label>代选桌数<input disabled={busy} type="number" name="quantity" required min={1} defaultValue={1}/></label>
       <button disabled={busy}>由客人确认购票</button></form>}{notice && <p role="status">{notice}</p>}<button type="button" disabled={saving} onClick={()=>setReload(n=>n+1)}>刷新票档</button></>}

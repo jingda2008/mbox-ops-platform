@@ -668,7 +668,7 @@ export function StaffActionsPanel({
     setParticipantMovementOpen(false)
   }
 
-  const openTable = async () => {
+  const openTable = async (forTicketHolder: boolean) => {
     if (operations === null || selectedTable === null) return
     if (!hasPermission(permissions, 'table.open')) return revealPermissionGuidance('table.open')
     const minimumText=!dailyMinimum ? '0' : minimumSpendYuan.trim()||'0'
@@ -677,26 +677,10 @@ export function StaffActionsPanel({
     const validated = validateOpenTableInput(selectedTable, guestCount, capacityReason)
     if ('error' in validated) return showNotice({ kind: 'error', message: validated.error })
     if (!primaryServiceEmployeeId) return showNotice({ kind:'error',message:'请选择本次主服务员' })
-    const snapshot = operations
-    const optimisticSession = {
-      id: `optimistic-${selectedTable.id}`,
-      guestCount: validated.guestCount,
-      capacityAtOpen: selectedTable.capacity,
-      status: 'open' as const,
-      openedAt: new Date().toISOString(),
-      latestMood: null,
-      guestProfileSnapshot: recommendationSceneSnapshot(openTableRecommendationScene),
-      guestCartWritesFrozen: false,
-      financialState: 'no_order' as const,
-      orderCount: 0,
-      unpaidOrderCount: 0,
-      pendingPaymentCount: 0,
-      refundAttentionCount: 0,
-    }
     setPendingAction(`table:${selectedTable.id}`)
-    setOperations(replaceTableSession(snapshot, selectedTable.id, optimisticSession))
     try {
       await api.openTable({
+        ...(forTicketHolder ? { forTicketHolder: true } : {}),
         tableId: selectedTable.id,
         minimumSpendMinor,minimumSpendMode:dailyMinimum?minimumSpendMode:'order_gate',
         primaryServiceEmployeeId,
@@ -706,8 +690,8 @@ export function StaffActionsPanel({
       showNotice({ kind: 'success', message: `${selectedTable.code} 已开台，${validated.guestCount}人` })
       await load(true)
     } catch (error) {
-      setOperations(snapshot)
-      showNotice({ kind: 'error', message: actionError(error, '开台未完成，桌台状态已恢复') })
+      showNotice({ kind: 'error', message: actionError(error, '开台未完成，请核对后重试') })
+      void load(true)
     } finally {
       setPendingAction(null)
     }
@@ -1329,6 +1313,8 @@ export function StaffActionsPanel({
           ))}
           {selectedTable !== null && tableActionDialogOpen && (
             <TableActionSheet
+              key={selectedTable.id}
+              openError={notice?.kind === 'error' ? notice.message : null}
               table={selectedTable}
               staffSessionId={staffSessionId}
               primaryServiceEmployeeId={primaryServiceEmployeeId}
@@ -1357,7 +1343,7 @@ export function StaffActionsPanel({
               onRefreshSession={() => void load(true)}
               refreshFailed={phase === 'error'}
               onUpdateGuestCount={updateGuestCount}
-              onOpen={() => void openTable()}
+              onOpen={forTicketHolder => void openTable(forTicketHolder)}
               onClose={() => void closeTable()}
               onCloseAfterCustomerLeft={() => void closeAfterCustomerLeft()}
               onTransfer={() => void transferTable()}
@@ -1969,7 +1955,8 @@ interface TableActionSheetProps {
   onRefreshSession(): void
   refreshFailed: boolean
   onUpdateGuestCount(change: GuestCountChange, key: string): Promise<number>
-  onOpen(): void
+  openError: string | null
+  onOpen(forTicketHolder: boolean): void
   onClose(): void
   onCloseAfterCustomerLeft(): void
   onTransfer(): void
@@ -1994,6 +1981,8 @@ function TableActionSheet(props: TableActionSheetProps) {
   const sessionSyncing = table.activeSession?.id.startsWith('optimistic-') === true
   const dialogRef = useRef<HTMLElement | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement | null>(null)
+  const [forTicketHolder,setForTicketHolder] = useState(false)
+  useEffect(() => setForTicketHolder(false), [table.id, table.ticketTableHeld])
   const [moreOpen, setMoreOpen] = useState(false)
   useEffect(() => setMoreOpen(false), [table.id])
   const closeInPrimary = table.activeSession?.status === 'closing'
@@ -2165,8 +2154,12 @@ function TableActionSheet(props: TableActionSheetProps) {
       {table.activeSession&&!sessionSyncing&&(props.permissions.includes('table.view_all')||props.permissions.includes('order.create'))&&<TableMinimumSpendPanel key={table.activeSession.id} sessionId={table.activeSession.id} staffSessionId={props.staffSessionId} permissions={props.permissions}/>}
       {table.activeSession&&!sessionSyncing&&props.permissions.includes('channel.activate')&&<ChannelActivationPanel key={`channel-${table.activeSession.id}`} sessionId={table.activeSession.id} staffSessionId={props.staffSessionId}/>}
       {table.activeSession&&!sessionSyncing&&(props.permissions.includes('reconciliation.view')||(props.permissions.includes('refund.request')&&props.permissions.includes('table.view_all')))&&<TablePrepaymentPanel sessionId={table.activeSession.id} staffSessionId={props.staffSessionId} permissions={props.permissions}/>}
-      {table.activeSession === null ? (
+      {table.activeSession === null && table.ticketTableHeld && !forTicketHolder ? (
+        <div><p role="status">{table.code} 已为桌票留位。请核对持票客和桌号，散客请选择其他空桌。</p>
+          {hasPermission(props.permissions, 'table.open') && <button type="button" onClick={() => setForTicketHolder(true)}>为本桌持票客开台</button>}</div>
+      ) : table.activeSession === null ? (
         <div className="staff-open-table">
+          {props.openError && <p role="alert">{props.openError}</p>}
           {hasPermission(props.permissions, 'table.open')&&<PrimaryServiceSelect tableId={table.id} staffSessionId={props.staffSessionId} value={props.primaryServiceEmployeeId} onChange={props.onPrimaryServiceEmployeeId}/>}
           {props.dailyMinimum && <><label>最低消费方式<select aria-label="最低消费方式" value={props.minimumSpendMode} onChange={e=>props.onMinimumSpendMode(e.target.value as 'order_gate'|'prepaid')}><option value="order_gate">提交时达标</option><option value="prepaid">先预收款，分次点单</option></select></label>
           <label>本次开台最低消费（元）<input aria-label="本次开台最低消费（元）" inputMode="decimal" placeholder="不填或0表示不限制" value={props.minimumSpendYuan} onChange={event=>props.onMinimumSpendYuan(event.target.value)} /></label>
@@ -2208,8 +2201,8 @@ function TableActionSheet(props: TableActionSheetProps) {
             </label>
           )}
           {hasPermission(props.permissions, 'table.open') ? (
-            <button className="staff-primary-action" type="button" onClick={props.onOpen} disabled={props.pending || props.guestCount.length === 0 || !props.primaryServiceEmployeeId}>
-              {props.pending ? <LoaderCircle className="is-spinning" size={18} /> : <Check size={18} />} 确认开台
+            <button className="staff-primary-action" type="button" onClick={() => props.onOpen(Boolean(table.ticketTableHeld && forTicketHolder))} disabled={props.pending || props.guestCount.length === 0 || !props.primaryServiceEmployeeId}>
+              {props.pending ? <LoaderCircle className="is-spinning" size={18} /> : <Check size={18} />} {props.pending ? '正在开台…' : '确认开台'}
             </button>
           ) : (
             <button className="staff-guidance-action" type="button" onClick={() => props.onPermissionGuidance('table.open')}>联系有权限同事开台</button>

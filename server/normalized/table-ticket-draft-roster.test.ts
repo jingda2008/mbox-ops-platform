@@ -4,10 +4,10 @@ import type {ScopedTransaction} from './transaction-runner.js'
 
 const selected='00000000-0000-4000-8000-000000000001'
 const old='00000000-0000-4000-8000-000000000002'
-const input:TableTicketOfferInput={areaId:'area',expectedVersion:1,name:'桌票',priceMinor:50000,giftPoints:0,status:'draft',visibleFrom:null,visibleUntil:null}
+const input:TableTicketOfferInput={areaId:'area',saleQuota:50,expectedVersion:1,name:'桌票',priceMinor:50000,giftPoints:0,status:'draft',visibleFrom:null,visibleUntil:null}
 function fixture({configured=true,prior=null,eligible=[selected]}:{configured?:boolean;prior?:string[]|null;eligible?:string[]}={}) {
   const query=vi.fn(async (sql:string,values?:unknown[])=>{
-    if(sql.includes('ORDER BY area.sort_order'))return {rows:[{areaId:'area',version:1,draftAuthor:'writer',status:'draft',name:'桌票',priceMinor:50000,giftPoints:0,draftTableIds:prior}]}
+    if(sql.includes('ORDER BY area.sort_order'))return {rows:[{areaId:'area',saleQuota:50,version:1,draftAuthor:'writer',status:'draft',name:'桌票',priceMinor:50000,giftPoints:0,draftTableIds:prior}]}
     if(sql.includes('FROM mbox.community_activities'))return {rows:[{id:'show',status:'published',visibility:'public',valid:true}]}
     if(sql.includes('FROM mbox.table_ticket_event_terms'))return {rows:[{id:'rules',version:1,service_contact:'客服',refund_schedule:'开演前按规则退费'}]}
     if(sql.includes('FROM mbox.areas'))return {rows:[{id:'area'}]}
@@ -25,16 +25,16 @@ describe('confirmed table roster ticket drafts',()=>{
     const {tx,query}=fixture()
     await expect(saveTicketOffer(tx,'show','writer',{...input,draftTableIds:[selected]})).resolves.toMatchObject({status:'draft',version:2})
     const version=query.mock.calls.find(([sql])=>sql.includes('INSERT INTO mbox.table_ticket_offers'))
-    expect(version?.[1]?.at(-2)).toEqual([selected])
+    expect(version?.[1]?.[17]).toEqual([selected])
   })
   it.each([[old],[selected,old]])('rejects a table not in the current scope before persistence',async (...ids)=>{
     const {tx,query}=fixture()
     await expect(saveTicketOffer(tx,'show','writer',{...input,draftTableIds:ids})).rejects.toMatchObject({code:'TICKET_TABLE_SCOPE_STALE'})
     expect(query.mock.calls.some(([sql])=>sql.includes('INSERT INTO mbox.table_ticket_offers'))).toBe(false)
   })
-  it('requires explicit nonempty distinct selection once the roster is configured',async()=>{
+  it('allows area-wide sales and rejects duplicate selected desks',async()=>{
     const {tx}=fixture()
-    await expect(saveTicketOffer(tx,'show','writer',input)).rejects.toMatchObject({code:'TICKET_TABLE_SCOPE_INVALID'})
+    await expect(saveTicketOffer(tx,'show','writer',input)).resolves.toMatchObject({status:'draft'})
     await expect(saveTicketOffer(tx,'show','writer',{...input,draftTableIds:[selected,selected]})).rejects.toMatchObject({code:'TICKET_TABLE_SCOPE_INVALID'})
   })
   it('retains validated selections on direct and batch publish and rejects removed desks',async()=>{
@@ -48,6 +48,6 @@ describe('confirmed table roster ticket drafts',()=>{
   it('preserves the separately authorized historic area-wide behavior when unconfigured',async()=>{
     const {tx,query}=fixture({configured:false})
     await expect(saveTicketOffer(tx,'show','reviewer',{...input,status:'published'})).resolves.toMatchObject({status:'published'})
-    expect(query.mock.calls.find(([sql])=>sql.includes('INSERT INTO mbox.table_ticket_offers'))?.[1]?.at(-2)).toBeNull()
+    expect(query.mock.calls.find(([sql])=>sql.includes('INSERT INTO mbox.table_ticket_offers'))?.[1]?.[17]).toBeNull()
   })
 })

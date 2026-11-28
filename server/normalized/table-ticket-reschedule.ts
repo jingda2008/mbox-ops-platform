@@ -29,10 +29,10 @@ async function destination(tx:ScopedTransaction,offer:string,area:string,table:s
   return (await tx.query<{id:string;activity_id:string;starts_at:string;ends_at:string;price_minor:number;capacity:number}>(`
     SELECT o.id,o.activity_id,a.starts_at::text,a.ends_at::text,o.price_minor,a.capacity
     FROM mbox.table_ticket_offers o JOIN mbox.community_activities a ON a.id=o.activity_id
-    JOIN mbox.tables tab ON tab.area_id=o.area_id AND tab.tenant_id=o.tenant_id AND tab.store_id=o.store_id
+    JOIN mbox.tables tab ON tab.tenant_id=o.tenant_id AND tab.store_id=o.store_id
     JOIN mbox.areas ar ON ar.id=tab.area_id
     WHERE o.tenant_id=$1 AND o.store_id=$2 AND o.id=$3 AND o.area_id=$4 AND tab.id=$5
-      AND coalesce(tab.id=ANY(mbox.ticket_assignable_desk_ids(o.tenant_id,o.store_id,o.id)),true)
+      AND coalesce(tab.id=ANY(mbox.ticket_usage_desks(o.tenant_id,o.store_id,o.id)),tab.area_id=o.area_id)
       AND tab.status='available' AND ar.status='active' AND o.status='published' AND a.status='published'
       AND a.starts_at>clock_timestamp() AND NOT EXISTS(SELECT 1 FROM mbox.table_ticket_offers newer
         WHERE newer.activity_id=o.activity_id AND newer.area_id=o.area_id AND newer.version>o.version AND newer.status<>'draft')
@@ -78,9 +78,9 @@ export async function decideMove(tx:ScopedTransaction,id:string,customer:string,
     }
     await tx.query('UPDATE mbox.table_tickets SET reschedule_id=$2,reservation_lock_id=NULL WHERE id=$1',[k.id,id])
     const cap=await readReservationCapacity(tx,m.starts_at,m.ends_at)
-    const physical=(await tx.query<{remaining:number;guests:string}>(`SELECT mbox.table_ticket_area_remaining($1,$2,$3,$4,$5) remaining,
-      mbox.ticket_event_committed($1,$2,$6) guests`,[...args,k.area_id,m.starts_at,m.ends_at,show.activity_id])).rows[0]!
-    if(physical.remaining<0 || Number(physical.guests)>show.capacity || Number(cap.committed_guests)>Number(cap.total_capacity))throw invalid('目标场次或桌区余量不足，原安排保留')
+    const quota=(await tx.query<{available:boolean}>(`SELECT mbox.ticket_units_committed(o.tenant_id,o.store_id,o.activity_id,o.area_id)<=o.sale_quota AS available
+      FROM mbox.table_ticket_offers o WHERE o.id=$1`,[m.offer_id])).rows[0]
+    if(!quota?.available || Number(cap.committed_guests)+k.seats>Number(cap.total_capacity))throw invalid('目标票档或预约余量不足，原安排保留')
     const policy=(await tx.query<{policy_version:number;arrival_grace_minutes:number}>('SELECT policy_version,arrival_grace_minutes FROM mbox.public_reservation_policies WHERE tenant_id=$1 AND store_id=$2',args)).rows[0]!
     const reservation=await new ReservationRepository(tx).create({publicId:'ticket-move-'+id,source:'integration',customerId:k.customer_id,
       customerName:'整桌演出票改期',contactToken:'ticket:'+k.id,guestCount:k.seats,arrivalAt:m.starts_at,expectedEndAt:m.ends_at,ownerEmployeeId:m.proposed_by,

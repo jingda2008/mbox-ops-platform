@@ -1404,6 +1404,7 @@ export class PaymentRepository {
           SELECT 1 FROM mbox.table_ticket_purchases p JOIN mbox.table_ticket_offers o ON o.id=p.offer_id
           WHERE (p.tenant_id,p.store_id,p.registration_id)=(r.tenant_id,r.store_id,r.id)
             AND o.draft_table_ids IS NOT NULL AND NOT o.allow_waitlist AND r.status='payment_pending'
+            AND r.refund_policy_snapshot->>'inventoryMode' IS DISTINCT FROM 'quota'
             AND p.quantity<>(SELECT count(*) FROM (
               SELECT l.id FROM mbox.reservation_table_locks l WHERE (l.tenant_id,l.store_id)=(p.tenant_id,p.store_id)
                 AND ((l.id=p.original_lock_id AND l.status='confirmed') OR (l.status='held' AND EXISTS (

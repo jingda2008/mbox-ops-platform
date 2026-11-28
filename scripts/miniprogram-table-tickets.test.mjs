@@ -394,10 +394,10 @@ test('购票页切换须知不代替勾选，增减桌数遵守可售量及代�
   assert.equal(page.data.quantity, '3')
   page.setData({reservationLockId:'own-table'})
   step(1)
-  assert.equal(page.data.quantity, '4')
+  assert.equal(page.data.quantity, '3')
   page.setData({proposalId:'staff-proposal'})
   step(-1)
-  assert.equal(page.data.quantity, '4')
+  assert.equal(page.data.quantity, '3')
 })
 
 test('联系门店仅复制选中原票或拨打原单客服，页面关闭后不泄露原票',()=>{

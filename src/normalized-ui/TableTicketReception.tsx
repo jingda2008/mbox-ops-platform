@@ -7,7 +7,7 @@ import type {NormalizedApiClient} from '../normalized-api'
 export interface TicketContact { orderId:string;maskedPhone:string;registrationStatus:string;contactVersionPublicId:string|null }
 interface Ticket extends TicketContact {
   id:string;ticketNo:string;orderId:string;ordinal:number;name:string;areaId:string;tableName:string|null;maskedPhone:string
-  assignableDeskIds?:string[]|null;originalReservation:string|null;originalTable:string|null;contactStatus:string;contactOwner:string|null;arrived:number
+  purchaseArea?:string;assignableDeskIds?:string[]|null;originalReservation:string|null;originalTable:string|null;contactStatus:string;contactOwner:string|null;arrived:number
   allowWaitlist?:boolean;deskClosed:boolean;showEnded:boolean;awaitingDuringShow:boolean;startsAt:string;endsAt:string;refundedAt:string|null;effectiveTitle:string|null;moveStatus:string|null;giftPoints:number;issuedPoints:number|null;remainingPoints:number|null;correctionId:string|null;correctionReason:string|null;correctionUsed:number|null;resolution:string|null;wrongGift:boolean
   plannedRefundMinor:number|null;autoReviewError:string|null;refundCase:string|null;refundStatus:string|null;cashZero:boolean;needsReview:boolean;consumedMinor:string|null;priceMinor:number
 }
@@ -176,15 +176,16 @@ export function TableTicketReception({api,activityId,initiallyOpen=false,canRefu
       {!ticket.showEnded && ticket.tableName && !ticket.refundCase && <form onSubmit={e=>void frontDesk(e,ticket,true)}><label>客人出示的入场码<input name="code" required maxLength={12} minLength={12}/></label>
         <label>本批到场人数<input name="quantity" type="number" min={1} step={1} required/></label><button disabled={working}>登记到场</button> 已到 {ticket.arrived} 人</form>}
       {!ticket.deskClosed && !ticket.showEnded && !ticket.tableName && !ticket.refundCase && <form onSubmit={e=>void handle(e,ticket,'assign')}>
+        {ticket.purchaseArea && <p>购票时适用区域 · {ticket.purchaseArea}</p>}
         <label>桌号<select name="tableId" required defaultValue={ticket.originalTable??''}><option value="" disabled>选择本票档可排桌号</option>
-          {queue.tables.filter(t=>t.areaId===ticket.areaId && (!ticket.assignableDeskIds || ticket.assignableDeskIds.includes(t.id))).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+          {queue.tables.filter(t=>ticket.assignableDeskIds ? ticket.assignableDeskIds.includes(t.id) : t.areaId===ticket.areaId).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
         <label>沿用原预约（如有）<input name="reservation" defaultValue={ticket.originalReservation??''}/></label><button disabled={working}>确认桌号</button>
       </form>}
       {ticket.effectiveTitle && <p>现安排 · {ticket.effectiveTitle} · {ticket.startsAt} 至 {ticket.endsAt}</p>}
       {canManage && !ticket.refundedAt && !ticket.refundCase && !ticket.arrived && <details><summary>联系购票人改期{ticket.moveStatus==='proposed'?' · 待本人确认':''}</summary>
         <form onSubmit={e=>void handle(e,ticket,'move')}><label>新场次<select name="offerId" required defaultValue=""><option value="">选择同价同区域场次</option>
           {(queue.shows??[]).filter(s=>s.areaId===ticket.areaId && s.priceMinor===ticket.priceMinor && s.activityPublicId!==activityId).map(s=><option key={s.id} value={s.id}>{s.title} · {s.startsAt}</option>)}</select></label>
-        <label>拟排桌号<select name="tableId" required>{queue.tables.filter(t=>t.areaId===ticket.areaId).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+        <label>拟排桌号<select name="tableId" required>{queue.tables.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
         <label>联系说明及变更原因<input name="reason" required minLength={2}/></label><button disabled={working}>发给购票会员确认</button></form></details>}
       {canRefund && !ticket.refundCase && <details><summary>代客申请退本票</summary><form onSubmit={e=>void handle(e,ticket,'open')}><label>联系结果及退票原因<input name="reason" required minLength={2} maxLength={500}/></label><button disabled={working}>建立原票退票案</button></form></details>}
       {ticket.correctionId && <p>原冲正申请 · {ticket.correctionReason} · 原票错户已用 {ticket.correctionUsed} 分{ticket.resolution==='merchant_assumes'?' · 申请门店承担':ticket.resolution==='buyer_use'?' · 购票会员确认消费归属':''}</p>}

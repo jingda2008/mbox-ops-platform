@@ -278,9 +278,9 @@ async function getActivityPreview(activityPublicId) {
 async function getActivityLoyaltyBenefits(activityPublicId) {
   return (await publicRequest(`/api/public/community-activities/${encodeURIComponent(activityPublicId)}/loyalty-benefits`)).data
 }
-async function getActivityRegistrationHistory({id, before} = {}) {
+async function getActivityRegistrationHistory({id, before, admissionOnly} = {}) {
   const query = id ? '?id=' + encodeURIComponent(id) : before ? '?before=' + encodeURIComponent(before) : ''
-  return (await publicRequest('/api/public/mini/activity-registration-history' + query)).data
+  return (await publicRequest('/api/public/mini/activity-registration-history' + query + (admissionOnly ? (query ? '&' : '?') + 'admissionOnly=1' : ''))).data
 }
 async function getActivityRegistrations(id) {
   const query = id ? '?id=' + encodeURIComponent(id) : ''

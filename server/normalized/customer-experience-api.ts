@@ -699,17 +699,18 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
   }))
 
   app.get<{Params:{registrationPublicId:string}}>('/public/mini/activity-registrations/:registrationPublicId/service-code',async(request,reply)=>handle(reply,async()=>{reply.header('Cache-Control','private, no-store');const context=await options.resolvePublicContext(request);return reply.send({data:await options.service.activityServiceCode(context,publicId(request.params.registrationPublicId))})}))
-  app.get<{ Querystring: { id?: string; before?: string } }>('/public/mini/activity-registration-history', async (request, reply) => handle(reply, async () => {
+  app.get<{ Querystring: { id?: string; before?: string; admissionOnly?: string } }>('/public/mini/activity-registration-history', async (request, reply) => handle(reply, async () => {
     reply.header('Cache-Control', 'private, no-store')
     const context = await options.resolvePublicContext(request)
     const { id, before } = request.query
     const rows = await options.service.activityRegistrations(context, {
       id: id === undefined ? undefined : publicId(id),
       before: before === undefined ? undefined : publicId(before),
+      ...(request.query.admissionOnly==='1' && {admissionOnly:true}),
     })
     const items = rows.slice(0, 20).map(row => {
       const { publicId, activityTitle, startsAt, endsAt, status, activityPackage } = row
-      const summary = { publicId, activityTitle, startsAt, endsAt, status, activityPackage }
+      const summary = { ...(row.ticketNo ? {ticketNo:row.ticketNo} : {}), publicId, activityTitle, startsAt, endsAt, status, activityPackage }
       if (!id) return summary
       const { activityPublicId, liveDetailAvailable, location, activityDescription, refundSummary, purchasedItems,
         partySize, registeredAt, serviceVersion, totalFeeAmountMinor, paidAmountMinor, paymentStatus, note } = row

@@ -8,7 +8,7 @@ import {readCheckoutPoints,type CheckoutPointsView} from './checkout-points-view
 import {closedDebtEligibilitySql,localUnpresentedPaymentSql} from './closed-debt-recovery.js'
 import {canonicalTableCode} from '../../src/shared/table-code-alias.js'
 import {historyTableIdSql} from './history-table-filter.js'
-import {approvedFailedRefundReservesSql} from './refund-attempt-sql.js'
+import {approvedFailedRefundReservesSql,failedActivityRefundReservesSql} from './refund-attempt-sql.js'
 import {fullyWaivedQuantityItemSql,unreservedOrderExcessSql} from './quantity-late-capture-refund.js'
 import type {
   CashierPaymentMethod as PaymentMethod,
@@ -170,6 +170,7 @@ interface RecollectionAuthorizationRow extends Record<string, unknown> {
 }
 
 interface ActivityRegistrationRow extends Record<string, unknown> {
+  admission_ticket_no: string | null
   cash_ticket_pending: boolean
   cash_ticket_due_at: string | null
   service_version: number
@@ -272,7 +273,9 @@ export class PostgresCashierWorkbenchQuery {
     const canViewStoreWide = STORE_WIDE_WORKBENCH_CAPABILITIES.some((capability) =>
       input.capabilities.includes(capability),
     )
-    const canUseActivityCashier = (input.collectionScope??'workbench')==='workbench'&&input.capabilities.includes('community.activity.cashier')
+    const byTicketNumber=/^[a-z][0-9]{6}$/i.test(normalizedQuery)
+    const canUseActivityCashier = input.capabilities.includes('community.activity.cashier')
+      && ((input.collectionScope??'workbench')==='workbench' || byTicketNumber)
     return this.transactions.run(input.scope, async (transaction) => {
       // Statistics refreshes can push this RLS-heavy interactive read above
       // JIT's cost threshold, spending seconds compiling a millisecond query.
@@ -500,15 +503,14 @@ export class PostgresCashierWorkbenchQuery {
       ]
       const orderResult=await transaction.query<OrderRow>(orderQuery,orderParams)
       const totals=orderResult.rows[0]??((input.page??0)>0?(await transaction.query<OrderRow>(orderQuery,orderParams.map((value,index)=>index===4?1:index===13?0:value))).rows[0]:undefined)
-      const byTicketNumber=/^[a-z][0-9]{6}$/i.test(normalizedQuery)
       const activityResult = canUseActivityCashier
         ? await transaction.query<ActivityRegistrationRow>(`
-            SELECT registration.id,registration.public_id,registration.service_version,
+            SELECT registration.id,registration.public_id,registration.admission_ticket_no,registration.service_version,
               (registration.requested_payment_method='cash' AND registration.service_version=4 AND registration.payment_status='pending') AS cash_ticket_pending,
               registration.payment_due_at::text AS cash_ticket_due_at,registration.service_refund_disposition,
               (SELECT COALESCE(SUM(reserved.amount_minor),0) FROM mbox.refunds reserved
                WHERE (reserved.tenant_id,reserved.store_id,reserved.payment_id)=(registration.tenant_id,registration.store_id,registration.payment_id)
-                AND (reserved.status IN('requested','approved','processing','succeeded') OR (reserved.status='failed' AND reserved.approved_by_employee_id IS NOT NULL))) AS activity_refund_reserved_minor,
+                AND (reserved.status IN('requested','approved','processing','succeeded') OR ${failedActivityRefundReservesSql('reserved')})) AS activity_refund_reserved_minor,
               refund.activity_disposition AS refund_activity_disposition,refund.activity_customer_confirmed AS refund_activity_customer_confirmed,
               activity.public_id AS activity_public_id,activity.title AS activity_title,
               activity.starts_at::text,registration.party_size,registration.status,registration.payment_status,
@@ -556,7 +558,7 @@ export class PostgresCashierWorkbenchQuery {
                 ON (issued.tenant_id,issued.store_id,issued.id,issued.registration_id)=(candidate.tenant_id,candidate.store_id,ticket_case.ticket_id,registration.id)
               WHERE candidate.tenant_id=registration.tenant_id AND candidate.store_id=registration.store_id
                 AND candidate.payment_id=registration.payment_id
-                ${byTicketNumber ? 'AND issued.ticket_no=upper($4)' : ''}
+                ${byTicketNumber ? 'AND (registration.admission_ticket_no=upper($4) OR issued.ticket_no=upper($4))' : ''}
               ORDER BY candidate.created_at DESC,candidate.id DESC LIMIT 1
             ) refund ON true
             LEFT JOIN mbox.employees requester
@@ -667,7 +669,7 @@ export class PostgresCashierWorkbenchQuery {
                 OR $4::text <> ''
               )
               AND (
-                ${byTicketNumber ? `EXISTS(SELECT 1 FROM mbox.table_tickets ticket
+                ${byTicketNumber ? `registration.admission_ticket_no=upper($4) OR EXISTS(SELECT 1 FROM mbox.table_tickets ticket
                   WHERE (ticket.tenant_id,ticket.store_id,ticket.registration_id)=(registration.tenant_id,registration.store_id,registration.id)
                     AND ticket.ticket_no=upper($4))` : `$4::text=''
                 OR registration.public_id ILIKE '%' || $4 || '%'
@@ -693,7 +695,7 @@ export class PostgresCashierWorkbenchQuery {
             normalizedQuery,
             input.limit,
             canonicalTableCode(normalizedQuery),
-            input.activityFilter ?? null,
+            byTicketNumber ? null : input.activityFilter ?? null,
           ])
         : { rows: [] as ActivityRegistrationRow[] }
       // A table lookup includes its current visit even when no original matches the page or payment filter.
@@ -1185,7 +1187,7 @@ function mapRefund(
 
 function mapActivityRegistration(row: ActivityRegistrationRow): CashierWorkbenchActivityRegistration {
   return {
-    id: row.id, cashTicketPending: row.cash_ticket_pending===true, cashTicketDueAt: row.cash_ticket_pending ? row.cash_ticket_due_at : null, serviceVersion: row.service_version, serviceRefundDisposition: row.service_refund_disposition,
+    id: row.id, ticketNo:row.admission_ticket_no??null, cashTicketPending: row.cash_ticket_pending===true, cashTicketDueAt: row.cash_ticket_pending ? row.cash_ticket_due_at : null, serviceVersion: row.service_version, serviceRefundDisposition: row.service_refund_disposition,
     publicId: row.public_id,
     activityPublicId: row.activity_public_id,
     activityTitle: row.activity_title,

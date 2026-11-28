@@ -1,3 +1,4 @@
+import {failedActivityRefundReservesSql} from './refund-attempt-sql.js'
 import {requirePersonalTicketRefund} from './table-ticket-admission-policy.js'
 import {ticketRefundPreview} from './table-ticket-refund-preview.js'
 import {creditTableTicketGifts} from './table-ticket-gifts.js'
@@ -83,7 +84,7 @@ export async function submitTicketCashRefund(tx:ScopedTransaction,caseId:string,
     WHERE tenant_id=$1 AND store_id=$2 AND id=$3 FOR UPDATE`,[...scope,row.payment_id])).rows[0]!
   const total=(await tx.query<{reserved:string}>(`SELECT coalesce(sum(amount_minor),0) reserved FROM mbox.refunds
     WHERE tenant_id=$1 AND store_id=$2 AND payment_id=$3 AND (status IN('requested','approved','processing','succeeded')
-      OR (status='failed' AND approved_by_employee_id IS NOT NULL))`,[...scope,row.payment_id])).rows[0]!
+      OR ${failedActivityRefundReservesSql('refunds')})`,[...scope,row.payment_id])).rows[0]!
   if(!['succeeded','partially_refunded'].includes(pay.status)||Number(total.reserved)+amountMinor>Number(pay.amount_minor))
     throw new CustomerExperienceRequestError('原支付可退金额不足，请查原退款','TICKET_REFUND_BALANCE',409)
   const saved=(await tx.query<{id:string}>(`INSERT INTO mbox.refunds(tenant_id,store_id,payment_id,public_id,amount_minor,
@@ -136,4 +137,24 @@ export async function decideTicketCase(tx:ScopedTransaction,ticket:string,actor:
     await creditTableTicketGifts(tx,r.registration_id,r.payment_id)
   }
   return {id:r.id,status:state}
+}
+
+export async function retryFailedTicketRefund(tx:ScopedTransaction,caseId:string,failedRefundId:string,employee:string,evidence:string){
+  const scope=[tx.scope.tenantId,tx.scope.storeId]
+  const prior=(await tx.query<{id:string}>(`SELECT r.id FROM mbox.table_ticket_refund_requests f
+    JOIN mbox.refunds r ON (r.tenant_id,r.store_id,r.id)=(f.tenant_id,f.store_id,f.refund_id)
+    JOIN mbox.payments p ON (p.tenant_id,p.store_id,p.id)=(r.tenant_id,r.store_id,r.payment_id)
+    WHERE f.tenant_id=$1 AND f.store_id=$2 AND f.id=$3 AND r.id=$4 AND f.status='requested' AND f.close_intent IS NULL
+      AND r.status='failed' AND r.completed_at IS NOT NULL AND nullif(r.provider_refund_id,'') IS NOT NULL
+      AND p.status IN ('succeeded','partially_refunded') FOR UPDATE OF f,r,p`,[...scope,caseId,failedRefundId])).rows[0]
+  if(!prior)throw new CustomerExperienceRequestError('原退款状态已变化，请刷新原案核对最新回执','TICKET_RETRY_STATE',409)
+  const next=(await tx.query<{id:string}>(`INSERT INTO mbox.refunds
+    (tenant_id,store_id,payment_id,public_id,amount_minor,currency,status,reason,requested_by_employee_id,
+     provider_snapshot,ticket_retry_of,ticket_retry_evidence)
+    SELECT tenant_id,store_id,payment_id,'TTR'||replace(gen_random_uuid()::text,'-',''),amount_minor,currency,
+      'requested',reason,$5,jsonb_strip_nulls(jsonb_build_object('tableTicketCaseId',$3::text,
+      'merchantReason',provider_snapshot->'merchantReason','submittedAfterDiningCollection',provider_snapshot->'submittedAfterDiningCollection')),id,$6
+    FROM mbox.refunds WHERE tenant_id=$1 AND store_id=$2 AND id=$4 RETURNING id`,[...scope,caseId,prior.id,employee,evidence])).rows[0]!
+  await tx.query('UPDATE mbox.table_ticket_refund_requests SET refund_id=$4 WHERE tenant_id=$1 AND store_id=$2 AND id=$3',[...scope,caseId,next.id])
+  return {caseId,refundId:next.id}
 }

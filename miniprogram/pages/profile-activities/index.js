@@ -14,7 +14,7 @@ const resolutions = { not_required: '无需在线付款', action_required: '等�
 const refunds = { requested: '退款待复核', approved: '退款待执行', processing: '退款处理中', succeeded: '已退款', failed: '退款失败', rejected: '退款被驳回' }
 
 function summary(row) {
-  return { id: row.publicId, detailUrl: '/pages/profile-activities/index?id=' + encodeURIComponent(row.publicId), title: row.activityTitle, start: beijingDateTime(row.startsAt),
+  return { id: row.publicId, ticketNo:row.ticketNo, detailUrl: '/pages/profile-activities/index?id=' + encodeURIComponent(row.publicId), title: row.activityTitle, start: beijingDateTime(row.startsAt),
     status: statuses[row.status] || '状态待确认', ended: parseInstant(row.endsAt) <= Date.now(), packageName: row.activityPackage?.name || '' }
 }
 function detail(row, payment) {

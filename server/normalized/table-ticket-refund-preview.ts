@@ -1,3 +1,4 @@
+import {failedActivityRefundReservesSql} from './refund-attempt-sql.js'
 import {personalRefundClosedSql} from './table-ticket-admission-policy.js'
 import {refundApprovalLimitsSql} from './refund-approval-limits.js'
 import {createHash} from 'node:crypto'
@@ -16,7 +17,10 @@ export async function ticketRefundPreview(tx:ScopedTransaction,reference:string)
     c.masked_value AS "maskedPhone",tab.display_name AS "tableName",o.price_minor AS "priceMinor",o.gift_points AS "giftPoints",
     r.refund_policy_snapshot->>'schedule' AS "refundSchedule",${personalRefundClosedSql} AS "personalRefundClosed",pay.public_id AS receipt,
     ${closedTicketSql} AS "ticketClosed",
-    cash.amount_minor::int AS "refundReceiptMinor",
+    cash.public_id AS "refundPublicId",cash.provider_refund_id AS "channelReference",pay.public_id AS "paymentReference",
+    pay.provider AS "paymentProvider",pay.provider_transaction_id AS "paymentTransaction",
+    prior.provider_refund_id AS "previousFailedReference",
+    cash.ticket_retry_evidence AS "retryEvidence",cash.amount_minor::int AS "refundReceiptMinor",
     CASE WHEN cash.status='succeeded' THEN cash.amount_minor::int END AS "refundedMinor",
     CASE WHEN ${closedTicketSql} AND p.quantity>1 THEN (
       SELECT jsonb_agg(jsonb_build_object('ticketNo',other.ticket_no,'ordinal',other.ordinal,
@@ -50,10 +54,11 @@ export async function ticketRefundPreview(tx:ScopedTransaction,reference:string)
     LEFT JOIN mbox.tables tab ON(tab.tenant_id,tab.store_id,tab.id)=(l.tenant_id,l.store_id,mbox.ticket_current_table(l.tenant_id,l.store_id,l.id))
     LEFT JOIN mbox.table_ticket_refund_requests f ON(f.tenant_id,f.store_id,f.ticket_id)=(k.tenant_id,k.store_id,k.id) AND f.status NOT IN('cancelled','rejected')
     LEFT JOIN mbox.refunds cash ON(cash.tenant_id,cash.store_id,cash.id)=(f.tenant_id,f.store_id,f.refund_id)
+    LEFT JOIN mbox.refunds prior ON(prior.tenant_id,prior.store_id,prior.id)=(cash.tenant_id,cash.store_id,cash.ticket_retry_of)
     CROSS JOIN LATERAL mbox.ticket_refund_basis(k.tenant_id,k.store_id,k.id) basis
     CROSS JOIN LATERAL (SELECT coalesce(sum(rb.amount_minor),0) amount FROM mbox.refunds rb
       WHERE(rb.tenant_id,rb.store_id,rb.payment_id)=(pay.tenant_id,pay.store_id,pay.id)
-      AND (rb.status IN('requested','approved','processing','succeeded') OR (rb.status='failed' AND rb.approved_by_employee_id IS NOT NULL))) reserved
+      AND (rb.status IN('requested','approved','processing','succeeded') OR ${failedActivityRefundReservesSql('rb')})) reserved
     WHERE p.tenant_id=$1 AND p.store_id=$2 AND ${lookup}
     ORDER BY k.ordinal`,[tx.scope.tenantId,tx.scope.storeId,reference])
   return result.rows.map(row=>({...row,previewVersion:createHash('sha256').update(JSON.stringify([

@@ -5,7 +5,7 @@
     <block wx:if="{{selected}}">
       <view class="record">
         <text class="status">{{selected.status}}{{selected.ended ? ' · 活动已结束' : ''}}</text>
-        <text class="title">{{selected.title}}</text>
+        <text class="title">{{selected.title}}</text><text wx:if="{{selected.ticketNo}}" class="admission-serial">票号 {{selected.ticketNo}}</text>
         <text class="time">{{selected.start}}{{selected.end ? ' 至 ' + selected.end : ''}}</text>
         <text wx:if="{{selected.location}}">{{selected.location}}</text>
         <text wx:if="{{selected.description}}" class="description">{{selected.description}}</text>
@@ -33,7 +33,7 @@
     </block>
     <block wx:elif="{{!id}}">
       <navigator wx:for="{{rows}}" wx:key="id" class="record entry" url="{{item.detailUrl}}">
-        <view><text class="status">{{item.status}}{{item.ended ? ' · 活动已结束' : ''}}</text><text class="heading">{{item.title}}</text><text>{{item.start}}{{item.packageName ? ' · ' + item.packageName : ''}}</text></view><text aria-hidden="true">›</text>
+        <view><text class="status">{{item.status}}{{item.ended ? ' · 活动已结束' : ''}}</text><text class="heading">{{item.title}}</text><text wx:if="{{item.ticketNo}}" class="admission-serial">票号 {{item.ticketNo}}</text><text>{{item.start}}{{item.packageName ? ' · ' + item.packageName : ''}}</text></view><text aria-hidden="true">›</text>
       </navigator>
       <button wx:if="{{nextCursor && !error}}" class="action" bindtap="loadMore" loading="{{loadingMore}}" disabled="{{loadingMore}}">查看更多报名记录</button>
       <state-panel wx:if="{{!rows.length && !error}}" type="empty" title="暂无报名记录" />

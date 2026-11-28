@@ -6,7 +6,7 @@ import {ActivityOperationsError} from './activity-operations-repository.js'
 import {proposeTicketDining,type DiningSplit} from './table-ticket-dining.js'
 import {correctTicketGift} from './table-ticket-correction.js'
 import {ticketReception,assignTicketTable,admitTicketBatch,updateTicketContact} from './table-ticket-reception.js'
-import {requestTicketRefund,decideTicketCase,submitTicketCashRefund} from './table-ticket-refund.js'
+import {requestTicketRefund,decideTicketCase,submitTicketCashRefund,retryFailedTicketRefund} from './table-ticket-refund.js'
 import { approveEventTicketTerms,type EventTicketTerms,saveTicketOffer, ticketOfferCatalog, type TableTicketOfferInput } from './table-ticket-offer-repository.js'
 import {readRefundApprovalLimits} from './refund-approval-limits.js'
 import {StaffAccessRepository} from './staff-access-repository.js'
@@ -184,6 +184,18 @@ export class ActivityOperationsService {
       if(merchantReason)await new StaffAccessRepository(tx).assertPermission(context.employeeId,'community.activity.manage')
       const result=await submitTicketCashRefund(tx,id,context.employeeId,amount,merchantReason)
       return {result,auditEvents:[audit(context,{action:'table_ticket.refund.submitted',objectType:'refund',objectId:result.refundId,afterData:{caseId:id,amount,merchantReason}})],outboxMessages:[]}
+    })
+  }
+
+  retryTicketRefund(context:ActivityOperationsStaffContext,id:string,failedRefundId:string,evidence:string,key:string){
+    return staffAuthorizedCommands(this.commands,context.employeeId,'refund.request').execute({
+      scope:context.scope,operationScope:'table_ticket.refund.retry',idempotencyKey:key,
+      requestFingerprint:fingerprint({id,failedRefundId,evidence,employee:context.employeeId}),
+      retainReceipt:true,resultCodec:objectCodec<{caseId:string;refundId:string}>(),
+    },async tx=>{
+      const result=await retryFailedTicketRefund(tx,id,failedRefundId,context.employeeId,evidence)
+      return {result,auditEvents:[audit(context,{action:'table_ticket.refund.retry_verified',objectType:'refund',
+        objectId:result.refundId,afterData:{caseId:id,failedRefundId,evidence}})],outboxMessages:[]}
     })
   }
 

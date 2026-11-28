@@ -9,7 +9,7 @@ const {isPresentableWechatJsapiAction} = require('../../utils/wechat-payment')
 const {publicImageUrl} = require('../../utils/media')
 
 function clearMemberDisplay(){
-  return {member:null,phone:null,terms:null,mine:[],proposals:[],proposalId:null,reservations:[],eligibleReservations:[],
+  return {admissions:[],admissionCursor:null,admissionError:'',member:null,phone:null,terms:null,mine:[],proposals:[],proposalId:null,reservations:[],eligibleReservations:[],
     reservationLockId:null,originalOrder:null,agreed:false}
 }
 
@@ -85,7 +85,7 @@ Page({
     if(this.visible===false)return
     const generation=this.readGeneration=(this.readGeneration||0)+1
     const current=()=>generation===this.readGeneration
-    this.setData({mine:[],proposals:[],historyLoading:true, loginRequired:false, proposalLoading:true, catalogLoading:true, purchaseReady:false, historyError:'', identityError:'', proposalError:'', catalogError:'', purchaseError:''})
+    this.setData({admissions:[],admissionCursor:null,admissionError:'',admissionLoading:this.data.historyFirst,mine:[],proposals:[],historyLoading:true, loginRequired:false, proposalLoading:true, catalogLoading:true, purchaseReady:false, historyError:'', identityError:'', proposalError:'', catalogError:'', purchaseError:''})
     await Promise.all([this.readCatalog(current), this.readMember(current)])
   },
   async readCatalog(current){
@@ -113,7 +113,22 @@ Page({
     const switched=this.data.member && this.data.member.memberNo!==memberNo
     this.setData({...(switched?clearMemberDisplay():{}),member,terms:bootstrap.membershipTerms || null,originalOrder:this.originalReceipt?.id || null})
     if(!memberNo){this.setData({historyLoading:false,proposalLoading:false});return}
-    await Promise.all([this.readOwnedTickets(current), this.readProposals(current), this.readPurchaseDetails(current)])
+    await Promise.all([this.data.historyFirst && this.readAdmissions(current),this.readOwnedTickets(current), this.readProposals(current), this.readPurchaseDetails(current)])
+  },
+  async readAdmissions(current,before){
+    this.setData({admissionLoading:true,admissionError:''})
+    try{
+      const result=await api.getActivityRegistrationHistory({admissionOnly:true,before})
+      if(current())this.setData({admissions:(before?this.data.admissions:[]).concat(result.items.map(row=>({
+        ...row,statusText:({confirmed:'已确认报名',checked_in:'已签到',refunded:'已退款',cancelled:'已取消',no_show:'未到场'})[row.status] || '查看报名状态'
+      }))),admissionCursor:result.nextCursor})
+    }catch(e){if(current())this.setData({admissionError:customerErrorMessage(e,'入场套餐暂时无法读取')})}
+    finally{if(current())this.setData({admissionLoading:false})}
+  },
+  moreAdmissions(){
+    if(this.data.admissionLoading)return
+    const generation=this.readGeneration
+    return this.readAdmissions(()=>generation===this.readGeneration,this.data.admissionCursor)
   },
   async readOwnedTickets(current){
     try {

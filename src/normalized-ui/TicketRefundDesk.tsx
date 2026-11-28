@@ -1,10 +1,12 @@
 import './ticket-refund-desk.css'
+import {providerLabel} from '../shared/payment-provider-label'
 import {useEffect,useRef,useState} from 'react'
 import type {NormalizedApiClient,StaffAuthView} from '../normalized-api'
 
 interface RefundTicket {
   id:string;ticketNo:string;previewVersion:string;ordinal:number;quantity:number;orderNo:string;name:string;memberNo:string;maskedPhone:string;tableName:string|null
   priceMinor:number;giftPoints:number;recoverable:number;consumedMinor:string;refundSchedule:string|null;refundLimit:number
+  refundPublicId:string|null;channelReference:string|null;paymentReference:string;paymentProvider:string;paymentTransaction:string|null;previousFailedReference:string|null;retryEvidence:string|null
   ticketClosed:boolean;refundedMinor:number|null;refundReceiptMinor:number|null
   otherTickets:{ticketNo:string;ordinal:number;returned:boolean;underReview:boolean;admitted:number}[]|null
   personalRefundClosed:boolean;plannedRefundMinor:number|null;autoReviewError:string|null;caseId:string|null;caseStatus:string|null;refundId:string|null;cashStatus:string|null;unresolved:boolean;detailsMissing?:boolean;diningChanged?:boolean;awaitingZeroConsent?:boolean
@@ -113,6 +115,10 @@ export function TicketRefundDesk({api,auth,reference,onClose,searchRevision=0}:{
         </div>}
         <div className="ticket-refund-terms"><b>购票时约定</b><span>{ticket.refundSchedule || '原单未保存可计算条款，需人工核实'}</span></div>
       </div>
+      {ticket.cashStatus==='failed' && !ticket.ticketClosed && ticket.caseId && ticket.refundId &&
+        <FailedRefundCheck key={ticket.refundId} ticket={ticket} canRequest={canRequest} busy={busy}
+          onRetry={evidence=>command('table-ticket-refunds/'+ticket.caseId+'/retry',{failedRefundId:ticket.refundId,confirmedUnpaid:true,evidence})}/>}
+      {ticket.retryEvidence && <p className="ticket-retry-note">原案重试 · 原失败回执 {ticket.previousFailedReference}<br/>核对记录：{ticket.retryEvidence}</p>}
       <dl className="ticket-refund-meta">
         <div><dt>票档</dt><dd>{ticket.name}{ticket.tableName ? ' · '+ticket.tableName : !ticket.ticketClosed && ' · 待排桌'}</dd></div>
         <div><dt>会员</dt><dd>{ticket.memberNo} · {ticket.maskedPhone}</dd></div>
@@ -148,5 +154,23 @@ export function TicketRefundDesk({api,auth,reference,onClose,searchRevision=0}:{
     </>}
     {notice && <p role="status">{notice}</p>}
     <button disabled={busy} onClick={()=>setRevision(n=>n+1)}>刷新原案</button>
+  </section>
+}
+
+function FailedRefundCheck({ticket,canRequest,busy,onRetry}:{ticket:RefundTicket;canRequest:boolean;busy:boolean;onRetry:(evidence:string)=>Promise<void>}){
+  const [evidence,setEvidence]=useState(''),[confirmed,setConfirmed]=useState(false)
+  return <section className="ticket-retry-check" aria-label="核对失败退款">
+    <h4>核对失败退款</h4>
+    <p>请查原渠道流水或现金交接记录，核实这笔款是否已经退给顾客。</p>
+    <dl><dt>原收款渠道</dt><dd>{providerLabel(ticket.paymentProvider)}</dd>
+      {ticket.paymentProvider!=='cash' && ticket.paymentTransaction && <><dt>渠道流水</dt><dd>{ticket.paymentTransaction}</dd></>}
+      <dt>原支付单</dt><dd>{ticket.paymentReference}</dd><dt>原退款单</dt><dd>{ticket.refundPublicId}</dd>
+      <dt>失败回执</dt><dd>{ticket.channelReference || '回执待核对'}</dd></dl>
+    {canRequest && ticket.channelReference && <>
+      <label>核对凭据<input value={evidence} disabled={busy} maxLength={500} placeholder="填写渠道查询单号或现金交接记录" onChange={e=>{setEvidence(e.target.value);setConfirmed(false)}}/></label>
+      <label className="ticket-retry-confirm"><input type="checkbox" checked={confirmed} disabled={busy || evidence.trim().length<4} onChange={e=>setConfirmed(e.target.checked)}/>已核对原渠道，确认这笔款未退给顾客</label>
+      <button type="button" disabled={busy || !confirmed || evidence.trim().length<4} onClick={()=>void onRetry(evidence.trim())}>重新提交复核 · ¥{yuan(ticket.refundReceiptMinor??0)}</button>
+      <small>提交后由另一名有权限的员工复核。</small>
+    </>}
   </section>
 }

@@ -78,3 +78,7 @@
 .ticket-unavailable .secondary-button, .ticket-unavailable .browse-link, .purchase-recovery button { margin: 16rpx 0 0; }
 .purchase-recovery text { display: block; color: #634d35; }
 .original-receipt text { display: block; overflow-wrap: anywhere; }
+
+.admission-ticket { display:flex; flex-direction:column; gap:10rpx; margin:18rpx 0; padding:26rpx; color:#173e31; background:#f0f6ef; border:1rpx solid #c3d5c9; border-radius:18rpx; }
+.admission-ticket .admission-type {font-size:24rpx;color:#426151;}
+.admission-ticket .admission-serial {font:700 52rpx/1.1 ui-monospace,monospace;letter-spacing:2rpx;}

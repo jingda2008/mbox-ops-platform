@@ -1,3 +1,4 @@
+import {providerLabel} from '../shared/payment-provider-label'
 import {TicketRefundReviewQueue} from './TicketRefundReviewQueue'
 import {TicketRefundDesk} from './TicketRefundDesk'
 import {SessionMoneySummary} from './SessionMoneySummary'
@@ -371,7 +372,20 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     return ()=>{active=false;window.clearInterval(timer)}
   },[api,auth.employee.id,collectionScope,mayReadHandoffs])
   const financePanel=auth.permissions.includes('reconciliation.view')?<PaymentFinanceReviewPanel api={api} canManage={auth.permissions.includes('reconciliation.manage')}/>:null
-  const ticketLookupPanel = ticketLookup && auth.permissions.some(p => p === 'refund.request' || p === 'refund.approve')
+  const lookupResultReady=view?.query.toLowerCase()===ticketLookup.toLowerCase()
+  const waitingForTicketSearch=/^[a-z][0-9]{6}$/i.test(ticketLookup) && auth.permissions.includes('community.activity.cashier') && !lookupResultReady
+  const packageMatch=ticketLookup && lookupResultReady && view
+    ? view.activityRegistrations?.find(row=>row.ticketNo?.toLowerCase()===ticketLookup.toLowerCase()) : null
+  const ticketLookupPanel = packageMatch
+    ? <section className="ticket-refund-desk" aria-label="含入场套餐查询结果">
+      <div className="ticket-refund-heading"><h3>含入场套餐</h3></div>
+      <div className="ticket-refund-summary"><div className="ticket-refund-identity"><div><span>票号</span><strong className="ticket-refund-serial">{packageMatch.ticketNo}</strong></div>
+        <b className="ticket-refund-position">{paymentStatusLabel(packageMatch.paymentStatus)}</b></div>
+        <div className="ticket-refund-terms"><b>{packageMatch.activityTitle}</b><span>报名编号 {packageMatch.publicId}</span></div>
+        <dl className="ticket-refund-money"><div><dt>本单实付</dt><dd><small>¥</small>{formatAmount(packageMatch.paidAmountMinor)}</dd></div>
+          <div><dt>报名人数</dt><dd>{packageMatch.partySize} 人</dd></div></dl></div>
+      </section>
+    : ticketLookup && !waitingForTicketSearch && auth.permissions.some(p => p === 'refund.request' || p === 'refund.approve')
     ? <TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup} searchRevision={ticketSearchRevision} onClose={() => setTicketLookup('')}/>
     : null
   return <><nav className="cashier-action-row" aria-label="账款范围">{([['workbench','收银待办'],['unsettled','未结账款'],['history','历史账单']] as const).map(([scope,label])=><button key={scope} type="button" className={collectionScope===scope?'cashier-primary-action':'cashier-secondary-action'} aria-pressed={collectionScope===scope} disabled={busyKey!==null} onClick={()=>{setCollectionScope(scope);setDebtPage(0);setPaymentState('all');setQuery('');setFromDate('');setToDate('')}}>{label}</button>)}</nav>
@@ -756,7 +770,7 @@ export function CashierAfterSalesWorkbenchView({
     />}
 
     {filteredOrders.length === 0
-      ? <div className="cashier-workbench-state"><ReceiptText /><strong>{view.query || summaryFilter !== 'all' || areaId !== 'all' || paymentState !== 'all' ? '没有找到对应订单' : '本营业日暂无可处理订单'}</strong><p>可按桌号、订单号、金额、区域或支付状态查找，或切换上方筛选。</p></div>
+      ? (view.activityRegistrations?.length && /^[a-z][0-9]{6}$/i.test(view.query)) ? null : <div className="cashier-workbench-state"><ReceiptText /><strong>{view.query || summaryFilter !== 'all' || areaId !== 'all' || paymentState !== 'all' ? '没有找到对应订单' : '本营业日暂无可处理订单'}</strong><p>可按桌号、订单号、金额、区域或支付状态查找，或切换上方筛选。</p></div>
       : <div className="cashier-order-list">
           {filteredOrders.map((order) => {
             const action = order.ticketDiningReview ? null : orderListAction(order,view.actions)
@@ -1445,7 +1459,7 @@ function ActivityCashierRegistrationCard({ registration, auth, actions, busyKey,
 
   return <article className="cashier-order cashier-activity-registration" data-cashier-activity-registration-id={registration.id}>
     <button type="button" className="cashier-order-toggle" aria-expanded={expanded} onClick={onToggle}>
-      <span><b>{registration.activityTitle}</b><small>{shortReference(registration.publicId)} · {registration.partySize} 人 · {formatTime(registration.startsAt)}</small></span>
+      <span><b>{registration.activityTitle}</b>{registration.ticketNo && <small>含入场套餐 · 票号 <b>{registration.ticketNo}</b></small>}<small>{shortReference(registration.publicId)} · {registration.partySize} 人 · {formatTime(registration.startsAt)}</small></span>
       <span><strong>¥{formatAmount(isRefunded ? registration.paidAmountMinor : dueMinor)}</strong><em>{hasUnrefundedLateSuccess ? `旧款待退款 ${lateSuccessPayments.length} 笔` : registration.cashTicketPending ? '门票待收现金' : paymentStatusLabel(registration.paymentStatus)}</em></span>
       <ChevronDown size={18} className={expanded ? 'is-open' : ''} />
     </button>
@@ -2052,9 +2066,6 @@ function shortReference(value: string): string {
 function formatAmount(value: number): string { return (Math.abs(value) / 100).toFixed(2) }
 function formatTime(value: string): string {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value))
-}
-function providerLabel(value: string): string {
-  return ({ postar: '星驿在线支付', wechat: '微信支付', cash: '现金', physical_pos: '实体POS', external_manual: '其他线下收款', simulation: '模拟支付' } as Record<string, string>)[value] ?? value
 }
 function manualCollectionLabel(provider: 'cash' | 'physical_pos' | 'external_manual'): string {
   return provider === 'cash' ? '登记现金收款' : provider === 'physical_pos' ? '登记实体POS收款' : '登记其他线下收款'

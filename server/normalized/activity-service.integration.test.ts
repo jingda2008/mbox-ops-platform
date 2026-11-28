@@ -13,6 +13,7 @@ import {ActivityRecollectionAuthorizationRepository} from './activity-recollecti
 import {ActivityOperationsRepository} from './activity-operations-repository.js'
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import {PostgresCashierWorkbenchQuery} from './cashier-workbench-query.js'
 import { beforeAll, afterAll, describe, it, expect } from 'vitest';
 import { runNormalizedMigrations } from '../migrate-normalized.js';
 import { ScopedPostgresTransactionRunner } from './transaction-runner.js';
@@ -151,6 +152,21 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       expect(rows.map(r=>[r.service_version,r.reserved_seats,r.party_size,r.service_items_snapshot[0].quantity])).toEqual([[3,5,1,2],[3,5,5,2]]);
       const list=await runner.run(scope,tx=>new CustomerExperienceRepository(tx,true).publicActivityRegistrations(customer));expect(list.find(r=>r.publicId===a.publicId)).toMatchObject({registrationRequestIdempotencyKey:a.publicId,serviceVersion:3,maxParticipants:5});
     });
+    it('issues a searchable number once per confirmed admission package and never for meal add-ons',async()=>{
+      const pkg=await salePackage(),purchase=await buy(pkg.id,2)
+      const tickets=(owner:string)=>runner.run(scope,tx=>new CustomerExperienceRepository(tx,true).publicActivityRegistrations(owner,{admissionOnly:true}))
+      expect((await tickets(customer)).some(row=>row.publicId===purchase.publicId)).toBe(false)
+      const paid=await pay(purchase)
+      const ticket=(await tickets(customer)).find(row=>row.publicId===purchase.publicId)!
+      expect(ticket.ticketNo).toMatch(/^[A-Z][0-9]{6}$/)
+      await runner.run(scope,tx=>new PaymentRepository(tx).syncActivityRegistrationPaymentStatus(paid))
+      const cashier=await new PostgresCashierWorkbenchQuery(runner).get({scope,employeeId:employee,businessDate:new Date().toISOString().slice(0,10),
+        query:ticket.ticketNo!.toLowerCase(),collectionScope:'history',activityFilter:'unpaid',limit:10,capabilities:['community.activity.cashier']})
+      expect(cashier.activityRegistrations).toMatchObject([{publicId:purchase.publicId,ticketNo:ticket.ticketNo,partySize:2,paidAmountMinor:5000}])
+      expect(await tickets(randomUUID())).toEqual([])
+      const meal=await buy(pkg.id,2,{purchaseKind:'meal_package',parentRegistrationPublicId:purchase.publicId});await pay(meal)
+      expect((await tickets(customer)).some(row=>row.publicId===meal.publicId)).toBe(false)
+    })
     it('counts package capacity in portions and rejects the losing concurrent purchase atomically',async()=>{
       const pkg=await salePackage({capacity:1});const results=await Promise.allSettled([buy(pkg.id,5),buy(pkg.id,1)]);expect(results.filter(x=>x.status==='fulfilled')).toHaveLength(1);
       const counts=(await admin.query('SELECT count(*)::int n FROM mbox.community_activity_registrations WHERE activity_package_id=$1',[pkg.id])).rows[0];expect(counts.n).toBe(1);

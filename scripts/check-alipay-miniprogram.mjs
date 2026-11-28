@@ -149,7 +149,8 @@ const wechatPolicyTemplateDivergences = {
   // 2026-11-08: both platforms show concise selling windows and flexible card footers; existing platform-specific policy blocks remain reviewed.
   // 2026-11-16: both platforms retain review-required amounts and show zero-due order confirmation; prior policy differences remain.
   // The WeChat detail page routes each table ticket to its own original after-sales entry.
-  'pages/community-detail/index': {wechat:'60954ca7930fd30e515852d2193f11a812c01f766733743faa7f0d8df609d786', alipay:'d97f851a0ea6450fcc273a0896c05ea440b1c0c71131ca386477166752d2e692'},
+  // Admission numbers match. WeChat uses its shared stepper and native checkbox styles.
+  'pages/community-detail/index': {wechat:'c557c58810c03398670cbdb1ab287e896f29307f6afb1cb20c3c3fd97d2db4e7', alipay:'2e0ff3e03f43943610e89369e7c48091b2411646e73058c22d8a09ecc9b97284', wechatStyle:'81851e0251b6341981719a6efdf0ac3b4711aebd509cb7488e9a4bdd7da12134', alipayStyle:'03fd7b00fe2d6b67be20e8ece3d5d4145d3f65ab2e8f8f25b65dcefa70e67305'},
   'pages/order/index': {"wechat": "c4da0446f0c58a8b2918975b4d6f0c026a508c9d95db61f22baca51ac8a4dfb6", "alipay": "bdf6e09103154d227ebc7d59403be0a85a8a4c412381a49bfd94261bf6750ef5", "wechatStyle": "e090bf9680b5384e38b889b53d45d225bcf5a976d7c50193a89cfe5a990cd0ea", "alipayStyle": "0d47df0aabd911b2535543e9bf257f12d34a76664610b5109fd1d7800b530b58"},
   'pages/profile/index': {"wechat": "346b792816f79d18019222b4a522a1a5bc96fc3b5fec880f1f2b79b705adf85b", "alipay": "d2722a8b17622c065c6da8b1cc2be0c573f2f81aea681556c919abfad40969b3", "wechatStyle": "1fa5c72e694bc5efb80f28f0a50f92d69d60a552612309ac86206701e162c424", "alipayStyle": "0a138379f29010351fca2d688e41fbf3b8be6c7f0a9933de31c919dabf4f6e23"},
   // Recommended table tickets link to the WeChat-only ticket checkout.

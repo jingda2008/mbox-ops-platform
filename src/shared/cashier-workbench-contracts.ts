@@ -133,6 +133,7 @@ export interface CashierWorkbenchPayment {
  * They intentionally expose no attendee contact fields in the cashier view.
  */
 export interface CashierWorkbenchActivityRegistration {
+  ticketNo?: string | null
   cashTicketPending?: boolean
   cashTicketDueAt?: string | null
   serviceVersion?: number

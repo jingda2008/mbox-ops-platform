@@ -1,3 +1,4 @@
+import {failedActivityRefundReservesSql} from './refund-attempt-sql.js'
 import { randomUUID } from 'node:crypto';
 import { refreshActivityMealNumber } from './activity-service-number.js';
 import type { ActivityDoorCommand, ActivityProductionCommand, ActivityProductionResult, ActivityServiceLine, ActivityServiceView } from '../../src/shared/activity-service.js';
@@ -364,7 +365,7 @@ export async function assertActivityUnusedRefund(tx: ScopedTransaction, registra
         fail('仍有关联加购，请先处理其退款或有效履约归属', 'ACTIVITY_DEPENDENT_REFUND_REVIEW');
 }
 export async function assertActivityServiceAvailable(tx: ScopedTransaction, registrationId: string) {
-    const pending = await tx.query(`SELECT 1 FROM mbox.refunds refund JOIN mbox.payments payment ON (payment.tenant_id,payment.store_id,payment.id)=(refund.tenant_id,refund.store_id,refund.payment_id) WHERE payment.tenant_id=$1 AND payment.store_id=$2 AND payment.activity_registration_id=$3 AND (refund.status IN('requested','approved','processing') OR (refund.status='failed' AND refund.approved_by_employee_id IS NOT NULL)) LIMIT 1`, [tx.scope.tenantId, tx.scope.storeId, registrationId]);
+    const pending = await tx.query(`SELECT 1 FROM mbox.refunds refund JOIN mbox.payments payment ON (payment.tenant_id,payment.store_id,payment.id)=(refund.tenant_id,refund.store_id,refund.payment_id) WHERE payment.tenant_id=$1 AND payment.store_id=$2 AND payment.activity_registration_id=$3 AND (refund.status IN('requested','approved','processing') OR ${failedActivityRefundReservesSql('refund')}) LIMIT 1`, [tx.scope.tenantId, tx.scope.storeId, registrationId]);
     if (pending.rowCount)
         throw new ActivityServiceError('本份退款处理中，请查回原退款结果后再操作', 'ACTIVITY_REFUND_PENDING');
 }

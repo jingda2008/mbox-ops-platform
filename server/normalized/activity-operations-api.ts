@@ -109,6 +109,14 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
       body.reservationPublicId?publicId(body.reservationPublicId):null,idempotencyKey(request))
     return reply.send({data:result.value,meta:{replayed:result.replayed}})
   }))
+  app.post<{Params:{id:string}}>('/staff/activity-operations/table-ticket-refunds/:id/retry',async(request,reply)=>handle(reply,async()=>{
+    const ctx=await authorized(options,request,['refund.request'])
+    const body=object(request.body,'原案核对')
+    if(body.confirmedUnpaid!==true)throw new ActivityOperationsError('请先核实原渠道确实未退款','TICKET_RETRY_CONFIRMATION',400)
+    const result=await options.service.retryTicketRefund(ctx,uuid(request.params.id,'退票案'),uuid(body.failedRefundId,'失败退款'),
+      text(body.evidence,'核对凭据',4,500),idempotencyKey(request))
+    return reply.send({data:result.value,meta:{replayed:result.replayed}})
+  }))
   app.post<{Params:{id:string}}>('/staff/activity-operations/table-ticket-refunds/:id/submit',async(request,reply)=>handle(reply,async()=>{
     const ctx=await authorized(options,request,['refund.request'])
     const body=object(request.body,'退票')

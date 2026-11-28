@@ -117,6 +117,7 @@
     <view wx:if="{{registration && !creatingPurchase}}" class="registration-status" id="original-registration">
       <view class="registration-status__head"><text>{{registration.statusText}}</text><text wx:if="{{registration.resolutionText}}">付款：{{registration.resolutionText}}</text></view>
       <text wx:if="{{registration.stateGuide}}" class="registration-state-guide">{{registration.stateGuide}}</text>
+      <view wx:if="{{registration.ticketNo}}" class="admission-number"><text>入场套餐票号</text><text class="admission-serial">{{registration.ticketNo}}</text></view>
       <text>报名编号 {{originalRegistrationAnchor ? registration.publicId : registration.referenceText}}</text>
       <text wx:for="{{registration.selectionSummary}}" wx:key="*this">本份已选：{{item}}</text>
       <text wx:if="{{registration.note}}">本份备注：{{registration.note}}</text>

@@ -105,3 +105,13 @@
 .ticket-refund-siblings li + li { margin-top: 5px; }
 .ticket-refund-siblings li strong { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .ticket-refund-receipt[data-final="false"] { background: #f6eddc; color: #634516; }
+
+.ticket-retry-check { padding: 14px; margin: 10px 0; border: 1px solid #d9c5a3; border-radius: 12px; background: #fffaf0; color: #392e21; }
+.ticket-retry-check h4 { margin: 0; font-size: 18px; }
+.ticket-retry-check p, .ticket-retry-check small { font-size: 13px; line-height: 1.5; }
+.ticket-retry-check dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 5px 10px; font-size: 12px; }
+.ticket-retry-check dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
+.ticket-retry-check .ticket-retry-confirm { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 10px 0; }
+.ticket-retry-check .ticket-retry-confirm input { width: 18px; min-height: 18px; height: 18px; flex: none; }
+.ticket-retry-check button { width: 100%; }
+.ticket-retry-check small { display: block; margin-top: 6px; }

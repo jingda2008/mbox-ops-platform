@@ -346,9 +346,10 @@ export interface PublicAnnualBenefitCalendarItem {
   updatedAt: string
 }
 
-export interface RegistrationHistoryQuery { id?: string; before?: string }
+export interface RegistrationHistoryQuery { id?: string; before?: string; admissionOnly?: boolean }
 export interface PublicActivityRegistration {
   endsAt?: string
+  ticketNo?: string | null
   liveDetailAvailable?: boolean
   location?: string
   activityDescription?: string
@@ -1259,7 +1260,7 @@ export class CustomerExperienceRepository {
   async publicActivityRegistrations(customerId: string, history?: RegistrationHistoryQuery): Promise<PublicActivityRegistration[]> {
     const result = await this.transaction.query<{
       ends_at: string; live_detail_available: boolean; assembly_location: string; activity_description: string; refund_summary: string
-      service_items_snapshot:Array<{productId:string;name:string;quantity:number;note?:string;selectionLabel?:string}>;idempotency_key:string;service_refund_disposition:string|null;service_version:number;purchase_kind:string|null;parent_registration_public_id:string|null;max_participants:number|null;includes_admission:boolean;registered_at:string
+      admission_ticket_no:string|null;service_items_snapshot:Array<{productId:string;name:string;quantity:number;note?:string;selectionLabel?:string}>;idempotency_key:string;service_refund_disposition:string|null;service_version:number;purchase_kind:string|null;parent_registration_public_id:string|null;max_participants:number|null;includes_admission:boolean;registered_at:string
       public_id: string
       activity_public_id: string
       activity_title: string
@@ -1295,7 +1296,7 @@ export class CustomerExperienceRepository {
         SELECT child.id FROM mbox.customers child JOIN family parent ON child.merged_into_customer_id=parent.id
         WHERE child.tenant_id=$1::uuid AND child.store_id=$2::uuid
       )
-      SELECT registration.public_id,registration.service_items_snapshot, registration.idempotency_key,registration.service_version,registration.service_refund_disposition,registration.purchase_kind,registration.max_participants,registration.includes_admission,registration.registered_at::text,
+      SELECT registration.public_id,registration.admission_ticket_no,registration.service_items_snapshot, registration.idempotency_key,registration.service_version,registration.service_refund_disposition,registration.purchase_kind,registration.max_participants,registration.includes_admission,registration.registered_at::text,
  (SELECT parent.public_id FROM mbox.community_activity_registrations parent WHERE (parent.tenant_id,parent.store_id,parent.id)=(registration.tenant_id,registration.store_id,registration.parent_registration_id)) parent_registration_public_id,activity.public_id AS activity_public_id,
         activity.title AS activity_title, activity.starts_at::text,
         ${history ? `activity.ends_at::text, (activity.ends_at>statement_timestamp() AND activity.status IN ('published','full')
@@ -1334,6 +1335,7 @@ export class CustomerExperienceRepository {
       ) current_contact ON true
       WHERE registration.tenant_id=$1::uuid AND registration.store_id=$2::uuid
         AND registration.customer_id IN (SELECT id FROM family)
+      ${history?.admissionOnly ? 'AND registration.admission_ticket_no IS NOT NULL' : ''}
       ${history?.id ? 'AND registration.public_id=$4' : history?.before ? `AND (registration.registered_at,registration.id) < (
         SELECT prior.registered_at,prior.id FROM mbox.community_activity_registrations prior
         WHERE prior.tenant_id=$1 AND prior.store_id=$2 AND prior.public_id=$4 AND prior.customer_id IN (SELECT id FROM family))` : ''}
@@ -1349,7 +1351,7 @@ export class CustomerExperienceRepository {
         ...(history ? { endsAt: row.ends_at, liveDetailAvailable: row.live_detail_available } : {}),
         ...(history?.id ? { location: row.assembly_location, activityDescription: row.activity_description,
           refundSummary: row.refund_summary, purchasedItems: (row.service_items_snapshot ?? []).map(item => ({ name: item.name, quantity: item.quantity })) } : {}),
-        publicId: row.public_id,note:row.service_items_snapshot?.find(item=>item.note)?.note??'',selections:(row.service_items_snapshot??[]).filter(item=>item.selectionLabel).map(item=>({label:item.selectionLabel!,productId:item.productId,name:item.name,quantity:item.quantity})),registrationRequestIdempotencyKey:row.idempotency_key,serviceVersion:row.service_version,serviceRefundDisposition:row.service_refund_disposition,purchaseKind:row.purchase_kind,parentRegistrationPublicId:row.parent_registration_public_id,maxParticipants:row.max_participants,includesAdmission:row.includes_admission,registeredAt:row.registered_at,
+        publicId: row.public_id,ticketNo:row.admission_ticket_no,note:row.service_items_snapshot?.find(item=>item.note)?.note??'',selections:(row.service_items_snapshot??[]).filter(item=>item.selectionLabel).map(item=>({label:item.selectionLabel!,productId:item.productId,name:item.name,quantity:item.quantity})),registrationRequestIdempotencyKey:row.idempotency_key,serviceVersion:row.service_version,serviceRefundDisposition:row.service_refund_disposition,purchaseKind:row.purchase_kind,parentRegistrationPublicId:row.parent_registration_public_id,maxParticipants:row.max_participants,includesAdmission:row.includes_admission,registeredAt:row.registered_at,
         activityPublicId: row.activity_public_id,
         activityTitle: row.activity_title,
         startsAt: row.starts_at,

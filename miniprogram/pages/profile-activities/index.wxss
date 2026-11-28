@@ -9,3 +9,5 @@
 .time { color: #685e52; }
 .description { white-space: pre-line; }
 .action { display: block; margin: 20rpx 0; padding: 22rpx; border-radius: 16rpx; text-align: center; background: #eaf1ea; color: #315d46; font-size: 28rpx; }
+
+.admission-serial { font:700 38rpx/1.4 ui-monospace,monospace; color:#244839; }

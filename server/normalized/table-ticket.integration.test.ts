@@ -48,7 +48,7 @@ import {CheckoutPointsRepository} from './checkout-points-repository.js'
 import {GuestSharedCartRepository} from './guest-shared-cart-repository.js'
 import {checkoutLinesWithNotes} from './checkout-line-notes.js'
 import {RefundRepository} from './refund-repository.js'
-import {decideTicketCase,requestTicketRefund,submitTicketCashRefund} from './table-ticket-refund.js'
+import {decideTicketCase,retryFailedTicketRefund,requestTicketRefund,submitTicketCashRefund} from './table-ticket-refund.js'
 import {ActivityRegistrationExpiryWorker} from './activity-registration-expiry-worker.js'
 import {ReservationHoldExpiryWorker} from './reservation-hold-expiry-worker.js'
 import {ReservationRepository} from './reservation-repository.js'
@@ -248,7 +248,16 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await refunds.approve(submitted.refundId,cashier,'核对现金收据与原票')
       await refunds.beginExecution(submitted.refundId)
       expect(await previewSecond()).toMatchObject([{id:second.id,cashStatus:'processing',refundReceiptMinor:50000,ticketClosed:false,refundedMinor:null,refundLimit:0}])
-      const manualRefund={...meta,refundId:submitted.refundId,idempotencyKey:randomUUID(),requestFingerprint:randomUUID(),succeeded:true,receiptReference:'',providerSnapshot:{source:'isolated_cash_test'}}
+      await expect(retryFailedTicketRefund(tx,request.caseId,submitted.refundId,employee,'现金交接已核对')).rejects.toMatchObject({code:'TICKET_RETRY_STATE'})
+      await refunds.completeManualExecution({refundId:submitted.refundId,succeeded:false,receiptReference:'DRAWER-FAILED'})
+      const retried=await retryFailedTicketRefund(tx,request.caseId,submitted.refundId,employee,'现金交接已核对，原笔未退')
+      expect(retried.refundId).not.toBe(submitted.refundId)
+      expect(await previewSecond()).toMatchObject([{caseId:request.caseId,refundId:retried.refundId,cashStatus:'requested',retryEvidence:'现金交接已核对，原笔未退'}])
+      expect(await ticketRefundPreview(tx,first.ticket_no)).toMatchObject([{refundLimit:50000}])
+      await expect(retryFailedTicketRefund(tx,request.caseId,submitted.refundId,employee,'再次核对原回执')).rejects.toMatchObject({code:'TICKET_RETRY_STATE'})
+      await refunds.approve(retried.refundId,cashier,'独立核实未退款')
+      await refunds.beginExecution(retried.refundId)
+      const manualRefund={...meta,refundId:retried.refundId,idempotencyKey:randomUUID(),requestFingerprint:randomUUID(),succeeded:true,receiptReference:'',providerSnapshot:{source:'isolated_cash_test'}}
       const back=(await service.recordManualRefundResult(manualRefund)).value
       expect((await service.recordManualRefundResult(manualRefund)).replayed).toBe(true)
       expect((await tx.query("SELECT amount_minor::int amount FROM mbox.reconciliation_entries WHERE refund_id=$1 AND provider='cash' AND entry_type='refund'",[back.id])).rows).toEqual([{amount:-50000}])
@@ -1709,7 +1718,17 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       const r=await submitTicketCashRefund(tx,f.caseId,employee,50000,null)
       const repo=new RefundRepository(tx),approved=await repo.approve(r.refundId,reviewer,'复核第二桌')
       await repo.beginExecution(r.refundId)
-      await repo.completeProviderExecution({refundPublicId:approved.publicId,provider:'postar',providerRefundId:'unused-'+r.refundId,originalProviderTransactionId:'twotix-'+pay.id,reportedAmountMinor:50000,reportedCurrency:'CNY',succeeded:true})
+      await expect(retryFailedTicketRefund(tx,f.caseId,r.refundId,employee,'正在核对渠道')).rejects.toMatchObject({code:'TICKET_RETRY_STATE'})
+      const failure={refundPublicId:approved.publicId,provider:'postar' as const,providerRefundId:'failure-'+r.refundId,
+        originalProviderTransactionId:'twotix-'+pay.id,reportedAmountMinor:50000,reportedCurrency:'CNY',succeeded:false}
+      await repo.completeProviderExecution(failure)
+      const replacement=await retryFailedTicketRefund(tx,f.caseId,r.refundId,employee,'已核对渠道流水，原退款未成功')
+      expect((await repo.completeProviderExecution(failure)).applied).toBe(false)
+      const next=await repo.approve(replacement.refundId,reviewer,'按原渠道回执确认')
+      await repo.beginExecution(next.id)
+      const success={...failure,refundPublicId:next.publicId,providerRefundId:'unused-'+next.id,succeeded:true}
+      expect((await repo.completeProviderExecution(success)).applied).toBe(true)
+      expect((await repo.completeProviderExecution(success)).applied).toBe(false)
       expect(await remaining(tx)).toEqual([350,0])
       await tx.query('ROLLBACK TO SAVEPOINT return_unused')
     })

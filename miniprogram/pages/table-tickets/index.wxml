@@ -100,7 +100,14 @@
     <view wx:elif="{{historyFirst && !member && (!identityError || loginRequired)}}" class="empty-note">
       <button class="primary-button ticket-login" bindtap="loginForTickets">登录并查看我的门票</button>
     </view>
-    <view class="empty-note" wx:elif="{{member && !mine.length && !originalOrder}}">暂无门票记录</view>
+    <view class="empty-note" wx:elif="{{member && !mine.length && !admissions.length && !admissionLoading && !admissionError && !originalOrder}}">暂无门票记录</view>
+    <navigator wx:for="{{admissions}}" wx:key="publicId" class="admission-ticket" url="/pages/profile-activities/index?id={{item.publicId}}">
+      <text class="admission-type">含入场套餐 · {{item.statusText}}</text><text class="order-title">{{item.activityTitle}}</text>
+      <text wx:if="{{item.activityPackage.name}}">{{item.activityPackage.name}}</text><text class="admission-type">票号</text><text class="admission-serial">{{item.ticketNo}}</text>
+    </navigator>
+    <text wx:if="{{member && admissionLoading}}" class="empty-note">正在读取入场套餐…</text>
+    <text wx:if="{{admissionError}}" class="error-banner">{{admissionError}}</text>
+    <button wx:if="{{admissionCursor || admissionError}}" bindtap="moreAdmissions" disabled="{{admissionLoading}}">{{admissionError ? '重试读取套餐' : '查看更早的入场套餐'}}</button>
     <view wx:if="{{originalOrder}}" class="original-receipt">
       <text>购票单号 {{originalOrder}}</text>
       <button size="mini" bindtap="chooseAnother" disabled="{{busy || historyLoading || historyError}}">另买一单</button>

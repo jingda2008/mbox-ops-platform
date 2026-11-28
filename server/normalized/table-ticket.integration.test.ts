@@ -203,6 +203,12 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       const ledger=await tx.query("SELECT amount_minor::int amount FROM mbox.reconciliation_entries WHERE payment_id=$1 AND provider='cash' AND entry_type='payment'",[received.id])
       expect(ledger.rows).toEqual([{amount:100000}])
       expect(received).toMatchObject({provider:'cash',amountMinor:100000,status:'succeeded'})
+      const reception=await ticketReception(tx,activity)
+      expect(reception.orders.filter(row=>row.orderId===order.registrationPublicId)).toHaveLength(2)
+      expect(reception.orders.filter(row=>row.orderId===order.registrationPublicId)).toEqual([
+        expect.objectContaining({orderPaidMinor:'100000',paymentReceipt:received.publicId,quantity:2}),
+        expect.objectContaining({orderPaidMinor:'100000',paymentReceipt:received.publicId,quantity:2}),
+      ])
       await expect(collect()).rejects.toThrow()
       const lots=await tx.query(`SELECT l.original_points,k.ordinal FROM mbox.table_tickets k JOIN mbox.loyalty_point_lots l ON l.id=k.point_lot_id
         JOIN mbox.customer_memberships m ON m.id=l.membership_id WHERE k.registration_id=$1 AND k.payment_id=$2 AND m.customer_id=$3 ORDER BY k.ordinal`,[order.id,received.id,customer])

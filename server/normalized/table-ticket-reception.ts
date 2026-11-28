@@ -8,7 +8,8 @@ import type {ScopedTransaction} from './transaction-runner.js'
 export async function ticketReception(tx:ScopedTransaction,activityPublicId:string) {
   const scope=[tx.scope.tenantId,tx.scope.storeId,activityPublicId]
   const orders=(await tx.query(`
-    SELECT r.public_id AS "orderId",r.status AS "registrationStatus",
+    SELECT payment.amount_minor::text AS "orderPaidMinor",payment.public_id AS "paymentReceipt",
+      payment.succeeded_at AS "paymentTime",a.title AS "purchaseTitle",r.public_id AS "orderId",r.status AS "registrationStatus",
       (SELECT v.public_id FROM mbox.community_activity_registration_contact_versions v
        WHERE(v.tenant_id,v.store_id,v.registration_id,v.registration_cycle)=(r.tenant_id,r.store_id,r.id,r.registration_cycle)
          AND v.status='active' ORDER BY v.version DESC LIMIT 1) AS "contactVersionPublicId",k.id,k.ordinal,o.name,pre.public_id AS "originalReservation",prelock.table_id AS "originalTable",task.status AS "contactStatus",owner.display_name AS "contactOwner",
@@ -22,6 +23,7 @@ export async function ticketReception(tx:ScopedTransaction,activityPublicId:stri
         SELECT 1 FROM mbox.table_ticket_corrections done WHERE(done.tenant_id,done.store_id,done.ticket_id,done.replacement_lot_id)=(k.tenant_id,k.store_id,k.id,lot.id) AND done.status='approved'))) AS "wrongGift",
       lot.original_points AS "issuedPoints",lot.remaining_points AS "remainingPoints" , tab.display_name AS "tableName",o.gift_points AS "giftPoints",f.id AS "refundCase",f.planned_refund_minor AS "plannedRefundMinor",f.auto_review_error AS "autoReviewError",f.closed_without_receipt AS "cashZero",f.status AS "refundStatus",coalesce(b.requires_review,f.source_review_required) AS "needsReview",coalesce(b.consumed_minor,f.consumed_minor)::text AS "consumedMinor",o.price_minor AS "priceMinor",k.refunded_at::text AS "refundedAt"
     FROM mbox.table_tickets k JOIN mbox.table_ticket_purchases p USING(tenant_id,store_id,registration_id)
+    LEFT JOIN mbox.payments payment ON (payment.tenant_id,payment.store_id,payment.id)=(k.tenant_id,k.store_id,k.payment_id) AND payment.succeeded_at IS NOT NULL
     JOIN mbox.table_ticket_offers o ON (o.tenant_id,o.store_id,o.id)=(p.tenant_id,p.store_id,p.offer_id)
     JOIN mbox.community_activity_registrations r ON (r.tenant_id,r.store_id,r.id)=(k.tenant_id,k.store_id,k.registration_id)
     JOIN mbox.community_activities a ON (a.tenant_id,a.store_id,a.id)=(r.tenant_id,r.store_id,r.activity_id)

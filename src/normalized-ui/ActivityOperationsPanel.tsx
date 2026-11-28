@@ -577,7 +577,7 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
           setDetail(current=>current?.activity.publicId===id?{...current,activity:{...current.activity,status:'published'}}:current)
           setDraft(null)
         }} key={detail.activity.publicId} api={api} activityId={detail.activity.publicId} canManage={canManage} canPublish={canPublish} canAssist={canReceiveTickets}/>}
-        {!ticketCatalog && detail.activity.publicId && (canManage || auth.permissions.includes('community.activity.verify')) && <TableTicketReception key={'reception:'+detail.activity.publicId} initiallyOpen={scanTarget.reception} api={api} activityId={detail.activity.publicId} renderContact={contact=>{
+        {!ticketCatalog && detail.activity.publicId && (canManage || auth.permissions.includes('community.activity.verify')) && <TableTicketReception key={'reception:'+detail.activity.publicId} initiallyOpen={scanTarget.reception} canPrint={auth.permissions.includes('order.bill.print')} api={api} activityId={detail.activity.publicId} renderContact={contact=>{
           const shown=revealedContacts[contact.orderId]
           if(shown)return <a href={'tel:'+shown.value}>{shown.value}（{Math.max(0,Math.ceil((Date.parse(shown.expiresAt)-contactClock)/1000))} 秒后隐藏）</a>
           const version=contact.contactVersionPublicId

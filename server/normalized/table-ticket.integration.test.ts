@@ -1,4 +1,5 @@
 import {GuestSessionService,hashTableQrCredential} from './guest-session-repository.js'
+import {hardwareApiPlugin} from './hardware-api.js'
 import {PrintTicketSourceRepository} from './print-ticket-source.js'
 import {readTables} from './operations-query-service.js'
 import {listTableOrderDetailsForSession} from './commerce-kds-api.js'
@@ -153,7 +154,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
   it('collects a cash ticket only once before its deadline and credits each paid ticket to the buyer',async()=>{
     const cashier=randomUUID()
     await admin.query("INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1,$2,$3,'CASH_TICKET','现金购票验收')",[cashier,scope.tenantId,scope.storeId])
-    await grantFixtureStaffPermissions(admin,scope,[cashier],['order.create','payment.manual.cash.record','community.activity.cashier','refund.execute'])
+    await grantFixtureStaffPermissions(admin,scope,[cashier],['order.create','payment.manual.cash.record','community.activity.cashier','refund.execute','order.bill.print'])
     await run(async tx=>{
       await tx.query('SAVEPOINT cash_ticket_test')
       await approveEventTicketTerms(tx,activity,employee,{organizer:'测试举办方',seller:'测试售票方',approvalReference:'隔离测试场次资料',
@@ -206,9 +207,28 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       const reception=await ticketReception(tx,activity)
       expect(reception.orders.filter(row=>row.orderId===order.registrationPublicId)).toHaveLength(2)
       expect(reception.orders.filter(row=>row.orderId===order.registrationPublicId)).toEqual([
-        expect.objectContaining({orderPaidMinor:'100000',paymentReceipt:received.publicId,quantity:2}),
-        expect.objectContaining({orderPaidMinor:'100000',paymentReceipt:received.publicId,quantity:2}),
+        expect.objectContaining({paymentId:received.id}),
+        expect.objectContaining({paymentId:received.id}),
       ])
+      const hardware=Fastify()
+      const transactions={run:<T>(_scope:typeof scope,fn:(transaction:ScopedTransaction)=>Promise<T>)=>fn(tx)}
+      try{
+        await hardware.register(hardwareApiPlugin,{transactions,commands:new NormalizedCommandExecutor(transactions),
+          resolveContext:()=>({scope,employeeId:cashier,businessDate:'2026-11-29',capabilities:['order.bill.print','community.activity.cashier']})})
+        const endpoint='/hardware/ticket-payments/'+received.id+'/receipt'
+        const headers={'idempotency-key':randomUUID()}
+        await tx.query('SAVEPOINT ticket_no_printer')
+        const denied=await hardware.inject({method:'POST',url:endpoint,headers:{...headers}})
+        expect(denied.statusCode).toBe(400)
+        await tx.query('ROLLBACK TO SAVEPOINT ticket_no_printer')
+        const device=(await tx.query("INSERT INTO mbox.devices(tenant_id,store_id,code,name,device_type,station_code) VALUES($1,$2,'TT-CASH','收银','printer','cashier') RETURNING id",args)).rows[0].id
+        await tx.query("INSERT INTO mbox.printer_routes(tenant_id,store_id,code,name,station_code,printer_device_id) VALUES($1,$2,'TT-CASH','门票收银','cashier',$3)",[...args,device])
+        const response=await hardware.inject({method:'POST',url:endpoint,headers})
+        expect(response.statusCode,response.body).toBe(202)
+        expect((await hardware.inject({method:'POST',url:endpoint,headers})).json().data).toEqual(response.json().data)
+        const stored=await tx.query('SELECT print_snapshot AS receipt FROM mbox.print_jobs WHERE id=$1',[response.json().data.jobIds[0]])
+        expect(stored.rows[0].receipt).toMatchObject({totalAmountMinor:100000,ticketReference:received.publicId,lines:expect.arrayContaining([expect.objectContaining({name:'购票整单原实收',note:'¥1000.00'})])})
+      }finally{await hardware.close()}
       await expect(collect()).rejects.toThrow()
       const lots=await tx.query(`SELECT l.original_points,k.ordinal FROM mbox.table_tickets k JOIN mbox.loyalty_point_lots l ON l.id=k.point_lot_id
         JOIN mbox.customer_memberships m ON m.id=l.membership_id WHERE k.registration_id=$1 AND k.payment_id=$2 AND m.customer_id=$3 ORDER BY k.ordinal`,[order.id,received.id,customer])

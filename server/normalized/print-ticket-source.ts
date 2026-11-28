@@ -576,6 +576,10 @@ export class PrintTicketSourceRepository {
     return this.materializeActivityCashier(sourceOutboxMessageId,snapshot.ticketReference,createPrintTicketSnapshot(snapshot))
   }
 
+  async materializePurchaseReceipt(sourceId:string,receipt:Omit<PrintTicketSnapshot,'title'|'schemaVersion'>):Promise<readonly PrintJob[]> {
+    return this.materializeDocument(sourceId,receipt.ticketReference,receipt)
+  }
+
   async readTicketDeskSlip(ticketId:string) {
     const result=await this.transaction.query<{title:string;offer:string;desk:string;ordinal:number;orderNo:string;ticketId:string;customer:string}>(`
       SELECT r.customer_id AS customer,a.title,offer.name AS offer,t.code AS desk,k.ordinal,r.public_id AS "orderNo",k.id AS "ticketId"

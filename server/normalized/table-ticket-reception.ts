@@ -8,8 +8,7 @@ import type {ScopedTransaction} from './transaction-runner.js'
 export async function ticketReception(tx:ScopedTransaction,activityPublicId:string) {
   const scope=[tx.scope.tenantId,tx.scope.storeId,activityPublicId]
   const orders=(await tx.query(`
-    SELECT payment.amount_minor::text AS "orderPaidMinor",payment.public_id AS "paymentReceipt",
-      payment.succeeded_at AS "paymentTime",a.title AS "purchaseTitle",r.public_id AS "orderId",r.status AS "registrationStatus",
+    SELECT payment.id AS "paymentId",r.public_id AS "orderId",r.status AS "registrationStatus",
       (SELECT v.public_id FROM mbox.community_activity_registration_contact_versions v
        WHERE(v.tenant_id,v.store_id,v.registration_id,v.registration_cycle)=(r.tenant_id,r.store_id,r.id,r.registration_cycle)
          AND v.status='active' ORDER BY v.version DESC LIMIT 1) AS "contactVersionPublicId",k.id,k.ordinal,o.name,pre.public_id AS "originalReservation",prelock.table_id AS "originalTable",task.status AS "contactStatus",owner.display_name AS "contactOwner",

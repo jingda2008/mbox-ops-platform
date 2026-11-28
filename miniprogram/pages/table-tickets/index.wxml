@@ -106,23 +106,44 @@
       <button size="mini" bindtap="chooseAnother" disabled="{{busy || historyLoading || historyError}}">另买一单</button>
     </view>
     <view wx:for="{{mine}}" wx:key="registrationPublicId" id="ticket-order-{{index}}" class="ticket">
-      <view>{{item.time}} · {{item.name}} × {{item.quantity}}桌 · {{item.total}}</view>
-      <view wx:if="{{item.purchasedAreaText}}" class="ticket-area">购票时适用区域：{{item.purchasedAreaText}}</view>
-      <view wx:if="{{item.purchaseTerms.schedule}}">购票时退票约定：{{item.purchaseTerms.schedule}}</view>
-      <view wx:if="{{item.paymentStatus === 'pending' && item.paymentMethod === 'cash'}}" class="auth-note">请{{item.cashDueTime ? '在 ' + item.cashDueTime + ' 前' : ''}}到收银台付现金 {{item.total}}。出示购票单号 {{item.registrationPublicId}}，收款后可在这里查看门票和赠分。</view>
+      <view class="order-heading">
+        <view class="order-title-row">
+          <text class="order-title">{{item.name}}</text>
+          <text class="order-total">{{item.total}}</text>
+        </view>
+        <view class="order-meta">
+          <text>{{item.time}}</text>
+          <text>{{item.quantity}} 桌</text>
+          <text wx:if="{{item.purchasedAreaText}}">适用区域 {{item.purchasedAreaText}}</text>
+        </view>
+      </view>
+      <view wx:if="{{item.paymentStatus === 'pending' && item.paymentMethod === 'cash'}}" class="order-status">请{{item.cashDueTime ? '在 ' + item.cashDueTime + ' 前' : ''}}到收银台付现金 {{item.total}}。出示购票单号 {{item.registrationPublicId}}，收款后可在这里查看门票和赠分。</view>
       <button wx:elif="{{item.paymentStatus === 'pending'}}" data-id="{{item.registrationPublicId}}" bindtap="resume" disabled="{{busy}}">继续付款／核对原单</button>
-      <view wx:if="{{item.status === 'cancelled' && !item.lateUnissued}}">{{item.cashRefundStatus==='succeeded'?'未出票款已原路退回':'原单已关闭'}}</view>
-      <view wx:if="{{!item.tickets.length && item.status==='refunded'}}">未出票款已原路退回</view>
-      <view wx:if="{{item.lateUnissued}}">原单超时后收到票款，未出票及赠分。{{item.cashRefundPending ? '原票款退款已申请' : ''}}</view>
+      <view wx:if="{{item.status === 'cancelled' && !item.lateUnissued}}" class="order-status">{{item.cashRefundStatus==='succeeded'?'未出票款已原路退回':'原单已关闭'}}</view>
+      <view wx:if="{{!item.tickets.length && item.status==='refunded'}}" class="order-status">未出票款已原路退回</view>
+      <view wx:if="{{item.lateUnissued}}" class="order-status">原单超时后收到票款，未出票及赠分。{{item.cashRefundPending ? '原票款退款已申请' : ''}}</view>
       <button wx:if="{{item.lateUnissued && !item.cashRefundPending}}" size="mini" data-order="{{item.registrationPublicId}}" bindtap="contactForUnissuedPayment">核对未出票款项</button>
-      <view wx:for="{{item.tickets}}" wx:for-item="ticket" wx:key="id">第{{ticket.number}}张 · {{ticket.deskClosed ? '本桌已清台' : ticket.tableName || '桌号待安排'}}
-        <text class="issued-ticket-number" wx:if="{{ticket.ticketNo}}" user-select="true">票号 {{ticket.ticketNo}}</text>
+      <view wx:for="{{item.tickets}}" wx:for-item="ticket" wx:key="id" class="issued-ticket">
+        <view class="ticket-caption">
+          <text>第 {{ticket.number}} 张<block wx:if="{{ticket.ticketNo}}"> · 票号</block></text>
+          <text class="ticket-desk">{{ticket.deskClosed ? '本桌已清台' : ticket.tableName || '桌号待安排'}}</text>
+        </view>
+        <text wx:if="{{ticket.ticketNo}}" class="issued-ticket-number" user-select="true">{{ticket.ticketNo}}</text>
         <view wx:if="{{ticket.currentShow}}">已接受改期 · {{ticket.currentShow.title}} · {{ticket.effectiveTime}}</view>
         <view wx:if="{{ticket.move}}"><view>{{ticket.move.reason}}</view><view>拟改至 {{ticket.move.title}} · {{ticket.moveTime}} · {{ticket.move.tableName}}</view>
           <button size="mini" data-id="{{ticket.move.id}}" data-action="accept" bindtap="changeShow" disabled="{{busy}}">接受新场次和桌号</button>
           <button size="mini" data-id="{{ticket.move.id}}" data-action="decline" bindtap="changeShow" disabled="{{busy}}">保留原安排</button></view>
-        <text wx:if="{{ticket.doorCode && !ticket.refundStatus}}">现场入场码 {{ticket.doorCode}}</text>
-        <text wx:if="{{item.giftPoints && !ticket.refundStatus}}">{{ticket.pointsPosted ? "赠分已到账" : "赠分待入账"}} · 每张赠 {{item.giftPoints}} 分<text wx:if="{{ticket.pointsPosted}}">，本票赠分剩余 {{ticket.remainingPoints}} 分</text> · 有效至 {{ticket.validThrough}}</text>
+        <view wx:if="{{ticket.doorCode && !ticket.refundStatus}}" class="ticket-door">
+          <text>现场入场码</text>
+          <text class="ticket-door-value" user-select="true">{{ticket.doorCode}}</text>
+        </view>
+        <view wx:if="{{item.giftPoints && !ticket.refundStatus}}" class="ticket-points">
+          <view class="ticket-points-row">
+            <text>{{ticket.pointsPosted ? '赠分已到账' : '赠分待入账'}} {{item.giftPoints}} 分</text>
+            <text wx:if="{{ticket.pointsPosted}}">剩余 {{ticket.remainingPoints}} 分</text>
+          </view>
+          <text class="ticket-validity">有效至 {{ticket.validThrough}}</text>
+        </view>
         <text wx:if="{{ticket.refundStatus}}">{{ticket.cashZero ? '退票已办结，本次应退现金为零' : ticket.refundStatus === 'refunded' ? '已退款' : ticket.refundStatus === 'review' ? '退票待核算' : '退票办理中'}}</text>
         <view wx:if="{{ticket.refundDetail}}">申请原因：{{ticket.refundDetail.reason}}<text wx:if="{{ticket.refundDetail.decision}}"> · 处理依据：{{ticket.refundDetail.decision}}</text><text wx:if="{{ticket.refundDetail.cashMinor}}"> · {{ticket.refundDetail.cashStatus==='succeeded' ? '已退票款' : '申请退回票款'}} ¥{{ticket.refundDetail.cashMinor / 100}}</text></view>
         <view wx:if="{{ticket.buyerUse}}">
@@ -139,6 +160,10 @@
           <text wx:elif="{{bill.confirmed && bill.amountMinor == 0}}">已确认，顾客无需补款</text>
           <text wx:elif="{{bill.confirmed}}">{{bill.paymentStatus === 'refunded' ? '补菜款已退回' : bill.paymentStatus === 'partially_refunded' ? '补菜款已部分退回' : bill.paymentStatus === 'succeeded' ? '菜款已收' : bill.caseStatus==='review' && !bill.closing ? '已确认，等待门店在原菜品单收款' : '补款处理已结束'}} · ¥{{bill.returnedMinor ? bill.returnedMinor / 100 : bill.amountMinor / 100}}</text>
         </view>
+      </view>
+      <view wx:if="{{item.purchaseTerms.schedule}}" class="order-terms">
+        <text class="order-terms-title">购票时退票约定</text>
+        <text>{{item.purchaseTerms.schedule}}</text>
       </view>
     </view>
   </view>

@@ -513,7 +513,7 @@ test('已出票的票卡逐张显示票号，按原单公示规则，不提供�
   const template=readFileSync(new URL('../miniprogram/pages/table-tickets/index.wxml',import.meta.url),'utf8')
   assert.match(template,/item.purchaseTerms.schedule/)
   const issued=template.slice(template.indexOf('<view wx:for="{{item.tickets}}"'))
-  assert.match(issued,/票号 {{ticket.ticketNo}}/)
+  assert.match(issued,/class="issued-ticket-number"[^>]*>{{ticket.ticketNo}}/)
   assert.doesNotMatch(issued,/消费明细|联系门店|contactForUnissuedPayment|contactStoreForTicket|toggleConsumption/)
   assert.doesNotMatch(template,/退票请联系门店|联系门店办理退票/)
   assert.match(issued,/bindtap="confirmDining"/)

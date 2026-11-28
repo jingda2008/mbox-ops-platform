@@ -210,7 +210,7 @@ Page({
     const {selected,quantity,busy,proposalId}=this.data
     if(!selected || busy || proposalId)return
     const next=Number(quantity)+Number(event.currentTarget.dataset.delta)
-    if(!Number.isSafeInteger(next) || next<1 || next>selected.remaining)return
+    if(!Number.isSafeInteger(next) || next<1 || next>selected.remaining+(selected.legacyInventory && this.data.reservationLockId?1:0))return
     this.setData({quantity:String(next),summary:priceSummary(selected,next)})
   },
   quantity(event){this.setData({quantity:event.detail.value,summary:priceSummary(this.data.selected,event.detail.value)})},
@@ -253,7 +253,7 @@ Page({
   async buy(){
     const {selected:o,quantity,agreed,member,phone}=this.data
     if(this.data.busy||!this.data.purchaseReady||this.data.catalogLoading||this.data.historyLoading||this.data.historyError||(this.data.proposalId && (this.data.proposalLoading || this.data.proposalError))||this.data.originalOrder||!o||(o.saleState && o.saleState!=='open')||!agreed||!member||!phone)return
-    if(!/^[1-9]\d*$/.test(quantity)||Number(quantity)>o.remaining){this.setData({error:'请核对本票档剩余张数'});return}
+    if(!/^[1-9]\d*$/.test(quantity)||Number(quantity)>o.remaining+(o.legacyInventory && this.data.reservationLockId?1:0)){this.setData({error:'请核对本票档剩余张数'});return}
     this.setData({busy:true,error:''})
     const visit=this.visit
     try {

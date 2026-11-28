@@ -58,7 +58,7 @@
           <view class="stepper guest-stepper">
             <button aria-label="减少一桌" data-delta="-1" bindtap="stepQuantity" disabled="{{busy || proposalId || quantity <= 1}}"><text>−</text></button>
             <input aria-label="购买桌数" type="number" value="{{quantity}}" bindinput="quantity" disabled="{{busy || proposalId}}"/>
-            <button aria-label="增加一桌" data-delta="1" bindtap="stepQuantity" disabled="{{busy || proposalId || quantity >= selected.remaining}}"><text>＋</text></button>
+            <button aria-label="增加一桌" data-delta="1" bindtap="stepQuantity" disabled="{{busy || proposalId || quantity >= selected.remaining + (selected.legacyInventory && reservationLockId ? 1 : 0)}}"><text>＋</text></button>
           </view>
         </view>
         <view class="summary" wx:if="{{summary}}">{{summary}}</view>
@@ -67,7 +67,7 @@
       <view wx:else class="sheet-title">已建立购票单</view>
       <view class="error-banner" role="alert" wx:if="{{error}}">{{error}}</view>
       <button wx:if="{{originalOrder}}" class="primary-button" bindtap="viewOriginalOrder">查看原单</button>
-      <view wx:elif="{{selected.saleText || !selected.remaining}}" class="sale-state">{{selected.saleText || '本票档暂时无余票'}}</view>
+      <view wx:elif="{{selected.saleText || (!selected.remaining && !(selected.legacyInventory && reservationLockId))}}" class="sale-state">{{selected.saleText || '本票档暂时无余票'}}</view>
       <view wx:elif="{{historyError || identityError || purchaseError || (proposalId && proposalError)}}" class="purchase-recovery">
         <text role="alert">{{identityError || (historyError ? (mine.length ? historyError : '暂时查不到购票记录，请重试。') : purchaseError || proposalError)}}</text>
         <button class="secondary-button" bindtap="retryRead" disabled="{{busy}}">重新核对</button>

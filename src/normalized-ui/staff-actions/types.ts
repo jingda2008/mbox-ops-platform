@@ -62,6 +62,7 @@ export interface StaffActionTableSession {
 export type StaffTableFinancialState = 'no_order' | 'unpaid' | 'payment_pending' | 'paid' | 'refunded' | 'partially_refunded' | 'cancelled' | 'refund_pending' | 'payment_exception'
 
 export interface StaffActionTable {
+  legacyTicketOpenBlocked?: boolean
   ticketTableHeld?: boolean
   id: string
   code: string

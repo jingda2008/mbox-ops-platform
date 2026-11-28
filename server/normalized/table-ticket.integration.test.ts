@@ -2248,6 +2248,60 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await tx.query('ROLLBACK TO SAVEPOINT usage_picker')
     })
   })
+  it('keeps a published legacy last desk sellable until quota publication, and counts its pending sale after switching',async()=>{
+    const zone=randomUUID(),desk=randomUUID(),args=[scope.tenantId,scope.storeId]
+    const legacy=await run(async tx=>{
+      await tx.query("INSERT INTO mbox.areas(id,tenant_id,store_id,code,name,area_type) VALUES($3,$1,$2,'LEGACY','旧库存','indoor')",[...args,zone])
+      await tx.query("INSERT INTO mbox.tables(id,tenant_id,store_id,area_id,code,display_name,capacity) VALUES($3,$1,$2,$4,'LEGACY1','旧库存桌',4)",[...args,desk,zone])
+      const row=(await tx.query(`INSERT INTO mbox.table_ticket_offers(tenant_id,store_id,activity_id,area_id,version,name,price_minor,gift_points,status,created_by,event_terms_id,sale_from,sale_until)
+        SELECT $1,$2,$3,$4,1,'旧版票档',50000,0,'published',$5,id,now()-interval '1 hour',now()+interval '1 hour'
+        FROM mbox.table_ticket_event_terms WHERE activity_id=$3 ORDER BY version DESC LIMIT 1 RETURNING id`,[...args,activity,zone,employee])).rows[0]
+      return (await publicTableTickets(tx)).find(o=>o.id===row.id)!
+    })
+    expect(legacy).toMatchObject({legacyInventory:true,remaining:1,seatsPerTable:4,allowWaitlist:false})
+    for(const waitlist of [true,false]){
+      await run(async tx=>{
+        await tx.query('SAVEPOINT legacy_variant')
+        await tx.query('RESET ROLE')
+        await tx.query('INSERT INTO mbox.ticket_table_roster(tenant_id,store_id,table_id) VALUES($1,$2,$3)',[...args,desk])
+        await tx.query('SET LOCAL ROLE mbox_runtime')
+        const variant=(await tx.query(`INSERT INTO mbox.table_ticket_offers(tenant_id,store_id,activity_id,area_id,version,name,price_minor,gift_points,status,created_by,event_terms_id,sale_from,sale_until,allow_waitlist,draft_table_ids)
+          SELECT tenant_id,store_id,activity_id,area_id,2,name,price_minor,gift_points,status,created_by,event_terms_id,sale_from,sale_until,$2,ARRAY[$3::uuid]
+          FROM mbox.table_ticket_offers WHERE id=$1 RETURNING id`,[legacy.id,waitlist,desk])).rows[0]
+        const offer=(await publicTableTickets(tx)).find(o=>o.id===variant.id)!
+        expect(offer.allowWaitlist).toBe(waitlist)
+        expect(offer.remaining).toBe(waitlist?Math.floor((offer.capacity-Number((await tx.query('SELECT mbox.ticket_event_committed($1,$2,$3) n',[...args,activity])).rows[0].n))/4):1)
+        const order=await buyTableTickets(tx,customer,{offerId:offer.id,quantity:1,safetyVersion:offer.safetyVersion,refundVersion:offer.refundVersion},randomUUID(),randomUUID(),randomUUID(),protection)
+        expect((await new ScopedTicketHoldRepository(tx).list(order.id)).length).toBe(waitlist?0:1)
+        expect((await publicTableTickets(tx)).find(o=>o.id===variant.id)?.remaining).toBe(offer.remaining-1)
+        const receipt=(await tx.query("UPDATE mbox.payments SET status='succeeded',provider_transaction_id='legacy-'||id,succeeded_at=now() WHERE activity_registration_id=$1 RETURNING id",[order.id])).rows[0]
+        await new PaymentRepository(tx).syncActivityRegistrationPaymentStatus({id:receipt.id,activityRegistrationId:order.id,payableKind:'activity_registration',amountMinor:50000,succeededAt:new Date().toISOString(),status:'succeeded'})
+        const issued=(await tx.query('SELECT reservation_lock_id FROM mbox.table_tickets WHERE registration_id=$1',[order.id])).rows[0]
+        expect(issued).toBeDefined()
+        expect(Boolean(issued.reservation_lock_id)).toBe(!waitlist)
+        await tx.query('SET CONSTRAINTS ALL IMMEDIATE')
+        await tx.query('ROLLBACK TO SAVEPOINT legacy_variant')
+      })
+    }
+    const buy=(o:typeof legacy,quantity:number)=>run(tx=>buyTableTickets(tx,customer,{offerId:o.id,quantity,safetyVersion:o.safetyVersion,refundVersion:o.refundVersion},randomUUID(),randomUUID(),randomUUID(),protection))
+    const attempts=await Promise.allSettled([buy(legacy,1),buy(legacy,1)])
+    expect(attempts.filter(r=>r.status==='fulfilled')).toHaveLength(1)
+    expect(attempts.find(r=>r.status==='rejected')).toMatchObject({reason:{code:'TICKET_CAPACITY_FULL'}})
+    expect((await run(publicTableTickets)).find(o=>o.id===legacy.id)?.remaining).toBe(0)
+    expect((await run(tx=>ticketOfferCatalog(tx,activity))).find(o=>o.areaId===zone)?.remaining).toBe(0)
+    await expect(run(tx=>new TableSessionRepository(tx).open({table:{kind:'id',value:desk},publicId:randomUUID(),guestCount:1,businessDate:'2026-11-29',openedByEmployeeId:employee,primaryServiceEmployeeId:employee}))).rejects.toThrow(/已购桌票/)
+    expect((await run(tx=>readTables(tx,employee,true))).find(t=>t.id===desk)?.legacyTicketOpenBlocked).toBe(true)
+    const draft=await run(tx=>saveTicketOffer(tx,activity,employee,{...offerInput,areaId:zone,expectedVersion:1,saleQuota:5,status:'draft'}))
+    expect((await run(publicTableTickets)).find(o=>o.id===legacy.id)?.legacyInventory).toBe(true)
+    const reviewer=(await admin.query("INSERT INTO mbox.employees(tenant_id,store_id,employee_code,display_name) VALUES($1,$2,'legacy-review','复核') RETURNING id",args)).rows[0].id
+    const published=await run(tx=>saveTicketOffer(tx,activity,reviewer,{...offerInput,areaId:zone,expectedVersion:draft.version,saleQuota:5}))
+    const offer=(await run(publicTableTickets)).find(o=>o.id===published.id)!
+    expect(offer).toMatchObject({legacyInventory:false,remaining:4})
+    const switched=await Promise.allSettled([buy(offer,4),buy(offer,4)])
+    expect(switched.filter(r=>r.status==='fulfilled')).toHaveLength(1)
+    expect(switched.find(r=>r.status==='rejected')).toMatchObject({reason:{code:'TICKET_CAPACITY_FULL'}})
+    expect((await run(publicTableTickets)).find(o=>o.id===published.id)?.remaining).toBe(0)
+  })
   it('keeps issued promises while changing price and points, and stops all new table sales for a named event',async()=>{
     const previous=(await run(tx=>ticketOfferCatalog(tx,activity))).find(o=>o.areaId===area)!
     await run(async tx=>{

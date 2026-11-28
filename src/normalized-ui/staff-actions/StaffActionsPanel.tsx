@@ -2154,7 +2154,9 @@ function TableActionSheet(props: TableActionSheetProps) {
       {table.activeSession&&!sessionSyncing&&(props.permissions.includes('table.view_all')||props.permissions.includes('order.create'))&&<TableMinimumSpendPanel key={table.activeSession.id} sessionId={table.activeSession.id} staffSessionId={props.staffSessionId} permissions={props.permissions}/>}
       {table.activeSession&&!sessionSyncing&&props.permissions.includes('channel.activate')&&<ChannelActivationPanel key={`channel-${table.activeSession.id}`} sessionId={table.activeSession.id} staffSessionId={props.staffSessionId}/>}
       {table.activeSession&&!sessionSyncing&&(props.permissions.includes('reconciliation.view')||(props.permissions.includes('refund.request')&&props.permissions.includes('table.view_all')))&&<TablePrepaymentPanel sessionId={table.activeSession.id} staffSessionId={props.staffSessionId} permissions={props.permissions}/>}
-      {table.activeSession === null && table.ticketTableHeld && !forTicketHolder ? (
+      {table.activeSession === null && table.legacyTicketOpenBlocked ? (
+        <p role="status">本区空桌须留给旧票档的持票客。请先在票务接待分配桌号，散客请选择其他桌区。</p>
+      ) : table.activeSession === null && table.ticketTableHeld && !forTicketHolder ? (
         <div><p role="status">{table.code} 已为桌票留位。请核对持票客和桌号，散客请选择其他空桌。</p>
           {hasPermission(props.permissions, 'table.open') && <button type="button" onClick={() => setForTicketHolder(true)}>为本桌持票客开台</button>}</div>
       ) : table.activeSession === null ? (

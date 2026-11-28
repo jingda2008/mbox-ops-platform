@@ -1,3 +1,5 @@
+import {ScopedTicketHoldRepository} from './scoped-ticket-hold-repository.js'
+import {readReservationCapacity} from './public-reservation-api.js'
 import {createHash,randomUUID} from 'node:crypto'
 import type {ActivityContactProtectionKeyring} from './personal-contact-protection.js'
 import {CustomerExperienceRequestError} from './customer-experience-repository.js'
@@ -22,21 +24,24 @@ const currentOffers = `
     ELSE (SELECT array_agg(d.code ORDER BY d.code) FROM mbox.scoped_ticket_offer_membership frozen
       JOIN mbox.tables d ON (d.tenant_id,d.store_id)=(frozen.tenant_id,frozen.store_id) AND d.id=ANY(frozen.table_ids)
       WHERE (frozen.tenant_id,frozen.store_id,frozen.offer_id)=(o.tenant_id,o.store_id,o.id)) END AS "deskCodes",
-    true AS "allowWaitlist",mbox.ticket_usage_desks(o.tenant_id,o.store_id,o.id) AS "deskIds",o.name,
+    (o.sale_quota IS NOT NULL OR o.allow_waitlist) AS "allowWaitlist",o.sale_quota IS NULL AS "legacyInventory",
+    CASE WHEN o.sale_quota IS NULL THEN o.draft_table_ids ELSE mbox.ticket_usage_desks(o.tenant_id,o.store_id,o.id) END AS "deskIds",o.name,
     coalesce(nullif(array_to_string(o.area_labels,'、'),''),CASE WHEN cardinality(o.usage_desk_ids)>0 THEN
       (SELECT string_agg(DISTINCT da.name,'、' ORDER BY da.name) FROM mbox.tables d JOIN mbox.areas da ON da.id=d.area_id WHERE d.id=ANY(o.usage_desk_ids))
       ELSE ar.name END) AS "areaName", a.title, a.cover_url AS "coverUrl", a.activity_details AS "activityDetails",
     c.code AS "categoryCode", c.display_name AS "categoryName", c.sort_order AS "categorySortOrder",
     p.code AS "categoryParentCode", p.display_name AS "categoryParentName", coalesce(p.sort_order,c.sort_order) AS "topCategorySortOrder", a.starts_at::text AS "startsAt",a.ends_at::text AS "endsAt",
     o.recommend_in_community AS "recommendInCommunity",o.price_minor AS "priceMinor",o.gift_points AS "giftPoints", a.assembly_location AS location,
-    et.version AS "eventTermsVersion",concat_ws(chr(10),'本票首次验票入场后，不支持因个人原因退票。','购票后由门店安排桌位，满桌时需等位。',et.refund_schedule) AS "refundSchedule",et.organizer,et.seller,et.approval_reference AS "approvalReference",et.performers,et.duration_minutes AS "durationMinutes",et.program_note AS "programNote",et.service_contact AS "serviceContact",a.refund_policy_summary AS "refundSummary",md5(concat_ws(':','quota_first_admission',a.refund_policy_version,et.id::text)) AS "refundVersion",
+    et.version AS "eventTermsVersion",concat_ws(chr(10),'本票首次验票入场后，不支持因个人原因退票。',CASE WHEN o.sale_quota IS NOT NULL THEN '购票后由门店安排桌位，满桌时需等位。' WHEN o.allow_waitlist THEN '本票允许等位售卖，付款后不保证立即有桌，满桌时由门店安排等位。' END,et.refund_schedule) AS "refundSchedule",et.organizer,et.seller,et.approval_reference AS "approvalReference",et.performers,et.duration_minutes AS "durationMinutes",et.program_note AS "programNote",et.service_contact AS "serviceContact",a.refund_policy_summary AS "refundSummary",md5(concat_ws(':',CASE WHEN o.sale_quota IS NULL THEN 'first_admission' ELSE 'quota_first_admission' END,a.refund_policy_version,et.id::text)) AS "refundVersion",
     a.safety_policy_version AS "safetyVersion",a.safety_acknowledgement_text AS "safetySummary",
     a.capacity,a.payment_deadline_minutes AS "paymentMinutes",
     to_char((mbox.table_ticket_expiry(statement_timestamp())-interval '1 second') AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS "validThroughIfPaidToday",
-    greatest(0,coalesce(o.sale_quota,0)-mbox.ticket_units_committed(o.tenant_id,o.store_id,a.id,o.area_id))::int AS remaining
+    CASE WHEN o.sale_quota IS NULL THEN legacy.remaining ELSE greatest(0,o.sale_quota-mbox.ticket_units_committed(o.tenant_id,o.store_id,a.id,o.area_id))::int END AS remaining,legacy.seats AS "seatsPerTable"
   FROM current_offers o JOIN mbox.community_activities a ON (a.tenant_id,a.store_id,a.id)=(o.tenant_id,o.store_id,o.activity_id)
   JOIN mbox.table_ticket_event_terms et ON(et.tenant_id,et.store_id,et.activity_id,et.id)=(o.tenant_id,o.store_id,o.activity_id,o.event_terms_id)
   JOIN mbox.areas ar ON (ar.tenant_id,ar.store_id,ar.id)=(o.tenant_id,o.store_id,o.area_id)
+  LEFT JOIN LATERAL (SELECT inv.* FROM mbox.legacy_ticket_inventory(o.tenant_id,o.store_id,a.id,o.area_id,a.starts_at,a.ends_at,
+    o.draft_table_ids,o.allow_waitlist,a.capacity) inv WHERE o.sale_quota IS NULL) legacy ON true
   LEFT JOIN mbox.menu_categories c ON (c.tenant_id,c.store_id,c.code)=(o.tenant_id,o.store_id,o.category_code)
   LEFT JOIN mbox.menu_categories p ON (p.tenant_id,p.store_id,p.code)=(c.tenant_id,c.store_id,c.parent_code)
   WHERE o.status='published'
@@ -52,7 +57,7 @@ const currentOffers = `
 interface Offer extends Record<string,unknown> {
   id:string;activityId:string;activityPublicId:string;areaId:string;name:string;areaName:string;allowWaitlist:boolean;deskIds:string[]|null;deskCodes:string[]|null;startsAt:string;endsAt:string
   title:string;priceMinor:number;giftPoints:number;capacity:number;paymentMinutes:number;remaining:number
-  ticketPaymentsEnabled:boolean;refundSummary:string;refundVersion:string;safetyVersion:string;safetySummary:string;serviceContact:string;eventTermsVersion:number
+  legacyInventory:boolean;seatsPerTable:number|null;ticketPaymentsEnabled:boolean;refundSummary:string;refundVersion:string;safetyVersion:string;safetySummary:string;serviceContact:string;eventTermsVersion:number
 }
 export async function publicTableTickets(tx:ScopedTransaction,recommendedOnly=false) {
   return (await tx.query<Offer>(currentOffers+(recommendedOnly?' AND o.recommend_in_community':'')+' ORDER BY a.starts_at,o.price_minor,o.id',[tx.scope.tenantId,tx.scope.storeId])).rows
@@ -80,7 +85,7 @@ export async function memberTicketProposals(tx:ScopedTransaction,customer:string
 export interface TablePurchaseInput {proposalId?:string;reservationLockId?:string;offerId:string;quantity:number;safetyVersion:string;refundVersion:string}
 export async function buyTableTickets(tx:ScopedTransaction,customerId:string,input:TablePurchaseInput,registrationPublicId:string,paymentPublicId:string,key:string,protection:ActivityContactProtectionKeyring,staffPhoneHashes?:readonly string[]) {
   const scope=[tx.scope.tenantId,tx.scope.storeId]
-  if (input.reservationLockId) await lockReservationPolicy(tx)
+  await lockReservationPolicy(tx)
   await tx.query(`SELECT a.id FROM mbox.table_ticket_offers o JOIN mbox.community_activities a
     ON (a.tenant_id,a.store_id,a.id)=(o.tenant_id,o.store_id,o.activity_id)
     WHERE o.tenant_id=$1 AND o.store_id=$2 AND o.id=$3 FOR UPDATE OF a`,[...scope,input.offerId])
@@ -112,7 +117,16 @@ export async function buyTableTickets(tx:ScopedTransaction,customerId:string,inp
   const original=input.reservationLockId?(await memberTicketReservations(tx,customerId)).find(r=>r.id===input.reservationLockId
     && (offer.deskIds ? offer.deskIds.includes(r.tableId) : r.areaId===offer.areaId) && Date.parse(r.startsAt)<=Date.parse(offer.startsAt) && Date.parse(r.endsAt)>=Date.parse(offer.endsAt)):null
   if(input.reservationLockId && !original)throw new CustomerExperienceRequestError('原预约的会员、桌区、时段或占用情况已变化','TICKET_RESERVATION_MISMATCH',409)
-  if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > offer.remaining)
+  let reservedSeats=input.quantity
+  if (offer.legacyInventory) {
+    const capacity=await readReservationCapacity(tx,offer.startsAt,offer.endsAt,original?.reservationId??null)
+    const committed=(await tx.query<{seats:number}>(`SELECT mbox.ticket_event_committed($1,$2,$3)::int seats`,[...scope,offer.activityId])).rows[0]!.seats
+    const seats=input.quantity*(offer.seatsPerTable??0)
+    if (!Number.isSafeInteger(input.quantity)||input.quantity<1 || !seats || input.quantity>offer.remaining+(original?1:0) ||
+        committed+seats>offer.capacity || (!offer.allowWaitlist && seats+Number(capacity.committed_guests)>Number(capacity.total_capacity)))
+      throw new CustomerExperienceRequestError('该场次或桌区余量不足，请调整桌数','TICKET_CAPACITY_FULL',409)
+    reservedSeats=seats
+  } else if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > offer.remaining)
     throw new CustomerExperienceRequestError('该票档剩余票数不足，请调整购买数量','TICKET_CAPACITY_FULL',409)
   const total=offer.priceMinor*input.quantity
   const registered=(await tx.query<{id:string}>(`
@@ -125,9 +139,10 @@ export async function buyTableTickets(tx:ScopedTransaction,customerId:string,inp
       least(clock_timestamp()+make_interval(mins=>$9),$10::timestamptz),least(clock_timestamp()+make_interval(mins=>$9),$10::timestamptz),
       $11::jsonb,$12,$13,clock_timestamp(),$16,'full',$15,$7,4,$14,true) RETURNING id`,
     [...scope,registrationPublicId,offer.activityId,buyer.customer_id,buyer.membership_id,total,key,offer.paymentMinutes,offer.endsAt,
-      JSON.stringify({inventoryMode:'quota',personalRefundUntil:'first_admission',policyVersion:offer.refundVersion,summary:offer.refundSummary,schedule:offer.refundSchedule,serviceContact:offer.serviceContact,eventTermsVersion:offer.eventTermsVersion,priceMinor:offer.priceMinor,giftPoints:offer.giftPoints,offerId:offer.id,allowWaitlist:offer.allowWaitlist,area:offer.areaName,...(offer.deskCodes?.length?{deskCodes:offer.deskCodes}:{}),startsAt:offer.startsAt,endsAt:offer.endsAt}),offer.safetyVersion,offer.refundVersion,input.quantity,cash?'cash':'jsapi',cash?'staff_assisted':'mini_program'])).rows[0]!
+      JSON.stringify({...(offer.legacyInventory?{}:{inventoryMode:'quota'}),personalRefundUntil:'first_admission',policyVersion:offer.refundVersion,summary:offer.refundSummary,schedule:offer.refundSchedule,serviceContact:offer.serviceContact,eventTermsVersion:offer.eventTermsVersion,priceMinor:offer.priceMinor,giftPoints:offer.giftPoints,offerId:offer.id,allowWaitlist:offer.allowWaitlist,area:offer.areaName,...(offer.deskCodes?.length?{deskCodes:offer.deskCodes}:{}),startsAt:offer.startsAt,endsAt:offer.endsAt}),offer.safetyVersion,offer.refundVersion,reservedSeats,cash?'cash':'jsapi',cash?'staff_assisted':'mini_program'])).rows[0]!
   await tx.query(`INSERT INTO mbox.table_ticket_purchases(tenant_id,store_id,registration_id,offer_id,quantity,membership_id,contact_id,starts_at,ends_at,original_lock_id)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[...scope,registered.id,offer.id,input.quantity,buyer.membership_id,buyer.contact_id,offer.startsAt,offer.endsAt,original?.id??null])
+  if (offer.legacyInventory && offer.deskIds && !offer.allowWaitlist) await new ScopedTicketHoldRepository(tx).acquirePending(registered.id)
   if (!protection.revealPhone) throw new CustomerExperienceRequestError('会员联系方式服务暂不可用','TICKET_CONTACT_UNAVAILABLE',503)
   const phone=protection.revealPhone({encryptedValue:buyer.encrypted_value,contactHash:buyer.contact_hash,encryptionKeyId:buyer.contact_encryption_key_id})
   const captured=protection.protect(phone.replace(/^\+86/,''))

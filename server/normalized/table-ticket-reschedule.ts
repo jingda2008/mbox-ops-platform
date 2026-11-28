@@ -78,9 +78,9 @@ export async function decideMove(tx:ScopedTransaction,id:string,customer:string,
     }
     await tx.query('UPDATE mbox.table_tickets SET reschedule_id=$2,reservation_lock_id=NULL WHERE id=$1',[k.id,id])
     const cap=await readReservationCapacity(tx,m.starts_at,m.ends_at)
-    const quota=(await tx.query<{available:boolean}>(`SELECT mbox.ticket_units_committed(o.tenant_id,o.store_id,o.activity_id,o.area_id)<=o.sale_quota AS available
-      FROM mbox.table_ticket_offers o WHERE o.id=$1`,[m.offer_id])).rows[0]
-    if(!quota?.available || Number(cap.committed_guests)+k.seats>Number(cap.total_capacity))throw invalid('目标票档或预约余量不足，原安排保留')
+    const quota=(await tx.query<{available:boolean;legacy:boolean}>(`SELECT CASE WHEN o.sale_quota IS NULL THEN mbox.table_ticket_area_remaining(o.tenant_id,o.store_id,o.area_id,$2,$3)>=0 AND mbox.ticket_event_committed(o.tenant_id,o.store_id,o.activity_id)<=$4 ELSE mbox.ticket_units_committed(o.tenant_id,o.store_id,o.activity_id,o.area_id)<=o.sale_quota END AS available,o.sale_quota IS NULL AS legacy
+      FROM mbox.table_ticket_offers o WHERE o.id=$1`,[m.offer_id,m.starts_at,m.ends_at,show.capacity])).rows[0]
+    if(!quota?.available || Number(cap.committed_guests)+(quota.legacy?0:k.seats)>Number(cap.total_capacity))throw invalid('目标票档或预约余量不足，原安排保留')
     const policy=(await tx.query<{policy_version:number;arrival_grace_minutes:number}>('SELECT policy_version,arrival_grace_minutes FROM mbox.public_reservation_policies WHERE tenant_id=$1 AND store_id=$2',args)).rows[0]!
     const reservation=await new ReservationRepository(tx).create({publicId:'ticket-move-'+id,source:'integration',customerId:k.customer_id,
       customerName:'整桌演出票改期',contactToken:'ticket:'+k.id,guestCount:k.seats,arrivalAt:m.starts_at,expectedEndAt:m.ends_at,ownerEmployeeId:m.proposed_by,

@@ -6,6 +6,8 @@ import {PrintSourceWorker} from './print-source-worker.js'
 import type {ActivityPackageChoiceGroup} from '../../src/shared/activity-service.js'
 import {ActivityServiceExceptionRepository} from './activity-service-exception-repository.js'
 import type {ActivityServiceExceptionCommand} from '../../src/shared/activity-service-exception.js'
+import {CustomerExperienceService} from './customer-experience-service.js'
+import {NormalizedCommandExecutor} from './command-executor.js'
 import {CustomerExperienceRepository} from './customer-experience-repository.js'
 import {PaymentRepository} from './payment-repository.js'
 import {RefundRepository} from './refund-repository.js'
@@ -463,11 +465,22 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       });
     }
     const requestRefund=(paymentId:string,extra:Record<string,unknown>={})=>runner.run(scope,tx=>new RefundRepository(tx).requestActivity({paymentId,publicId:randomUUID(),reason:'按原单和顾客确认的售后方案',requestedByEmployeeId:employee,...extra}));
+    function buyerCredential(publicId:string){
+      const service=new CustomerExperienceService(runner,new NormalizedCommandExecutor(runner),{updateProfile:async()=>{throw Error('unused')}})
+      return service.activityServiceCode({scope,customerId:customer,actorRef:'local-buyer',businessDate:new Date().toISOString().slice(0,10)},publicId)
+    }
     it('completes a full original-payment refund then purchases a fresh portion without reviving the old code',async()=>{
       const pkg=await salePackage({capacity:1}),purchase=await buy(pkg.id,2),payment=await pay(purchase),row=await run(repo=>repo.registration(purchase.publicId));
       const refund=await requestRefund(payment.id);await completeRefund(payment,refund);
       expect(await run(repo=>repo.registration(purchase.publicId))).toMatchObject({status:'refunded',payment_status:'refunded'});
-      await expect(door({id:row.public_id,code:activityCredential(row.public_id,row.credential_token)},'redeem')).rejects.toMatchObject({code:'ACTIVITY_NOT_PAID'});
+      const credential=await buyerCredential(row.public_id)
+      expect(credential).not.toHaveProperty('code')
+      expect(credential).not.toHaveProperty('qrDataUrl')
+      const oldCode=activityCredential(row.public_id,row.credential_token)
+      await expect(run(repo=>repo.scan(oldCode))).rejects.toMatchObject({code:'ACTIVITY_NOT_PAID'})
+      await expect(door({id:row.public_id,code:oldCode},'admit',{arrivedCount:1})).rejects.toMatchObject({code:'ACTIVITY_NOT_PAID'})
+      expect(await run(repo=>repo.view(row.public_id))).toMatchObject({remainingAdmission:0,admittedCount:0})
+      await expect(door({id:row.public_id,code:oldCode},'redeem')).rejects.toMatchObject({code:'ACTIVITY_NOT_PAID'});
       await expect(runner.run(scope,tx=>new ActivityRecollectionAuthorizationRepository(tx).authorize({activityRegistrationPublicId:row.public_id,employeeId:employee,reason:'尝试重收旧报名'}))).rejects.toThrow('新购');
       const fresh=await buy(pkg.id,1);expect(fresh.publicId).not.toBe(purchase.publicId);expect(fresh.totalFeeAmountMinor).toBe(5000);
       await runner.run(scope,tx=>new PaymentRepository(tx).syncActivityRegistrationRefundStatus(payment.id));
@@ -487,6 +500,8 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       line=(await produce('ready',line,1)).lines[0]!;line=(await produce('take',line,1)).lines[0]!;
       const remainder=await requestRefund(payment.id,{amountMinor:4000,disposition:'retain_fulfillment',customerConfirmed:true});await completeRefund(payment,remainder);
       expect(await run(repo=>repo.registration(r.id))).toMatchObject({status:'confirmed',payment_status:'refunded',reserved_seats:5,service_refund_disposition:'retain_fulfillment'});
+      expect(await buyerCredential(r.id)).toMatchObject({code:r.code,service:{remainingAdmission:3}})
+      expect(await run(repo=>repo.scan(r.code))).toMatchObject({remainingAdmission:3})
       line=(await produce('start',line,1)).lines[0]!;line=(await produce('ready',line,1)).lines[0]!;line=(await produce('take',line,1)).lines[0]!;
       expect(line).toMatchObject({quantity:2,startedQuantity:2,takenQuantity:2});
       const after=await door(r,'redeem');expect(after.meal!.id).toBe(view.meal!.id);expect(after.meal!.lines).toHaveLength(1);expect(after.admittedCount).toBe(2);expect(after.remainingAdmission).toBe(3);

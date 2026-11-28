@@ -376,14 +376,20 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   const waitingForTicketSearch=/^[a-z][0-9]{6}$/i.test(ticketLookup) && auth.permissions.includes('community.activity.cashier') && !lookupResultReady
   const packageMatch=ticketLookup && lookupResultReady && view
     ? view.activityRegistrations?.find(row=>row.ticketNo?.toLowerCase()===ticketLookup.toLowerCase()) : null
+  const packageReturned=packageMatch?.status==='refunded'
+  const returnedPayment=packageReturned && packageMatch?.payment?.status==='refunded' ? packageMatch.payment : null
   const ticketLookupPanel = packageMatch
     ? <section className="ticket-refund-desk" aria-label="含入场套餐查询结果">
       <div className="ticket-refund-heading"><h3>含入场套餐</h3></div>
       <div className="ticket-refund-summary"><div className="ticket-refund-identity"><div><span>票号</span><strong className="ticket-refund-serial">{packageMatch.ticketNo}</strong></div>
-        <b className="ticket-refund-position">{paymentStatusLabel(packageMatch.paymentStatus)}</b></div>
+        <b className="ticket-refund-position">{packageReturned ? '整份已退款' : paymentStatusLabel(packageMatch.paymentStatus)}</b></div>
         <div className="ticket-refund-terms"><b>{packageMatch.activityTitle}</b><span>报名编号 {packageMatch.publicId}</span></div>
-        <dl className="ticket-refund-money"><div><dt>本单实付</dt><dd><small>¥</small>{formatAmount(packageMatch.paidAmountMinor)}</dd></div>
-          <div><dt>报名人数</dt><dd>{packageMatch.partySize} 人</dd></div></dl></div>
+        {packageReturned && <div className="ticket-refund-receipt"><strong>原核销码已失效</strong></div>}
+        <dl className="ticket-refund-money"><div><dt>{packageReturned ? '原单实付' : '本单实付'}</dt><dd><small>¥</small>{formatAmount(packageMatch.paidAmountMinor)}</dd></div>
+          <div><dt>报名人数</dt><dd>{packageMatch.partySize} 人</dd></div></dl>
+        {returnedPayment && <dl className="ticket-refund-money"><div><dt>已退金额</dt><dd><small>¥</small>{formatAmount(returnedPayment.amountMinor)}</dd></div>
+          <div><dt>还能退</dt><dd><small>¥</small>{formatAmount(returnedPayment.remainingRefundableMinor)}</dd></div></dl>}
+        {packageReturned && !returnedPayment && <p>退款金额待核对</p>}</div>
       </section>
     : ticketLookup && !waitingForTicketSearch && auth.permissions.some(p => p === 'refund.request' || p === 'refund.approve')
     ? <TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup} searchRevision={ticketSearchRevision} onClose={() => setTicketLookup('')}/>

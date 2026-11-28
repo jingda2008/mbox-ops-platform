@@ -2152,10 +2152,10 @@ export class CustomerExperienceService {
       const current = await new CustomerRepository(tx).resolveCanonical(context.customerId)
       if (owner.id !== current.id) throw new ActivityServiceError('只可查看本人的活动凭证', 'ACTIVITY_CREDENTIAL_FORBIDDEN', 403)
       const service = customerActivityServiceView(await repository.view(publicId))
-      if (row.purchase_kind === 'single_dish') return {service}
+      if (row.purchase_kind === 'single_dish' || row.status === 'refunded') return {service}
       const code = activityCredential(row.public_id, row.credential_token)
       return {code, qrDataUrl: await QRCode.toDataURL(code, {width: 480, margin: 2, errorCorrectionLevel: 'M'}), service}
-    }, {readOnly: true})
+    }, {readOnly: true,isolation:'repeatable-read'})
   }
 
   registerActivity(

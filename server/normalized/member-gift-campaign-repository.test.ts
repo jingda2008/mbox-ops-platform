@@ -542,12 +542,19 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
       const quote=await runner.run(scope,tx=>new CheckoutCouponQuoteRepository(tx).prepare(input))
       expect(quote).toMatchObject({pointsUsed:points,discountMinor:points*100,payableMinor:total-points*100,current:true})
       expect(await runner.run(scope,tx=>new CheckoutCouponQuoteRepository(tx).prepare(input))).toMatchObject({id:quote.id,replayed:true})
-      const policy=new PricingAuthorizationPolicy(new PostgresPricingAuthority()),lines=[{productId:selectedProduct,quantity:1}]
+      const policy=new PricingAuthorizationPolicy(new PostgresPricingAuthority()),lines=[{productId:selectedProduct,quantity:1,...(points===5?{note:'少冰'}:{})}]
       const place=async(tx:Parameters<Parameters<typeof runner.run>[1]>[0])=>{
         await tx.query("UPDATE mbox.guest_shared_carts SET status='submitting',version=version+1 WHERE id=$1",[cart.id])
         const auth=await policy.authorize(tx,{scope,actor:{type:'guest',ref:actorRef},tableSessionId:session,channel:'guest_qr',lines},{sourceType:'checkout_quote',sourceId:quote.id})
         const order=await new OrderRepository(tx).createSubmitted({tableSessionId:session,publicId:`points-order-${randomUUID()}`,channel:'guest_qr',settlementMode:'immediate_payment',createdByCustomerId:customer,lines},auth)
         await policy.consume(tx,auth!,order.id);await new PaymentFulfillmentRepository(tx).prepareSubmittedOrder(order,{priorityByOrderItemId:new Map(order.items.map(i=>[i.id,0])),dueAtByOrderItemId:new Map(order.items.map(i=>[i.id,new Date(Date.now()+600000).toISOString()]))});return order
+      }
+      if(points===5){
+        await expect(runner.run(scope,async tx=>{
+          await tx.query("UPDATE mbox.guest_shared_carts SET status='submitting',version=version+1 WHERE id=$1",[cart.id])
+          return policy.authorize(tx,{scope,actor:{type:'guest',ref:actorRef},tableSessionId:session,channel:'guest_qr',
+            lines:[{...lines[0]!,productId:bundle}]},{sourceType:'checkout_quote',sourceId:quote.id})
+        })).rejects.toThrow('报价商品、份数或选项已变化')
       }
       await expect(runner.run(scope,async tx=>{await place(tx);throw Error('rollback points order')})).rejects.toThrow('rollback points order')
       expect((await pool.query('SELECT count(*)::int AS n FROM mbox.checkout_point_holds WHERE quote_id=$1',[quote.id])).rows[0].n).toBe(0)
@@ -573,6 +580,7 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
           order=await runner.run(scope,tx=>new OrderRepository(tx).getSubmittedForFulfillment(id))
         }finally{await app.close()}
       }else order=await runner.run(scope,place)
+      if(points===5)expect((await pool.query('SELECT note FROM mbox.order_items WHERE order_id=$1',[order.id])).rows[0]?.note).toBe('少冰')
       expect((await pool.query('SELECT available_points FROM mbox.loyalty_accounts WHERE membership_id=$1',[membership])).rows[0].available_points).toBe(startingBalance-points)
       if(points*100===total){
         expect((await runner.run(scope,tx=>tx.query('SELECT mbox.order_consumption_settled($1,$2,$3) AS settled',[tenantId,storeId,order.id]))).rows[0]!.settled).toBe(true)

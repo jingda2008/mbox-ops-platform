@@ -927,7 +927,7 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
     }finally{await app.close()}
   })
 
-  async function fourTableCheckoutFixture(historyFor?: 'coupon'|'channel') {
+  async function fourTableCheckoutFixture(historyFor?: 'coupon'|'channel'|'prepaid') {
     const args=[tenantId,storeId], product=randomUUID(),area=randomUUID(), deviceSecret='local-tender-contention-fixture-32-characters'
     const day=(await runner.run(scope,tx=>tx.query<{d:string}>('SELECT mbox.current_operating_business_date($1,$2)::text d',args))).rows[0]!.d
     await pool.query("INSERT INTO mbox.areas(id,tenant_id,store_id,code,name,area_type) VALUES($3,$1,$2,$4,'模拟区域','indoor')",[...args,area,area.slice(0,8)])
@@ -1109,7 +1109,7 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
   },45000)
   const movementCases = (['transfer','split'] as const).flatMap(operation =>
     (['ordinary','movement-first','checkout-first'] as const).flatMap(order =>
-      (order==='ordinary' ? ['coupon'] as const : ['coupon','channel'] as const).map(tender=>({operation,order,tender}))))
+      (order==='ordinary' ? ['coupon'] as const : ['coupon','channel','prepaid'] as const).map(tender=>({operation,order,tender}))))
   it.each(movementCases)('reconciles four checkouts during staff $operation ($order, $tender)', async ({operation,order,tender})=>{
     const fixture=await fourTableCheckoutFixture(tender)
     const {app,day,area,args,sessions,requests,benefitId,channelQuote,deposit,member}=fixture
@@ -1136,6 +1136,9 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
       const submit=async (request:typeof affected)=>{
         const at=performance.now()
         const response=await request.device.call(request.path,request.body,request.key)
+        if(request!==affected && request.device.name==='coupon' && response.statusCode===201){
+          await fixture.captureCouponPayment(response.json().data.payment.publicId)
+        }
         elapsed[request.device.name]=Math.round(performance.now()-at)
         return response
       }
@@ -1149,6 +1152,7 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
         throw new Error('Expected database wait behind '+pid)
       }
       const submissions=new Map<string,ReturnType<typeof submit>>()
+      let oldCodeScan:ReturnType<typeof sessions.scanTable>|undefined
       let staffRequest:ReturnType<typeof move>|undefined
       let inFlightRetry:ReturnType<typeof source.call>|undefined
       let waitingAtTimeout:string[]=[]
@@ -1170,7 +1174,11 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
           }else{
             await holder.query('SELECT id FROM mbox.tables WHERE id=$1 FOR UPDATE',[destination])
             staffRequest=move()
-            await waitForWaiter(pid)
+            const staffPid=await waitForWaiter(pid)
+            if(operation==='transfer' && tender==='channel'){
+              oldCodeScan=sessions.scanTable({scope,businessDate:day,tableQrToken:source.qr,customerId:companion,deviceFingerprint:'companion-'+companion})
+              await waitForWaiter(staffPid)
+            }
           }
           launchOthers()
           await sleep(10000)
@@ -1184,17 +1192,22 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
         }
       }finally{if(order!=='ordinary')await holder.query('ROLLBACK')}
       const movement=await staffRequest!
+      if(oldCodeScan)expect((await oldCodeScan).status).toBe('waiting_for_table')
       const initial=await Promise.all(requests.map(r=>submissions.get(r.device.name)!))
       const retryDuring=await inFlightRetry
       const couponResponse=initial[1]!
-      if(couponResponse.statusCode<300)await fixture.captureCouponPayment(couponResponse.json().data.payment.publicId)
+      if(tender==='coupon' && couponResponse.statusCode<300)await fixture.captureCouponPayment(couponResponse.json().data.payment.publicId)
       const retryAfter=await source.call(affected.path,affected.body,affected.key)
       const stale=await source.call(affected.path,affected.body,randomUUID())
       console.info('four_table_staff_move',JSON.stringify({operation,order,tender,elapsed,waitingAtTimeout,movementLocks,staff:movement.statusCode,reason:movement.json().error,
         checkouts:initial.map(r=>r.statusCode),duplicate:retryDuring?.statusCode,after:retryAfter.statusCode,afterReason:retryAfter.json().error?.code,fresh:stale.statusCode}))
       expect([200,409],movement.body).toContain(movement.statusCode)
       const moved=movement.statusCode===200
-      if(order==='movement-first')expect(moved,movement.body).toBe(true)
+      if(order!=='ordinary'){
+        expect(waitingAtTimeout).toEqual([tender])
+        const pendingCouponBlocksSplit=operation==='split' && order==='checkout-first' && tender==='coupon'
+        expect(moved,movement.body).toBe(!pendingCouponBlocksSplit)
+      }
       if(operation==='transfer')expect(moved,movement.body).toBe(true)
       if(moved)expect([401,403,409],retryAfter.body).toContain(retryAfter.statusCode)
       else expect(movement.json().error.code).toBe('TABLE_PARTICIPANT_NOT_COMMITTED')
@@ -1236,12 +1249,13 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
       expect((await pool.query('SELECT quantity_redeemed,quantity_reserved FROM mbox.benefits WHERE id=$1',[benefitId])).rows[0]).toEqual({quantity_redeemed:paid?1:0,quantity_reserved:0})
       const used=await pool.query('SELECT applied_discount_minor::int amount FROM mbox.channel_activations WHERE id=$1',[fixture.activation.activationId])
       expect(used.rows).toEqual([{amount:initial[2]!.statusCode<300?10000:0}])
-      expect((await runner.run(scope,tx=>new TablePrepaymentRepository(tx).snapshot(requests[3]!.device.session)))?.availableMinor).toBe(5000)
+      const allocated=initial[3]!.statusCode<300
+      expect((await runner.run(scope,tx=>new TablePrepaymentRepository(tx).snapshot(requests[3]!.device.session)))?.availableMinor).toBe(allocated?5000:15000)
       const couponPayments=await pool.query('SELECT p.amount_minor::int amount,p.status FROM mbox.payments p JOIN mbox.orders o ON o.id=p.order_id WHERE o.table_session_id=$1 AND o.id<>$2',[requests[1]!.device.session,fixture.history])
       expect(couponPayments.rows).toEqual(paid?[{amount:8000,status:'succeeded'}]:[])
       expect(new Set(fixture.providerPaymentIds).size).toBe(paid?1:0)
       expect((await pool.query('SELECT o.table_session_id,a.amount_minor::int amount FROM mbox.channel_price_applications a JOIN mbox.orders o ON o.id=a.order_id WHERE a.quote_id=$1',[channelQuote.id])).rows).toEqual(initial[2]!.statusCode<300?[{table_session_id:requests[2]!.device.session,amount:10000}]:[])
-      expect((await pool.query('SELECT o.table_session_id,a.amount_minor::int amount FROM mbox.table_prepayment_allocations a JOIN mbox.orders o ON o.id=a.order_id WHERE a.payment_id=$1',[deposit.id])).rows).toEqual([{table_session_id:requests[3]!.device.session,amount:10000}])
+      expect((await pool.query('SELECT o.table_session_id,a.amount_minor::int amount FROM mbox.table_prepayment_allocations a JOIN mbox.orders o ON o.id=a.order_id WHERE a.payment_id=$1',[deposit.id])).rows).toEqual(allocated?[{table_session_id:requests[3]!.device.session,amount:10000}]:[])
       expect((await pool.query("SELECT points_delta FROM mbox.loyalty_point_ledger WHERE membership_id=$1 AND entry_type='redeem'",[member])).rows).toEqual([{points_delta:-100}])
     }finally{holder.release();await staff.close();await app.close()}
   },35000)

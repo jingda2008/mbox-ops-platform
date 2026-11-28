@@ -787,11 +787,7 @@ export class TableManagementRepository {
     input: ManagedTransferInput,
     ownership: TableTransferOwnershipPort,
   ): Promise<TableTransferResult> {
-    await this.transaction.query(`
-      SELECT pg_advisory_xact_lock(hashtextextended(
-        'table-customer-movement:' || $1::text || ':' || $2::text,0
-      ))
-    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId])
+    await this.transaction.query('SELECT mbox.lock_table_position_changes(true)')
     const movementKey=`whole_table_transfer:${input.idempotencyKey}`
     const movementFingerprint=hashRequestFingerprint(input.requestFingerprint)
     const stored=await this.loadStoredMovement(movementKey,movementFingerprint)
@@ -944,9 +940,7 @@ export class TableManagementRepository {
   }
 
   async moveParticipants(input:ManagedParticipantMovementInput):Promise<TableParticipantMovementResult|ParticipantMovementSeal> {
-    await this.transaction.query(`SELECT pg_advisory_xact_lock(hashtextextended(
-      'table-customer-movement:'||$1::text||':'||$2::text,0
-    ))`,[this.transaction.scope.tenantId,this.transaction.scope.storeId])
+    await this.transaction.query('SELECT mbox.lock_table_position_changes(true)')
     const movementKey=`${input.movementKind}:${input.idempotencyKey}`
     const movementFingerprint=hashRequestFingerprint(input.requestFingerprint)
     const stored=await this.loadStoredMovement(movementKey,movementFingerprint)

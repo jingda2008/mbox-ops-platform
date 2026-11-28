@@ -2917,6 +2917,34 @@ integration('channel distribution real PostgreSQL authority', () => {
     await admin.query("UPDATE mbox.table_sessions SET status='closed',closed_at=clock_timestamp() WHERE id=$1",[session])
     expect(await runner.run(scope,tx=>new ChannelFinanceRepository(tx).reconcile(visit))).toMatchObject({basis:14000,target:1400})
   })
+  it('waits for a sibling table spending the same visit allowance before moving the source table',async()=>{
+    const owner=await customer(),companion=await customer(),source=await table([owner,companion])
+    const offer=await batch({minimumMinor:0,offer:{kind:'credit',amountMinor:1000}})
+    const claim=await issue(offer.code,owner)
+    const activation=await activate(claim.claimId,owner,source)
+    const split=await app.inject(await moveRequest(source,await emptyMovementTable(),'participant_split',null,[companion]))
+    expect(split.statusCode,split.body).toBe(200)
+    const sibling=split.json().data.targetTableSessionId
+    const quote=await prepare(sibling)
+    const request=await moveRequest(source,await emptyMovementTable(),'whole_table_transfer')
+    let release!:()=>void,locked!:(pid:number)=>void
+    const gate=new Promise<void>(resolve=>{release=resolve})
+    const entered=new Promise<number>(resolve=>{locked=resolve})
+    const checkout=consumePrice(sibling,quote.id,1,async pid=>{locked(pid);await gate})
+    const pid=await Promise.race([entered,checkout.then(()=>{throw Error('Expected a checkout transaction')})])
+    const transfer=app.inject(request)
+    try{
+      await vi.waitFor(async()=>{
+        const blocked=await admin.query('SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))',[pid])
+        expect(blocked.rowCount).toBe(1)
+      })
+    }finally{release();await Promise.allSettled([checkout,transfer])}
+    const result=await transfer,order=await checkout
+    expect(result.statusCode,result.body).toBe(200)
+    const applied=await admin.query('SELECT o.table_session_id,p.amount_minor::int amount FROM mbox.channel_price_applications p JOIN mbox.orders o ON o.id=p.order_id WHERE p.activation_id=$1',[activation.activationId])
+    expect(applied.rows).toEqual([{table_session_id:sibling,amount:1000}])
+    expect(order.discountAmountMinor).toBe(1000)
+  })
   it('shares the remaining total cap between split tables under simultaneous add-on checkout',async()=>{
     const b=await batch({totalClaims:2,perCustomerClaims:2,perVisitUses:2,allowStacking:true,visitDiscountCapMinor:4000,offer:{kind:'discount',discountBps:1500,maximumMinor:5000}}),cid=await customer(),other=await customer(),source=await table([cid,other])
     for(let i=0;i<2;i++){const coupon=await issue(b.code,cid);await activate(coupon.claimId,cid,source)}

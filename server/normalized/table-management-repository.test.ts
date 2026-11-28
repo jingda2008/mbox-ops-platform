@@ -32,7 +32,7 @@ describe('table management authorization rules', () => {
     const scope={ tenantId:randomUUID(),storeId:randomUUID() }
     const participantPublicId='participant-permission-race'
     const transaction={ scope,query:async <Row extends Record<string,unknown>>(sql:string) => {
-      if (sql.includes('pg_advisory_xact_lock')) return { rows:[] as Row[],rowCount:0 }
+      if (sql.includes('lock_table_position_changes(true)') || sql.includes('pg_advisory_xact_lock')) return { rows:[] as Row[],rowCount:0 }
       if (sql.includes('FROM mbox.table_customer_movement_events event')) {
         return { rows:[] as Row[],rowCount:0 }
       }

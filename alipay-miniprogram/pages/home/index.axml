@@ -136,7 +136,7 @@
         <view class="published-content-track">
           <view a:for="{{editorialCards}}" a:key="code" class="published-content-card {{editorialCards.length === 1 ? 'is-single' : ''}}" data-code="{{item.code}}" onTap="openEditorial" hover-class="published-content-card--hover" role="button" aria-role="button">
             <view class="published-content-card__art">
-              <image a:if="{{item.imageUrl}}" src="{{item.imageUrl}}" mode="aspectFill" />
+              <image lazy-load a:if="{{item.imageUrl}}" src="{{item.imageUrl}}" mode="aspectFill" />
               <image a:else class="published-content-card__logo" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" />
               <view class="published-content-card__shade"></view>
               <text class="published-content-card__badge">{{item.eyebrow}}</text>
@@ -156,7 +156,7 @@
       <view a:if="{{performancePanel === 'tonight'}}" class="performance-panel__schedule">
         <view a:for="{{performance.schedules}}" a:key="id" class="performance-schedule-row {{item.stateText === '正在演出' ? 'is-current' : ''}}"><view><text>{{item.stateText}}</text><text>{{item.timeText}}</text></view><view><text>{{item.performer}}</text><text>{{item.tags || '现场演出'}}</text></view></view>
       </view>
-      <view a:else class="performance-panel__artist {{!performance.imageUrl || performerImageFailed ? 'performance-panel__artist--text' : ''}}"><image a:if="{{performance.imageUrl && !performerImageFailed}}" src="{{performance.imageUrl}}" mode="aspectFill" onError="onPerformerImageError" /><view><text>{{performance.performer}}</text><text>{{performance.tags || 'M-BOX 当晚舞台阵容'}}</text><text>{{performance.bio || '更多介绍由门店发布后展示。'}}</text></view></view>
+      <view a:else class="performance-panel__artist {{!performance.imageUrl || performerImageFailed ? 'performance-panel__artist--text' : ''}}"><image a:if="{{performance.imageUrl && !performerImageFailed}}" src="{{performance.imageUrl}}" mode="aspectFill" onError="onPerformerImageError" /><view><text>{{performance.performer}}</text><text>{{performance.tags || 'M-BOX 当晚舞台阵容'}}</text><text a:if="{{performance.bio}}">{{performance.bio}}</text></view></view>
       <text class="performance-panel__note">演出时间与阵容以当晚安排为准。</text>
     </view>
   </view>

@@ -388,6 +388,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   const waitingForTicketSearch=/^[a-z][0-9]{6}$/i.test(ticketLookup) && auth.permissions.includes('community.activity.cashier') && !lookupResultReady
   const packageMatch=ticketLookup && lookupResultReady && view
     ? view.activityRegistrations?.find(row=>row.ticketNo?.toLowerCase()===ticketLookup.toLowerCase()) : null
+  const hasPendingRetry=packageMatch?.compensationRetries?.some(isUnresolvedChannelRetry)
   const packageReturned=packageMatch?.status==='refunded'
   const returnedPayment=packageReturned && packageMatch?.payment?.status==='refunded' ? packageMatch.payment : null
   const compensationTerms=packageMatch?.serviceRefundDisposition==='retain_fulfillment' ? '按原约定继续履约'
@@ -397,14 +398,14 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     ? <section className="ticket-refund-desk" aria-label="含入场套餐查询结果">
       <div className="ticket-refund-heading"><h3>含入场套餐</h3></div>
       <div className="ticket-refund-summary"><div className="ticket-refund-identity"><div><span>票号</span><strong className="ticket-refund-serial">{packageMatch.ticketNo}</strong></div>
-        <b className="ticket-refund-position">{packageReturned ? '整份已退款' : packageMatch.refundHold?.failedMinor ? '退款待核对' : packageMatch.refundHold ? '退款办理中' : compensationTerms ? '已补偿退款' : paymentStatusLabel(packageMatch.paymentStatus)}</b></div>
+        <b className="ticket-refund-position">{packageReturned ? '整份已退款' : hasPendingRetry ? '重试待核对' : packageMatch.refundHold?.failedMinor ? '退款待核对' : packageMatch.refundHold ? '退款办理中' : compensationTerms ? '已补偿退款' : paymentStatusLabel(packageMatch.paymentStatus)}</b></div>
         <div className="ticket-refund-terms"><b>{packageMatch.activityTitle}</b><span>报名编号 {packageMatch.publicId}</span></div>
         {compensationTerms && <div className="ticket-refund-receipt"><strong>{compensationTerms}</strong>{packageMatch.serviceRefundDisposition==='retain_fulfillment' && <span>到店后由工作人员引导入座</span>}</div>}
         {packageReturned && <div className="ticket-refund-receipt"><strong>本单已退订</strong></div>}
         <dl className="ticket-refund-money"><div><dt>{packageReturned || compensationTerms ? '原单实付' : '本单实付'}</dt><dd><small>¥</small>{formatAmount(packageMatch.paidAmountMinor)}</dd></div>
           <div><dt>报名人数</dt><dd>{packageMatch.partySize} 人</dd></div></dl>
         {refundedAmount!=null && packageMatch.payment && <dl className="ticket-refund-money"><div><dt>已退金额</dt><dd><small>¥</small>{formatAmount(refundedAmount)}</dd></div>
-          <div><dt>{packageMatch.refundHold?'可退余额（暂停申请）':'原单剩余可退'}</dt><dd><small>¥</small>{formatAmount(packageMatch.payment.remainingRefundableMinor)}</dd></div></dl>}
+          <div><dt>{hasPendingRetry?'当前可再申请':packageMatch.refundHold?'可退余额（暂停申请）':'原单剩余可退'}</dt><dd><small>¥</small>{formatAmount(hasPendingRetry ? 0 : packageMatch.payment.remainingRefundableMinor)}</dd></div></dl>}
         {(packageReturned || compensationTerms) && (refundedAmount==null || !packageMatch.payment) && <p>退款金额待核对</p>}</div>
       <PackageRefundHistory key={packageMatch.id} registration={packageMatch} auth={auth} busyKey={phase==='ready'?busyKey:'awaiting-fresh-read'} onMutation={mutate}/>
       </section>
@@ -1404,22 +1405,37 @@ function ActivityCashierPanel({ api,registrations, auth, actions, busyKey, onMut
   </section>
 }
 
+type PackageRefundAttempt = NonNullable<CashierWorkbenchActivityRegistration['compensationRetries']>[number]
+
+function isUnresolvedChannelRetry(attempt:PackageRefundAttempt) {
+  return !!attempt.previousPublicId && attempt.status==='processing'
+    && ['submitted','submitting','manual_review'].includes(attempt.submissionState)
+}
+
 function PackageRefundHistory({registration,auth,busyKey,onMutation}:{
   registration:CashierWorkbenchActivityRegistration;auth:StaffAuthView;busyKey:string|null
   onMutation(key:string,endpoint:string,body:unknown,successMessage:string):Promise<boolean>
 }){
   if(!registration.ticketNo)return null
+  const pendingRetries=registration.compensationRetries?.filter(isUnresolvedChannelRetry) ?? []
+  const shownPendingMinor=pendingRetries.reduce((sum,attempt)=>sum+attempt.amountMinor,0)
   const payment=registration.payment
   return <>
     {payment && registration.compensationRetries?.map(attempt=>{
       return <div key={attempt.id}>
         {attempt.lateSuccess && <div className="ticket-retry-note" role="status">
-          <strong>原渠道已退 ¥{formatAmount(attempt.amountMinor)}</strong>
-          <p>本笔补偿已结清，不能重复退款。</p>
-          {registration.refundHold && <p>原单另有退款流水待核对，暂停新申请。</p>}
+          <strong>{pendingRetries.length?'原笔已退':'原渠道已退'} ¥{formatAmount(attempt.amountMinor)}</strong>
+          {!pendingRetries.length && <p>本笔补偿已结清，不能重复退款。</p>}
+          {!pendingRetries.length && registration.refundHold && <p>原单另有退款流水待核对，暂停新申请。</p>}
           <details><summary>查看渠道回执</summary><p>原退款单 {attempt.publicId}</p>
             <p>渠道先报失败，随后确认退款成功。</p><p>成功回执 {attempt.providerReference}</p></details></div>}
-        {attempt.evidence && !attempt.lateSuccess && <div className="ticket-retry-note">
+        {isUnresolvedChannelRetry(attempt) && <div className="ticket-retry-note is-pending" role="status">
+          <strong>重试待核对 ¥{formatAmount(attempt.amountMinor)}</strong>
+          <p>{attempt.submissionState==='submitted'?'已发往渠道，等待最终回执。':'渠道受理结果待核对。'}本单暂停退款。</p>
+          <details><summary>查看重试流水</summary><p>重试退款单 {attempt.publicId}</p>
+            {attempt.merchantRefundId && <p>渠道查询单号 {attempt.merchantRefundId}</p>}
+            <p>关联原退款单 {attempt.previousPublicId}</p>{attempt.evidence && <p>重试前核对凭据 {attempt.evidence}</p>}</details></div>}
+        {attempt.evidence && !attempt.lateSuccess && !isUnresolvedChannelRetry(attempt) && <div className="ticket-retry-note">
           <strong>{attempt.status==='succeeded'?'重试退款成功':('原案重试 · '+refundStatusLabel(attempt.status))} · ¥{formatAmount(attempt.amountMinor)}</strong>
           <details><summary>查看原案核对记录</summary><p>原失败退款单 {attempt.previousPublicId}</p>
             <p>核对凭据 {attempt.evidence}</p><p>重试退款单 {attempt.publicId}</p>
@@ -1433,8 +1449,8 @@ function PackageRefundHistory({registration,auth,busyKey,onMutation}:{
             {failedRefundId:attempt.id,confirmedUnpaid:true,evidence},'核对记录已保存，重试已提交独立复核。')}/>}
       </div>
     })}
-    {registration.refundHold && <div className="ticket-retry-note" role="status">
-      {registration.refundHold.pendingMinor>0 && <p>退款办理中 ¥{formatAmount(registration.refundHold.pendingMinor)}</p>}
+    {registration.refundHold && (registration.refundHold.pendingMinor>shownPendingMinor || registration.refundHold.failedMinor>0) && <div className="ticket-retry-note" role="status">
+      {registration.refundHold.pendingMinor>shownPendingMinor && <p>退款办理中 ¥{formatAmount(registration.refundHold.pendingMinor-shownPendingMinor)}</p>}
       {registration.refundHold.failedMinor>0 && <p>退款失败待核对 ¥{formatAmount(registration.refundHold.failedMinor)}</p>}
     </div>}
   </>
@@ -1590,7 +1606,7 @@ function ActivityCashierRegistrationCard({ api,registration, auth, actions, busy
           </div>}
         </div>}
         {refundRecoveryError&&<div role="alert"><p>{refundRecoveryError}</p><button type="button" disabled={busyKey!==null} onClick={()=>setRefundRecoveryRevision(value=>value+1)}>重新读取原退款记录</button></div>}
-        {refundRecovery&&<div className="cashier-refund-form" role="status">
+        {refundRecovery && !registration.compensationRetries?.some(isUnresolvedChannelRetry) && <div className="cashier-refund-form" role="status">
           <h4>原活动退款申请待核对</h4>
           <p>原原因：{refundRecovery.body.reason}；{refundRecovery.body.amountMinor===undefined?'未使用整份退订':`补偿 ¥${formatAmount(refundRecovery.body.amountMinor)}，${refundRecovery.body.disposition==='stop_unstarted'?'停止尚未制作部分':'按原约定继续履约'}`}。恢复原内容，不新增申请。</p>
           <button type="button" disabled={busyKey!==null||!actions.canRequestRefund||!!refundRecoveryError} onClick={()=>void onMutation(`activity-refund-request-${registration.id}`,

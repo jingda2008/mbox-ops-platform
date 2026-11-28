@@ -58,7 +58,7 @@ export async function ticketOfferCatalog(tx: ScopedTransaction, activityPublicId
       offer.sale_quota AS "saleQuota",offer.usage_desk_ids AS "usageDeskIds",offer.area_labels AS "areaLabels",
       coalesce((SELECT jsonb_agg(jsonb_build_object('id',d.id,'code',d.code) ORDER BY d.code) FROM mbox.tables d
         WHERE (d.tenant_id,d.store_id,d.area_id)=(area.tenant_id,area.store_id,area.id) AND d.status='available' AND area.status='active'),'[]') AS "physicalTables",
-      greatest(0,coalesce(offer.sale_quota,0)-mbox.ticket_units_committed(area.tenant_id,area.store_id,activity.id,area.id))::int AS remaining,
+      CASE WHEN offer.sale_quota IS NULL THEN coalesce(legacy.remaining,0) ELSE greatest(0,offer.sale_quota-mbox.ticket_units_committed(area.tenant_id,area.store_id,activity.id,area.id))::int END AS remaining,
       mbox.menu_category_visible_at(area.tenant_id,area.store_id,offer.category_code,statement_timestamp()) AS "categoryVisible",
       live.status='published' AS "isOnSale",offer.recommend_in_community AS "recommendInCommunity",
       coalesce((SELECT jsonb_agg(jsonb_build_object('id',t.id,'code',t.code) ORDER BY t.code)
@@ -79,6 +79,8 @@ export async function ticketOfferCatalog(tx: ScopedTransaction, activityPublicId
       WHERE (o.tenant_id,o.store_id,o.activity_id,o.area_id)=(activity.tenant_id,activity.store_id,activity.id,area.id)
       ORDER BY version DESC LIMIT 1
     ) offer ON true
+    LEFT JOIN LATERAL (SELECT inv.* FROM mbox.legacy_ticket_inventory(offer.tenant_id,offer.store_id,activity.id,offer.area_id,activity.starts_at,activity.ends_at,
+    offer.draft_table_ids,offer.allow_waitlist,activity.capacity) inv WHERE offer.sale_quota IS NULL) legacy ON true
     LEFT JOIN LATERAL (
       SELECT o.status FROM mbox.table_ticket_offers o
       WHERE (o.tenant_id,o.store_id,o.activity_id,o.area_id)=(area.tenant_id,area.store_id,activity.id,area.id)

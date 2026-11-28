@@ -244,6 +244,7 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
       <label>产品名称<textarea aria-label="产品名称" rows={2} disabled={busy} name="name" required maxLength={120} defaultValue={area.name??area.areaName+'整桌票'}/></label>
       <label>每桌售价（元）<input disabled={busy} required type="number" name="price" min=".01" step=".01" defaultValue={area.priceMinor===null?'':(area.priceMinor/100).toFixed(2)}/></label>
       <label>每张赠送积分<input disabled={busy} type="number" name="points" min="0" step="1" defaultValue={area.giftPoints??''}/></label>
+      {area.status==='published' && area.saleQuota==null && <p>此票档仍按原规则售卖，当前余量 {area.remaining} 张。填写总张数并发布后切换，原订单计入总数。</p>}
       <label>本场本票档总张数（含已售）<input disabled={busy} required type="number" name="quota" min="0" max="2147483647" step="1" defaultValue={area.saleQuota??''}/></label>
       <small>售票不占桌，到店后安排桌位。</small>
       <label className="ticket-promotion"><input disabled={busy} type="checkbox" name="recommend" defaultChecked={area.recommendInCommunity}/>同时在超嗨推荐</label>

@@ -30,6 +30,7 @@ export interface OperationsTableView {
   code: string
   displayName: string
   areaId: string
+  legacyTicketOpenBlocked?: boolean
   ticketTableHeld?: boolean
   areaName: string
   capacity: number
@@ -124,6 +125,7 @@ interface TableRow extends Record<string, unknown> {
   code: string
   display_name: string
   area_id: string
+  legacy_ticket_open_blocked: boolean
   ticket_table_held: boolean
   area_name: string
   capacity: number
@@ -291,8 +293,16 @@ export async function readTables(
   includeAllTables: boolean,
 ): Promise<OperationsTableView[]> {
   const result = await transaction.query<TableRow>(`
+    WITH legacy_slots AS MATERIALIZED (
+      SELECT slot.* FROM mbox.legacy_ticket_slots($1,$2) slot
+      WHERE slot.starts_at<=statement_timestamp()
+        AND mbox.table_ticket_area_remaining($1,$2,slot.area_id,slot.starts_at,slot.ends_at)<=0
+    )
     SELECT venue_table.id, venue_table.code, venue_table.display_name,
-      venue_table.area_id, area.name AS area_name, mbox.current_ticket_table_hold(venue_table.tenant_id,venue_table.store_id,venue_table.id) AS ticket_table_held, venue_table.capacity, venue_table.status,
+      venue_table.area_id, area.name AS area_name, mbox.current_ticket_table_hold(venue_table.tenant_id,venue_table.store_id,venue_table.id) AS ticket_table_held,
+      (session.id IS NULL AND EXISTS(SELECT 1 FROM legacy_slots slot WHERE slot.area_id=venue_table.area_id
+        AND NOT EXISTS(SELECT 1 FROM mbox.reservation_table_locks l WHERE (l.tenant_id,l.store_id,l.table_id)=($1,$2,venue_table.id)
+          AND l.status IN('held','confirmed') AND l.reserved_during && tstzrange(slot.starts_at,slot.ends_at,'[)')))) AS legacy_ticket_open_blocked, venue_table.capacity, venue_table.status,
       EXISTS (
         SELECT 1 FROM mbox.table_assignments assignment
         WHERE assignment.tenant_id = venue_table.tenant_id
@@ -538,6 +548,7 @@ function mapTable(row: TableRow): OperationsTableView {
     areaId: row.area_id,
     areaName: row.area_name,
     ticketTableHeld: row.ticket_table_held,
+    legacyTicketOpenBlocked: row.legacy_ticket_open_blocked,
     capacity: row.capacity,
     status: row.status,
     assignedToActor: row.assigned_to_actor,

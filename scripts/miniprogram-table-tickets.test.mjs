@@ -395,9 +395,12 @@ test('购票页切换须知不代替勾选，增减桌数遵守可售量及代�
   page.setData({reservationLockId:'own-table'})
   step(1)
   assert.equal(page.data.quantity, '3')
+  page.setData({selected:{...page.data.selected,legacyInventory:true}})
+  step(1)
+  assert.equal(page.data.quantity, '4')
   page.setData({proposalId:'staff-proposal'})
   step(-1)
-  assert.equal(page.data.quantity, '3')
+  assert.equal(page.data.quantity, '4')
 })
 
 test('未出票但已扣款可核对原单，离开页面后不复制订单',()=>{

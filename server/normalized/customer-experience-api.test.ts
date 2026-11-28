@@ -186,6 +186,7 @@ describe('customer experience activity contact API', () => {
 
     expect(response.statusCode).toBe(200)
     expect(response.json()).toEqual({ data: {
+      ruleDisplay: { earning: '可攒分的餐品和酒水，单笔实付每满 20 元攒 1 分。', basis: '只计微信、现金等实付金额，优惠减免和积分抵扣部分不计入。', redemption: '已有 1 分可抵 1 元餐费。' },
       earningPolicy: { pointsNumerator: 1, pointsDenominatorMinor: 2000, pointsRoundingScope: 'order', cashRedemptionEnabled: true },
       points: expect.arrayContaining([expect.objectContaining({
         sourceKind: 'order', sourceReference: 'ORDER-PUBLIC-001',

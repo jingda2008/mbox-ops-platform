@@ -1,3 +1,4 @@
+import {checkoutPointValueMinor} from './loyalty-rule-display.js'
 import {CheckoutPointsRepository} from './checkout-points-repository.js'
 import {quoteCheckoutCart} from './checkout-cart-pricing.js'
 import {OrderRepository} from './order-repository.js'
@@ -30,8 +31,8 @@ export class CheckoutCouponQuoteRepository{
     pointsPolicyId=pointsRule?.policyId??null
     const quote=input.points===undefined
       ? await new CheckoutCouponRepository(this.tx).quote({...input,customerId:customer.id,cart,channel:'guest_qr'})
-      : await quoteCheckoutCart(new OrderRepository(this.tx,customer.id),cart,{...input,channel:'guest_qr',policy:{...DEFAULT_STACKING_POLICY,allowPoints:true,allowBundlePrice:true,allowCheckoutUpgrade:true},effects:[{id:'points',stage:'points',kind:'amount_off',value:input.points*100,unitIds:cart.lines.flatMap(line=>line.portionIds??[]),minimumSpendMinor:0}]})
-    if(input.points!==undefined && quote.price.discountMinor!==input.points*100)throw new CheckoutCartPricingError('所选积分超过本单金额，请减少积分')
+      : await quoteCheckoutCart(new OrderRepository(this.tx,customer.id),cart,{...input,channel:'guest_qr',policy:{...DEFAULT_STACKING_POLICY,allowPoints:true,allowBundlePrice:true,allowCheckoutUpgrade:true},effects:[{id:'points',stage:'points',kind:'amount_off',value:input.points*checkoutPointValueMinor,unitIds:cart.lines.flatMap(line=>line.portionIds??[]),minimumSpendMinor:0}]})
+    if(input.points!==undefined && quote.price.discountMinor!==input.points*checkoutPointValueMinor)throw new CheckoutCartPricingError('所选积分超过本单金额，请减少积分')
     const row=(await this.tx.query<{id:string}>(`INSERT INTO mbox.checkout_coupon_quotes(tenant_id,store_id,cart_id,cart_generation,cart_version,table_session_id,customer_id,subtotal_minor,discount_minor,payable_minor,currency,expires_at,request_key,request_fingerprint,points_used,points_policy_id)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+interval '2 minutes',$12,$13,$14,$15) RETURNING id`,[...this.scope,cart.id,cart.generation,cart.version,cart.tableSessionId,customer.id,quote.price.subtotalMinor,quote.price.discountMinor,quote.price.payableMinor,quote.currency,input.requestKey,fingerprint,input.points??0,pointsPolicyId])).rows[0]!
     for(const line of quote.lineAllocations){

@@ -229,6 +229,21 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       const previewSecond=()=>ticketRefundPreview(tx,second.ticket_no.toLowerCase())
       expect(await previewSecond()).toMatchObject([{id:second.id,cashStatus:'requested',refundReceiptMinor:50000,ticketClosed:false,refundedMinor:null,refundLimit:0}])
       expect(await ticketRefundPreview(tx,first.ticket_no)).toMatchObject([{id:first.id,refundLimit:50000}])
+      const paymentRefundsFor=async (query:string)=>{
+        const view=await new PostgresCashierWorkbenchQuery({run:(_scope,fn)=>fn(tx)}).get({
+          scope,employeeId:cashier,businessDate:meta.businessDate,query,limit:10,capabilities:['community.activity.cashier','refund.request'],
+        })
+        return view.activityRegistrations?.find(row=>row.id===order.id)?.payment?.refunds.map(refund=>({id:refund.id,ticketNo:refund.ticketNo}))
+      }
+      expect(await paymentRefundsFor(first.ticket_no.toLowerCase())).toEqual([])
+      expect(await paymentRefundsFor(second.ticket_no.toLowerCase())).toEqual([{id:submitted.refundId,ticketNo:second.ticket_no}])
+      expect(await paymentRefundsFor(order.registrationPublicId)).toEqual([{id:submitted.refundId,ticketNo:second.ticket_no}])
+      await tx.query('SAVEPOINT both_ticket_refunds')
+      const siblingCase=await requestTicketRefund(tx,order.id,first.id,customer,'核对同单第一张原票')
+      const siblingRefund=await submitTicketCashRefund(tx,siblingCase.caseId,employee,50000,null)
+      expect(await paymentRefundsFor(first.ticket_no.toLowerCase())).toEqual([{id:siblingRefund.refundId,ticketNo:first.ticket_no}])
+      expect(await paymentRefundsFor(second.ticket_no.toLowerCase())).toEqual([{id:submitted.refundId,ticketNo:second.ticket_no}])
+      await tx.query('ROLLBACK TO SAVEPOINT both_ticket_refunds')
       const refunds=new RefundRepository(tx)
       await refunds.approve(submitted.refundId,cashier,'核对现金收据与原票')
       await refunds.beginExecution(submitted.refundId)
@@ -1834,6 +1849,8 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
               await new CheckoutPointsRepository(tx).restoreRefund(meal.id,food.id)
               await new LoyaltyAccrualRepository(tx).reverseSucceededRefund({orderId:meal.id,paymentId:paid.id,refundId:food.id,occurredAt:new Date().toISOString()})
             }
+            const desk=(await readTables(tx,employee,true)).find(table=>table.activeSession?.id===session)?.activeSession
+            expect(desk,sequence).toMatchObject({diningOriginalMinor:26000,diningPoints:0,diningRestoredPoints:200,netCollectedAmountMinor:0})
             returned=true
           }else{
             const ticket=tickets[action==='A'?0:1]

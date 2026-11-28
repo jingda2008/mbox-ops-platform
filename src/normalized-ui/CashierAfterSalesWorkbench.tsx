@@ -1537,7 +1537,7 @@ function ActivityCashierRegistrationCard({ registration, auth, actions, busyKey,
             '活动退款申请已提交，等待非申请人复核。',
           )}>{compensation?'提交补偿退款申请':'发起整份退款'}</button>
         </div>}
-        {refund !== null && <ActivityRefundBlock
+        {refund !== null && <ActivityRefundBlock key={refund.id}
           refund={refund}
           payment={payment!}
           auth={auth}
@@ -1849,6 +1849,7 @@ function RefundBlock({
     && actions.canExecuteRefund
   const canRecordManual = refund.status === 'processing' && actions.canExecuteRefund && manualProvider
   return <div className={`cashier-refund-row is-${refund.status}`} data-staff-todo-id={`refund:${refund.id}`}>
+    {refund.ticketNo && <strong>本次退款票号 {refund.ticketNo}</strong>}
     {refund.afterSalesCase&&<section aria-label="原商品售后">
       <p>商品售后退款 · 请通过原售后单统一处理。</p>
       <button type="button" onClick={()=>setCaseOpen(true)} disabled={!refund.afterSalesCase.orderItemId}>处理原售后单</button>

@@ -102,7 +102,7 @@ function TableOrderStatusContent({ api, table, onOpenAfterSales }: TableOrderSta
       : error !== null && items.length === 0 ? <OrderDetailsErrorNotice error={error} copied={referenceCopied} onCopy={copyReference} />
         : items.length === 0 ? <p className="staff-table-order-status-empty">本桌暂时没有已提交的商品。</p>
           : <>
-            <p aria-label="本桌消费金额">餐饮原价 {orderTotal===null?'待更新':`¥${(orderTotal/100).toFixed(2)}`}
+            <p aria-label="本桌点单原价与退菜金额">点单时餐饮原价 {orderTotal===null?'待更新':`¥${(orderTotal/100).toFixed(2)}`}
               {refundedTotal!==null&&refundedTotal>0&&` · 已退款 ¥${(refundedTotal/100).toFixed(2)}`}
               {increasedAmount>0&&` · 套餐按单点价补差 ¥${(increasedAmount/100).toFixed(2)}`}
               {stoppedAmount>0&&` · 退菜减额 ¥${(stoppedAmount/100).toFixed(2)}`}

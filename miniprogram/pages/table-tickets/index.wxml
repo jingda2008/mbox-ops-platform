@@ -144,7 +144,7 @@
           </view>
           <text class="ticket-validity">有效至 {{ticket.validThrough}}</text>
         </view>
-        <text wx:if="{{ticket.refundStatus}}">{{ticket.cashZero ? '退票已办结，本次应退现金为零' : ticket.refundStatus === 'refunded' ? '已退款' : ticket.refundStatus === 'review' ? '退票待核算' : '退票办理中'}}</text>
+        <text wx:if="{{ticket.refundStatus}}">{{ticket.cashZero ? '退票已办结，本次应退现金为零' : ticket.refundStatus === 'refunded' ? '已退款' : ticket.refundDetail.cashStatus === 'failed' ? '退款失败，待核对' : ticket.refundStatus === 'review' ? '退票待核算' : '退票办理中'}}</text>
         <view wx:if="{{ticket.refundDetail}}">申请原因：{{ticket.refundDetail.reason}}<text wx:if="{{ticket.refundDetail.decision}}"> · 处理依据：{{ticket.refundDetail.decision}}</text><text wx:if="{{ticket.refundDetail.cashMinor}}"> · {{ticket.refundDetail.cashStatus==='succeeded' ? '已退票款' : '申请退回票款'}} ¥{{ticket.refundDetail.cashMinor / 100}}</text></view>
         <view wx:if="{{ticket.buyerUse}}">
           <view>请核对这张票的积分是否由你授权使用 · {{ticket.buyerUse.points}}分</view>

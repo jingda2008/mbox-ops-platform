@@ -47,6 +47,7 @@ export type CashierRefundProviderSubmissionState =
   | 'manual_review'
 
 export interface CashierWorkbenchRefund {
+  ticketNo?: string
   activityDisposition?: 'retain_fulfillment' | 'stop_unstarted' | null
   activityCustomerConfirmed?: boolean
   afterSalesCase?: {caseId:string;orderItemId:string;status:string} | null

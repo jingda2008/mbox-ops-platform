@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { filterFulfillmentQueue, tableFinancialLabel, ActionList, filterMemberBenefitTasks, memberBenefitTaskCount, normalizeMemberBenefitScanCode, prioritizeActionFact, splitReservationLoadResults, StaffActionsPanel } from './StaffActionsPanel'
+import { filterFulfillmentQueue, tableFinancialLabel, tableDiningPaidLabel, ActionList, filterMemberBenefitTasks, memberBenefitTaskCount, normalizeMemberBenefitScanCode, prioritizeActionFact, splitReservationLoadResults, StaffActionsPanel } from './StaffActionsPanel'
 import { ConfirmationDialogProvider } from '../ConfirmationDialog'
 import type { StaffActionsApiPort } from './staff-actions-api'
 import type { StaffFulfillmentData, StaffOperationsData, StaffReservation } from './types'
@@ -86,7 +86,15 @@ describe('StaffActionsPanel', () => {
     expect(css).toContain('.staff-table-tile.is-financial-unpaid')
     expect(css).toContain('.staff-table-tile.is-financial-payment_exception')
     expect(source).toContain('staff-table-spend')
-    expect(source).toContain('session.diningOriginalMinor')
+    expect(source).toContain('tableDiningPaidLabel(session)')
+    expect(source).toContain('tableDiningPaidLabel(table.activeSession)')
+  })
+
+  it('shows the current dining payment after cash and point returns on both table views', () => {
+    const refunded = {diningOriginalMinor:8000, netCollectedAmountMinor:0, diningPoints:0}
+    expect(tableDiningPaidLabel(refunded)).toBe('餐饮净实付（含积分） ¥0.00')
+    expect(tableDiningPaidLabel({netCollectedAmountMinor:1250, diningPoints:30})).toBe('餐饮净实付（含积分） ¥42.50')
+    expect(tableDiningPaidLabel({netCollectedAmountMinor:0})).toBe('餐饮净实付待更新')
   })
 
   it('announces newly arriving service or fulfillment facts on the desktop workbench', () => {

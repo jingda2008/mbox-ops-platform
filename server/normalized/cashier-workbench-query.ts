@@ -202,6 +202,7 @@ interface ActivityRegistrationRow extends Record<string, unknown> {
   payment_succeeded_at: string | null
   payment_created_at: string | null
   refund_id: string | null
+  refund_ticket_no: string | null
   refund_public_id: string | null
   refund_provider_refund_id: string | null
   refund_amount_minor: string | number | null
@@ -521,7 +522,7 @@ export class PostgresCashierWorkbenchQuery {
               payment.amount_minor AS payment_amount_minor,payment.currency AS payment_currency,
               payment.status AS payment_status_value,payment.succeeded_at::text AS payment_succeeded_at,
               payment.created_at::text AS payment_created_at,
-              refund.id AS refund_id,refund.public_id AS refund_public_id,
+              refund.id AS refund_id,refund.public_id AS refund_public_id,refund.ticket_no AS refund_ticket_no,
               refund.provider_refund_id AS refund_provider_refund_id,refund.amount_minor AS refund_amount_minor,
               refund.currency AS refund_currency,refund.status AS refund_status,
               refund.provider_submission_state AS refund_provider_submission_state,refund.reason AS refund_reason,
@@ -548,9 +549,14 @@ export class PostgresCashierWorkbenchQuery {
               ON provider_action.tenant_id=payment.tenant_id AND provider_action.store_id=payment.store_id
              AND provider_action.payment_id=payment.id
             LEFT JOIN LATERAL (
-              SELECT candidate.* FROM mbox.refunds candidate
+              SELECT candidate.*,issued.ticket_no FROM mbox.refunds candidate
+              LEFT JOIN mbox.table_ticket_refund_requests ticket_case
+                ON (ticket_case.tenant_id,ticket_case.store_id,ticket_case.refund_id)=(candidate.tenant_id,candidate.store_id,candidate.id)
+              LEFT JOIN mbox.table_tickets issued
+                ON (issued.tenant_id,issued.store_id,issued.id,issued.registration_id)=(candidate.tenant_id,candidate.store_id,ticket_case.ticket_id,registration.id)
               WHERE candidate.tenant_id=registration.tenant_id AND candidate.store_id=registration.store_id
                 AND candidate.payment_id=registration.payment_id
+                ${byTicketNumber ? 'AND issued.ticket_no=upper($4)' : ''}
               ORDER BY candidate.created_at DESC,candidate.id DESC LIMIT 1
             ) refund ON true
             LEFT JOIN mbox.employees requester
@@ -1214,6 +1220,7 @@ function mapActivityPayment(row: ActivityRegistrationRow): CashierWorkbenchPayme
     : [{
         id: row.refund_id, activityDisposition: row.refund_activity_disposition, activityCustomerConfirmed: row.refund_activity_customer_confirmed,
         publicId: requireText(row.refund_public_id, 'activity refund public id'),
+        ...(row.refund_ticket_no ? {ticketNo:row.refund_ticket_no} : {}),
         paymentId: id,
         providerRefundId: row.refund_provider_refund_id,
         amountMinor: asSafeMinor(requireMinor(row.refund_amount_minor, 'activity refund amount'), 'activity refund amount'),

@@ -157,7 +157,9 @@ export function TicketRefundDesk({api,auth,reference,onClose,searchRevision=0}:{
   </section>
 }
 
-function FailedRefundCheck({ticket,canRequest,busy,onRetry}:{ticket:RefundTicket;canRequest:boolean;busy:boolean;onRetry:(evidence:string)=>Promise<void>}){
+export function FailedRefundCheck({ticket,canRequest,busy,onRetry,eligible=true}:{ticket:Pick<RefundTicket,
+  'paymentProvider'|'paymentTransaction'|'paymentReference'|'refundPublicId'|'channelReference'|'refundReceiptMinor'>;
+  canRequest:boolean;busy:boolean;eligible?:boolean;onRetry:(evidence:string)=>Promise<unknown>}){
   const [evidence,setEvidence]=useState(''),[confirmed,setConfirmed]=useState(false)
   return <section className="ticket-retry-check" aria-label="核对失败退款">
     <h4>核对失败退款</h4>
@@ -166,7 +168,8 @@ function FailedRefundCheck({ticket,canRequest,busy,onRetry}:{ticket:RefundTicket
       {ticket.paymentProvider!=='cash' && ticket.paymentTransaction && <><dt>渠道流水</dt><dd>{ticket.paymentTransaction}</dd></>}
       <dt>原支付单</dt><dd>{ticket.paymentReference}</dd><dt>原退款单</dt><dd>{ticket.refundPublicId}</dd>
       <dt>失败回执</dt><dd>{ticket.channelReference || '回执待核对'}</dd></dl>
-    {canRequest && ticket.channelReference && <>
+    {!eligible && <p role="status">原渠道结果或失败凭据待核对，暂停重试。</p>}
+    {eligible && canRequest && ticket.channelReference && <>
       <label>核对凭据<input value={evidence} disabled={busy} maxLength={500} placeholder="填写渠道查询单号或现金交接记录" onChange={e=>{setEvidence(e.target.value);setConfirmed(false)}}/></label>
       <label className="ticket-retry-confirm"><input type="checkbox" checked={confirmed} disabled={busy || evidence.trim().length<4} onChange={e=>setConfirmed(e.target.checked)}/>已核对原渠道，确认这笔款未退给顾客</label>
       <button type="button" disabled={busy || !confirmed || evidence.trim().length<4} onClick={()=>void onRetry(evidence.trim())}>重新提交复核 · ¥{yuan(ticket.refundReceiptMinor??0)}</button>

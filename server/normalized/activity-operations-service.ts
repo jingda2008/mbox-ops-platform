@@ -1,3 +1,4 @@
+import {retryPackageCompensation} from './package-compensation-retry.js'
 import {readDraftRoster,saveDraftRoster} from './ticket-draft-roster.js'
 import {planTicketCashRefund} from './table-ticket-auto-review.js'
 import type {ActivityContactProtectionKeyring} from './personal-contact-protection.js'
@@ -187,6 +188,18 @@ export class ActivityOperationsService {
       if(merchantReason)await new StaffAccessRepository(tx).assertPermission(context.employeeId,'community.activity.manage')
       const result=await submitTicketCashRefund(tx,id,context.employeeId,amount,merchantReason)
       return {result,auditEvents:[audit(context,{action:'table_ticket.refund.submitted',objectType:'refund',objectId:result.refundId,afterData:{caseId:id,amount,merchantReason}})],outboxMessages:[]}
+    })
+  }
+
+  retryPackageRefund(context:ActivityOperationsStaffContext,id:string,failedId:string,evidence:string,key:string){
+    return staffAuthorizedCommands(this.commands,context.employeeId,'refund.request').execute({
+      scope:context.scope,operationScope:'activity.compensation.retry',idempotencyKey:key,
+      requestFingerprint:fingerprint({id,failedId,evidence,employee:context.employeeId}),
+      retainReceipt:true,resultCodec:objectCodec<{refundId:string;failedRefundId:string}>(),
+    },async tx=>{
+      const result=await retryPackageCompensation(tx,id,failedId,context.employeeId,evidence)
+      return {result,auditEvents:[audit(context,{action:'activity.compensation.retry_requested',objectType:'refund',
+        objectId:result.refundId,afterData:{registrationPublicId:id,failedId,evidence,confirmedUnpaid:true}})],outboxMessages:[]}
     })
   }
 

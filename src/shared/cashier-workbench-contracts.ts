@@ -136,6 +136,16 @@ export interface CashierWorkbenchPayment {
  */
 export interface CashierWorkbenchActivityRegistration {
   ticketNo?: string | null
+  compensationRetries?: readonly {
+    id:string
+    publicId:string
+    status:CashierRefundStatus
+    amountMinor:number
+    providerReference:string|null
+    previousPublicId:string|null
+    evidence:string|null
+    canRetry:boolean
+  }[]
   refundHold?: ActivityRefundHold
   admittedCount?: number
   reservedSeats?: number

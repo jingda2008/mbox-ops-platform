@@ -1,6 +1,6 @@
 import {providerLabel} from '../shared/payment-provider-label'
 import {TicketRefundReviewQueue} from './TicketRefundReviewQueue'
-import {TicketRefundDesk} from './TicketRefundDesk'
+import {FailedRefundCheck,TicketRefundDesk} from './TicketRefundDesk'
 import {SessionMoneySummary} from './SessionMoneySummary'
 import {refundReviewBlockReason} from '../shared/refund-review-availability'
 import {StaffTableCreditPanel} from './staff-actions/StaffTableCreditPanel'
@@ -269,6 +269,10 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
           async attempt => {
             try { return await api.postEndpoint(endpoint, attempt.body, { idempotencyKey: attempt.idempotencyKey }) }
             catch (error) {
+              if(key.startsWith('package-refund-retry-') && error instanceof NormalizedApiError && error.code==='PACKAGE_RETRY_STATE'){
+                mutationCoordinator.current.complete(attempt.signature)
+                await refreshQueue.requestConfirmed()
+              }
               if(key.startsWith('package-arrival-') && error instanceof NormalizedApiError && (error.commitDisposition==='not_committed' || ['ACTIVITY_ARRIVAL_CHANGED','ACTIVITY_ADMISSION_EXCEEDED','ACTIVITY_NOT_PAID','ACTIVITY_SERVICE_WINDOW','ACTIVITY_REFUND_PENDING'].includes(error.code))){
                 mutationCoordinator.current.complete(attempt.signature)
                 if(error.code==='ACTIVITY_ARRIVAL_CHANGED')await refreshQueue.requestConfirmed()
@@ -1409,7 +1413,25 @@ function PackageAttendance({registration,auth,busyKey,onMutation}:{
   if(!registration.ticketNo || admittedCount==null || reservedSeats==null || !['confirmed','checked_in'].includes(registration.status))return null
   const remaining=Math.max(0,reservedSeats-admittedCount),count=Number(quantity)
   const canRegister=auth.permissions.some(p=>p==='community.activity.verify'||p==='community.activity.manage')
-  return <section className="cashier-package-arrival" aria-label="原单到场登记">
+  const payment=registration.payment
+  return <>
+    {payment && registration.compensationRetries?.map(attempt=>{
+      return <div key={attempt.id}>
+        {attempt.evidence && <div className="ticket-retry-note">
+          <strong>{attempt.status==='succeeded'?'重试退款成功':('原案重试 · '+refundStatusLabel(attempt.status))} · ¥{formatAmount(attempt.amountMinor)}</strong>
+          <details><summary>查看原案核对记录</summary><p>原失败退款单 {attempt.previousPublicId}</p>
+            <p>核对凭据 {attempt.evidence}</p><p>重试退款单 {attempt.publicId}</p>
+            {attempt.providerReference && <p>本次回执 {attempt.providerReference}</p>}</details></div>}
+        {attempt.status==='failed' && <FailedRefundCheck ticket={{
+          paymentProvider:payment.provider,paymentTransaction:payment.providerTransactionId,paymentReference:payment.publicId,
+          refundPublicId:attempt.publicId,channelReference:attempt.providerReference,refundReceiptMinor:attempt.amountMinor,
+        }} canRequest={auth.permissions.includes('refund.request')} eligible={attempt.canRetry} busy={busyKey!==null}
+          onRetry={evidence=>onMutation('package-refund-retry-'+attempt.id,
+            '/api/staff/activity-operations/registrations/'+encodeURIComponent(registration.publicId)+'/compensation-retry',
+            {failedRefundId:attempt.id,confirmedUnpaid:true,evidence},'核对记录已保存，重试已提交独立复核。')}/>}
+      </div>
+    })}
+    <section className="cashier-package-arrival" aria-label="原单到场登记">
     <h4>到场登记</h4><p>套餐名额 {reservedSeats} 人 · 已到场 <b>{admittedCount}</b> 人 · 剩余 <b>{remaining}</b> 人</p>
     {registration.refundHold && <div role="status">
       {registration.refundHold.pendingMinor>0 && <p>退款办理中 ¥{formatAmount(registration.refundHold.pendingMinor)}</p>}
@@ -1420,7 +1442,8 @@ function PackageAttendance({registration,auth,busyKey,onMutation}:{
       <button type="button" disabled={busyKey!==null || !Number.isSafeInteger(count) || count<1 || count>remaining}
         onClick={()=>void onMutation('package-arrival-'+registration.id,'/api/staff/activity-operations/registrations/'+encodeURIComponent(registration.publicId)+'/arrivals',
           {arrivedCount:count,expectedAdmittedCount:admittedCount},'已在原单登记到场 '+count+' 人。')}>登记到场</button></div>}
-  </section>
+    </section>
+  </>
 }
 
 function ActivityCashierRegistrationCard({ registration, auth, actions, busyKey, expanded, onToggle, onMutation,onOpenTicket }: {

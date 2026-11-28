@@ -173,6 +173,7 @@ interface RecollectionAuthorizationRow extends Record<string, unknown> {
 
 interface ActivityRegistrationRow extends Record<string, unknown> {
   reserved_seats: number
+  compensation_retries: CashierWorkbenchActivityRegistration['compensationRetries'] | null
   refund_hold: ActivityRefundHold | null
   admitted_count: number | null
   compensation_minor: string | number | null
@@ -516,6 +517,17 @@ export class PostgresCashierWorkbenchQuery {
               registration.payment_due_at::text AS cash_ticket_due_at,registration.service_refund_disposition,
               ${settledPackageCompensationSql} AS compensation_minor,registration.reserved_seats,
               ${packageAdmittedCountSql} AS admitted_count,${packageRefundHoldSql} AS refund_hold,
+              CASE WHEN registration.admission_ticket_no IS NOT NULL THEN (
+                SELECT jsonb_agg(jsonb_build_object('id',r.id,'publicId',r.public_id,'status',r.status,'amountMinor',r.amount_minor,
+                  'providerReference',r.provider_refund_id,'previousPublicId',prior.public_id,'evidence',r.ticket_retry_evidence,
+                  'canRetry',CASE WHEN r.status='failed' THEN mbox.package_refund_failure_verified(r.tenant_id,r.store_id,r.id) ELSE false END)
+                  ORDER BY r.created_at DESC,r.id)
+                FROM mbox.refunds r LEFT JOIN mbox.refunds prior
+                  ON (prior.tenant_id,prior.store_id,prior.id)=(r.tenant_id,r.store_id,r.ticket_retry_of)
+                WHERE (r.tenant_id,r.store_id,r.payment_id)=(registration.tenant_id,registration.store_id,registration.payment_id)
+                  AND r.activity_disposition IS NOT NULL AND (r.status='failed' OR r.ticket_retry_of IS NOT NULL)
+                  AND NOT EXISTS (SELECT 1 FROM mbox.refunds successor WHERE successor.ticket_retry_of=r.id)
+              ) END AS compensation_retries,
               (SELECT COALESCE(SUM(reserved.amount_minor),0) FROM mbox.refunds reserved
                WHERE (reserved.tenant_id,reserved.store_id,reserved.payment_id)=(registration.tenant_id,registration.store_id,registration.payment_id)
                 AND (reserved.status IN('requested','approved','processing','succeeded') OR ${failedActivityRefundReservesSql('reserved')})) AS activity_refund_reserved_minor,
@@ -1195,6 +1207,7 @@ function mapRefund(
 
 function mapActivityRegistration(row: ActivityRegistrationRow): CashierWorkbenchActivityRegistration {
   return {
+    ...(row.compensation_retries && {compensationRetries:row.compensation_retries}),
     ...(row.refund_hold && {refundHold:row.refund_hold}),
     ...(row.admitted_count!=null && {admittedCount:row.admitted_count,reservedSeats:row.reserved_seats}),
     compensationMinor:row.compensation_minor==null?null:asSafeMinor(row.compensation_minor,'settled compensation'),

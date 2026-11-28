@@ -1,5 +1,6 @@
 import {ActivityRegistrationExpiryWorker} from './activity-registration-expiry-worker.js'
-import {VerifiedProviderObservationService} from './provider-verification-observation.js'
+import {retryPackageCompensation} from './package-compensation-retry.js'
+import {NormalizedProviderObservationAuthority,VerifiedProviderObservationService} from './provider-verification-observation.js'
 import {validateProductPaymentWindow} from './product-payment-window.js'
 import {PrintTicketSourceRepository,ActivityPrintHeldError} from './print-ticket-source.js'
 import {PrintSourceWorker} from './print-source-worker.js'
@@ -613,6 +614,36 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       await expect(run(repo=>repo.door(purchase.publicId,{action:'register_arrival',arrivedCount:1,expectedAdmittedCount:0},randomUUID(),employee,day))).rejects.toMatchObject({code:'ACTIVITY_REFUND_PENDING'})
       await expect(requestRefund(payment.id,{amountMinor:2000,disposition:'retain_fulfillment',customerConfirmed:true})).rejects.toThrow('remaining');
       expect(await run(repo=>repo.registration(r.id))).toMatchObject({status:'confirmed',payment_status:'paid',service_refund_disposition:null});
+      const retry=(actor:string,original=purchase.publicId)=>runner.run(scope,tx=>
+        retryPackageCompensation(tx,original,failed.id,actor,'对账凭据 TEST-002，原笔未退'))
+      await expect(retry(employee)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
+      const authority=new VerifiedProviderObservationService(runner)
+      const channel={scope,provider:'postar' as const,refundPublicId:reference,verificationKind:'active_query_binding' as const,
+        integrationRef:'local-refund-query',providerTransactionId:'RF'+reference,originalProviderTransactionId:payment.providerTransactionId!,
+        reportedAmountMinor:4000,reportedCurrency:'CNY',occurredAt:new Date().toISOString()}
+      const observationId=await authority.recordRefund({...channel,providerEventId:randomUUID(),status:'failed'})
+      await expect(retry(employee)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
+      await runner.run(scope,transaction=>new NormalizedProviderObservationAuthority().consume({...channel,transaction,observationId,
+        operation:'refund.result',observedStatus:'refund_failed',subjectPublicId:reference,idempotencyKey:randomUUID()}))
+      const other=await buy(pkg.id)
+      await pay(other)
+      await expect(retry(employee,other.publicId)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
+      const attempts=await Promise.allSettled([retry(employee),retry(approver)])
+      expect(attempts.filter(a=>a.status==='rejected')).toMatchObject([{reason:{code:'PACKAGE_RETRY_STATE'}}])
+      const accepted=attempts.find(a=>a.status==='fulfilled')!
+      const next=accepted.value.refundId
+      const saved=(await admin.query('SELECT * FROM mbox.refunds WHERE ticket_retry_of=$1',[failed.id])).rows
+      expect(saved).toMatchObject([{id:next,status:'requested',payment_id:payment.id,amount_minor:'4000',reason:failed.reason,
+        activity_disposition:'retain_fulfillment',activity_customer_confirmed:true,ticket_retry_evidence:'对账凭据 TEST-002，原笔未退'}])
+      await expect(retry(employee)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
+      await expect(requestRefund(payment.id,{amountMinor:100,disposition:'retain_fulfillment',customerConfirmed:true})).rejects.toMatchObject({code:'ACTIVITY_REFUND_REVIEW_REQUIRED'})
+      await expect(runner.run(scope,tx=>new RefundRepository(tx).approve(next,saved[0].requested_by_employee_id,'同人审批'))).rejects.toThrow()
+      // A verified success for the previous attempt freezes the replacement even after a cashier confirmed non-payment.
+      await authority.recordRefund({...channel,providerEventId:randomUUID(),status:'succeeded'})
+      const independent=saved[0].requested_by_employee_id===employee?approver:employee
+      await expect(runner.run(scope,tx=>new RefundRepository(tx).approve(next,independent,'渠道回执矛盾'))).rejects.toThrow('conclusive failure receipt')
+      expect((await admin.query('SELECT status FROM mbox.refunds WHERE id=$1',[next])).rows).toEqual([{status:'requested'}])
+
     });
 
     const cancelLegacyEntry=(publicId:string)=>runner.run(scope,tx=>new ActivityOperationsRepository(tx).transitionRegistration(publicId,'cancel','顾客申请取消未用免费报名',employee));

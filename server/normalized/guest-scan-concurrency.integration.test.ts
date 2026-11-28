@@ -150,7 +150,10 @@ integration('guest scans preserve identity and location under contention', () =>
     } finally { await application.app.close() }
   },20000)
   const clientTimeoutMs = JSON.parse(readFileSync(new URL('../../miniprogram/config/runtime-config.production.json',import.meta.url),'utf8')).mbox.requestTimeoutMs as number
-  it.each([1200, clientTimeoutMs + 1000])('reconciles four occupied tables with a %i ms hold on one cart', async holdMs => {
+  it.each([
+    {holdMs:1200,points:390}, {holdMs:clientTimeoutMs + 1000,points:390}, {holdMs:1200,points:200},
+  ])('reconciles four occupied tables with a $holdMs ms hold and $points points per checkout', async ({holdMs,points}) => {
+    const settlementPath = points === 390 ? '/points-settlement' : '/checkout'
     const guestsPerTable = 4
     const f = await fixture(4, 4 * guestsPerTable)
     const { product, application } = await orderingApplication(f.scope)
@@ -224,7 +227,7 @@ integration('guest scans preserve identity and location under contention', () =>
         const next = await fourth.read('')
         expect(next.lines).toHaveLength(0)
         const cart = await fourth.read('/lines',add(next))
-        const quote = await fourth.read('/points-quote',{...cartVersion(cart),points:390})
+        const quote = await fourth.read('/points-quote',{...cartVersion(cart),points})
         return { cart, settlement:{...cartVersion(cart),couponQuoteId:quote.id}, customer:fourth,
           mixedWinner:paid>=0?'checkout':'add' }
       }))
@@ -233,7 +236,14 @@ integration('guest scans preserve identity and location under contention', () =>
       const finished: Record<string,number> = {}
       const durations: Record<string,number> = {}
       const errors: unknown[] = []
-      const otherPointsKey = randomUUID()
+      const checkoutKeys = [randomUUID(),randomUUID()] as const
+      const orderIds:string[] = []
+      let inFlightReplayOrder: string | undefined
+      const submit = async (index:0|1) => {
+        const attempt = prepared[index]!
+        const response = await attempt.customer.read(settlementPath,attempt.settlement,checkoutKeys[index])
+        orderIds[index] = response.order.publicId
+      }
       let chain: string[] = []
       let releaseAt = 0
       let clientTimedOut = false
@@ -251,19 +261,32 @@ integration('guest scans preserve identity and location under contention', () =>
         const holderPid = (await holder.query('SELECT pg_backend_pid() AS pid')).rows[0].pid
         const locked = await holder.query("SELECT id FROM mbox.guest_shared_carts WHERE table_session_id=$1 AND status='open' FOR UPDATE",[tables[0]!.table.sessionId])
         expect(locked.rowCount).toBe(1)
-        const hot = prepared[0]!, other = prepared[1]!, ordinary = prepared[2]!, adding = prepared[3]!
-        track('hotPoints',hot.customer.read('/points-settlement',hot.settlement))
+        const ordinary = prepared[2]!, adding = prepared[3]!
+        track('hotPoints',submit(0))
         let waitingPid:number|undefined
         for (let i=0;i<150 && !waitingPid;i++) {
           waitingPid=(await admin.query('SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))',[holderPid])).rows[0]?.pid
           if(!waitingPid) await sleep(10)
         }
         expect(waitingPid,'the hot checkout must have reached the held row').toBeTruthy()
+        // Identity rewrites must still be excluded while an admitted sale holds its cart.
+        const movement = await admin.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS allowed',
+          ['table-customer-movement:'+f.scope.tenantId+':'+f.scope.storeId])
+        expect(movement.rows[0].allowed).toBe(false)
         // Simulate the client ending its wait while the already dispatched server transaction continues.
         const deadline = setTimeout(() => {clientTimedOut=true},clientTimeoutMs)
-        track('otherPoints',other.customer.read('/points-settlement',other.settlement,otherPointsKey).finally(()=>clearTimeout(deadline)))
+        track('otherPoints',submit(1).finally(()=>clearTimeout(deadline)))
         track('otherCash',ordinary.customer.read('/checkout',cartVersion(ordinary.cart)))
         track('otherAdd',adding.customer.read('/lines',add(adding.cart)))
+        if (holdMs > clientTimeoutMs) {
+          track('hotRetry',sleep(clientTimeoutMs).then(async () => {
+            const hot = prepared[0]!
+            const response = await hot.customer.call(settlementPath,hot.settlement,checkoutKeys[0])
+            expect(response.statusCode,response.body).toBe(200)
+            expect(response.json().meta.replayed).toBe(true)
+            inFlightReplayOrder = response.json().data.order.publicId
+          }))
+        }
         await sleep(holdMs)
         chain=(await admin.query(`SELECT wait_event, query LIKE '%table-customer-movement:%' AS store_movement_lock
           FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))`,[waitingPid])).rows.map(r=>
@@ -274,12 +297,24 @@ integration('guest scans preserve identity and location under contention', () =>
         holder.release()
         await Promise.all(pending)
       }
-      console.info('multi_table_cart_simulation',JSON.stringify({holdMs,mixed:prepared.map(p=>p.mixedWinner),releaseAt,finished,durations,clientTimedOut,chain,errors:errors.map(String)}))
+      console.info('multi_table_cart_simulation',JSON.stringify({holdMs,points,mixed:prepared.map(p=>p.mixedWinner),releaseAt,finished,durations,clientTimedOut,chain,errors:errors.map(String)}))
       expect(errors).toEqual([])
-      const other = prepared[1]!
-      const replay = await other.customer.call('/points-settlement',other.settlement,otherPointsKey)
-      expect(replay.statusCode,replay.body).toBe(200)
-      expect(replay.json().meta.replayed).toBe(true)
+      expect(finished.otherPoints).toBeLessThan(releaseAt)
+      expect(clientTimedOut).toBe(false)
+      if (holdMs > clientTimeoutMs) expect(inFlightReplayOrder).toBe(orderIds[0])
+      for (const index of [0,1] as const) {
+        const attempt = prepared[index]!
+        const replay = await attempt.customer.call(settlementPath,attempt.settlement,checkoutKeys[index])
+        expect(replay.statusCode,replay.body).toBe(200)
+        expect(replay.json().meta.replayed).toBe(true)
+        expect(replay.json().data.order.publicId).toBe(orderIds[index])
+        const stale = await attempt.customer.call(settlementPath,attempt.settlement)
+        expect(stale.statusCode,stale.body).toBe(409)
+        const debits = await admin.query(`SELECT source_id,points_delta FROM mbox.loyalty_point_ledger
+          WHERE tenant_id=$1 AND store_id=$2 AND membership_id=$3 AND entry_type='redeem'`,
+          [f.scope.tenantId,f.scope.storeId,attempt.customer.membership])
+        expect(debits.rows).toEqual([{source_id:attempt.settlement.couponQuoteId,points_delta:-points}])
+      }
       expect(finished.otherAdd).toBeLessThan(releaseAt)
       expect(finished.otherCash).toBeLessThan(releaseAt)
       for (const [index,{table,members}] of tables.entries()) {
@@ -287,7 +322,7 @@ integration('guest scans preserve identity and location under contention', () =>
         expect(count.rows[0].orders).toBe(index<3?2:1)
         for (const [memberIndex,member] of members.entries()) {
           const balance=await admin.query('SELECT available_points FROM mbox.loyalty_accounts WHERE membership_id=$1',[member.membership])
-          expect(balance.rows[0].available_points).toBe(index<2 && memberIndex===3?1210:1600)
+          expect(balance.rows[0].available_points).toBe(index<2 && memberIndex===3?1600-points:1600)
         }
         const cart=await members[0]!.read('')
         expect(cart.lines.length).toBe(index===3?1:0)

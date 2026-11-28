@@ -21,8 +21,9 @@ export class ChannelDistributionRepository {
   private readonly args: [string, string]
   constructor(private readonly tx: ScopedTransaction) { this.args = [tx.scope.tenantId, tx.scope.storeId] }
 
-  async lockIdentity(): Promise<void> {
-    await this.tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('table-customer-movement:'||$1::text||':'||$2::text,0))`, this.args)
+  async lockIdentity(mode: 'exclusive' | 'shared' = 'exclusive'): Promise<void> {
+    const lock = mode === 'shared' ? 'pg_advisory_xact_lock_shared' : 'pg_advisory_xact_lock'
+    await this.tx.query(`SELECT ${lock}(hashtextextended('table-customer-movement:'||$1::text||':'||$2::text,0))`, this.args)
   }
 
   async verifiedCustomer(id: string): Promise<{ id: string; family: string[]; displayName: string | null }> {

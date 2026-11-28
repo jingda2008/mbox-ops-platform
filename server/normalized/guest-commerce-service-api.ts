@@ -3,7 +3,7 @@ import {adoptAssistedPoints,readAssistedPoints} from './assisted-points-proposal
 import { NativeCommandNotCommittedError } from './command-executor.js'
 import { ChannelPricingRepository } from './channel-pricing-repository.js'
 import { ChannelDistributionRepository } from './channel-distribution-repository.js'
-import { findCheckoutPriceQuote, checkoutPriceSource } from './channel-checkout-quote.js'
+import { findCheckoutPriceQuote, lockCheckoutPriceSource } from './channel-checkout-quote.js'
 import {LoyaltyAccrualRepository} from './loyalty-accrual-repository.js'
 import {RecommendationFinancialAttributionRepository} from './recommendation-financial-attribution-repository.js'
 import {TablePrepaymentRepository,TablePrepaymentError} from './table-prepayment-repository.js'
@@ -534,7 +534,7 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     await recordSharedCartWriteAttempt(options,context,idempotencyKey,'checkout')
     const execution=await options.commandExecutor.execute<JsonObject>({scope:context.scope,operationScope:'guest.shared-cart.points-settlement',idempotencyKey,
       requestFingerprint:stableJson({customerId:context.customerId,tableSessionId:context.tableSessionId,...input}),resultCodec:{encode:value=>value,decode:value=>jsonObject(value)}},async tx=>{
-      if(input.couponQuoteId)await new ChannelDistributionRepository(tx).lockIdentity()
+      await new ChannelDistributionRepository(tx).lockIdentity('shared')
       if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()
       await requireGuestCartProtocol(tx,context.tableSessionId,2)
       const quote=await findCheckoutPriceQuote(tx,context,input.couponQuoteId!)
@@ -633,12 +633,12 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     await recordSharedCartWriteAttempt(options,context,idempotencyKey,'checkout')
     const execution=await options.commandExecutor.execute<JsonObject>({scope:context.scope,operationScope:'guest.shared-cart.prepayment-settlement',idempotencyKey,retainReceipt:true,rejectExpiredReceipt:true,authorizeReplay:async tx=>{await new TablePrepaymentRepository(tx).lock(context.tableSessionId);if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()},
       requestFingerprint:stableJson({customerId:context.customerId,tableSessionId:context.tableSessionId,...input}),resultCodec:{encode:value=>value,decode:value=>jsonObject(value)}},async tx=>{
-      if(input.couponQuoteId)await new ChannelDistributionRepository(tx).lockIdentity()
+      const source=input.couponQuoteId ? await lockCheckoutPriceSource(tx,input.couponQuoteId) : null
       const prepayment=new TablePrepaymentRepository(tx);await prepayment.lock(context.tableSessionId)
       await prepayment.assertCurrent(context.tableSessionId,input.expectedLocationVersion,input.expectedMinimumMinor)
       if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()
       await requireGuestCartProtocol(tx,context.tableSessionId,2)
-      const quote=input.couponQuoteId?await findCheckoutPriceQuote(tx,context,input.couponQuoteId):null
+      const quote=input.couponQuoteId && source ? await findCheckoutPriceQuote(tx,context,input.couponQuoteId,source) : null
       if(quote&&(!quote.current||quote.tableSessionId!==context.tableSessionId||quote.generation!==input.expectedGeneration||quote.version!==input.expectedVersion))throw new CheckoutCartPricingError('优惠报价已失效，请重新确认')
       const carts=new GuestSharedCartRepository(tx,context.customerId)
       const cart=await carts.beginCheckout(context.tableSessionId,createSharedCartPublicId(),{expectedGeneration:input.expectedGeneration,expectedVersion:input.expectedVersion,operationId:idempotencyKey,actorSessionRef:context.actorRef})
@@ -779,11 +779,11 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
       requestFingerprint,
       resultCodec: sharedCartCheckoutCodec,
     }, async (transaction) => {
-      if(input.couponQuoteId)await new ChannelDistributionRepository(transaction).lockIdentity()
+      const source=input.couponQuoteId ? await lockCheckoutPriceSource(transaction,input.couponQuoteId) : null
       if (!await lockBoundGuestCheckoutPosition(transaction, context)) throw new GuestAuthenticationRequiredError()
       await requireGuestCartProtocol(transaction, context.tableSessionId, 2)
-      if(input.couponQuoteId){
-        const quote=await findCheckoutPriceQuote(transaction,context,input.couponQuoteId)
+      if(input.couponQuoteId && source){
+        const quote=await findCheckoutPriceQuote(transaction,context,input.couponQuoteId,source)
         if(!quote.current||quote.tableSessionId!==context.tableSessionId||quote.generation!==input.expectedGeneration||quote.version!==input.expectedVersion)throw new CheckoutCartPricingError('优惠报价已失效，请重新选择优惠或按原价提交')
       }
       const repository = new GuestSharedCartRepository(transaction, context.customerId)
@@ -792,7 +792,7 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
         expectedVersion: input.expectedVersion,
         operationId: idempotencyKey,
         actorSessionRef: context.actorRef,
-        ...(input.couponQuoteId&&await checkoutPriceSource(transaction,input.couponQuoteId)==='checkout_quote'?{couponQuoteId:input.couponQuoteId}:{}),
+        ...(input.couponQuoteId && source==='checkout_quote'?{couponQuoteId:input.couponQuoteId}:{}),
       })
       const checkoutLines = checkoutLinesWithNotes(cart.lines, input.lineNotes, Boolean(input.couponQuoteId))
       const orderOutcome = await submitOrderInTransaction(transaction, {
@@ -805,7 +805,7 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
         channel: 'guest_qr',
         settlementMode: 'immediate_payment',
         lines: checkoutLines,
-        ...(input.couponQuoteId?{pricingAuthorization:{sourceType:await checkoutPriceSource(transaction,input.couponQuoteId),sourceId:input.couponQuoteId}}:{}),
+        ...(input.couponQuoteId && source ? {pricingAuthorization:{sourceType:source,sourceId:input.couponQuoteId}}:{}),
         note: input.note,
         createdByCustomerId: context.customerId,
         confirmedDuplicateOrderPublicId: input.confirmedDuplicateOrderId,

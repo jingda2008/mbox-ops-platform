@@ -7,6 +7,7 @@ const dining={subtotal:49200,usedPoints:492,held:0,restored:0,otherDiscount:0,re
 describe('guest ticket and dining bill',()=>{
   it.each([0,8000])('shows ticket and separate dining money once with additional payment %i',additional=>{
     const lines=tableBillTicketSummary([ticket],{...dining,subtotal:dining.subtotal+additional,received:additional})
+    expect(lines.find(l=>l.receiptStyle==='total')?.name).toBe('累计实付')
     expect(lines.map(l=>l.totalAmountMinor)).toEqual([50000,49200+additional,49200,additional,50000+additional,0])
     const snapshot=createPrintTicketSnapshot({kind:'order_summary',documentRole:'checkout',checkoutState:'paid',subtitle:'消费明细',
       test:true,issuedAt:'2026-11-29T00:48:20+08:00',businessDate:'2026-11-28',ticketReference:'A5-sample',tableCode:'A5',

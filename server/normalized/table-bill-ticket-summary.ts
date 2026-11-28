@@ -84,7 +84,7 @@ export function tableBillTicketSummary(tickets: readonly TicketFunds[], dining: 
   if (dining.restored) lines.push({name:`原抵扣积分已返还 ${dining.restored} 分`,quantity:1,receiptStyle:'summary'})
   row('餐饮另外实付',dining.received)
   if (dining.refunded) row('餐饮已退款',dining.refunded)
-  row(complete ? '购票与餐饮累计实付' : '可确认款项净实付',received-refunded+dining.received-dining.refunded,'total')
+  row(complete ? '累计实付' : '可确认款项净实付',received-refunded+dining.received-dining.refunded,'total')
   row('本次还需支付',dining.due)
   return lines
 }

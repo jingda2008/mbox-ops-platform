@@ -13,7 +13,7 @@ import {ItemAfterSalesPanel} from './ItemAfterSalesPanel'
 import {PaymentFinanceReviewPanel} from './PaymentFinanceReviewPanel'
 import {REFUND_PURPOSE_LABELS} from '../shared/refund-purpose'
 import {CashierDaySummary} from './CashierDaySummary'
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import {
   Check,
   ChevronRight,
@@ -370,6 +370,9 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     return ()=>{active=false;window.clearInterval(timer)}
   },[api,auth.employee.id,collectionScope,mayReadHandoffs])
   const financePanel=auth.permissions.includes('reconciliation.view')?<PaymentFinanceReviewPanel api={api} canManage={auth.permissions.includes('reconciliation.manage')}/>:null
+  const ticketLookupPanel = ticketLookup && auth.permissions.some(p => p === 'refund.request' || p === 'refund.approve')
+    ? <TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup} onClose={() => setTicketLookup('')}/>
+    : null
   return <><nav className="cashier-action-row" aria-label="账款范围">{([['workbench','收银待办'],['unsettled','未结账款'],['history','历史账单']] as const).map(([scope,label])=><button key={scope} type="button" className={collectionScope===scope?'cashier-primary-action':'cashier-secondary-action'} aria-pressed={collectionScope===scope} disabled={busyKey!==null} onClick={()=>{setCollectionScope(scope);setDebtPage(0);setPaymentState('all');setQuery('');setFromDate('');setToDate('')}}>{label}</button>)}</nav>
     {auth.permissions.includes('order.create') && <ExistingTabPoints api={api}/>}
     {view?.selectedTable && view.query===query.trim()
@@ -384,7 +387,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       <button key={row.caseId+row.orderNo} onClick={()=>{setDebtPage(0);setQuery(row.orderNo!);setCollectionScope('history');setFromDate('');setToDate('');setPaymentState('all')}}><strong className={row.step==='collect'?'cashier-ticket-supplement':undefined}>{row.step==='collect'?'顾客待补收':'原补款待查账'} ¥{(Number(row.amount)/100).toFixed(2)}</strong>{row.step==='check_receipt'?' · 请先核对原回执':''} · 原餐单 {row.orderNo}</button>:
       auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <button key={row.caseId} onClick={()=>setTicketLookup(row.ticket)}>{row.step==='issue'?'自动送审待核对':'补款已收齐，核定原案票款'} · 原票 {row.ticketNo}</button>))}
     {collectionScope==='workbench' && auth.permissions.includes('refund.approve') && view && <TicketRefundReviewQueue key={'ticket-review-'+auth.employee.id} api={api} employeeId={auth.employee.id} actions={view.actions} busy={busyKey!==null} onOpenTicket={setTicketLookup} onMutation={mutate}/>}
-    {ticketLookup && auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <div><button onClick={()=>setTicketLookup('')}>关闭原票办理单</button><TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup}/></div>}
+    {!view && ticketLookupPanel}
     {collectionScope!=='workbench'&&<div className="cashier-action-row"><label className="cashier-field"><span>起始营业日（留空不限）</span><input type="date" value={fromDate} onChange={event=>{setFromDate(event.target.value);setDebtPage(0)}}/></label><label className="cashier-field"><span>结束营业日（留空不限）</span><input type="date" value={toDate} onChange={event=>{setToDate(event.target.value);setDebtPage(0)}}/></label><p>按原营业日和原账单查询；已关闭桌次的欠款不会转给新客。</p></div>}
 
     {!view&&<CashierReadState phase={phase} message={message} onReload={()=>void load(query)}/>}
@@ -404,6 +407,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     activityFilter={activityFilter}
       activitySummary={activitySummary}
     areaOptions={areaOptions}
+    ticketLookupPanel={ticketLookupPanel}
     onOpenTicket={setTicketLookup}
     onCheckDining={async order=>{
       try {
@@ -453,6 +457,7 @@ export function CashierAfterSalesWorkbenchView({
   activityFilter = 'all',
   activitySummary = null,
   areaOptions = [],
+  ticketLookupPanel,
   initialExpandedOrderId = null,onOpenTicket,
   onSearch,
   onAreaId,
@@ -476,6 +481,7 @@ export function CashierAfterSalesWorkbenchView({
   activityFilter?: string
   activitySummary?: ActivityTodoSummary | null
   areaOptions?: readonly { id: string; name: string }[]
+  ticketLookupPanel?: ReactNode
   onOpenTicket?:(reference:string)=>void
   initialExpandedOrderId?: string | null
   onSearch(query: string): void
@@ -643,6 +649,7 @@ export function CashierAfterSalesWorkbenchView({
       />
       <button type="submit">查找</button>
     </form>
+    {ticketLookupPanel}
     {auth.permissions.includes('business_day.close') && <section className="cashier-business-day-close" aria-label="上一营业日结束处理">
       <div><strong>上一营业日结束处理</strong><small>只关闭已经结清、出品和服务均完成的桌台；有未完成事项会保留并说明原因。</small></div>
       {onClosePendingBusinessDays && <button type="button" disabled={busyKey !== null} onClick={() => void onClosePendingBusinessDays()}>

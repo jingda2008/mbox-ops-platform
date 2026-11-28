@@ -1,3 +1,4 @@
+import './ticket-refund-desk.css'
 import {useEffect,useRef,useState} from 'react'
 import type {NormalizedApiClient,StaffAuthView} from '../normalized-api'
 
@@ -11,7 +12,7 @@ interface TicketStatement {
   points:{kind:string;delta:number;remaining:number}[]
 }
 const yuan=(minor:number|string)=>(Number(minor)/100).toFixed(2)
-export function TicketRefundDesk({api,auth,reference}:{api:NormalizedApiClient;auth:Pick<StaffAuthView,'permissions'>;reference:string}){
+export function TicketRefundDesk({api,auth,reference,onClose}:{api:NormalizedApiClient;auth:Pick<StaffAuthView,'permissions'>;reference:string;onClose?:()=>void}){
   const [rows,setRows]=useState<RefundTicket[]>([]),[selected,setSelected]=useState('')
   const [revision,setRevision]=useState(0),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
   const [reason,setReason]=useState(''),[cash,setCash]=useState(''),[share,setShare]=useState('')
@@ -71,16 +72,31 @@ export function TicketRefundDesk({api,auth,reference}:{api:NormalizedApiClient;a
   const canMerchant=canRequest && auth.permissions.includes('community.activity.manage')
   const needsPlan=!personalBlocked && used>0 && cause==='customer' && !planned
   const amountField=ticket && <label>按原条款核定退票款（元）<input type="number" min={ticket.caseId?".01":"0"} max={yuan(ticket.refundLimit)} step=".01" disabled={busy} value={cash} onChange={e=>setCash(e.target.value)}/></label>
-  return <section className="cashier-refund-form" aria-label="整桌门票退票办理">
-    <strong>整桌门票退票办理</strong>
+  return <section className="ticket-refund-desk" aria-label="整桌门票退票办理">
+    <div className="ticket-refund-heading">
+      <h3>整桌门票退票办理</h3>
+      {onClose && <button type="button" aria-label="关闭原票办理单" onClick={onClose}>关闭</button>}
+    </div>
     {rows.length>1 && <label>选择原票<select disabled={busy} value={selected} onChange={e=>setSelected(e.target.value)}><option value="">请选择</option>{rows.map(r=><option key={r.id} value={r.id}>第 {r.ordinal}／{r.quantity} 张 · {r.ticketNo} · {r.name} · {r.tableName??'待排桌'} · {r.memberNo} · {r.maskedPhone}</option>)}</select></label>}
     {ticket && <>
-      <p>{ticket.name} · 第 {ticket.ordinal}／{ticket.quantity} 张 · 会员 {ticket.memberNo} · {ticket.maskedPhone} · {ticket.tableName??'待排桌'}</p>
-      <p>票号 {ticket.ticketNo} · 购票单 {ticket.orderNo}</p>
-      <p>本票实付 ¥{yuan(ticket.priceMinor)} · 原支付当前可退上限 ¥{yuan(ticket.refundLimit)}</p>
+      <div className="ticket-refund-summary">
+        <div className="ticket-refund-identity">
+          <div><span>票号</span><strong className="ticket-refund-serial">{ticket.ticketNo}</strong></div>
+          <b className="ticket-refund-position">第 {ticket.ordinal} 张／共 {ticket.quantity} 张</b>
+        </div>
+        <dl className="ticket-refund-money">
+          <div><dt>本票实付</dt><dd><small>¥</small>{yuan(ticket.priceMinor)}</dd></div>
+          <div><dt>原支付可退上限</dt><dd><small>¥</small>{yuan(ticket.refundLimit)}</dd></div>
+        </dl>
+        <div className="ticket-refund-terms"><b>购票时约定</b><span>{ticket.refundSchedule || '原单未保存可计算条款，需人工核实'}</span></div>
+      </div>
+      <dl className="ticket-refund-meta">
+        <div><dt>票档</dt><dd>{ticket.name} · {ticket.tableName ?? '待排桌'}</dd></div>
+        <div><dt>会员</dt><dd>{ticket.memberNo} · {ticket.maskedPhone}</dd></div>
+        <div><dt>购票单</dt><dd>{ticket.orderNo}</dd></div>
+      </dl>
       <p>本票赠 {ticket.giftPoints} 分 · 当前可收回 {ticket.recoverable} 分 · {ticket.detailsMissing?'补款明细待核对':`已制作完成菜品可核算 ¥${yuan(used)}`}</p>
       {used===0 && !ticket.unresolved && <p><strong>{ticket.diningChanged?'补款已重算为 ¥0.00，需发给顾客确认':ticket.awaitingZeroConsent?'零元明细已发出，待顾客确认':'菜品无需补款 ¥0.00'}</strong></p>}
-      <p>购票时约定：{ticket.refundSchedule || '原单未保存可计算条款，需人工核实'}</p>
       <button type="button" aria-expanded={showDetails} onClick={()=>setShowDetails(!showDetails)}>{showDetails?'收起核算明细':'查看核算明细'}</button>
       {showDetails && statement && <div><strong>本票原餐单</strong>{statement.originalDishes.length?statement.originalDishes.map((line,index)=><p key={index}>{line.orderNo} · {line.name} · 原价 ¥{yuan(line.priceMinor)} · {ticket.detailsMissing?'补款待核对':`已制作完成计入 ¥${yuan(line.usedMinor)}`}</p>):<p>{ticket.detailsMissing?'原餐单份次关联待核对':'无已制作完成的抵扣菜品'}</p>}
         <strong>本票积分流水</strong>{statement.points.map((line,index)=><p key={index}>本次 {line.delta>0?'+':''}{line.delta} 分 · 结余 {line.remaining} 分</p>)}</div>}

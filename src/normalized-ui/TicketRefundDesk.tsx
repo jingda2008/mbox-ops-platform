@@ -110,7 +110,7 @@ export function TicketRefundDesk({api,auth,reference,onClose,searchRevision=0}:{
           <b>同单其他票</b>
           <ul>{ticket.otherTickets.map(other => <li key={other.ticketNo}>
             <span>第 {other.ordinal} 张 · <strong>{other.ticketNo}</strong></span>
-            <span>{other.returned ? '已退票' : other.underReview ? '退票办理中' : other.admitted > 0 ? `未退票 · 已到场 ${other.admitted} 人` : '未退票 · 尚无到场登记'}</span>
+            <span>{other.returned ? '已退票' : other.underReview ? '退票办理中' : '未退票'}</span>
           </li>)}</ul>
         </div>}
         <div className="ticket-refund-terms"><b>购票时约定</b><span>{ticket.refundSchedule || '原单未保存可计算条款，需人工核实'}</span></div>

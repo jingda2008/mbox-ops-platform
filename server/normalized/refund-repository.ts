@@ -1,3 +1,4 @@
+import {reconcileLatePackageSuccess} from './package-compensation-retry.js'
 import {ActivityServiceError,assertActivityUnusedRefund} from './activity-service-repository.js'
 import {approvedFailedRefundReservesSql,failedActivityRefundReservesSql} from './refund-attempt-sql.js'
 import {fullyWaivedQuantityItemSql,unreservedOrderExcessSql} from './quantity-late-capture-refund.js'
@@ -78,6 +79,7 @@ export interface CompleteManualRefundInput {
 }
 
 export interface CompleteProviderRefundInput {
+  verifiedObservationId?: string
   refundPublicId: string
   provider: Extract<PaymentProvider, 'wechat' | 'postar'>
   providerRefundId: string
@@ -531,6 +533,15 @@ export class RefundRepository {
     if (current.status === target && current.provider_refund_id === input.providerRefundId) {
       return { refund: mapRefund(current), applied: false }
     }
+    if (current.status === 'failed' && input.succeeded && current.activity_registration_id && input.verifiedObservationId
+      && await reconcileLatePackageSuccess(this.transaction,current.id,input.verifiedObservationId,input.providerRefundId,input.refundPublicId)) {
+      const refund = await this.completeLocked(current, {
+        succeeded: true, providerRefundId: input.providerRefundId,
+        providerSnapshot: {...input.providerSnapshot, originalFailureReference:current.provider_refund_id,
+          lateSuccessObservationId:input.verifiedObservationId},
+      }, 'failed')
+      return {refund, applied:true}
+    }
     if (current.status === 'succeeded' || current.status === 'failed') {
       throw new RefundCallbackMismatchError(
         `Refund ${current.id} terminal result conflicts with the verified provider callback`,
@@ -549,8 +560,9 @@ export class RefundRepository {
   private async completeLocked(
     current: RefundRow,
     input: { succeeded: boolean; providerRefundId: string; providerSnapshot?: JsonObject },
+    expectedStatus: 'processing' | 'failed' = 'processing',
   ): Promise<Refund> {
-    if (current.status !== 'processing') {
+    if (current.status !== expectedStatus) {
       throw new RefundTransitionError(current.id, current.status, input.succeeded ? 'succeeded' : 'failed')
     }
     if (input.providerRefundId.trim().length === 0) throw new TypeError('Refund result requires providerRefundId')
@@ -566,7 +578,7 @@ export class RefundRepository {
       WHERE r.tenant_id = $1::uuid
         AND r.store_id = $2::uuid
         AND r.id = $3::uuid
-        AND r.status = 'processing'
+        AND r.status = $7
         AND p.tenant_id = r.tenant_id
         AND p.store_id = r.store_id
         AND p.id = r.payment_id
@@ -577,7 +589,7 @@ export class RefundRepository {
       current.id,
       target,
       input.providerRefundId,
-      JSON.stringify(input.providerSnapshot ?? {}),
+      JSON.stringify(input.providerSnapshot ?? {}), expectedStatus,
     ])
     const row = updated.rows[0]
     if (updated.rowCount !== 1 || row === undefined) {

@@ -373,7 +373,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     const v=(await run(tx=>ticketOfferCatalog(tx,activity)))[0]?.version??0
     const offer=await run(tx=>saveTicketOffer(tx,activity,employee,{...offerInput,expectedVersion:Number(v)}))
     const terms=(await run(publicTableTickets)).find(row=>row.id===offer.id)!
-    expect(terms.refundSchedule).toContain('首次登记到场后')
+    expect(terms.refundSchedule).not.toContain('登记到场')
     await expect(run(tx=>buyTableTickets(tx,customer,{offerId:offer.id,quantity:1,safetyVersion:terms.safetyVersion,refundVersion:'activity-refund-v1'},randomUUID(),randomUUID(),randomUUID(),protection))).rejects.toMatchObject({code:'TICKET_OFFER_CHANGED'})
     const buy=(quantity:number)=>run(tx=>buyTableTickets(tx,customer,{offerId:offer.id,quantity,safetyVersion:'activity-safety-v1',refundVersion:terms.refundVersion},randomUUID(),randomUUID(),randomUUID(),protection))
     await expect(buy(1)).rejects.toMatchObject({code:'TICKET_MEMBERSHIP_PHONE_REQUIRED'})

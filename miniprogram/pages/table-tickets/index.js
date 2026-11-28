@@ -120,8 +120,7 @@ Page({
     try{
       const result=await api.getActivityRegistrationHistory({admissionOnly:true,before})
       if(current())this.setData({admissions:(before?this.data.admissions:[]).concat(result.items.map(row=>({
-        ...row,remainingSeats:['confirmed','checked_in'].includes(row.status) && Number.isInteger(row.reservedSeats) && Number.isInteger(row.admittedCount)
-          ? Math.max(0,row.reservedSeats-row.admittedCount) : null,
+        ...row,
         pendingRefundText:row.refundHold && row.refundHold.pendingMinor>0 ? money(row.refundHold.pendingMinor) : '',
         failedRefundText:row.refundHold && row.refundHold.failedMinor>0 ? money(row.refundHold.failedMinor) : '',
         compensationText:row.compensationMinor==null?'金额待核对':money(row.compensationMinor),

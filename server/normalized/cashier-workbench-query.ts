@@ -519,14 +519,17 @@ export class PostgresCashierWorkbenchQuery {
               ${packageAdmittedCountSql} AS admitted_count,${packageRefundHoldSql} AS refund_hold,
               CASE WHEN registration.admission_ticket_no IS NOT NULL THEN (
                 SELECT jsonb_agg(jsonb_build_object('id',r.id,'publicId',r.public_id,'status',r.status,'amountMinor',r.amount_minor,
+                  'lateSuccess',r.status='succeeded' AND r.provider_snapshot ? 'lateSuccessObservationId',
                   'providerReference',r.provider_refund_id,'previousPublicId',prior.public_id,'evidence',r.ticket_retry_evidence,
                   'canRetry',CASE WHEN r.status='failed' THEN mbox.package_refund_failure_verified(r.tenant_id,r.store_id,r.id) ELSE false END)
                   ORDER BY r.created_at DESC,r.id)
                 FROM mbox.refunds r LEFT JOIN mbox.refunds prior
                   ON (prior.tenant_id,prior.store_id,prior.id)=(r.tenant_id,r.store_id,r.ticket_retry_of)
                 WHERE (r.tenant_id,r.store_id,r.payment_id)=(registration.tenant_id,registration.store_id,registration.payment_id)
-                  AND r.activity_disposition IS NOT NULL AND (r.status='failed' OR r.ticket_retry_of IS NOT NULL)
-                  AND NOT EXISTS (SELECT 1 FROM mbox.refunds successor WHERE successor.ticket_retry_of=r.id)
+                  AND r.activity_disposition IS NOT NULL AND (
+                    (r.status='succeeded' AND r.provider_snapshot ? 'lateSuccessObservationId') OR
+                    ((r.status='failed' OR r.ticket_retry_of IS NOT NULL) AND r.status<>'cancelled'
+                      AND NOT EXISTS (SELECT 1 FROM mbox.refunds successor WHERE successor.ticket_retry_of=r.id)))
               ) END AS compensation_retries,
               (SELECT COALESCE(SUM(reserved.amount_minor),0) FROM mbox.refunds reserved
                WHERE (reserved.tenant_id,reserved.store_id,reserved.payment_id)=(registration.tenant_id,registration.store_id,registration.payment_id)

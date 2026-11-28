@@ -118,14 +118,14 @@
       <text a:if="{{registration.note}}">本份备注：{{registration.note}}</text>
       <view a:if="{{!creatingPurchase && registration.hasServiceFlow && registration.canUseService}}" class="activity-service-card">
         <text class="detail-heading">{{registration.purchaseKind === 'single_dish' ? '本份加菜配送信息' : '本份套餐服务码'}}</text>
-        <text a:if="{{registration.purchaseKind !== 'single_dish'}}" class="detail-summary">到场由员工在原订单登记。办理套餐取餐或关联加菜时，可向服务点出示此码。</text>
+        <text a:if="{{registration.purchaseKind !== 'single_dish'}}" class="detail-summary">到店后由工作人员引导入座。办理套餐取餐或关联加菜时，可向服务点出示此码。</text>
         <text a:else class="detail-summary">单点沿用原票的取餐号。尚无号码时，请原票持有人到服务点出示套餐服务码，核销后领牌；付款不会提前发号或制作。</text>
         <button a:if="{{registration.purchaseKind === 'single_dish' && ownParentRegistrationPublicId}}" class="status-secondary" data-registration-id="{{ownParentRegistrationPublicId}}" onTap="selectRegistration" disabled="{{busy}}">查看我的套餐服务码</button>
         <image a:if="{{serviceCode.qrDataUrl && registration.purchaseKind !== 'single_dish'}}" class="activity-service-qr" src="{{serviceCode.qrDataUrl}}" mode="aspectFit" />
         <text a:if="{{serviceCode.service.meal}}" class="activity-meal-number">取餐号 {{serviceCode.service.meal.number}}</text>
         <text a:if="{{serviceCode.service.meal}}">{{serviceCode.service.meal.plaqueState === 'pending' ? '请到服务点领取同号号码牌' : serviceCode.service.meal.plaqueState === 'returned' ? '号码牌已归还' : '请保管同号号码牌，供送餐时核对'}}</text>
         <text a:elif="{{serviceCode}}">{{serviceCode.service.hasMeal ? '核销成功后生成取餐号，届时领取同号牌。' : '本份没有餐食，不生成取餐号。'}}</text>
-        <text a:if="{{serviceCode.service.includesAdmission}}">报名人数 {{serviceCode.service.partySize}} 人 · 已到场 {{serviceCode.service.admittedCount}} 人</text>
+        <text a:if="{{serviceCode.service.includesAdmission}}">报名人数 {{serviceCode.service.partySize}} 人</text>
         <view a:if="{{serviceCode.service.includesAdmission && !serviceCode.service.meal}}" class="activity-party-edit">
           <text>实际参加人数（{{serviceCode.service.admittedCount > 0 ? serviceCode.service.admittedCount : 1}} 至 {{serviceCode.service.maxParticipants}} 人）</text>
           <input type="number" value="{{registeredPartySizeDraft}}" maxlength="3" onInput="onRegisteredPartySizeInput" disabled="{{busy}}" />

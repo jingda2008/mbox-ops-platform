@@ -6,7 +6,7 @@ import {buyTableTickets,publicTableTickets} from './table-ticket-purchase.js'
 import {ActivityOperationsError} from './activity-operations-repository.js'
 import {proposeTicketDining,type DiningSplit} from './table-ticket-dining.js'
 import {correctTicketGift} from './table-ticket-correction.js'
-import {ticketReception,assignTicketTable,admitTicketBatch,updateTicketContact} from './table-ticket-reception.js'
+import {ticketReception,assignTicketTable,updateTicketContact} from './table-ticket-reception.js'
 import {requestTicketRefund,decideTicketCase,submitTicketCashRefund,retryFailedTicketRefund} from './table-ticket-refund.js'
 import { approveEventTicketTerms,type EventTicketTerms,saveTicketOffer, ticketOfferCatalog, type TableTicketOfferInput } from './table-ticket-offer-repository.js'
 import {readRefundApprovalLimits} from './refund-approval-limits.js'
@@ -51,7 +51,7 @@ export class ActivityOperationsService {
   serviceView(context:ActivityOperationsStaffContext,publicId:string){return this.transactions.run(context.scope,tx=>new ActivityServiceRepository(tx).view(publicId),{readOnly:true})}
   scanService(context:ActivityOperationsStaffContext,code:string){return this.transactions.run(context.scope,tx=>new ActivityServiceRepository(tx).scan(code),{readOnly:true})}
   serviceCommand(context:ActivityOperationsStaffContext,publicId:string,command:ActivityDoorCommand,key:string){return staffAuthorizedCommands(this.commands, context.employeeId, ['recover','restore_plaque'].includes(command.action) ? 'community.activity.manage' : ['community.activity.manage','community.activity.verify'], true).execute({scope:context.scope,operationScope:'activity.service.door',idempotencyKey:key,requestFingerprint:JSON.stringify({employeeId:context.employeeId,publicId,command}),resultCodec:objectCodec<import('../../src/shared/activity-service.js').ActivityServiceView>(),retainReceipt:true},async tx=>{
-    if(command.action==='admit' || command.action==='admit_and_redeem')throw new ActivityOperationsError('请在原订单手动登记到场人数。需要出餐时请单独办理餐饮。','MANUAL_ARRIVAL_REQUIRED',409)
+    if(command.action==='admit' || command.action==='admit_and_redeem' || command.action==='register_arrival')throw new ActivityOperationsError('到店由员工引导入座；套餐餐饮请单独办理。','ARRIVAL_REGISTRATION_CLOSED',409)
     const result=await new ActivityServiceRepository(tx).door(publicId,command,key,context.employeeId,context.businessDate);return {result,auditEvents:[audit(context,{action:`activity.service.${command.action}`,objectType:'community_activity_registration',objectId:publicId,afterData:{action:command.action,arrivedCount:command.arrivedCount??0}})],outboxMessages:[]}})}
 
   ticketReception(context:ActivityOperationsStaffContext,activity:string) {
@@ -64,10 +64,10 @@ export class ActivityOperationsService {
       scope:context.scope,operationScope:'expectedArrived' in input?'table_ticket.arrival':door?'table_ticket.admit':'table_ticket.contact',idempotencyKey:key,
       requestFingerprint:fingerprint({id,input,actor:context.employeeId}),retainReceipt:true,resultCodec:objectCodec<{id:string}>(),
     },async tx=>{
-      if('code' in input)throw new ActivityOperationsError('请在原票登记实际到场人数','MANUAL_ARRIVAL_REQUIRED',409)
-      const result='expectedArrived' in input?await admitTicketBatch(tx,id,input,input.quantity,context.employeeId,key):await updateTicketContact(tx,id,input.status,context.employeeId)
-      return {result,auditEvents:[audit(context,{action:door?'table_ticket.admitted':'table_ticket.contact',objectType:door?'table_ticket':'community_activity_registration',objectId:result.id,
-        afterData:'quantity' in input?{quantity:input.quantity}:{status:input.status}})],outboxMessages:[]}
+      if('quantity' in input)throw new ActivityOperationsError('到店由员工引导入座。','ARRIVAL_REGISTRATION_CLOSED',409)
+      const result=await updateTicketContact(tx,id,input.status,context.employeeId)
+      return {result,auditEvents:[audit(context,{action:'table_ticket.contact',objectType:'community_activity_registration',objectId:result.id,
+        afterData:{status:input.status}})],outboxMessages:[]}
     })
   }
 

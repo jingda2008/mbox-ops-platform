@@ -137,6 +137,7 @@ export interface CashierWorkbenchPayment {
 export interface CashierWorkbenchActivityRegistration {
   ticketNo?: string | null
   compensationRetries?: readonly {
+    lateSuccess?:boolean
     id:string
     publicId:string
     status:CashierRefundStatus

@@ -72,6 +72,11 @@ const CHECKOUT_REJECTED_BEFORE_ORDER = new Set([
   'GUEST_ORDER_RATE_LIMITED',
 ])
 
+function showPendingCheckoutNotice() {
+  wx.showToast({ title: '上一笔提交待确认，请点购物车「继续确认」', icon: 'none' })
+  return false
+}
+
 function repeatedQuantityLines(lines) {
   const grouped = new Map()
   for (const line of lines || []) {
@@ -1692,10 +1697,7 @@ Page({
   },
 
   async addProduct(event) {
-    if (this.data.checkoutLocked) {
-      wx.showToast({ title: '上一笔提交待确认，请点购物车「继续确认」', icon: 'none' })
-      return false
-    }
+    if (this.data.checkoutLocked) return showPendingCheckoutNotice()
     if (this.data.orderReady === false) return false
     const productId = event.currentTarget.dataset.id
     const product = this.data.products.find((item) => item.productId === productId)
@@ -1736,6 +1738,7 @@ Page({
   },
 
   async confirmBundleProduct(){
+    if (this.data.checkoutLocked) return showPendingCheckoutNotice()
     const product=this.data.detailProduct
     if(!product||product.productKind!=='bundle'||!this.data.detailSelectionsComplete)return
     const groups=(product.bundleChoiceGroups||[]).map((group)=>({
@@ -1895,7 +1898,7 @@ Page({
   },
 
   async changeQuantity(event) {
-    if (this.data.checkoutLocked) return
+    if (this.data.checkoutLocked) return showPendingCheckoutNotice()
     const productId = event.currentTarget.dataset.id
     const delta = Number(event.currentTarget.dataset.delta)
     const product = this.data.products.find((item) => item.productId === productId)

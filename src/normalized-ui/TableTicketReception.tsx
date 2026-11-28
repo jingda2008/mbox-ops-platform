@@ -1,3 +1,4 @@
+import {TicketReceiptButton} from './TicketReceiptButton'
 import {createPortal,flushSync} from 'react-dom'
 import './ticket-desk-slip.css'
 import {TicketRefundDesk} from './TicketRefundDesk'
@@ -6,9 +7,10 @@ import type {NormalizedApiClient} from '../normalized-api'
 
 export interface TicketContact { orderId:string;maskedPhone:string;registrationStatus:string;contactVersionPublicId:string|null }
 interface Ticket extends TicketContact {
-  id:string;orderId:string;ordinal:number;name:string;areaId:string;tableName:string|null;maskedPhone:string
-  assignableDeskIds?:string[]|null;originalReservation:string|null;originalTable:string|null;contactStatus:string;contactOwner:string|null;arrived:number
-  deskClosed:boolean;showEnded:boolean;awaitingDuringShow:boolean;startsAt:string;endsAt:string;refundedAt:string|null;effectiveTitle:string|null;moveStatus:string|null;giftPoints:number;issuedPoints:number|null;remainingPoints:number|null;correctionId:string|null;correctionReason:string|null;correctionUsed:number|null;resolution:string|null;wrongGift:boolean
+  paymentId:string|null
+  id:string;ticketNo:string;orderId:string;ordinal:number;name:string;areaId:string;tableName:string|null;maskedPhone:string
+  purchaseArea?:string;assignableDeskIds?:string[]|null;originalReservation:string|null;originalTable:string|null;contactStatus:string;contactOwner:string|null;arrived:number
+  allowWaitlist?:boolean;deskClosed:boolean;showEnded:boolean;awaitingDuringShow:boolean;startsAt:string;endsAt:string;refundedAt:string|null;effectiveTitle:string|null;moveStatus:string|null;giftPoints:number;issuedPoints:number|null;remainingPoints:number|null;correctionId:string|null;correctionReason:string|null;correctionUsed:number|null;resolution:string|null;wrongGift:boolean
   plannedRefundMinor:number|null;autoReviewError:string|null;refundCase:string|null;refundStatus:string|null;cashZero:boolean;needsReview:boolean;consumedMinor:string|null;priceMinor:number
 }
 interface Statement {
@@ -21,15 +23,15 @@ interface Statement {
 const money=(minor:number|string|null)=>'¥'+(Number(minor)/100).toFixed(2)
 const statusText:Record<string,string>={requested:'待复核',review:'待核算',approved:'已批准',processing:'处理中',succeeded:'已完成',refunded:'已退',partially_refunded:'部分已退',cancelled:'已取消',rejected:'已拒绝',pending:'待支付',failed:'失败',grant:'发放',redeem:'抵扣',restore:'退回',reverse:'冲回',expire:'到期'}
 type Queue={shows?:{id:string;activityPublicId:string;title:string;areaId:string;priceMinor:number;startsAt:string}[];orders:Ticket[];tables:{id:string;name:string;areaId:string}[]}
-export function TableTicketReception({api,activityId,initiallyOpen=false,canRefund,canManage,canCorrect,canApproveCorrection,canApproveRefund,renderContact}:{
-  initiallyOpen?:boolean
+export function TableTicketReception({api,activityId,initiallyOpen=false,canPrint,canRefund,canManage,canCorrect,canApproveCorrection,canApproveRefund,renderContact}:{
+  canPrint:boolean;initiallyOpen?:boolean
   renderContact:(contact:TicketContact)=>ReactNode
   api:NormalizedApiClient;activityId:string;canRefund:boolean;canManage:boolean;canCorrect:boolean;canApproveCorrection:boolean;canApproveRefund:boolean
 }){
   const [open,setOpen]=useState(initiallyOpen),[refresh,setRefresh]=useState(0),[working,setWorking]=useState(false)
   const [message,setMessage]=useState(''),[queue,setQueue]=useState<Queue>({orders:[],tables:[]})
   const [statement,setStatement]=useState<{id:string;data:Statement}|null>(null)
-  type DeskSlip={title:string;offer:string;desk:string;ordinal:number;orderNo:string;ticketId:string;member?:{memberNo:string;level:string;phone:string|null}}
+  type DeskSlip={title:string;offer:string;desk:string;ordinal:number;orderNo:string;ticketId:string;ticketNo:string;member?:{memberNo:string;level:string;phone:string|null}}
   const [slip,setSlip]=useState<DeskSlip|null>(null)
   async function printDesk(id:string) {
     setWorking(true)
@@ -87,18 +89,18 @@ export function TableTicketReception({api,activityId,initiallyOpen=false,canRefu
     }catch(e){setMessage(e instanceof Error?e.message:'办理失败，请核对原单')}
     finally{setWorking(false)}
   }
-  async function frontDesk(event:FormEvent<HTMLFormElement>,ticket:Ticket,door:boolean){
+  async function frontDesk(event:FormEvent<HTMLFormElement>,ticket:Ticket){
     event.preventDefault()
     const form=event.currentTarget,fields=new FormData(form)
-    const payload=door?{quantity:Number(fields.get('quantity')),code:String(fields.get('code')).toUpperCase()}:{status:fields.get('status')}
+    const payload={status:fields.get('status')}
     const fingerprint=JSON.stringify(payload)
     if(form.dataset.fingerprint!==fingerprint){form.dataset.operation=crypto.randomUUID();form.dataset.fingerprint=fingerprint}
     setWorking(true)
     try {
-      const path=door?'table-tickets/'+ticket.id+'/admit':'ticket-reception/'+encodeURIComponent(ticket.orderId)+'/contact'
+      const path='ticket-reception/'+encodeURIComponent(ticket.orderId)+'/contact'
       await api.postEndpoint('/api/staff/activity-operations/'+path,payload,{idempotencyKey:form.dataset.operation!})
-      form.reset();delete form.dataset.fingerprint;setRefresh(v=>v+1);setMessage(door?'本批已登记到场':'接待进度已保存')
-    }catch(e){setMessage(e instanceof Error?e.message:'办理失败，请核对原记录')}
+      form.reset();delete form.dataset.fingerprint;setRefresh(v=>v+1);setMessage('接待进度已保存')
+    }catch(e){setRefresh(v=>v+1);setMessage(e instanceof Error?e.message:'办理失败，请核对原记录')}
     finally{setWorking(false)}
   }
   async function disposition(event:FormEvent<HTMLFormElement>,ticket:Ticket){
@@ -158,9 +160,10 @@ export function TableTicketReception({api,activityId,initiallyOpen=false,canRefu
         <p>补款关联餐饮积分 · 发放 {daily.amounts.diningRewardEarn??0} 分 · 冲回 {daily.amounts.diningRewardReverse??0} 分</p>
         <p>赠分 {daily.amounts.points_grant??0} · 抵扣占用 {daily.amounts.points_redeem??0} · 原批次退回 {daily.amounts.points_restore??0} · 冲回 {daily.amounts.points_reverse??0} · 到期 {daily.amounts.points_expire??0}</p></div>}
     </details>}
-    {slip && createPortal(<section className="ticket-desk-slip"><h2>门票桌位确认单</h2><h1>桌号 {slip.desk}</h1><p>{slip.title} · {slip.offer}</p><p>第 {slip.ordinal} 张</p><p>购票单号 {slip.orderNo}</p><p>票号 {slip.ticketId}</p>{slip.member && <><p>购票会员 {slip.member.memberNo} · {slip.member.level}</p><p>手机号 {slip.member.phone??'未留可打印号码'}</p></>}</section>,document.body)}
+    {slip && createPortal(<section className="ticket-desk-slip"><h2>门票桌位确认单</h2><h1>桌号 {slip.desk}</h1><p>{slip.title} · {slip.offer}</p><p>第 {slip.ordinal} 张</p><p>购票单号 {slip.orderNo}</p><p>票号 {slip.ticketNo}</p>{slip.member && <><p>购票会员 {slip.member.memberNo} · {slip.member.level}</p><p>手机号 {slip.member.phone??'未留可打印号码'}</p></>}</section>,document.body)}
     {queue.orders.map(ticket=><article key={ticket.id}><strong>{ticket.name} · 第{ticket.ordinal}桌</strong>
-      <p>购票单 {ticket.orderId} · {queue.orders.find(row=>row.orderId===ticket.orderId)?.id===ticket.id?renderContact(ticket):ticket.maskedPhone} · {ticket.deskClosed?'本桌已清台':ticket.showEnded?(ticket.arrived?'场次已结束 · 已登记 '+ticket.arrived+' 人':'场次已结束 · 无到场登记'):ticket.tableName??(ticket.awaitingDuringShow?'演出已开始，请尽快排桌':'待排桌')}</p>
+      <p>票号 {ticket.ticketNo} · 购票单 {ticket.orderId} · {queue.orders.find(row=>row.orderId===ticket.orderId)?.id===ticket.id?renderContact(ticket):ticket.maskedPhone} · {ticket.deskClosed?'本桌已清台':ticket.showEnded?'场次已结束':ticket.tableName??(ticket.allowWaitlist?'等位中，请安排空桌':ticket.awaitingDuringShow?'演出已开始，请尽快排桌':'待排桌')}</p>
+      {ticket.paymentId && canPrint && queue.orders.find(row=>row.orderId===ticket.orderId)?.id===ticket.id && <TicketReceiptButton api={api} paymentId={ticket.paymentId}/>}
       {canManage && ticket.tableName && !ticket.deskClosed && !ticket.refundedAt && <button type="button" disabled={working} onClick={()=>void printDesk(ticket.id)}>打印桌位单</button>}
       {(canRefund || canApproveRefund) && <button type="button" onClick={()=>setHandling(handling===ticket.id?'':ticket.id)}>办理退票</button>}
       {handling===ticket.id && <TicketRefundDesk key={ticket.id} api={api} auth={{permissions:[...(canRefund?['refund.request']:[]),...(canApproveRefund?['refund.approve']:[]),...(canManage?['community.activity.manage']:[])]}} reference={ticket.id}/>}
@@ -171,20 +174,19 @@ export function TableTicketReception({api,activityId,initiallyOpen=false,canRefu
         {statement.data.dining.map((row,i)=><p key={row.orderNo+i}>原菜品单 {row.orderNo} · 顾客应补 {money(row.amountMinor)}{row.merchantMinor!=null && <> · 门店承担 {money(row.merchantMinor)} · {row.reason}</>} · {row.confirmedAt?'会员已确认':'待会员确认'} · {row.receipt??'尚无收款'} {statusText[row.paymentStatus??'']}{row.returns.map(back=><span key={back.receipt}> · 退款 {back.receipt} {money(back.amountMinor)} {statusText[back.status]??back.status}</span>)}</p>)}
         {statement.data.refunds.map(row=><p key={row.id}>退票 {row.receipt??row.id} · {row.zeroCash?'应退现金为零':row.receipt?money(row.cashMinor):'尚未提交渠道退款'} · {statusText[row.cashStatus??row.status]}{row.merchantAssumes && <> · 门店承担原抵扣 {money(row.consumedMinor)}</>}</p>)}
       </section>}
-      {queue.orders.find(row=>row.orderId===ticket.orderId)?.id===ticket.id && <form onSubmit={e=>void frontDesk(e,ticket,false)}><label>本单接待 · {ticket.contactOwner??'待认领'}
+      {queue.orders.find(row=>row.orderId===ticket.orderId)?.id===ticket.id && <form onSubmit={e=>void frontDesk(e,ticket)}><label>本单接待 · {ticket.contactOwner??'待认领'}
         <select key={ticket.contactStatus} name="status" defaultValue={ticket.contactStatus}><option value="waiting">待联系或交班</option><option value="claimed">接单中</option><option value="called">已电话联系</option><option value="unreachable">未接通，待回拨</option><option value="onsite">现场安排</option></select></label><button disabled={working}>更新接待</button></form>}
-      {!ticket.showEnded && ticket.tableName && !ticket.refundCase && <form onSubmit={e=>void frontDesk(e,ticket,true)}><label>客人出示的入场码<input name="code" required maxLength={12} minLength={12}/></label>
-        <label>本批到场人数<input name="quantity" type="number" min={1} step={1} required/></label><button disabled={working}>登记到场</button> 已到 {ticket.arrived} 人</form>}
       {!ticket.deskClosed && !ticket.showEnded && !ticket.tableName && !ticket.refundCase && <form onSubmit={e=>void handle(e,ticket,'assign')}>
+        {ticket.purchaseArea && <p>购票时适用区域 · {ticket.purchaseArea}</p>}
         <label>桌号<select name="tableId" required defaultValue={ticket.originalTable??''}><option value="" disabled>选择本票档可排桌号</option>
-          {queue.tables.filter(t=>t.areaId===ticket.areaId && (!ticket.assignableDeskIds || ticket.assignableDeskIds.includes(t.id))).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+          {queue.tables.filter(t=>ticket.assignableDeskIds ? ticket.assignableDeskIds.includes(t.id) : t.areaId===ticket.areaId).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
         <label>沿用原预约（如有）<input name="reservation" defaultValue={ticket.originalReservation??''}/></label><button disabled={working}>确认桌号</button>
       </form>}
       {ticket.effectiveTitle && <p>现安排 · {ticket.effectiveTitle} · {ticket.startsAt} 至 {ticket.endsAt}</p>}
       {canManage && !ticket.refundedAt && !ticket.refundCase && !ticket.arrived && <details><summary>联系购票人改期{ticket.moveStatus==='proposed'?' · 待本人确认':''}</summary>
         <form onSubmit={e=>void handle(e,ticket,'move')}><label>新场次<select name="offerId" required defaultValue=""><option value="">选择同价同区域场次</option>
           {(queue.shows??[]).filter(s=>s.areaId===ticket.areaId && s.priceMinor===ticket.priceMinor && s.activityPublicId!==activityId).map(s=><option key={s.id} value={s.id}>{s.title} · {s.startsAt}</option>)}</select></label>
-        <label>拟排桌号<select name="tableId" required>{queue.tables.filter(t=>t.areaId===ticket.areaId).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+        <label>拟排桌号<select name="tableId" required>{queue.tables.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
         <label>联系说明及变更原因<input name="reason" required minLength={2}/></label><button disabled={working}>发给购票会员确认</button></form></details>}
       {canRefund && !ticket.refundCase && <details><summary>代客申请退本票</summary><form onSubmit={e=>void handle(e,ticket,'open')}><label>联系结果及退票原因<input name="reason" required minLength={2} maxLength={500}/></label><button disabled={working}>建立原票退票案</button></form></details>}
       {ticket.correctionId && <p>原冲正申请 · {ticket.correctionReason} · 原票错户已用 {ticket.correctionUsed} 分{ticket.resolution==='merchant_assumes'?' · 申请门店承担':ticket.resolution==='buyer_use'?' · 购票会员确认消费归属':''}</p>}

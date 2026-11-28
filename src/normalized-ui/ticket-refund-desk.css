@@ -1,0 +1,124 @@
+.ticket-refund-desk {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(12px, 3vw, 20px);
+  border: 1px solid #cbd6cd;
+  border-radius: 14px;
+  background: #fffefa;
+  color: #24362d;
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  overflow-wrap: anywhere;
+}
+.ticket-refund-heading, .ticket-refund-identity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.ticket-refund-heading h3 { margin: 0; font-size: 17px; color: #233a30; }
+.ticket-refund-desk p, .ticket-refund-desk dl, .ticket-refund-desk dd { margin: 0; }
+.ticket-refund-desk button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #b6c8bc;
+  border-radius: 8px;
+  background: white;
+  color: #20513c;
+  font: inherit;
+  font-weight: 600;
+}
+.ticket-refund-desk button:disabled { background: #eeefea; color: #626b64; }
+.ticket-refund-heading button { border: none; padding-inline: 10px; background: transparent; }
+.ticket-refund-summary { overflow: hidden; border: 1px solid #bdcec3; border-radius: 11px; }
+.ticket-refund-identity { padding: 15px 16px; background: #173f34; color: #fffdf4; }
+.ticket-refund-identity span { color: #d3e4d8; font-size: 13px; }
+.ticket-refund-serial {
+  display: block;
+  margin-top: 3px;
+  font: 650 clamp(24px, 7vw, 32px)/1.15 ui-monospace, Menlo, Consolas, monospace;
+  letter-spacing: .035em;
+}
+.ticket-refund-position {
+  padding: 4px 9px;
+  border: 1px solid #77998a;
+  border-radius: 6px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.ticket-refund-money {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 16px 0;
+  background: #fff;
+}
+.ticket-refund-money > div { min-width: 0; padding: 0 clamp(8px, 3vw, 16px); }
+.ticket-refund-money > div + div { border-left: 1px solid #dce4db; }
+.ticket-refund-money dt { color: #46564d; font-size: 14px; }
+.ticket-refund-money dd {
+  margin-top: 4px;
+  color: #193f33;
+  font-size: clamp(20px, 5.9vw, 28px);
+  line-height: 1.25;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.ticket-refund-money small { margin-right: 2px; font-size: .68em; }
+.ticket-refund-terms { display: grid; gap: 3px; padding: 10px 14px; background: #f5f1e5; color: #554726; }
+.ticket-refund-terms b { font-size: 12px; }
+.ticket-refund-meta { display: grid; gap: 5px; }
+.ticket-refund-meta > div { display: grid; grid-template-columns: 3.5em minmax(0, 1fr); gap: 5px; }
+.ticket-refund-meta dt { color: #5b6b60; }
+.ticket-refund-desk label { display: grid; gap: 5px; font-weight: 600; }
+.ticket-refund-desk input, .ticket-refund-desk select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid #aabbb1;
+  border-radius: 7px;
+  background: white;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+
+.ticket-refund-receipt, .ticket-refund-siblings li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.ticket-refund-receipt {
+  padding: 9px 15px;
+  background: #e6efe8;
+  color: #1d4838;
+  font-variant-numeric: tabular-nums;
+}
+.ticket-refund-receipt strong { font-size: 19px; }
+.ticket-refund-siblings { padding: 10px 14px; border-top: 1px solid #dce4db; background: #f5f8f5; }
+.ticket-refund-siblings > b { color: #46564d; font-size: 12px; }
+.ticket-refund-siblings ul { margin: 3px 0 0; padding: 0; list-style: none; }
+.ticket-refund-siblings li + li { margin-top: 5px; }
+.ticket-refund-siblings li strong { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.ticket-refund-receipt[data-final="false"] { background: #f6eddc; color: #634516; }
+
+.ticket-retry-check { padding: 14px; margin: 10px 0; border: 1px solid #d9c5a3; border-radius: 12px; background: #fffaf0; color: #392e21; }
+.ticket-retry-check h4 { margin: 0; font-size: 18px; }
+.ticket-retry-check p, .ticket-retry-check small { font-size: 13px; line-height: 1.5; }
+.ticket-retry-check dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 5px 10px; font-size: 12px; }
+.ticket-retry-check dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
+.ticket-retry-check .ticket-retry-confirm { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 10px 0; }
+.ticket-retry-check .ticket-retry-confirm input { width: 18px; min-height: 18px; height: 18px; flex: none; }
+.ticket-retry-check button { width: 100%; }
+.ticket-retry-check small { display: block; margin-top: 6px; }
+
+.ticket-retry-check label:not(.ticket-retry-confirm) { display: grid; gap: 4px; margin-top: 10px; }
+.ticket-retry-check label:not(.ticket-retry-confirm) input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 44px; }
+.ticket-retry-note { margin: 8px 0; padding: 12px; border: 1px solid #c5d6cb; border-radius: 10px; background: #f4f8f4; overflow-wrap: anywhere; }
+.ticket-retry-note summary { padding: 6px 0; cursor: pointer; }
+.ticket-retry-note.is-pending { background: #fff7e8; border-color: #ddc18d; color: #674516; }
+.ticket-retry-note.is-pending strong { color: #704614; }

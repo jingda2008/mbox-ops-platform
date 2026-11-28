@@ -212,9 +212,9 @@ test('回访身份读取失败时隐藏原会员入场码、手机号和原单�
   await page.authorize({detail:{code:'phone-code'}})
   page.agree({detail:{value:['yes']}})
   await page.buy()
-  api.getMyTableTickets=async()=>[{totalMinor:50000,tickets:[{doorCode:'FIRST-MEMBER',expiresAt:'2027-11-23T08:00:00Z'}]}]
+  api.getMyTableTickets=async()=>[{totalMinor:50000,tickets:[{ticketNo:'A000011',expiresAt:'2027-11-23T08:00:00Z'}]}]
   await page.refresh()
-  assert.equal(page.data.mine[0].tickets[0].doorCode,'FIRST-MEMBER')
+  assert.equal(page.data.mine[0].tickets[0].ticketNo,'A000011')
   const bootstrap=api.getMiniBootstrap
   page.onHide()
   api.getMiniBootstrap=async()=>{throw Error('身份暂时无法读取')}
@@ -394,13 +394,16 @@ test('购票页切换须知不代替勾选，增减桌数遵守可售量及代�
   assert.equal(page.data.quantity, '3')
   page.setData({reservationLockId:'own-table'})
   step(1)
+  assert.equal(page.data.quantity, '3')
+  page.setData({selected:{...page.data.selected,legacyInventory:true}})
+  step(1)
   assert.equal(page.data.quantity, '4')
   page.setData({proposalId:'staff-proposal'})
   step(-1)
   assert.equal(page.data.quantity, '4')
 })
 
-test('联系门店仅复制选中原票或拨打原单客服，页面关闭后不泄露原票',()=>{
+test('未出票但已扣款可核对原单，离开页面后不复制订单',()=>{
   let menu, copied, number
   const {page,calls}=fixture(undefined,undefined,{
     showActionSheet:options=>{menu=options},
@@ -408,10 +411,10 @@ test('联系门店仅复制选中原票或拨打原单客服，页面关闭后�
     makePhoneCall:({phoneNumber})=>{number=phoneNumber},
   })
   page.visible=true
-  page.data.mine=[{registrationPublicId:'TT-ONE',name:'A区整桌票',time:'周五 20:00',quantity:3,purchaseTerms:{serviceContact:'021-12345678'},tickets:[{id:'ticket-two',number:2}]}]
-  page.contactStoreForTicket({currentTarget:{dataset:{order:'TT-ONE',ticket:'ticket-two'}}})
+  page.data.mine=[{registrationPublicId:'TT-ONE',name:'A区整桌票',time:'周五 20:00',quantity:3,purchaseTerms:{serviceContact:'021-12345678'},lateUnissued:true,tickets:[]}]
+  page.contactForUnissuedPayment({currentTarget:{dataset:{order:'TT-ONE'}}})
   menu.success({tapIndex:0})
-  assert.match(copied,/周五 20:00[\s\S]*TT-ONE[\s\S]*第 2 张／共 3 张[\s\S]*ticket-two/)
+  assert.match(copied,/周五 20:00[\s\S]*TT-ONE[\s\S]*未出票/)
   menu.success({tapIndex:1})
   assert.equal(number,'02112345678')
   page.visible=false
@@ -421,7 +424,7 @@ test('联系门店仅复制选中原票或拨打原单客服，页面关闭后�
   assert.deepEqual(calls,[])
 })
 
-test('代选和在售场次读取异常时，已识别会员仍能查票、联系门店，单独重试代选',async()=>{
+test('代选和在售场次读取异常时，已识别会员仍能查票，单独重试代选',async()=>{
   const {page,api}=fixture()
   page.onLoad({view:'mine'})
   api.getMiniBootstrap=async()=>({membership:{memberNo:'A'}})
@@ -430,7 +433,7 @@ test('代选和在售场次读取异常时，已识别会员仍能查票、联�
   api.getTableTicketOffers=async()=>{throw Error('offline')}
   api.getMyTableTickets=async()=>{
     ticketReads++
-    return ['2099-12-05','2020-01-01','2099-12-01'].map(startsAt=>({startsAt:startsAt+'T19:00:00Z',endsAt:startsAt+'T23:00:00Z',registrationPublicId:startsAt,tickets:[{doorCode:'DEMO',expiresAt:'2100-01-01'}]}))
+    return ['2099-12-05','2020-01-01','2099-12-01'].map(startsAt=>({startsAt:startsAt+'T19:00:00Z',endsAt:startsAt+'T23:00:00Z',registrationPublicId:startsAt,tickets:[{ticketNo:'A000012',expiresAt:'2100-01-01'}]}))
   }
   const loading=page.refresh()
   await new Promise(resolve=>setImmediate(resolve))
@@ -439,7 +442,7 @@ test('代选和在售场次读取异常时，已识别会员仍能查票、联�
   release([]);await loading
   api.getTicketProposals=async()=>{throw Error('offline')}
   await page.refresh()
-  assert.equal(page.data.mine[0].tickets[0].doorCode,'DEMO')
+  assert.equal(page.data.mine[0].tickets[0].ticketNo,'A000012')
   assert.match(page.data.proposalError,/代选/)
   api.getTicketProposals=async()=>[]
   await page.retryProposals()
@@ -503,28 +506,20 @@ test('购票区重试只核对记录，已有原单可定位，均不触发新�
   assert.deepEqual(calls,[])
 })
 
-test('复制同单两张票时只采用该票已接受的改期和桌号，待确认安排不写入',async()=>{
-  let action, copied
-  const {page,api}=fixture(undefined,undefined,{showActionSheet:sheet=>{action=sheet},setClipboardData:({data})=>{copied=data}})
+test('已出票的票卡逐张显示票号，按原单公示规则，不提供消费明细和退票入口',async()=>{
+  const {page,api}=fixture()
   api.getMiniBootstrap=async()=>({membership:{memberNo:'A'}})
-  api.getMyTableTickets=async()=>[{registrationPublicId:'ORDER',quantity:2,name:'中区票',startsAt:'2027-01-01T12:00:00Z',endsAt:'2027-01-01T16:00:00Z',
-    tickets:[{id:'one',number:1,tableName:'A1',move:{title:'待确认的新场',tableName:'A9'}},
-      {id:'two',number:2,tableName:'A2',currentShow:{title:'周六晚场',startsAt:'2027-01-02T12:00:00Z',endsAt:'2027-01-02T16:00:00Z'}}]}]
+  api.getMyTableTickets=async()=>[{registrationPublicId:'ORDER',quantity:2,purchaseTerms:{schedule:'门票售出后不可退票。'},
+    tickets:[{id:'one',ticketNo:'A000001',number:1},{id:'two',ticketNo:'A000002',number:2}]}]
   await page.onShow()
-  for(const id of ['two','one']){
-    page.contactStoreForTicket({currentTarget:{dataset:{order:'ORDER',ticket:id}}})
-    action.success({tapIndex:0})
-    assert.match(copied,/购票单号 ORDER/)
-    if(id==='two'){
-      assert.match(copied,/当前场次 周六晚场 · 2027-01-02 20:00 — 2027-01-03 00:00/)
-      assert.match(copied,/原购场次 2027-01-01 20:00/)
-      assert.match(copied,/桌号 A2[\s\S]*第 2 张／共 2 张[\s\S]*票号 two/)
-    }else{
-      assert.match(copied,/当前场次 2027-01-01 20:00/)
-      assert.match(copied,/桌号 A1/)
-      assert.doesNotMatch(copied,/原购场次|周六晚场|待确认的新场|A9/)
-    }
-  }
+  assert.deepEqual(Array.from(page.data.mine[0].tickets,t=>t.ticketNo),['A000001','A000002'])
+  const template=readFileSync(new URL('../miniprogram/pages/table-tickets/index.wxml',import.meta.url),'utf8')
+  assert.match(template,/item.purchaseTerms.schedule/)
+  const issued=template.slice(template.indexOf('<view wx:for="{{item.tickets}}"'))
+  assert.match(issued,/class="issued-ticket-number"[^>]*>{{ticket.ticketNo}}/)
+  assert.doesNotMatch(issued,/消费明细|联系门店|contactForUnissuedPayment|contactStoreForTicket|toggleConsumption/)
+  assert.doesNotMatch(template,/退票请联系门店|联系门店办理退票/)
+  assert.match(issued,/bindtap="confirmDining"/)
 })
 
 test('无生效协议时重读，保留当前票档与桌数并恢复手机号授权',async()=>{
@@ -559,28 +554,8 @@ test('顾客自购仅走微信，即使缓存的票档曾允许现金',async()=>
   assert.match(template,/item.paymentMethod === 'cash'/)
 })
 
-test('按票展开菜品原价及本票抵扣，收起后忽略上一张票的回包',async()=>{
-  const {page,api}=fixture()
-  page.data.member={memberNo:'M001'}
-  const select=id=>page.toggleConsumption({currentTarget:{dataset:{id}}})
-  let finish
-  api.getTicketConsumption=()=>new Promise(resolve=>{finish=resolve})
-  const previous=select('first')
-  api.getTicketConsumption=async()=>[{orderNo:'O2',used:150,restored:2,items:[{id:'dish',originalMinor:26000,discountMinor:5050}]}]
-  await select('second')
-  finish([])
-  await previous
-  assert.equal(page.data.receiptId,'second')
-  assert.equal(page.data.receipts[0].discount,'¥150.00')
-  assert.equal(page.data.receipts[0].items[0].original,'¥260.00')
-  assert.equal(page.data.receipts[0].items[0].discount,'¥50.50')
-  await select('second')
-  assert.equal(page.data.receiptId,null)
-  api.getTicketConsumption=async()=>{throw Error('offline')}
-  await select('first')
-  assert.equal(page.data.receiptStatus,'error')
-  api.getTicketConsumption=async()=>[]
-  await select('first')
-  assert.equal(page.data.receiptStatus,'ready')
-  assert.equal(page.data.receipts.length,0)
+test('微信活动详情将整桌票送到我的门票，并将通用退订和取消提示留给其他报名',()=>{
+  const template=readFileSync(new URL('../miniprogram/pages/community-detail/index.wxml',import.meta.url),'utf8')
+  assert.match(template,/<navigator wx:elif="{{registration\.serviceVersion === 4 && !creatingPurchase}}"[^>]+view=mine">查看我的门票/)
+  assert.match(template,/<block wx:if="{{registration\.serviceVersion !== 4}}">(?:(?!<\/block>)[\s\S])*取消订单请联系工作人员/)
 })

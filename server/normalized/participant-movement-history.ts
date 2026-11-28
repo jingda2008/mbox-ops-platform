@@ -8,7 +8,7 @@ export async function participantMovementHistory(tx:ScopedTransaction,employeeId
   await new StaffAccessRepository(tx).assertPermission(employeeId,TABLE_PARTICIPATION_MANAGE_PERMISSION)
   // Wait for already-running movement transactions before claiming a fresh view.
   // A not-yet-arrived network request still cannot be ruled out by an empty list.
-  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('table-customer-movement:'||$1::text||':'||$2::text,0))",[tx.scope.tenantId,tx.scope.storeId])
+  await tx.query('SELECT mbox.lock_table_position_changes(false)')
   // Permission may have changed while this read waited behind a write.
   await new StaffAccessRepository(tx).assertPermission(employeeId,TABLE_PARTICIPATION_MANAGE_PERMISSION)
   const args=[tx.scope.tenantId,tx.scope.storeId,employeeId,cursor]

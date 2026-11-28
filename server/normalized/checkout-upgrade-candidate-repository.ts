@@ -12,7 +12,7 @@ export type UpgradePreparationReason='feature_unavailable'|'cart_changed'|'alrea
 /** Rank only qualified concrete alternatives. Every selectable branch must
  * preserve the source and pass the same pricing/stock/portion gates. */
 export class CheckoutUpgradeCandidateRepository{
- constructor(private readonly tx:ScopedTransaction,private readonly observe?:(reason:UpgradePreparationReason)=>void){}
+ constructor(private readonly tx:ScopedTransaction,private readonly observe?:(reason:UpgradePreparationReason)=>void,private readonly authorizePosition?:()=>Promise<void>){}
  private report(reason:UpgradePreparationReason){try{this.observe?.(reason)}catch{/* Diagnostics must not change checkout behavior. */}}
  async prepare(input:{customerId:string;tableSessionId:string;expectedGeneration:number;expectedVersion:number;occasion:string|null;alcoholPreference:string|null;selections:readonly CheckoutCouponSelection[];requestKey:string}){
   const none=(reason:UpgradePreparationReason)=>{this.report(reason);return null}
@@ -20,6 +20,7 @@ export class CheckoutUpgradeCandidateRepository{
   const scope=[this.tx.scope.tenantId,this.tx.scope.storeId]
   const enabled=(await this.tx.query<{enabled:boolean}>(`SELECT EXISTS(SELECT 1 FROM mbox.customer_experience_features WHERE tenant_id=$1 AND store_id=$2 AND feature_code='checkout_upgrade' AND rollout_state IN('pilot','enabled') AND (effective_from IS NULL OR effective_from<=clock_timestamp()) AND (effective_until IS NULL OR effective_until>clock_timestamp())) AS enabled`,scope)).rows[0]?.enabled
   if(!enabled)return none('feature_unavailable')
+  await this.authorizePosition?.()
   const cart=await new GuestSharedCartRepository(this.tx,input.customerId).findCurrentOpen(input.tableSessionId)
   if(!cart||cart.guestWritesFrozen||cart.generation!==input.expectedGeneration||cart.version!==input.expectedVersion)return none('cart_changed')
   const prior=(await this.tx.query<{id:string;request_key:string}>('SELECT id,request_key FROM mbox.checkout_upgrade_opportunities WHERE tenant_id=$1 AND store_id=$2 AND cart_id=$3',[...scope,cart.id])).rows[0]

@@ -117,6 +117,7 @@ interface GuestSessionRow extends Record<string, unknown> {
   issued_at: string
   expires_at: string
   last_seen_at: string
+  revoke_reason?: string | null
   revoked_at: string | null
   customer_status: string
   table_session_status: string | null
@@ -138,6 +139,16 @@ export class GuestTableSessionEndedError extends Error {
   constructor() {
     super('本桌本次服务已经结束，请重新扫描桌面固定二维码')
     this.name = 'GuestTableSessionEndedError'
+  }
+}
+
+export class GuestTableTransferredError extends GuestTableSessionEndedError {
+  readonly code = 'GUEST_TABLE_TRANSFERRED'
+
+  constructor(readonly destination: string) {
+    super()
+    this.name = 'GuestTableTransferredError'
+    this.message = `本桌已转至 ${destination}，请扫描 ${destination} 桌上的桌码继续点单。`
   }
 }
 
@@ -435,6 +446,7 @@ export class GuestSessionRepository {
     | { status: 'active'; session: GuestSessionRecord }
     | { status: 'invalid'; retryAt?: string }
     | { status: 'ended' }
+    | { status: 'transferred'; destination: string }
   > {
     requireSha256(input.tokenHash, 'tokenHash')
     requireSha256(input.deviceHash, 'deviceHash')
@@ -467,7 +479,7 @@ export class GuestSessionRepository {
         table_record.display_name AS table_display_name,
         table_session.business_date::text AS business_date,
         guest.scopes, guest.issued_at::text, guest.expires_at::text,
-        guest.last_seen_at::text, guest.revoked_at::text,
+        guest.last_seen_at::text, guest.revoked_at::text, guest.revoke_reason,
         customer.status AS customer_status,
         table_session.status AS table_session_status
       FROM mbox.guest_sessions AS guest
@@ -501,6 +513,31 @@ export class GuestSessionRepository {
     const unavailableCustomer = row.customer_status !== 'active'
     const tableEnded = row.session_kind === 'table'
       && (row.table_session_status !== 'open' || !activePosition)
+    if (row.revoke_reason === 'table_location_changed' && row.revoked_at && !expired && !unavailableCustomer
+      && row.table_session_status === 'open' && row.table_code) {
+      // The move and its device-specific revocation receipt are written atomically.
+      // Only disclose the current table while this customer still occupies this visit.
+      const moved = await this.transaction.query(`
+        SELECT 1 FROM mbox.guest_session_events revoked
+        JOIN mbox.table_customer_movement_events move
+          ON (move.tenant_id,move.store_id,move.source_table_session_id,move.source_table_id,move.occurred_at)
+           = (revoked.tenant_id,revoked.store_id,revoked.table_session_id,revoked.table_id,revoked.occurred_at)
+        JOIN mbox.table_customer_movement_members moved ON moved.movement_event_id=move.id
+          AND moved.tenant_id=move.tenant_id AND moved.store_id=move.store_id
+        JOIN mbox.table_sessions visit ON visit.id=move.source_table_session_id
+          AND visit.tenant_id=move.tenant_id AND visit.store_id=move.store_id
+        JOIN mbox.table_session_customer_participations member ON member.table_session_id=visit.id
+          AND member.tenant_id=visit.tenant_id AND member.store_id=visit.store_id
+          AND member.table_id=visit.table_id AND member.left_at IS NULL
+        WHERE revoked.tenant_id=$1 AND revoked.store_id=$2 AND revoked.guest_session_id=$3
+          AND revoked.table_session_id=$4 AND revoked.event_type='guest_session.revoked'
+          AND revoked.reason_code='TABLE_LOCATION_CHANGED' AND move.movement_kind='whole_table_transfer'
+          AND moved.customer_id=member.customer_id
+          AND mbox.canonical_customer_id(member.tenant_id,member.store_id,member.customer_id)
+            = mbox.canonical_customer_id(member.tenant_id,member.store_id,$5)
+        LIMIT 1`, [this.transaction.scope.tenantId,this.transaction.scope.storeId,row.id,row.table_session_id,row.customer_id])
+      if (moved.rows.length) return { status: 'transferred', destination: row.table_code }
+    }
     if (row.revoked_at !== null || expired || unavailableCustomer || tableEnded) {
       const reasonCode = tableEnded ? 'TABLE_SESSION_ENDED'
         : expired ? 'SESSION_EXPIRED'
@@ -681,14 +718,8 @@ export class GuestSessionService {
     const expiresAt = new Date(issuedAt.getTime() + this.sessionTtlMs)
 
     return this.transactions.run(input.scope, async (transaction): Promise<TableScanResult> => {
-      // Share the existing movement/identity-merge gate. Scans may run together,
-      // while a canonical-family rewrite or employee table movement is exclusive.
-      // The rate counters, device identity and current customer are serialized
-      // by their own locks; broad SSI predicate scans need not serialize a store.
-      if (!input.availabilityOnly) await transaction.query(
-        'SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))',
-        [`table-customer-movement:${input.scope.tenantId}:${input.scope.storeId}`],
-      )
+      // Scans may overlap, but pin table positions against movement and identity merges.
+      if (!input.availabilityOnly) await transaction.query('SELECT mbox.lock_table_position_changes(false)')
       const repository = new GuestSessionRepository(transaction)
       const deviceRate = await repository.consumeRateLimit(
         'table_scan', ratePrincipal, input.availabilityOnly ? 30 : 10, 60_000,
@@ -781,6 +812,7 @@ export class GuestSessionService {
     scope: Readonly<StoreScope>
     sessionToken: string
     deviceFingerprint: string
+    purpose?: 'optional-upgrade'
   }>): Promise<GuestSessionRecord> {
     validateGuestToken(input.sessionToken)
     validateDeviceFingerprint(input.deviceFingerprint)
@@ -797,15 +829,17 @@ export class GuestSessionService {
       'guest-invalid-token-rate-v1',
       `${tokenHash}:${deviceHash}`,
     )
-    const outcome = await this.transactions.run(input.scope, (transaction) => (
-      new GuestSessionRepository(transaction).authenticate({
+    const outcome = await this.transactions.run(input.scope, async transaction => {
+      if (input.purpose === 'optional-upgrade') await transaction.query("SET LOCAL lock_timeout='150ms'")
+      return new GuestSessionRepository(transaction).authenticate({
         tokenHash,
         deviceHash,
         invalidPrincipalHash,
         now: this.now().toISOString(),
       })
-    ))
+    })
     if (outcome.status === 'active') return outcome.session
+    if (outcome.status === 'transferred') throw new GuestTableTransferredError(outcome.destination)
     if (outcome.status === 'ended') throw new GuestTableSessionEndedError()
     if (outcome.retryAt) throw new GuestSessionRateLimitError(outcome.retryAt)
     throw new GuestSessionInvalidError()

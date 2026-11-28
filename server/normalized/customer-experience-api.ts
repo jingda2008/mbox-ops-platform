@@ -1,4 +1,5 @@
 import {loyaltyRuleDisplay} from './loyalty-rule-display.js'
+import { GuestTableTransferredError } from './guest-session-repository.js'
 import {customerTicketDining} from './customer-ticket-dining.js'
 import type { DuplicateMembershipReviews } from './duplicate-membership-review.js'
 import {CheckoutCartPricingError} from './checkout-cart-pricing.js'
@@ -622,7 +623,7 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
         (SELECT f.status FROM mbox.refunds f WHERE(f.tenant_id,f.store_id,f.payment_id)=(r.tenant_id,r.store_id,r.payment_id) ORDER BY f.created_at DESC,f.id DESC LIMIT 1) AS "cashRefundStatus",
         EXISTS(SELECT 1 FROM mbox.refunds f WHERE (f.tenant_id,f.store_id,f.payment_id)=(r.tenant_id,r.store_id,r.payment_id) AND f.status NOT IN('cancelled','rejected')) AS "cashRefundPending",
         r.requested_payment_method AS "paymentMethod",r.payment_due_at AS "paymentDueAt",r.payment_status AS "paymentStatus",r.status,r.fee_amount_minor::text AS "totalMinor",o.gift_points AS "giftPoints",r.refund_policy_snapshot AS "purchaseTerms",
-        coalesce((SELECT jsonb_agg(jsonb_build_object('id',k.id,'number',k.ordinal,'tableName',tab.display_name,'deskClosed',EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id) WHERE NOT active),
+        coalesce((SELECT jsonb_agg(jsonb_build_object('id',k.id,'ticketNo',k.ticket_no,'number',k.ordinal,'tableName',tab.display_name,'deskClosed',EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id) WHERE NOT active),
           'currentShow',(SELECT jsonb_build_object('title',a.title,'startsAt',m.starts_at,'endsAt',m.ends_at) FROM mbox.ticket_reschedule_offers m JOIN mbox.community_activities a ON a.id=m.activity_id WHERE m.id=k.reschedule_id),
           'move',(SELECT jsonb_build_object('id',m.id,'title',a.title,'startsAt',m.starts_at,'endsAt',m.ends_at,'tableName',t.display_name,'reason',m.reason)
             FROM mbox.ticket_reschedule_offers m JOIN mbox.community_activities a ON a.id=m.activity_id JOIN mbox.tables t ON t.id=m.table_id
@@ -642,7 +643,7 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
             LEFT JOIN LATERAL(SELECT coalesce(sum(rb.amount_minor),0) amount FROM mbox.refunds rb
               WHERE(rb.tenant_id,rb.store_id,rb.payment_id)=(c.tenant_id,c.store_id,c.payment_id) AND rb.status='succeeded') back ON true
             WHERE (f.tenant_id,f.store_id,f.ticket_id)=(k.tenant_id,k.store_id,k.id) AND c.superseded_at IS NULL),'[]'::jsonb),
-          'doorCode',CASE WHEN k.refunded_at IS NULL AND NOT EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id) WHERE NOT active) THEN k.door_code END,'pointsPosted',own_lot.id IS NOT NULL,'remainingPoints',own_lot.remaining_points,'expiresAt',mbox.table_ticket_expiry(k.paid_at)) ORDER BY k.ordinal)
+          'pointsPosted',own_lot.id IS NOT NULL,'remainingPoints',own_lot.remaining_points,'expiresAt',mbox.table_ticket_expiry(k.paid_at)) ORDER BY k.ordinal)
           FROM mbox.table_tickets k LEFT JOIN mbox.loyalty_point_lots own_lot ON (own_lot.tenant_id,own_lot.store_id,own_lot.id,own_lot.membership_id)=(k.tenant_id,k.store_id,k.point_lot_id,p.membership_id)
           LEFT JOIN mbox.reservation_table_locks l ON (l.tenant_id,l.store_id,l.id)=(k.tenant_id,k.store_id,k.reservation_lock_id)
           LEFT JOIN mbox.tables tab ON (tab.tenant_id,tab.store_id,tab.id)=(l.tenant_id,l.store_id,mbox.ticket_current_table(l.tenant_id,l.store_id,l.id))
@@ -701,17 +702,20 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
   }))
 
   app.get<{Params:{registrationPublicId:string}}>('/public/mini/activity-registrations/:registrationPublicId/service-code',async(request,reply)=>handle(reply,async()=>{reply.header('Cache-Control','private, no-store');const context=await options.resolvePublicContext(request);return reply.send({data:await options.service.activityServiceCode(context,publicId(request.params.registrationPublicId))})}))
-  app.get<{ Querystring: { id?: string; before?: string } }>('/public/mini/activity-registration-history', async (request, reply) => handle(reply, async () => {
+  app.get<{ Querystring: { id?: string; before?: string; admissionOnly?: string } }>('/public/mini/activity-registration-history', async (request, reply) => handle(reply, async () => {
     reply.header('Cache-Control', 'private, no-store')
     const context = await options.resolvePublicContext(request)
     const { id, before } = request.query
     const rows = await options.service.activityRegistrations(context, {
       id: id === undefined ? undefined : publicId(id),
       before: before === undefined ? undefined : publicId(before),
+      ...(request.query.admissionOnly==='1' && {admissionOnly:true}),
     })
     const items = rows.slice(0, 20).map(row => {
       const { publicId, activityTitle, startsAt, endsAt, status, activityPackage } = row
-      const summary = { publicId, activityTitle, startsAt, endsAt, status, activityPackage }
+      const summary = { ...(row.ticketNo ? {ticketNo:row.ticketNo,partySize:row.partySize,admittedCount:row.admittedCount,reservedSeats:row.reservedSeats,
+        ...(row.refundHold && {refundHold:row.refundHold}),
+        ...(row.serviceRefundDisposition && {serviceRefundDisposition:row.serviceRefundDisposition,compensationMinor:row.compensationMinor})} : {}), publicId, activityTitle, startsAt, endsAt, status, activityPackage }
       if (!id) return summary
       const { activityPublicId, liveDetailAvailable, location, activityDescription, refundSummary, purchasedItems,
         partySize, registeredAt, serviceVersion, totalFeeAmountMinor, paidAmountMinor, paymentStatus, note } = row
@@ -1979,6 +1983,7 @@ function errorResponse(error: unknown): { statusCode: number; code: string; mess
 }
 
 function knownErrorResponse(error: unknown): { statusCode: number; code: string; message: string } | null {
+  if (error instanceof GuestTableTransferredError) return { statusCode: 409, code: error.code, message: error.message }
   if(error instanceof CheckoutCartPricingError)return {statusCode:409,code:'TAB_POINTS_CHANGED',message:error.message}
   if(error instanceof ActivityOperationsError)return {statusCode:error.statusCode,code:error.code,message:error.message}
   if(error instanceof ReservationConflictError)return {statusCode:409,code:'TICKET_TABLE_CONFLICT',message:'该桌已有预约，请门店重新安排，原票仍有效'}

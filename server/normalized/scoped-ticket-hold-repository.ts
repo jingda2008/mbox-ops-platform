@@ -4,7 +4,7 @@ import { lockReservationPolicy } from './reservation-policy-lock.js'
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 type HoldIdentity = { ordinal: number; reservationLockId: string }
 
-/** Local foundation. No application routes create or use scoped holds yet. */
+/** Per-unit physical reservations for a guaranteed, desk-scoped ticket purchase. */
 export class ScopedTicketHoldRepository {
   constructor(private readonly tx: ScopedTransaction) {}
 
@@ -19,27 +19,27 @@ export class ScopedTicketHoldRepository {
   }
 
   /**
-   * Closed-gate acquisition primitive: caller owns the same purchase transaction.
-   * A failure must roll back all work; no publishing/payment code calls it yet.
-   * Prelinked ordinary reservations require a separate audited conversion path.
+   * Acquire all remaining desks in the purchase transaction. An existing
+   * reservation already covers ordinal one.
    */
   async acquirePending(registrationId: string): Promise<HoldIdentity[]> {
     if (!uuid.test(registrationId)) throw new TypeError('Invalid scoped hold registration')
     const {tenantId,storeId}=this.tx.scope
     const args=[tenantId,storeId,registrationId]
     await lockReservationPolicy(this.tx)
-    const purchase=(await this.tx.query<{quantity:number;credit:number}>(`
-      SELECT p.quantity,mbox.scoped_pending_ticket_hold_credit(p.tenant_id,p.store_id,p.registration_id) AS credit
+    const purchase=(await this.tx.query<{quantity:number;offset_units:number;credit:number}>(`
+      SELECT p.quantity-(p.original_lock_id IS NOT NULL)::int AS quantity,(p.original_lock_id IS NOT NULL)::int AS offset_units,mbox.scoped_pending_ticket_hold_credit(p.tenant_id,p.store_id,p.registration_id) AS credit
       FROM mbox.table_ticket_purchases p
       JOIN mbox.scoped_ticket_offer_membership m
         ON (m.tenant_id,m.store_id,m.offer_id)=(p.tenant_id,p.store_id,p.offer_id)
       JOIN mbox.community_activity_registrations c
         ON (c.tenant_id,c.store_id,c.id)=(p.tenant_id,p.store_id,p.registration_id)
       WHERE (p.tenant_id,p.store_id,p.registration_id)=($1,$2,$3)
-        AND p.original_lock_id IS NULL AND p.quantity BETWEEN 1 AND 200
+        AND p.quantity BETWEEN 1 AND 200
         AND c.status='payment_pending' AND c.seat_hold_expires_at>statement_timestamp()
       FOR UPDATE OF c`, args)).rows[0]
     if(!purchase)throw new Error('Scoped pending hold acquisition not eligible')
+    if(!purchase.quantity)return []
     const existing=await this.list(registrationId)
     if(existing.length){
       if(existing.length===purchase.quantity&&purchase.credit===purchase.quantity)return existing
@@ -51,7 +51,6 @@ export class ScopedTicketHoldRepository {
         ON (m.tenant_id,m.store_id,m.offer_id)=(p.tenant_id,p.store_id,p.offer_id)
       JOIN mbox.tables d ON (d.tenant_id,d.store_id,d.area_id)=(m.tenant_id,m.store_id,m.area_id) AND d.id=ANY(m.table_ids)
       JOIN mbox.areas a ON (a.tenant_id,a.store_id,a.id)=(d.tenant_id,d.store_id,d.area_id)
-      JOIN mbox.ticket_table_roster r ON (r.tenant_id,r.store_id,r.table_id)=(d.tenant_id,d.store_id,d.id)
       WHERE (p.tenant_id,p.store_id,p.registration_id)=($1,$2,$3)
         AND d.status='available' AND a.status='active'
         AND NOT EXISTS (SELECT 1 FROM mbox.reservation_table_locks blocked
@@ -66,7 +65,7 @@ export class ScopedTicketHoldRepository {
     const deskIds=desks.map(desk=>desk.id)
     const locks=(await this.tx.query<{ordinal:number;reservationLockId:string}>(`
       WITH selection AS (
-        SELECT desk,position::int AS ordinal
+        SELECT desk,position::int+$5::int AS ordinal
         FROM unnest($4::uuid[]) WITH ORDINALITY selected(desk,position)
       ), purchase AS (
         SELECT p.starts_at,p.ends_at,c.customer_id,c.seat_hold_expires_at
@@ -88,12 +87,12 @@ export class ScopedTicketHoldRepository {
         CROSS JOIN purchase RETURNING id,table_id
       )
       SELECT ordinal,held.id AS "reservationLockId" FROM selection JOIN held ON held.table_id=selection.desk
-      ORDER BY ordinal`, [...args,deskIds])).rows
+      ORDER BY ordinal`, [...args,deskIds,purchase.offset_units])).rows
     if(locks.length!==purchase.quantity)throw new Error('Scoped pending hold window expired')
     await this.tx.query(`
       INSERT INTO mbox.scoped_ticket_hold_identity(tenant_id,store_id,registration_id,ordinal,reservation_lock_id)
-      SELECT $1,$2,$3,position::int,id FROM unnest($4::uuid[]) WITH ORDINALITY held(id,position)`,
-      [...args,locks.map(lock=>lock.reservationLockId)])
+      SELECT $1,$2,$3,position::int+$5::int,id FROM unnest($4::uuid[]) WITH ORDINALITY held(id,position)`,
+      [...args,locks.map(lock=>lock.reservationLockId),purchase.offset_units])
     return locks
   }
 

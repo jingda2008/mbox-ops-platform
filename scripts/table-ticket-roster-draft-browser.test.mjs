@@ -22,6 +22,7 @@ let rows=[
   {...base,areaId:'new',areaName:'新桌区',ticketTables:[],rosterConfigured:false},
   {...base,areaId:'empty',areaName:'空区域',ticketTables:[]},
 ]
+if(location.search.includes('picker'))rows=rows.map(row=>({...row,physicalTables:row.ticketTables}))
 let requests=[]
 const api={
   getEndpoint:async(path)=>path.endsWith('/draft-roster/new')?{data:{revision:'1',desks:[{id:a,code:'N01',fixed:false,selected:rows.find(r=>r.areaId==='new').ticketTables.length>0}]}}:{data:structuredClone(rows)},
@@ -32,9 +33,9 @@ const api={
       return {data:{areaId:'new',tableIds:body.tableIds}}
     }
     requests.push(body)
-    if(body.status !== 'draft')throw Error('非草稿调用')
-    rows=rows.map(row=>row.areaId===body.areaId?{...row,id:'draft',version:(row.version??0)+1,status:'draft',name:body.name,
-      priceMinor:body.priceMinor,giftPoints:body.giftPoints,draftTableIds:body.draftTableIds}:row)
+    if(!['published','draft'].includes(body.status))throw Error('无效状态')
+    rows=rows.map(row=>row.areaId===body.areaId?{...row,id:'draft',version:(row.version??0)+1,status:body.status,allowWaitlist:body.allowWaitlist,name:body.name,
+      usageDeskIds:body.usageDeskIds,areaLabels:body.areaLabels,saleQuota:body.saleQuota,priceMinor:body.priceMinor,giftPoints:body.giftPoints,draftTableIds:body.draftTableIds}:row)
     document.querySelector('output').textContent=JSON.stringify(requests)
     return {data:{}}
   },
@@ -50,7 +51,7 @@ test('desktop and mobile explicitly select and persist only confirmed tables; st
     resolveId(id){if(id===testPath+'.tsx')return id},
     load(id){if(id===testPath+'.tsx')return fixture},
     configureServer(vite){vite.middlewares.use(testPath,async(req,res,next)=>{
-      if(req.originalUrl!==testPath)return next()
+      if(req.originalUrl.split('?')[0]!==testPath)return next()
       res.setHeader('Content-Type','text/html; charset=utf-8')
       res.end(await vite.transformIndexHtml(testPath,'<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width, initial-scale=1"><body style="max-width:760px;margin:8px"><div id="root"></div><script type="module" src="'+testPath+'.tsx"></script></body></html>'))
     })},
@@ -67,9 +68,10 @@ test('desktop and mobile explicitly select and persist only confirmed tables; st
         const save=page.getByRole('button',{name:'保存草稿',exact:true})
         await save.waitFor()
         assert.equal(await page.getByText(/OLD9[89]|99 桌/).count(),0)
-        assert.equal(await page.getByRole('button',{name:/发布|上架/}).count(),0)
+        assert.equal(await page.getByRole('button',{name:'保存并发布票档'}).count(),1)
         assert.equal(await page.getByRole('checkbox',{name:'A01',exact:true}).isChecked(),false)
         await page.getByLabel('每桌售价（元）').fill('500')
+        await page.getByLabel('本场本票档总张数（含已售）').fill('100')
         await save.click()
         await page.getByRole('status').filter({hasText:'至少选择一桌'}).waitFor()
         assert.equal(await page.locator('output').textContent(),'[]')
@@ -106,11 +108,27 @@ test('desktop and mobile explicitly select and persist only confirmed tables; st
         await page.getByRole('status').filter({hasText:'本区名单已保存'}).waitFor()
         assert.equal(await page.getByLabel('N01',{exact:true}).isChecked(),false)
         await page.getByLabel('N01',{exact:true}).check()
-        assert.equal(await page.getByRole('button',{name:'保存并发布票档'}).count(),0)
+        await page.getByLabel('每张赠送积分').fill('0')
+        await page.getByLabel('本场本票档总张数（含已售）').fill('100')
+        await page.getByRole('button',{name:'保存并发布票档'}).click()
+        await page.getByRole('status').filter({hasText:'票档版本已发布'}).waitFor()
+        assert.equal(JSON.parse(await page.locator('output').textContent()).at(-1).saleQuota,100)
+        assert.deepEqual(JSON.parse(await page.locator('output').textContent()).at(-1).draftTableIds,['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'])
+        assert.equal(await page.getByRole('button',{name:'保存并发布票档'}).count(),1)
+        await page.goto('http://127.0.0.1:'+port+testPath+'?picker')
+        await page.getByText('室内（已选 0）',{exact:true}).click()
+        await page.getByLabel('A01',{exact:true}).check()
+        await page.getByText('贵宾区（已选 0）',{exact:true}).click()
+        await page.getByLabel('V01',{exact:true}).check()
+        await page.getByLabel('区域标签',{exact:true}).fill('VIP区域、舞台区域')
+        await page.getByLabel('本场本票档总张数（含已售）').fill('50')
+        await page.getByLabel('每桌售价（元）').fill('500')
         await save.click()
         await page.getByRole('status').filter({hasText:'票档草稿已保存'}).waitFor()
-        assert.deepEqual(JSON.parse(await page.locator('output').textContent()).at(-1).draftTableIds,['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'])
-        assert.equal(await page.getByRole('button',{name:/发布|上架/}).count(),0)
+        const mixed=JSON.parse(await page.locator('output').textContent()).at(-1)
+        assert.equal(mixed.saleQuota,50)
+        assert.deepEqual(mixed.areaLabels,['VIP区域','舞台区域'])
+        assert.deepEqual(mixed.usageDeskIds,['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','cccccccc-cccc-4ccc-8ccc-cccccccccccc'])
       }finally{await page.close()}
     }
   }finally{await browser?.close();await server.close()}

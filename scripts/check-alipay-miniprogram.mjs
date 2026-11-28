@@ -140,7 +140,8 @@ const wechatPolicyTemplateDivergences = {
   // Freeze this reviewed addition while retaining all Alipay syntax, handler, style and API guards.
   'pages/profile-notifications/index': { wechat: '2c52219ebe17c25c2c539fa0f19c7e1908f1eb3dc7d9d714d0a10e6cba74876b', alipay: '3968ed9454102f463e26a0aab169f895fac5e1d57fad0bc0e13475ed773d496c' },
   'pages/member-center/index': {"wechat": "7dbfe56ea18bae3db3cb72002ad0582690e646f6b5710c2693ef18412e61d8d4", "alipay": "b63676d88ddde7184c64edc094a21e584d6d2221f0b620a66a05a88efa66b2c7", "wechatStyle": "1805410a89f4ed7daf9f203b03ffce39e0520c943ef6fe0e06396de68b01b09b", "alipayStyle": "97bc2e2aacf0ace0629c8f2de495ba0426909ff3f717dda9a5b821b9f66010b8"},
-  'pages/home/index': {"wechat": "acb7a4220bb51bdeaea146ef9680a9c585f30c8a9a2a15912d59fc787e1b6c3c", "alipay": "5d0b08ce22d6e10ef63e443e04f29c99c8027e59c833e645cb6fc64145a5f725"},
+  // Both homes now defer loading list images and omit empty performer biographies.
+  'pages/home/index': {"wechat": "41960eaf36634433306150f539a61e3c9f6081379ce6962d640a1b3928370667", "alipay": "8e4085cc9852574e289ccc441f3b17b5395e6e08fcff300cf2d058ea1ab9c374"},
   // 2026-10-20: identical quantity review added on both platforms; pre-existing platform differences retained.
   // 2026-10-19: reviewed WeChat-only menu-entry invitation with explicit phone consent; Alipay stays frozen.
   // 2026-10-11: both docks retain the original checkout recovery action even for an empty/frozen cart.
@@ -149,9 +150,12 @@ const wechatPolicyTemplateDivergences = {
   // 2026-11-08: both platforms show concise selling windows and flexible card footers; existing platform-specific policy blocks remain reviewed.
   // 2026-11-16: both platforms retain review-required amounts and show zero-due order confirmation; prior policy differences remain.
   // The WeChat detail page routes each table ticket to its own original after-sales entry.
-  'pages/community-detail/index': {wechat:'60954ca7930fd30e515852d2193f11a812c01f766733743faa7f0d8df609d786', alipay:'d97f851a0ea6450fcc273a0896c05ea440b1c0c71131ca386477166752d2e692'},
+  // Admission numbers match. WeChat uses its shared stepper and native checkbox styles.
+  // Both detail pages use staff-guided seating and show the purchased party size.
+  'pages/community-detail/index': {wechat:'7213927de48abda2814c42691921522e91600aa2b777dca63d47d9fb718f45ac', alipay:'e0740b640f1000f8d6f5c51ab013c6037b70a28d0fab004ca2732e0c8f93514f', wechatStyle:'81851e0251b6341981719a6efdf0ac3b4711aebd509cb7488e9a4bdd7da12134', alipayStyle:'03fd7b00fe2d6b67be20e8ece3d5d4145d3f65ab2e8f8f25b65dcefa70e67305'},
   'pages/order/index': {"wechat": "c4da0446f0c58a8b2918975b4d6f0c026a508c9d95db61f22baca51ac8a4dfb6", "alipay": "bdf6e09103154d227ebc7d59403be0a85a8a4c412381a49bfd94261bf6750ef5", "wechatStyle": "e090bf9680b5384e38b889b53d45d225bcf5a976d7c50193a89cfe5a990cd0ea", "alipayStyle": "0d47df0aabd911b2535543e9bf257f12d34a76664610b5109fd1d7800b530b58"},
-  'pages/profile/index': {"wechat": "346b792816f79d18019222b4a522a1a5bc96fc3b5fec880f1f2b79b705adf85b", "alipay": "d2722a8b17622c065c6da8b1cc2be0c573f2f81aea681556c919abfad40969b3", "wechatStyle": "1fa5c72e694bc5efb80f28f0a50f92d69d60a552612309ac86206701e162c424", "alipayStyle": "0a138379f29010351fca2d688e41fbf3b8be6c7f0a9933de31c919dabf4f6e23"},
+  // The WeChat member ticket shortcut uses the numbered-ticket wallet. Alipay keeps its existing account and order-history entries.
+  'pages/profile/index': {"wechat": "83bca065839186f5d86f526aea88e592afb8d09748331f2241d704b57667b50e", "alipay": "d2722a8b17622c065c6da8b1cc2be0c573f2f81aea681556c919abfad40969b3", "wechatStyle": "1fa5c72e694bc5efb80f28f0a50f92d69d60a552612309ac86206701e162c424", "alipayStyle": "0a138379f29010351fca2d688e41fbf3b8be6c7f0a9933de31c919dabf4f6e23"},
   // Recommended table tickets link to the WeChat-only ticket checkout.
   'pages/community/index': {"wechat": "b5fef2f8ee48dbdfa23841144fb5d1df50b98721fc343a08729b8241348b6fd3", "alipay": "31652fbffa072e0ab56f52acd7fb99793ccab3066bdd39c045d2669ee25c8d2f"},
   'pages/reservations/index': {"wechat": "b2c4aaa0f832ac6cc3bd4ae3d85ad070f1404729af5e6ce44c687ce02f3c140c", "alipay": "20ea996ef29943ff51451163ce61a96ab42de0b022aa3e7cf6583a2ede3a0a9f"},

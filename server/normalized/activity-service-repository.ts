@@ -1,3 +1,4 @@
+import {activityRefundHoldPredicate} from './activity-package-summary-sql.js'
 import { randomUUID } from 'node:crypto';
 import { refreshActivityMealNumber } from './activity-service-number.js';
 import type { ActivityDoorCommand, ActivityProductionCommand, ActivityProductionResult, ActivityServiceLine, ActivityServiceView } from '../../src/shared/activity-service.js';
@@ -17,6 +18,7 @@ export function parseActivityCredential(code: string) {
 interface Registration extends Record<string, unknown> {
     id: string;
     public_id: string;
+    admission_ticket_no: string | null;
     service_version: number;
     service_has_meal: boolean;
     fee_amount_minor: string | number;
@@ -58,12 +60,21 @@ export class ActivityServiceRepository {
             fail('此订单使用原活动承诺，请在原活动记录办理', 'ACTIVITY_LEGACY_SERVICE');
         return row;
     }
-    async scan(code: string) { const credential = parseActivityCredential(code), r = await this.registration(credential.publicId); this.checkCredential(r, code); return this.view(r.public_id); }
+    async scan(code: string) {
+        const credential = parseActivityCredential(code), r = await this.registration(credential.publicId);
+        this.checkCredential(r, code);
+        this.assertNotRefunded(r);
+        return this.registrationView(r);
+    }
+    private assertNotRefunded(r: Registration) {
+        if (r.status === 'refunded') fail('本份套餐已整份退款，原核销码已失效。', 'ACTIVITY_NOT_PAID');
+    }
     private checkCredential(r: Registration, code: string | undefined) {
         if (!code || activityCredential(r.public_id, r.credential_token) !== code.trim())
             throw new ActivityServiceError('核销凭证无效，请重新扫描套餐码', 'ACTIVITY_CREDENTIAL_INVALID', 403);
     }
     private assertPaid(r: Registration) {
+        this.assertNotRefunded(r);
         if (!(r.payment_status === 'paid' || (r.payment_status === 'refunded' && r.service_refund_disposition !== null) || (r.payment_status === 'not_required' && Number(r.fee_amount_minor) === 0)) || !['confirmed', 'checked_in'].includes(r.status))
             fail('付款、退款或报名状态已变化，请核对原订单', 'ACTIVITY_NOT_PAID');
     }
@@ -75,7 +86,10 @@ export class ActivityServiceRepository {
             fail(meal ? '当前不在餐饮核销服务时间内' : '当前不在活动入场时间内', 'ACTIVITY_SERVICE_WINDOW');
     }
     async view(publicId: string): Promise<ActivityServiceView> {
-        const r = await this.registration(publicId), admitted = Number((await this.tx.query<{
+        return this.registrationView(await this.registration(publicId));
+    }
+    private async registrationView(r: Registration): Promise<ActivityServiceView> {
+        const admitted = Number((await this.tx.query<{
             n: number;
         }>('SELECT COALESCE(sum(quantity),0)::int n FROM mbox.activity_admission_batches WHERE tenant_id=$1 AND store_id=$2 AND registration_id=$3', [...this.scope, r.id])).rows[0]!.n);
         const meal = (await this.tx.query<{
@@ -87,7 +101,7 @@ export class ActivityServiceRepository {
         }>(`SELECT id,number,plaque_state,location,closed_at FROM mbox.activity_meals WHERE tenant_id=$1 AND store_id=$2 AND registration_id=$3`, [...this.scope, r.purchase_kind === 'single_dish' ? r.parent_registration_id : r.id])).rows[0];
         return { registrationPublicId: r.public_id, activityPublicId: r.activity_public_id, activityTitle: r.activity_title, packageName: r.activity_package_snapshot.name ?? '活动单点', purchaseKind: r.purchase_kind, hasMeal: r.service_has_meal || r.service_items_snapshot.length > 0 || await this.hasPaidMealChild(r.id), mealServiceStartsAt: r.meal_starts_at, mealServiceEndsAt: r.meal_ends_at, pendingAddonCount: Number((await this.tx.query<{
                 n: string;
-            }>(`SELECT count(*)::text n FROM mbox.community_activity_registrations c WHERE c.tenant_id=$1 AND c.store_id=$2 AND c.parent_registration_id=$3 AND c.purchase_kind='single_dish' AND (c.payment_status='paid' OR (c.payment_status='not_required' AND c.fee_amount_minor=0) OR (c.payment_status='refunded' AND c.service_refund_disposition IS NOT NULL)) AND c.status IN('confirmed','checked_in') AND NOT EXISTS(SELECT 1 FROM mbox.activity_service_lines l WHERE (l.tenant_id,l.store_id,l.registration_id)=(c.tenant_id,c.store_id,c.id))`, [...this.scope, r.id])).rows[0]!.n), partySize: r.party_size, maxParticipants: r.max_participants, reservedSeats: r.reserved_seats, admittedCount: admitted, remainingAdmission: Math.max(0, r.reserved_seats - admitted), includesAdmission: r.includes_admission, paymentStatus: r.payment_status, meal: meal ? { id: meal.id, number: meal.number, status: meal.closed_at ? 'closed' : 'open', plaqueState: meal.plaque_state, location: meal.location, lines: await this.lines({ mealId: meal.id }), issueNotes: await this.issueNotes(meal.id) } : null };
+            }>(`SELECT count(*)::text n FROM mbox.community_activity_registrations c WHERE c.tenant_id=$1 AND c.store_id=$2 AND c.parent_registration_id=$3 AND c.purchase_kind='single_dish' AND (c.payment_status='paid' OR (c.payment_status='not_required' AND c.fee_amount_minor=0) OR (c.payment_status='refunded' AND c.service_refund_disposition IS NOT NULL)) AND c.status IN('confirmed','checked_in') AND NOT EXISTS(SELECT 1 FROM mbox.activity_service_lines l WHERE (l.tenant_id,l.store_id,l.registration_id)=(c.tenant_id,c.store_id,c.id))`, [...this.scope, r.id])).rows[0]!.n), partySize: r.party_size, maxParticipants: r.max_participants, reservedSeats: r.reserved_seats, admittedCount: admitted, remainingAdmission: r.status === 'refunded' ? 0 : Math.max(0, r.reserved_seats - admitted), includesAdmission: r.includes_admission, paymentStatus: r.payment_status, meal: meal ? { id: meal.id, number: meal.number, status: meal.closed_at ? 'closed' : 'open', plaqueState: meal.plaque_state, location: meal.location, lines: await this.lines({ mealId: meal.id }), issueNotes: await this.issueNotes(meal.id) } : null };
     }
     private async issueNotes(mealId: string) {
         return (await this.tx.query<{
@@ -120,15 +134,20 @@ export class ActivityServiceRepository {
         await assertActivityServiceAvailable(this.tx, r.id);
         await this.tx.query(`SELECT id FROM mbox.community_activity_registrations WHERE tenant_id=$1 AND store_id=$2 AND parent_registration_id=$3 AND purchase_kind='single_dish' ORDER BY id FOR UPDATE`, [...this.scope, r.id]);
         const take = command.action === 'redeem' || command.action === 'admit_and_redeem', admit = command.action === 'admit' || command.action === 'admit_and_redeem';
+        const manualArrival = command.action === 'register_arrival';
+        if (manualArrival && (!r.admission_ticket_no || r.purchase_kind !== 'admission_package'))
+            fail('请从已出票的含入场套餐原单登记到场');
         if (admit || take)
             this.checkCredential(r, command.credential);
-        if (admit) {
+        if (admit || manualArrival) {
             await this.within(r, false);
             if (!r.includes_admission || !Number.isSafeInteger(command.arrivedCount) || command.arrivedCount! < 1)
                 fail('请选择本次实际首次到场人数');
             const count = Number((await this.tx.query<{
                 n: number;
             }>('SELECT COALESCE(sum(quantity),0)::int n FROM mbox.activity_admission_batches WHERE tenant_id=$1 AND store_id=$2 AND registration_id=$3', [...this.scope, r.id])).rows[0]!.n);
+            if (manualArrival && count !== command.expectedAdmittedCount)
+                fail('已到场人数已变化，请刷新原单核对后再登记', 'ACTIVITY_ARRIVAL_CHANGED');
             if (count + command.arrivedCount! > r.reserved_seats)
                 fail('本次到场人数超过剩余入场额度', 'ACTIVITY_ADMISSION_EXCEEDED');
             await this.tx.query('INSERT INTO mbox.activity_admission_batches(tenant_id,store_id,registration_id,operation_key,quantity,employee_id) VALUES($1,$2,$3,$4,$5,$6)', [...this.scope, r.id, key, command.arrivedCount, employeeId]);
@@ -364,7 +383,7 @@ export async function assertActivityUnusedRefund(tx: ScopedTransaction, registra
         fail('仍有关联加购，请先处理其退款或有效履约归属', 'ACTIVITY_DEPENDENT_REFUND_REVIEW');
 }
 export async function assertActivityServiceAvailable(tx: ScopedTransaction, registrationId: string) {
-    const pending = await tx.query(`SELECT 1 FROM mbox.refunds refund JOIN mbox.payments payment ON (payment.tenant_id,payment.store_id,payment.id)=(refund.tenant_id,refund.store_id,refund.payment_id) WHERE payment.tenant_id=$1 AND payment.store_id=$2 AND payment.activity_registration_id=$3 AND (refund.status IN('requested','approved','processing') OR (refund.status='failed' AND refund.approved_by_employee_id IS NOT NULL)) LIMIT 1`, [tx.scope.tenantId, tx.scope.storeId, registrationId]);
+    const pending = await tx.query(`SELECT 1 FROM mbox.refunds refund JOIN mbox.payments payment ON (payment.tenant_id,payment.store_id,payment.id)=(refund.tenant_id,refund.store_id,refund.payment_id) WHERE payment.tenant_id=$1 AND payment.store_id=$2 AND payment.activity_registration_id=$3 AND ${activityRefundHoldPredicate} LIMIT 1`, [tx.scope.tenantId, tx.scope.storeId, registrationId]);
     if (pending.rowCount)
         throw new ActivityServiceError('本份退款处理中，请查回原退款结果后再操作', 'ACTIVITY_REFUND_PENDING');
 }

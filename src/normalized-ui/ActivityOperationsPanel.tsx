@@ -577,7 +577,7 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
           setDetail(current=>current?.activity.publicId===id?{...current,activity:{...current.activity,status:'published'}}:current)
           setDraft(null)
         }} key={detail.activity.publicId} api={api} activityId={detail.activity.publicId} canManage={canManage} canPublish={canPublish} canAssist={canReceiveTickets}/>}
-        {!ticketCatalog && detail.activity.publicId && (canManage || auth.permissions.includes('community.activity.verify')) && <TableTicketReception key={'reception:'+detail.activity.publicId} initiallyOpen={scanTarget.reception} api={api} activityId={detail.activity.publicId} renderContact={contact=>{
+        {!ticketCatalog && detail.activity.publicId && (canManage || auth.permissions.includes('community.activity.verify')) && <TableTicketReception key={'reception:'+detail.activity.publicId} initiallyOpen={scanTarget.reception} canPrint={auth.permissions.includes('order.bill.print')} api={api} activityId={detail.activity.publicId} renderContact={contact=>{
           const shown=revealedContacts[contact.orderId]
           if(shown)return <a href={'tel:'+shown.value}>{shown.value}（{Math.max(0,Math.ceil((Date.parse(shown.expiresAt)-contactClock)/1000))} 秒后隐藏）</a>
           const version=contact.contactVersionPublicId
@@ -723,7 +723,7 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
             {registration.packageFulfillmentStatus === 'pending' && <p className="activity-package-fulfillment-state">套餐库存已暂留；{registration.status === 'checked_in' ? '请在实际交付时登记出库。' : '签到后将进入待交付。'}</p>}
             {registration.packageFulfillmentStatus === 'delivered' && <p className="activity-package-fulfillment-state">套餐已实际交付，库存流水已完成。</p>}
             {registration.refund && <p className="activity-refund-state">退款 {money(registration.refund.amountMinor)} · {refundStatusLabel(registration.refund.status)}</p>}
-            {registration.serviceVersion===3&&<p>现场入场、领牌和出餐请从“全部 → 扫码与活动核销”办理；退款统一到“收银与退款 → 活动收银”核对原申请，需要补偿时由授权收银核定金额和剩余内容安排。</p>}
+            {registration.serviceVersion===3&&<p>到店后由现场员工引导入座。领牌和出餐请从“全部 → 扫码与套餐餐饮”办理；退款统一到“收银与退款 → 活动收银”核对原申请，需要补偿时由授权收银核定金额和剩余内容安排。</p>}
             <div className="activity-registration-actions">
               {canManage && registration.serviceVersion!==3 && registration.serviceVersion!==4 && registration.status === 'confirmed' && <><button type="button" onClick={() => void registrationAction(registration,'check-in')}><UserCheck size={16} />签到</button><button type="button" onClick={() => void registrationAction(registration,'no-show')}><XCircle size={16} />未到</button></>}
               {canManage && registration.serviceVersion!==3 && registration.serviceVersion!==4 && registration.status === 'checked_in' && registration.packageFulfillmentStatus === 'pending' && <button type="button" disabled={busy===`${registration.publicId}:fulfill-package`} onClick={() => void registrationAction(registration,'fulfill-package')}>登记套餐交付</button>}

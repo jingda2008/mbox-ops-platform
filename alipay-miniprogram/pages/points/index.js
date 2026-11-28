@@ -50,7 +50,7 @@ Page({
   data: {
     loading: true,
     error: '',
-    earningPolicy: null, membership: null,
+    ruleDisplay: null, membership: null,
     tab: 'points',
     points: [],
     growth: [],
@@ -60,13 +60,13 @@ Page({
   onShow() { this.load() },
 
   async load() {
-    this.setData({ loading: true, error: '', earningPolicy: null })
+    this.setData({ loading: true, error: '', ruleDisplay: null })
     try {
       const [bootstrap, ledger] = await Promise.all([getMiniBootstrap(), getMiniLoyaltyLedger()])
       const membership = bootstrap.membership || null
       this.setData({
         loading: false,
-        earningPolicy: ledger.earningPolicy || null,
+        ruleDisplay: ledger.ruleDisplay || null,
         membership: membership && {
           pointsBalance: membership.pointsBalance,
           growthValue: membership.growthValue,

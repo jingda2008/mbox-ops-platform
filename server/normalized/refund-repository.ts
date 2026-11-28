@@ -1,5 +1,6 @@
+import {reconcileLatePackageSuccess} from './package-compensation-retry.js'
 import {ActivityServiceError,assertActivityUnusedRefund} from './activity-service-repository.js'
-import {approvedFailedRefundReservesSql} from './refund-attempt-sql.js'
+import {approvedFailedRefundReservesSql,failedActivityRefundReservesSql} from './refund-attempt-sql.js'
 import {fullyWaivedQuantityItemSql,unreservedOrderExcessSql} from './quantity-late-capture-refund.js'
 import type { JsonObject } from './command-executor.js'
 import type { PaymentProvider } from './payment-repository.js'
@@ -78,6 +79,7 @@ export interface CompleteManualRefundInput {
 }
 
 export interface CompleteProviderRefundInput {
+  verifiedObservationId?: string
   refundPublicId: string
   provider: Extract<PaymentProvider, 'wechat' | 'postar'>
   providerRefundId: string
@@ -164,7 +166,7 @@ export const RESERVING_REFUND_STATUSES: readonly RefundStatus[] = [
 ]
 // Activity compensation has no item-after-sales case; its approved failed request
 // keeps the original amount reserved until the existing refund workflow resolves it.
-const ACTIVITY_REFUND_RESERVES_AMOUNT_SQL = "(status=ANY($4::text[]) OR (status='failed' AND approved_by_employee_id IS NOT NULL))"
+const ACTIVITY_REFUND_RESERVES_AMOUNT_SQL = `(status=ANY($4::text[]) OR ${failedActivityRefundReservesSql('refunds')})`
 
 export class RefundNotFoundError extends Error {
   constructor(id: string) {
@@ -409,8 +411,12 @@ export class RefundRepository {
         throw new ActivityServiceError('原单已有补偿退款，请继续明确保留履约或停止未做的售后方案，不能按普通整份退订处理','ACTIVITY_COMPENSATION_DISPOSITION_REQUIRED')
       await assertActivityUnusedRefund(this.transaction,payment.activity_registration_id)
     }
-    const existing = await this.transaction.query<ExistingRefundTotalRow>(`
-      SELECT COALESCE(SUM(amount_minor), 0)::text AS reserved_total_minor
+    const existing = await this.transaction.query<ExistingRefundTotalRow & {failed_hold:boolean}>(`
+      SELECT COALESCE(SUM(amount_minor), 0)::text AS reserved_total_minor,
+        coalesce(bool_or(${failedActivityRefundReservesSql('refunds')} OR (ticket_retry_of IS NOT NULL AND status IN ('requested','approved','processing'))),false) AND EXISTS (
+          SELECT 1 FROM mbox.community_activity_registrations reg
+          WHERE reg.tenant_id=$1 AND reg.store_id=$2 AND reg.id=$5 AND reg.admission_ticket_no IS NOT NULL
+        ) AS failed_hold
       FROM mbox.refunds
       WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND payment_id=$3::uuid
         AND ${ACTIVITY_REFUND_RESERVES_AMOUNT_SQL}
@@ -419,11 +425,13 @@ export class RefundRepository {
       this.transaction.scope.storeId,
       payment.id,
       RESERVING_REFUND_STATUSES,
+      payment.activity_registration_id,
     ])
     const remainingMinor = toSafeMinor(payment.amount_minor, 'activity payment amount')
       - toSafeMinor(existing.rows[0]?.reserved_total_minor ?? 0, 'activity refund reserved amount')
     const amountMinor = input.disposition ? input.amountMinor! : remainingMinor
     if (amountMinor > remainingMinor) throw new RefundLimitError('Activity refund exceeds the remaining original payment balance')
+    if (existing.rows[0]?.failed_hold) throw new ActivityServiceError('原退款正在核对或重试，请查看原案进度，暂停新申请','ACTIVITY_REFUND_REVIEW_REQUIRED',409)
     if(input.requestedByCustomerId && amountMinor!==toSafeMinor(payment.amount_minor,'activity payment amount')) throw new ActivityServiceError('原单已有退款申请，请查看处理状态，不要重复申请','ACTIVITY_REFUND_PENDING')
     if (amountMinor <= 0) throw new RefundLimitError('Activity payment has no refundable balance')
     const inserted = await this.transaction.query<RefundStoredRow>(`
@@ -525,6 +533,15 @@ export class RefundRepository {
     if (current.status === target && current.provider_refund_id === input.providerRefundId) {
       return { refund: mapRefund(current), applied: false }
     }
+    if (current.status === 'failed' && input.succeeded && current.activity_registration_id && input.verifiedObservationId
+      && await reconcileLatePackageSuccess(this.transaction,current.id,input.verifiedObservationId,input.providerRefundId,input.refundPublicId)) {
+      const refund = await this.completeLocked(current, {
+        succeeded: true, providerRefundId: input.providerRefundId,
+        providerSnapshot: {...input.providerSnapshot, originalFailureReference:current.provider_refund_id,
+          lateSuccessObservationId:input.verifiedObservationId},
+      }, 'failed')
+      return {refund, applied:true}
+    }
     if (current.status === 'succeeded' || current.status === 'failed') {
       throw new RefundCallbackMismatchError(
         `Refund ${current.id} terminal result conflicts with the verified provider callback`,
@@ -543,8 +560,9 @@ export class RefundRepository {
   private async completeLocked(
     current: RefundRow,
     input: { succeeded: boolean; providerRefundId: string; providerSnapshot?: JsonObject },
+    expectedStatus: 'processing' | 'failed' = 'processing',
   ): Promise<Refund> {
-    if (current.status !== 'processing') {
+    if (current.status !== expectedStatus) {
       throw new RefundTransitionError(current.id, current.status, input.succeeded ? 'succeeded' : 'failed')
     }
     if (input.providerRefundId.trim().length === 0) throw new TypeError('Refund result requires providerRefundId')
@@ -560,7 +578,7 @@ export class RefundRepository {
       WHERE r.tenant_id = $1::uuid
         AND r.store_id = $2::uuid
         AND r.id = $3::uuid
-        AND r.status = 'processing'
+        AND r.status = $7
         AND p.tenant_id = r.tenant_id
         AND p.store_id = r.store_id
         AND p.id = r.payment_id
@@ -571,7 +589,7 @@ export class RefundRepository {
       current.id,
       target,
       input.providerRefundId,
-      JSON.stringify(input.providerSnapshot ?? {}),
+      JSON.stringify(input.providerSnapshot ?? {}), expectedStatus,
     ])
     const row = updated.rows[0]
     if (updated.rowCount !== 1 || row === undefined) {

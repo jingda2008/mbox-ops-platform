@@ -126,6 +126,12 @@ function hasTableCollectionPermission(permissions: readonly string[]): boolean {
   return TABLE_COLLECTION_PERMISSIONS.some((permission) => permissions.includes(permission))
 }
 
+export function tableDiningPaidLabel(session: Pick<NonNullable<StaffActionTable['activeSession']>, 'netCollectedAmountMinor' | 'diningPoints'>): string {
+  if (session.netCollectedAmountMinor == null || session.diningPoints == null) return '餐饮净实付待更新'
+  const amountMinor = session.netCollectedAmountMinor + session.diningPoints * 100
+  return `餐饮净实付（含积分） ¥${(amountMinor / 100).toFixed(2)}`
+}
+
 export function tableFinancialLabel(state: StaffTableFinancialState): string {
   if (state === 'payment_exception') return '取消单已收款，待核对'
   if (state === 'refund_pending') return '退款待办'
@@ -236,7 +242,7 @@ export function StaffActionsPanel({
   useEffect(()=>{window.dispatchEvent(new CustomEvent('mbox:fulfillment-read',{detail:fulfillmentStale?null:fulfillment}))},[fulfillment,fulfillmentStale])
   const fulfillmentStaleRef = useRef(false)
   const [historyRefreshRevision, setHistoryRefreshRevision] = useState(0)
-  const guestCountReadRevision = useRef(0)
+  const tableReceiptRevision = useRef(0)
   const operationsRef = useRef<StaffOperationsData | null>(null)
   const fulfillmentRevisionRef = useRef(0)
   const [orderSheetMode, setOrderSheetMode] = useState<'paid' | 'gift' | null>(null)
@@ -317,7 +323,7 @@ export function StaffActionsPanel({
     }
     const fulfillmentQueue = new RefreshQueue(readFulfillment)
     const operationsQueue = new RefreshQueue(async (signal) => {
-      const countRevision = guestCountReadRevision.current
+      const receiptRevision = tableReceiptRevision.current
       const previousOperations = operationsRef.current
       const accessAtStart = accessRevision
       const couldRead = previousOperations && FULFILLMENT_READ_PERMISSIONS.some(permission => previousOperations.actor.capabilities.includes(permission))
@@ -329,8 +335,8 @@ export function StaffActionsPanel({
           denySession()
           return
         }
-        // A count receipt arrived after this read began. Its post-save refresh is already queued.
-        if (countRevision !== guestCountReadRevision.current) return
+        // A table mutation was acknowledged after this read began. Its post-save refresh is already queued.
+        if (receiptRevision !== tableReceiptRevision.current) return
         operationsRef.current = nextOperations
         setOperations(nextOperations)
         const { paymentDue, refunds } = staffTableFinancialSummary(nextOperations.tables)
@@ -668,7 +674,7 @@ export function StaffActionsPanel({
     setParticipantMovementOpen(false)
   }
 
-  const openTable = async () => {
+  const openTable = async (forTicketHolder: boolean) => {
     if (operations === null || selectedTable === null) return
     if (!hasPermission(permissions, 'table.open')) return revealPermissionGuidance('table.open')
     const minimumText=!dailyMinimum ? '0' : minimumSpendYuan.trim()||'0'
@@ -677,37 +683,37 @@ export function StaffActionsPanel({
     const validated = validateOpenTableInput(selectedTable, guestCount, capacityReason)
     if ('error' in validated) return showNotice({ kind: 'error', message: validated.error })
     if (!primaryServiceEmployeeId) return showNotice({ kind:'error',message:'请选择本次主服务员' })
-    const snapshot = operations
-    const optimisticSession = {
-      id: `optimistic-${selectedTable.id}`,
-      guestCount: validated.guestCount,
-      capacityAtOpen: selectedTable.capacity,
-      status: 'open' as const,
-      openedAt: new Date().toISOString(),
-      latestMood: null,
-      guestProfileSnapshot: recommendationSceneSnapshot(openTableRecommendationScene),
-      guestCartWritesFrozen: false,
-      financialState: 'no_order' as const,
-      orderCount: 0,
-      unpaidOrderCount: 0,
-      pendingPaymentCount: 0,
-      refundAttentionCount: 0,
-    }
     setPendingAction(`table:${selectedTable.id}`)
-    setOperations(replaceTableSession(snapshot, selectedTable.id, optimisticSession))
     try {
       await api.openTable({
+        ...(forTicketHolder ? { forTicketHolder: true } : {}),
         tableId: selectedTable.id,
         minimumSpendMinor,minimumSpendMode:dailyMinimum?minimumSpendMode:'order_gate',
         primaryServiceEmployeeId,
         ...validated,
         guestProfileSnapshot: recommendationSceneSnapshot(openTableRecommendationScene),
       })
+      // Ignore reads started before the receipt. Only this table needs a
+      // placeholder, and a fresher read may already have its real session.
+      tableReceiptRevision.current += 1
+      const openedAt = new Date().toISOString()
+      setOperations(current => {
+        if (!current || current.actor.id !== operations.actor.id) return current
+        const table = current.tables.find(row => row.id === selectedTable.id)
+        if (!table || table.activeSession !== null) return current
+        return replaceTableSession(current, table.id, {
+          id: `optimistic-${table.id}`, status: 'open', openedAt,
+          guestCount: validated.guestCount, capacityAtOpen: table.capacity,
+          guestProfileSnapshot: recommendationSceneSnapshot(openTableRecommendationScene),
+          latestMood: null, guestCartWritesFrozen: false, financialState: 'no_order',
+          orderCount: 0, unpaidOrderCount: 0, pendingPaymentCount: 0, refundAttentionCount: 0,
+        })
+      })
       showNotice({ kind: 'success', message: `${selectedTable.code} 已开台，${validated.guestCount}人` })
       await load(true)
     } catch (error) {
-      setOperations(snapshot)
-      showNotice({ kind: 'error', message: actionError(error, '开台未完成，桌台状态已恢复') })
+      showNotice({ kind: 'error', message: actionError(error, '开台未完成，请核对后重试') })
+      void load(true)
     } finally {
       setPendingAction(null)
     }
@@ -718,7 +724,7 @@ export function StaffActionsPanel({
     if (!session) throw new Error('请重新打开桌台')
     try {
       const confirmedCount = await api.updateGuestCount(session.id, change, key)
-      guestCountReadRevision.current += 1
+      tableReceiptRevision.current += 1
       setOperations(current => {
         const active = current?.tables.find(table => table.id === change.tableId)?.activeSession
         if (!current || current.actor.id !== operations?.actor.id || active?.id !== session.id ||
@@ -1291,7 +1297,7 @@ export function StaffActionsPanel({
                       {session?.outstandingAmountMinor !== undefined && session.outstandingAmountMinor > 0 && (
                         <em className="staff-table-spend staff-table-due">待收 ¥{(session.outstandingAmountMinor / 100).toFixed(2)}</em>
                       )}
-                      {session && <em className="staff-table-spend">{session.diningOriginalMinor == null ? '餐饮待更新' : `餐饮 ¥${(session.diningOriginalMinor / 100).toFixed(2)}`}</em>}
+                      {session && <em className="staff-table-spend">{tableDiningPaidLabel(session)}</em>}
                       {table.activeSession?.grossCollectedAmountMinor === undefined && table.activeSession !== null && (table.activeSession.refundedAmountMinor ?? 0) > 0 && <em className="staff-table-financial-detail">已退 ¥{((table.activeSession.refundedAmountMinor ?? 0)/100).toFixed(2)} · 净收 ¥{((table.activeSession.netCollectedAmountMinor ?? 0)/100).toFixed(2)}</em>}
                       {notices.length > 0 && <em className="staff-table-financial-detail staff-table-notices">
                         {notices.map(notice => <span key={notice}>{notice}</span>)}
@@ -1329,6 +1335,8 @@ export function StaffActionsPanel({
           ))}
           {selectedTable !== null && tableActionDialogOpen && (
             <TableActionSheet
+              key={selectedTable.id}
+              openError={notice?.kind === 'error' ? notice.message : null}
               table={selectedTable}
               staffSessionId={staffSessionId}
               primaryServiceEmployeeId={primaryServiceEmployeeId}
@@ -1357,7 +1365,7 @@ export function StaffActionsPanel({
               onRefreshSession={() => void load(true)}
               refreshFailed={phase === 'error'}
               onUpdateGuestCount={updateGuestCount}
-              onOpen={() => void openTable()}
+              onOpen={forTicketHolder => void openTable(forTicketHolder)}
               onClose={() => void closeTable()}
               onCloseAfterCustomerLeft={() => void closeAfterCustomerLeft()}
               onTransfer={() => void transferTable()}
@@ -1969,7 +1977,8 @@ interface TableActionSheetProps {
   onRefreshSession(): void
   refreshFailed: boolean
   onUpdateGuestCount(change: GuestCountChange, key: string): Promise<number>
-  onOpen(): void
+  openError: string | null
+  onOpen(forTicketHolder: boolean): void
   onClose(): void
   onCloseAfterCustomerLeft(): void
   onTransfer(): void
@@ -1994,6 +2003,8 @@ function TableActionSheet(props: TableActionSheetProps) {
   const sessionSyncing = table.activeSession?.id.startsWith('optimistic-') === true
   const dialogRef = useRef<HTMLElement | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement | null>(null)
+  const [forTicketHolder,setForTicketHolder] = useState(false)
+  useEffect(() => setForTicketHolder(false), [table.id, table.ticketTableHeld])
   const [moreOpen, setMoreOpen] = useState(false)
   useEffect(() => setMoreOpen(false), [table.id])
   const closeInPrimary = table.activeSession?.status === 'closing'
@@ -2058,8 +2069,10 @@ function TableActionSheet(props: TableActionSheetProps) {
 
       {table.activeSession && !sessionSyncing && <div className="staff-dining-detail">
         {table.activeSession.diningTicket && <strong>持票桌</strong>}
-        {table.activeSession.diningOriginalMinor != null && <span>餐饮原价 ¥{(table.activeSession.diningOriginalMinor / 100).toFixed(2)}</span>}
+        <strong>{tableDiningPaidLabel(table.activeSession)}</strong>
+        {table.activeSession.diningOriginalMinor != null && <span>点单时餐饮原价 ¥{(table.activeSession.diningOriginalMinor / 100).toFixed(2)}</span>}
         {table.activeSession.diningPoints != null && <span>积分抵扣 ¥{table.activeSession.diningPoints.toFixed(2)}</span>}
+        {!!table.activeSession.diningRestoredPoints && <span>已退回 {table.activeSession.diningRestoredPoints} 积分</span>}
       </div>}
       {table.activeSession && !sessionSyncing && (table.activeSession.orderCount>0 || !!table.activeSession.prepaidReceivedMinor) && <SessionMoneySummary money={table.activeSession}/>}
       {table.activeSession&&!sessionSyncing&&(
@@ -2162,8 +2175,14 @@ function TableActionSheet(props: TableActionSheetProps) {
       {table.activeSession&&!sessionSyncing&&(props.permissions.includes('table.view_all')||props.permissions.includes('order.create'))&&<TableMinimumSpendPanel key={table.activeSession.id} sessionId={table.activeSession.id} staffSessionId={props.staffSessionId} permissions={props.permissions}/>}
       {table.activeSession&&!sessionSyncing&&props.permissions.includes('channel.activate')&&<ChannelActivationPanel key={`channel-${table.activeSession.id}`} sessionId={table.activeSession.id} staffSessionId={props.staffSessionId}/>}
       {table.activeSession&&!sessionSyncing&&(props.permissions.includes('reconciliation.view')||(props.permissions.includes('refund.request')&&props.permissions.includes('table.view_all')))&&<TablePrepaymentPanel sessionId={table.activeSession.id} staffSessionId={props.staffSessionId} permissions={props.permissions}/>}
-      {table.activeSession === null ? (
+      {table.activeSession === null && table.legacyTicketOpenBlocked ? (
+        <p role="status">本区空桌须留给旧票档的持票客。请先在票务接待分配桌号，散客请选择其他桌区。</p>
+      ) : table.activeSession === null && table.ticketTableHeld && !forTicketHolder ? (
+        <div><p role="status">{table.code} 已为桌票留位。请核对持票客和桌号，散客请选择其他空桌。</p>
+          {hasPermission(props.permissions, 'table.open') && <button type="button" onClick={() => setForTicketHolder(true)}>为本桌持票客开台</button>}</div>
+      ) : table.activeSession === null ? (
         <div className="staff-open-table">
+          {props.openError && <p role="alert">{props.openError}</p>}
           {hasPermission(props.permissions, 'table.open')&&<PrimaryServiceSelect tableId={table.id} staffSessionId={props.staffSessionId} value={props.primaryServiceEmployeeId} onChange={props.onPrimaryServiceEmployeeId}/>}
           {props.dailyMinimum && <><label>最低消费方式<select aria-label="最低消费方式" value={props.minimumSpendMode} onChange={e=>props.onMinimumSpendMode(e.target.value as 'order_gate'|'prepaid')}><option value="order_gate">提交时达标</option><option value="prepaid">先预收款，分次点单</option></select></label>
           <label>本次开台最低消费（元）<input aria-label="本次开台最低消费（元）" inputMode="decimal" placeholder="不填或0表示不限制" value={props.minimumSpendYuan} onChange={event=>props.onMinimumSpendYuan(event.target.value)} /></label>
@@ -2205,8 +2224,8 @@ function TableActionSheet(props: TableActionSheetProps) {
             </label>
           )}
           {hasPermission(props.permissions, 'table.open') ? (
-            <button className="staff-primary-action" type="button" onClick={props.onOpen} disabled={props.pending || props.guestCount.length === 0 || !props.primaryServiceEmployeeId}>
-              {props.pending ? <LoaderCircle className="is-spinning" size={18} /> : <Check size={18} />} 确认开台
+            <button className="staff-primary-action" type="button" onClick={() => props.onOpen(Boolean(table.ticketTableHeld && forTicketHolder))} disabled={props.pending || props.guestCount.length === 0 || !props.primaryServiceEmployeeId}>
+              {props.pending ? <LoaderCircle className="is-spinning" size={18} /> : <Check size={18} />} {props.pending ? '正在开台…' : '确认开台'}
             </button>
           ) : (
             <button className="staff-guidance-action" type="button" onClick={() => props.onPermissionGuidance('table.open')}>联系有权限同事开台</button>

@@ -1,3 +1,4 @@
+import {GuestSessionRepository} from './guest-session-repository.js'
 import {TableServiceRepository} from './table-service-repository.js'
 import { assertRuntimeDatabasePool } from './runtime-database-identity.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -280,6 +281,13 @@ integration('table customer location movements', () => {
     expect(positions.filter(row=>row.left_at===null).map(row=>row.customer_id).sort()).toEqual(customers.sort())
     expect(positions.filter(row=>row.left_at===null).every(row=>row.table_id===tables[50])).toBe(true)
     expect(positions.filter(row=>row.left_at!==null).every(row=>row.left_reason_code==='whole_table_transfer')).toBe(true)
+    const oldToken=guestSessions[0]!
+    const authenticate=(device:string,now=new Date())=>runner.run({tenantId,storeId},tx=>new GuestSessionRepository(tx).authenticate({
+      tokenHash:digest(`token-${oldToken}`),deviceHash:digest(device),invalidPrincipalHash:digest('transfer-denied'),now:now.toISOString(),
+    }))
+    expect(await authenticate(`device-${oldToken}`)).toEqual({status:'transferred',destination:'T51'})
+    expect((await authenticate('someone-else')).status).toBe('invalid')
+    expect((await authenticate(`device-${oldToken}`,new Date(Date.now()+7200000))).status).not.toBe('transferred')
     const tokens=(await pool.query('SELECT revoked_at,revoke_reason FROM mbox.guest_sessions WHERE id=ANY($1::uuid[])',[guestSessions])).rows
     expect(tokens.every(row=>row.revoked_at!==null&&row.revoke_reason==='table_location_changed')).toBe(true)
     expect((await pool.query(`SELECT to_jsonb(o) AS order_fact,to_jsonb(p) AS payment_fact
@@ -352,6 +360,12 @@ integration('table customer location movements', () => {
     const token=await pool.query(`SELECT revoked_at,revoke_reason FROM mbox.guest_sessions WHERE id=$1`,[guestSession])
     expect(token.rows[0]?.revoked_at).not.toBeNull()
     expect(token.rows[0]?.revoke_reason).toBe('table_location_changed')
+    const runner=new ScopedPostgresTransactionRunner(runtime as unknown as PostgresPool)
+    const outcome=await runner.run({tenantId,storeId},tx=>new GuestSessionRepository(tx).authenticate({
+      tokenHash:digest(`token-${guestSession}`),deviceHash:digest(`device-${guestSession}`),
+      invalidPrincipalHash:digest('split-visit'),now:new Date().toISOString(),
+    }))
+    expect(outcome).toEqual({status:'ended'})
     const segments=await pool.query(`SELECT table_id,left_reason_code,left_at FROM mbox.table_session_customer_participations
       WHERE customer_id=$1 ORDER BY location_started_at`,[customer])
     expect(segments.rows).toHaveLength(2)

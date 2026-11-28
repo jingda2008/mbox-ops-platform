@@ -7,7 +7,7 @@ import type {ActivityDoorCommand,ActivityServiceView} from '../../src/shared/act
 
 const credential='MBOX_ACTIVITY_V3:browser-registration-v3:12345678-1234-4234-8234-123456789abc'
 const initial:ActivityServiceView={registrationPublicId:'browser-registration-v3',activityPublicId:'browser-activity-v3',activityTitle:'活动核销界面测试',packageName:'五人固定套餐',hasMeal:true,partySize:2,maxParticipants:5,reservedSeats:5,admittedCount:0,remainingAdmission:5,includesAdmission:true,paymentStatus:'paid',meal:null}
-async function login(page:Page,fixturePath='artifacts/normalized-browser/fixture.json',origin?:string,roleName?:string){
+async function login(page:Page,fixturePath=process.env.NORMALIZED_E2E_FIXTURE_FILE??'artifacts/normalized-browser/fixture.json',origin?:string,roleName?:string){
   const fixture=JSON.parse(await readFile(fixturePath,'utf8'))
   await page.goto(origin?new URL(fixture.staffUrl,origin).href:fixture.staffUrl)
   await page.getByLabel('门店口令').fill(fixture.dailyCredential);await page.getByRole('button',{name:/验证设备/}).click()
@@ -18,7 +18,7 @@ async function login(page:Page,fixturePath='artifacts/normalized-browser/fixture
 }
 async function query(page:Page,code=credential){await page.getByLabel('会员号或套餐码',{exact:true}).fill(code);await page.getByRole('button',{name:'查询',exact:true}).click()}
 
-test('全部内连续办理：查询只读、失败回执刷新后恢复原入场批次和餐号',async({page},testInfo)=>{
+test('全部内连续办理：查询只读、回执丢失后恢复原出餐请求和餐号',async({page},testInfo)=>{
   await page.setViewportSize({width:390,height:844})
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message))
   let view=structuredClone(initial),lost=true,committed=false
@@ -27,24 +27,31 @@ test('全部内连续办理：查询只读、失败回执刷新后恢复原入�
   await page.route('**/api/staff/activity-operations/registrations/*/service',async route=>{
     const body=route.request().postDataJSON() as ActivityDoorCommand
     keys.push(route.request().headers()['idempotency-key']!);bodies.push(body)
-    if(body.action==='admit_and_redeem'&&!committed){committed=true;view={...view,admittedCount:body.arrivedCount!,remainingAdmission:5-body.arrivedCount!,meal:{id:'meal-1',number:27,status:'open',plaqueState:'pending',location:'A区',lines:[]}}}
+    if(body.action==='redeem'&&!committed){committed=true;view={...view,meal:{id:'meal-1',number:27,status:'open',plaqueState:'pending',location:'A区',lines:[]}}}
     if(body.action==='plaque_issued')view={...view,meal:{...view.meal!,plaqueState:'issued'}}
     if(lost){lost=false;return route.abort('failed')}
     return route.fulfill({json:{data:view}})
   })
   await login(page)
-  await expect(page.getByRole('navigation',{name:'岗位快捷功能'}).getByRole('button',{name:/扫码与活动核销/})).toHaveCount(0)
+  await expect(page.getByRole('navigation',{name:'岗位快捷功能'}).getByRole('button',{name:/扫码与套餐餐饮/})).toHaveCount(0)
   await page.getByRole('button',{name:'全部岗位入口',exact:true}).click()
-  await page.getByRole('dialog').getByRole('button',{name:'扫码与活动核销',exact:true}).click()
+  await page.getByRole('dialog').getByRole('button',{name:'扫码与套餐餐饮',exact:true}).click()
   await query(page);await expect(page.getByRole('heading',{name:'活动核销界面测试 · 五人固定套餐'})).toBeVisible()
   expect(bodies).toHaveLength(0)
-  await expect(page.getByLabel('本批首次入场人数')).toHaveValue('2')
-  await page.getByRole('button',{name:'确认本次办理'}).click()
+  await expect(page.getByLabel('本批首次入场人数')).toHaveCount(0)
+  await expect(page.getByLabel('本份套餐现在开始出餐')).toBeChecked()
+  await page.getByLabel('收餐区域（可选）').fill('A区')
+  await page.getByRole('button',{name:'确认开始出餐'}).click()
   await expect(page.getByRole('button',{name:'恢复原操作',exact:true})).toBeVisible()
   await page.reload();await query(page)
   await page.getByRole('button',{name:'恢复原操作',exact:true}).click()
   await expect(page.locator('.activity-number strong')).toHaveText('27')
-  expect(keys[0]).toBe(keys[1]);expect(bodies[0]).toEqual(bodies[1]);expect(view.admittedCount).toBe(2)
+  expect(keys).toHaveLength(2)
+  expect(keys[0]).toBeTruthy()
+  expect(keys[0]).toBe(keys[1])
+  expect(bodies[0]).toEqual({action:'redeem',location:'A区',credential})
+  expect(bodies[1]).toEqual(bodies[0])
+  expect(view.admittedCount).toBe(0)
   const persisted=await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('mbox.activity-door')).map(key=>localStorage.getItem(key)).join(''))
   expect(persisted).not.toContain('12345678-1234-4234-8234-123456789abc')
   await page.getByRole('button',{name:'下一位',exact:true}).click()
@@ -124,10 +131,12 @@ test('运营在原场次上架桌票，公共菜单读回票价、赠分、预�
     await workspace.getByLabel('产品名称',{exact:true}).fill('中间区域整桌票')
     await workspace.getByLabel('每桌售价（元）',{exact:true}).fill('500')
     const points=workspace.getByLabel('每张赠送积分',{exact:true})
+    const quota=workspace.getByLabel('本场本票档总张数（含已售）',{exact:true})
+    await quota.fill('12')
     const price=workspace.getByLabel('每桌售价（元）',{exact:true})
     const name=workspace.getByLabel('产品名称',{exact:true})
     const publish=workspace.getByRole('button',{name:/^(复核场次并发布票档|保存并发布票档)$/})
-    for(const [field,invalid,valid] of [[name,'','中间区域整桌票'],[price,'0','500'],[points,'-1','550'],[points,'0.5','550'],[points,'','550']] as const){
+    for(const [field,invalid,valid] of [[name,'','中间区域整桌票'],[price,'0','500'],[points,'-1','550'],[points,'0.5','550'],[points,'','550'],[quota,'','12'],[quota,'-1','12']] as const){
       await field.fill(invalid)
       await publish.click()
       await expect(field).toBeFocused()
@@ -176,7 +185,7 @@ test('运营在原场次上架桌票，公共菜单读回票价、赠分、预�
     }finally{resume()}
     await expect(workspace.getByText('票档版本已发布',{exact:true})).toBeVisible()
     const published=async()=>(await (await page.request.get(new URL('/api/public/mini/table-ticket-offers',origin).href)).json()).data.filter((o:{activityPublicId:string})=>o.activityPublicId===fixture.ticketEvent)
-    await expect.poll(published).toMatchObject([{name:'中间区域整桌票',giftPoints:550,priceMinor:50000,saleState:'open'}])
+    await expect.poll(published).toMatchObject([{name:'中间区域整桌票',giftPoints:550,priceMinor:50000,saleState:'open',remaining:12}])
     const recommended=async()=>(await (await page.request.get(new URL('/api/public/mini/table-ticket-offers?channel=community',origin).href)).json()).data
     expect(await recommended()).toEqual([])
     await workspace.getByLabel('同时在超嗨推荐').check()
@@ -274,7 +283,7 @@ test('收银在原案核定票款，收齐后的独立复核状态自动显示',
   await page.getByLabel('查找收银订单').fill(ticket)
   await page.getByRole('button',{name:'查找',exact:true}).click()
   const desk=page.getByRole('region',{name:'整桌门票退票办理'})
-  await expect(desk.getByText(/本票已验票入场/)).toBeVisible()
+  await expect(desk.getByText('本票已有到场登记，无法办理个人原因退票。',{exact:true})).toBeVisible()
   await expect(desk.getByRole('button',{name:'受理本票退票'})).toHaveCount(0)
   row.personalRefundClosed=false
   await desk.getByRole('button',{name:'刷新原案'}).click()
@@ -285,7 +294,7 @@ test('收银在原案核定票款，收齐后的独立复核状态自动显示',
   await expect(desk.getByText(/收齐后自动提交复核/)).toBeVisible()
   await expect(desk.getByRole('button',{name:'提交原路退款复核'})).toHaveCount(0)
   Object.assign(row,{refundId:'original-refund',cashStatus:'requested',caseStatus:'requested'})
-  await expect(desk.getByText(/已提交，等待独立复核/)).toBeVisible({timeout:15000})
+  await expect(desk.getByText('退款待复核',{exact:true})).toBeVisible({timeout:15000})
   expect(manualSubmissions).toBe(0)
 })
 

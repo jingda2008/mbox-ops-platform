@@ -58,7 +58,6 @@
       <text class="detail-heading">我的本场订单（{{registrations.length}} 份）</text>
       <text class="detail-summary">每份独立付款、独立查看；请选中本次要出示或加购的订单。</text>
       <button wx:for="{{registrations}}" wx:key="publicId" class="activity-order-row {{registration && registration.publicId === item.publicId && !creatingPurchase ? 'activity-order-row--selected' : ''}}" data-registration-id="{{item.publicId}}" bindtap="selectRegistration" disabled="{{busy}}"><text>{{item.packageText || item.purchaseText}} · {{item.referenceText}}</text><text>{{item.statusText}} · {{item.partySize}} 人</text></button>
-      <navigator wx:if="{{registration.serviceVersion===4}}" url="/pages/table-tickets/index?view=mine">查看每张门票、入场码和退票进度</navigator>
       <view wx:if="{{registration.serviceVersion!==4 && !creatingPurchase && (activity.hasServicePackages || registration.hasServiceFlow)}}" class="activity-purchase-actions">
         <button wx:if="{{activity.hasServicePackages}}" data-kind="admission_package" bindtap="beginPurchase" disabled="{{busy || activity.registrationBlocked}}">再买一份含入场套餐</button>
         <button wx:if="{{registration.canAddPurchase && registration.hasServiceFlow && activity.hasServicePackages}}" data-kind="meal_package" bindtap="beginPurchase" disabled="{{busy || activity.addonBlocked}}">加购套餐（仅加餐）</button>
@@ -67,17 +66,17 @@
     </view>
     <view wx:if="{{!previewOnly && (!creatingPurchase || parentCredentialRequired)}}" class="section detail-section">
       <button class="status-secondary" bindtap="scanParentForAddon" disabled="{{busy || activity.addonBlocked}}">{{parentCredentialRequired ? '重新扫码恢复原加购' : '扫码给同行人的这一份加菜'}}</button>
-      <text class="detail-summary">经原票持有人同意，扫描其活动票核销码。只关联送餐，本人付款并使用本人的可用权益，不增加入场资格。</text>
+      <text class="detail-summary">经原票持有人同意，扫描其套餐服务码。只关联送餐，本人付款并使用本人的可用权益，不增加入场资格。</text>
     </view>
     <view wx:if="{{creatingPurchase}}" class="section detail-section">
       <text class="detail-heading">{{purchaseKind === 'single_dish' ? '加购单点菜品' : purchaseKind === 'meal_package' ? '加购套餐 · 仅加餐' : '新买一份含入场套餐'}}</text>
       <text class="detail-summary">{{purchaseKind === 'single_dish' ? '单独付款，沿用所选套餐取餐号；不会新增入场名额。' : purchaseKind === 'meal_package' ? '单独付款，核销后另领一个取餐号；不会新增入场名额。' : '一次购买一份，需要多份可在本份付款完成后继续购买。'}}</text>
       <text wx:if="{{parentRegistrationPublicId && !parentCredentialRequired}}" class="detail-summary">关联报名 {{registration.referenceText}}{{serviceCode.service.meal ? ' · 取餐号 ' + serviceCode.service.meal.number : ''}}</text>
-      <text wx:if="{{parentCredentialRequired}}" class="detail-summary">关联 {{parentPreview.packageName || '原活动票'}}{{parentPreview.number ? ' · 取餐号 ' + parentPreview.number : ' · 尚未领号，请原票持有人到服务点核销领牌'}}。原票持有人仍保留入场和核销权限。</text>
+      <text wx:if="{{parentCredentialRequired}}" class="detail-summary">关联 {{parentPreview.packageName || '原活动票'}}{{parentPreview.number ? ' · 取餐号 ' + parentPreview.number : ' · 尚未领号，请原票持有人到服务点核销领牌'}}。原票持有人的套餐名额和取餐安排仍按原单办理。</text>
       <button class="status-secondary" bindtap="stopCreatingPurchase" disabled="{{busy}}">返回订单</button>
     </view>
     <view wx:if="{{creatingPurchase && purchaseKind === 'single_dish'}}" class="section detail-section">
-      <text wx:if="{{!serviceCode.service.hasMeal && serviceCode.service.includesAdmission}}" class="detail-summary">首次加菜付款后，请到服务点出示原活动票核销码，核销后领取号码牌；付款不会提前发号或制作。</text>
+      <text wx:if="{{!serviceCode.service.hasMeal && serviceCode.service.includesAdmission}}" class="detail-summary">首次加菜付款后，请到服务点出示套餐服务码，核销后领取号码牌；付款不会提前发号或制作。</text>
       <text class="detail-heading">当前可加购菜品</text>
       <text wx:if="{{!addonProducts.length}}" class="detail-summary">当前没有可加购菜品，可能尚未开售、已停售或售罄。</text>
       <button wx:for="{{addonProducts}}" wx:key="id" class="activity-order-row {{selectedAddonProduct.id === item.id ? 'activity-order-row--selected' : ''}}" data-product-id="{{item.id}}" bindtap="chooseAddonProduct" disabled="{{busy || !item.sellable}}"><image wx:if="{{item.imageUrl}}" class="activity-addon-image" src="{{item.imageUrl}}" mode="aspectFill" /><text>{{item.name}}</text><text>{{item.priceText}}</text><text>{{item.statusText}}</text></button>
@@ -118,37 +117,40 @@
     <view wx:if="{{registration && !creatingPurchase}}" class="registration-status" id="original-registration">
       <view class="registration-status__head"><text>{{registration.statusText}}</text><text wx:if="{{registration.resolutionText}}">付款：{{registration.resolutionText}}</text></view>
       <text wx:if="{{registration.stateGuide}}" class="registration-state-guide">{{registration.stateGuide}}</text>
+      <view wx:if="{{registration.ticketNo}}" class="admission-number"><text>入场套餐票号</text><text class="admission-serial">{{registration.ticketNo}}</text></view>
       <text>报名编号 {{originalRegistrationAnchor ? registration.publicId : registration.referenceText}}</text>
       <text wx:for="{{registration.selectionSummary}}" wx:key="*this">本份已选：{{item}}</text>
       <text wx:if="{{registration.note}}">本份备注：{{registration.note}}</text>
       <view wx:if="{{!creatingPurchase && registration.hasServiceFlow && registration.canUseService}}" class="activity-service-card">
-        <text class="detail-heading">{{registration.purchaseKind === 'single_dish' ? '本份加菜配送信息' : '本份核销码'}}</text>
-        <text wx:if="{{registration.purchaseKind !== 'single_dish'}}" class="detail-summary">到门口出示此码，请勿出示会员码。仅供工作人员核销。</text>
-        <text wx:else class="detail-summary">单点沿用原票的取餐号。尚无号码时，请原票持有人到服务点出示原票核销码，核销后领牌；付款不会提前发号或制作。</text>
-        <button wx:if="{{registration.purchaseKind === 'single_dish' && ownParentRegistrationPublicId}}" class="status-secondary" data-registration-id="{{ownParentRegistrationPublicId}}" bindtap="selectRegistration" disabled="{{busy}}">查看我的原票核销码</button>
+        <text class="detail-heading">{{registration.purchaseKind === 'single_dish' ? '本份加菜配送信息' : '本份套餐服务码'}}</text>
+        <text wx:if="{{registration.purchaseKind !== 'single_dish'}}" class="detail-summary">到店后由工作人员引导入座。办理套餐取餐或关联加菜时，可向服务点出示此码。</text>
+        <text wx:else class="detail-summary">单点沿用原票的取餐号。尚无号码时，请原票持有人到服务点出示套餐服务码，核销后领牌；付款不会提前发号或制作。</text>
+        <button wx:if="{{registration.purchaseKind === 'single_dish' && ownParentRegistrationPublicId}}" class="status-secondary" data-registration-id="{{ownParentRegistrationPublicId}}" bindtap="selectRegistration" disabled="{{busy}}">查看我的套餐服务码</button>
         <image wx:if="{{serviceCode.qrDataUrl && registration.purchaseKind !== 'single_dish'}}" class="activity-service-qr" src="{{serviceCode.qrDataUrl}}" mode="aspectFit" />
         <text wx:if="{{serviceCode.service.meal}}" class="activity-meal-number">取餐号 {{serviceCode.service.meal.number}}</text>
-        <text wx:if="{{serviceCode.service.meal}}">{{serviceCode.service.meal.plaqueState === 'pending' ? '请到门口领取同号号码牌' : serviceCode.service.meal.plaqueState === 'returned' ? '号码牌已归还' : '请保管同号号码牌，供送餐时核对'}}</text>
+        <text wx:if="{{serviceCode.service.meal}}">{{serviceCode.service.meal.plaqueState === 'pending' ? '请到服务点领取同号号码牌' : serviceCode.service.meal.plaqueState === 'returned' ? '号码牌已归还' : '请保管同号号码牌，供送餐时核对'}}</text>
         <text wx:elif="{{serviceCode}}">{{serviceCode.service.hasMeal ? '核销成功后生成取餐号，届时领取同号牌。' : '本份没有餐食，不生成取餐号。'}}</text>
-        <text wx:if="{{serviceCode.service.includesAdmission}}">实际参加 {{serviceCode.service.partySize}} 人 · 已入场 {{serviceCode.service.admittedCount}} 人</text>
+        <text wx:if="{{serviceCode.service.includesAdmission}}">报名人数 {{serviceCode.service.partySize}} 人</text>
         <view wx:if="{{serviceCode.service.includesAdmission && !serviceCode.service.meal}}" class="activity-party-edit">
           <text>实际参加人数（{{serviceCode.service.admittedCount > 0 ? serviceCode.service.admittedCount : 1}} 至 {{serviceCode.service.maxParticipants}} 人）</text>
           <input type="number" value="{{registeredPartySizeDraft}}" maxlength="3" bindinput="onRegisteredPartySizeInput" disabled="{{busy}}" />
           <button class="status-secondary" bindtap="saveRegisteredPartySize" loading="{{busy}}" disabled="{{busy}}">保存本份实际人数</button>
         </view>
         <text wx:if="{{serviceError}}" class="blocked-copy">{{serviceError}}</text>
-        <button class="status-secondary" loading="{{serviceBusy}}" disabled="{{serviceBusy || busy}}" bindtap="loadServiceCode">刷新本份核销码与取餐号</button>
+        <button class="status-secondary" loading="{{serviceBusy}}" disabled="{{serviceBusy || busy}}" bindtap="loadServiceCode">刷新套餐服务码与取餐号</button>
       </view>
 
       <text wx:if="{{registration.paymentAmountMinor > 0}}">本次应付 {{registration.amountDueText}}<text wx:if="{{registration.paymentMethodText}}"> · {{registration.paymentMethodText}}</text></text>
       <text wx:if="{{registration.seatHoldText}}">名额保留至 {{registration.seatHoldText}}</text>
       <text wx:if="{{registration.paymentDueText}}">付款截止 {{registration.paymentDueText}}</text>
-      <text wx:if="{{registration.refundStatusText}}" class="refund-state">{{registration.refundStatusText}}</text>
-      <button wx:if="{{!creatingPurchase && !registration.staffHandlesOrder && (registration.showFullRefundRequest || registration.hasUnconfirmedRefundAttempt)}}" class="status-secondary" bindtap="requestRegistrationRefund" disabled="{{busy}}" loading="{{busy}}">{{registration.hasUnconfirmedRefundAttempt ? '核对原退订申请' : '申请本份整单退订'}}</button>
-      <navigator wx:if="{{registration.staffHandlesOrder && (registration.canStartPayment || registration.canQueryPayment)}}" class="status-secondary" url="/pages/profile-contact/index">取消订单请联系工作人员 ›</navigator>
-      <text wx:if="{{registration.refundRejectionReason}}" class="refund-state">未通过原因：{{registration.refundRejectionReason}}</text>
-      <text wx:if="{{registration.refundGuidance && (!registration.staffHandlesOrder || registration.refundStatus)}}">{{registration.staffHandlesOrder && registration.refundStatus === 'rejected' ? '如需继续办理，请联系工作人员核对。' : registration.refundGuidance}}</text>
-      <button wx:if="{{!registration.staffHandlesOrder && registration.canCancelDirectly && registration.canStartPayment}}" class="status-secondary" loading="{{busy}}" bindtap="cancelRegistration">不再参加，取消未付报名</button>
+      <block wx:if="{{registration.serviceVersion !== 4}}">
+        <text wx:if="{{registration.refundStatusText}}" class="refund-state">{{registration.refundStatusText}}</text>
+        <button wx:if="{{!creatingPurchase && !registration.staffHandlesOrder && (registration.showFullRefundRequest || registration.hasUnconfirmedRefundAttempt)}}" class="status-secondary" bindtap="requestRegistrationRefund" disabled="{{busy}}" loading="{{busy}}">{{registration.hasUnconfirmedRefundAttempt ? '核对原退订申请' : '申请本份整单退订'}}</button>
+        <navigator wx:if="{{registration.staffHandlesOrder && (registration.canStartPayment || registration.canQueryPayment)}}" class="status-secondary" url="/pages/profile-contact/index">取消订单请联系工作人员 ›</navigator>
+        <text wx:if="{{registration.refundRejectionReason}}" class="refund-state">未通过原因：{{registration.refundRejectionReason}}</text>
+        <text wx:if="{{registration.refundGuidance && (!registration.staffHandlesOrder || registration.refundStatus)}}">{{registration.staffHandlesOrder && registration.refundStatus === 'rejected' ? '如需继续办理，请联系工作人员核对。' : registration.refundGuidance}}</text>
+        <button wx:if="{{!registration.staffHandlesOrder && registration.canCancelDirectly && registration.canStartPayment}}" class="status-secondary" loading="{{busy}}" bindtap="cancelRegistration">不再参加，取消未付报名</button>
+      </block>
     </view>
 
       </view>
@@ -156,6 +158,7 @@
     <view class="detail-dock">
       <view><text>{{previewOnly ? '活动公开预览' : (registration && !creatingPurchase ? registration.statusText : ((purchaseKind === 'admission_package' ? activity.registrationBlocked : activity.addonBlocked) ? '暂不开放' : (selectedPricing ? selectedPricing.feeText : activity.feeText)))}}</text><text>{{previewOnly ? '加入会员后查看剩余名额和付款方式' : (registration && !creatingPurchase ? (registration.stateGuide || registration.resolutionText || '请在“我的活动”中查看状态') : ((purchaseKind === 'admission_package' ? activity.registrationBlocked : activity.addonBlocked) ? '购买条件暂未开放' : purchaseKind !== 'admission_package' ? '本次仅加餐，不增加入场名额' : activity.remainingCapacity > 0 ? ('剩余入场名额 ' + activity.remainingCapacity + ' 位') : '入场名额已满，可加入候补'))}}</text></view>
       <button wx:if="{{previewOnly}}" disabled="{{busy}}" loading="{{busy}}" bindtap="openMembershipInvite">查看报名与入会</button>
+      <navigator wx:elif="{{registration.serviceVersion === 4 && !creatingPurchase}}" class="status-secondary" url="/pages/table-tickets/index?view=mine">查看我的门票</navigator>
       <button wx:elif="{{wechatIdentityRefreshRequired}}" class="payment-button" loading="{{busy}}" bindtap="refreshWechatIdentityAndRetry">{{registration && registration.canStartPayment ? '刷新身份后付款' : '刷新身份后提交'}}</button>
       <button wx:elif="{{creatingPurchase || !registration || registration.canReRegister}}" disabled="{{busy || (purchaseKind === 'single_dish' && (!selectedAddonProduct || selectedAddonProduct.sellable === false))}}" loading="{{busy}}" bindtap="register">{{(purchaseKind === 'admission_package' ? activity.registrationBlocked : activity.addonBlocked) || (selectedPricing && selectedPricing.paymentAvailability === 'blocked') ? '暂不开放' : creatingPurchase ? (purchaseKind === 'admission_package' ? '购买本份并支付' : '提交加购并支付') : registration && registration.canReRegister ? '重新报名' : activity.remainingCapacity <= 0 ? '加入候补' : selectedPricing && selectedPricing.requiresPaymentOnSubmit ? '提交报名并支付' : selectedPricing && selectedPricing.feeAmountMinor > 0 ? '提交报名' : '免费报名'}}</button>
       <button wx:elif="{{registration.canStartPayment}}" class="payment-button" loading="{{busy}}" bindtap="startPayment">继续付款</button>

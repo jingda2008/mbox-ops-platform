@@ -73,6 +73,7 @@ interface CommandMetadata {
 export interface InitiatePaymentCommand extends CommandMetadata {
   carryoverCollection?: DirectCarryoverCollection
   expectedOutstandingMinor?:number
+  ticketDiningConfirmationId?:string
   orderIds?:readonly string[]
   amountMinor?:number
   orderId: string
@@ -91,6 +92,7 @@ export class HistoricalCollectionChangedError extends Error {}
 export interface RecordManualPaymentCommand extends CommandMetadata {
   carryoverCollection?: DirectCarryoverCollection
   expectedOutstandingMinor?:number
+  ticketDiningConfirmationId?:string
   closedDebtGuard?: Readonly<{ amountMinor: number; authorizationId: string }>
   orderIds?:readonly string[]
   amountMinor?:number
@@ -264,7 +266,7 @@ export class PaymentCommandService {
       if(!recovery)for(const orderId of orderIds)await new PaymentFulfillmentRepository(transaction).ensureReservationBeforePayment(orderId)
       const payments = new PaymentRepository(transaction)
       const payment = await (input.orderIds?payments.createForOrders.bind(payments):payments.createForOrder.bind(payments))({
-        orderIds,amountMinor:input.amountMinor,
+        orderIds,amountMinor:input.amountMinor,ticketDiningConfirmationId:input.ticketDiningConfirmationId,
         orderId: input.orderId,
         publicId: input.publicId,
         provider: input.provider,
@@ -427,7 +429,7 @@ export class PaymentCommandService {
       const payments = new PaymentRepository(transaction)
       const reference = requiredEvidenceString(evidence, 'receiptReference')
       const payment = await (input.orderIds?payments.createForOrders.bind(payments):payments.createForOrder.bind(payments))({
-        orderIds,amountMinor:input.amountMinor,
+        orderIds,amountMinor:input.amountMinor,ticketDiningConfirmationId:input.ticketDiningConfirmationId,
         orderId: input.orderId,
         publicId: input.publicId,
         provider: input.provider,
@@ -1068,6 +1070,7 @@ export class PaymentCommandService {
       })
       const refunds = new RefundRepository(transaction)
       const application = await refunds.completeProviderExecution({
+        verifiedObservationId: input.verifiedObservationId,
         refundPublicId: input.refundPublicId,
         provider: input.provider,
         succeeded: input.succeeded,

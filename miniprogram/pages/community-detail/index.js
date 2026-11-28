@@ -455,7 +455,7 @@ function viewRegistration(raw) {
   const refundComplete = resolutionState === 'refunded' || refundStatus === 'succeeded'
   const serviceRefundDisposition = raw.serviceRefundDisposition === undefined ? payment.serviceRefundDisposition : raw.serviceRefundDisposition
   const retainedService = ['retain_fulfillment', 'stop_unstarted'].includes(serviceRefundDisposition) && ['confirmed', 'checked_in'].includes(status)
-  const hasServiceFlow = raw.serviceVersion === 3 || Number(raw.maxParticipants) > 0 || Number(raw.activityPackage && raw.activityPackage.maxParticipants) > 0 || Boolean(raw.purchaseKind)
+  const hasServiceFlow = raw.serviceVersion !== 4 && (raw.serviceVersion === 3 || Number(raw.maxParticipants) > 0 || Number(raw.activityPackage && raw.activityPackage.maxParticipants) > 0 || Boolean(raw.purchaseKind))
   const refundEligibility = Object.prototype.hasOwnProperty.call(raw, 'canRequestFullRefund') ? raw.canRequestFullRefund : payment.canRequestFullRefund
   const refundRequestBlockReason = String((Object.prototype.hasOwnProperty.call(raw, 'refundRequestBlockReason') ? raw.refundRequestBlockReason : payment.refundRequestBlockReason) || '').trim()
   const refundRejectionReason = refundStatus === 'rejected' ? String((Object.prototype.hasOwnProperty.call(raw, 'refundRejectionReason') ? raw.refundRejectionReason : payment.refundRejectionReason) || '').trim() : ''
@@ -487,7 +487,7 @@ function viewRegistration(raw) {
     showRefundContact = true
   }
   const canAddPurchase = ['confirmed', 'checked_in'].includes(status) && !['refund_requested', 'refunding', 'unknown'].includes(resolutionState) && (resolutionState !== 'refunded' || retainedService) && !['requested', 'approved', 'processing'].includes(refundStatus)
-  const stateGuide = retainedService ? (serviceRefundDisposition === 'stop_unstarted' ? '补偿退款按已确认的停止未制作安排处理；原入场、餐号及已制作记录保留。' : '补偿退款与原约定履约分开记录；原入场与餐饮权益按约继续使用。') : status === 'confirmed'
+  const stateGuide = raw.serviceVersion === 4 ? '每张票的状态请在“我的门票”查看。' : retainedService ? (serviceRefundDisposition === 'stop_unstarted' ? '补偿退款按已确认的停止未制作安排处理；原入场、餐号及已制作记录保留。' : '补偿退款与原约定履约分开记录；原入场与餐饮权益按约继续使用。') : status === 'confirmed'
     ? '报名成功，名额已确认。'
     : ['reserved', 'payment_pending'].includes(status)
       ? '名额已暂留，完成付款后才算报名成功。'
@@ -1120,13 +1120,13 @@ Page({
       const result = await getActivityRegistrationServiceCode(registration.publicId)
       if (generation !== this.serviceGeneration || !this.data.registration || this.data.registration.publicId !== registration.publicId) return
       const service = result && result.service
-      if (!service || service.registrationPublicId !== registration.publicId || (registration.purchaseKind !== 'single_dish' && (!result.code || !result.qrDataUrl))) throw new Error('本份核销码暂时无法读取')
+      if (!service || service.registrationPublicId !== registration.publicId || (registration.purchaseKind !== 'single_dish' && (!result.code || !result.qrDataUrl))) throw new Error('套餐服务码暂时无法读取')
       const changes = storageObject(PARTY_SIZE_ATTEMPTS_KEY)
       const pending = changes[registration.publicId]
       if (pending && pending.partySize === service.partySize) { delete changes[registration.publicId]; wx.setStorageSync(PARTY_SIZE_ATTEMPTS_KEY, changes) }
       this.setData({ serviceCode: result, ownParentRegistrationPublicId: this.data.registrations.some(item => item.publicId === registration.parentRegistrationPublicId) ? registration.parentRegistrationPublicId : '', registeredPartySizeDraft: String(pending && pending.partySize !== service.partySize ? pending.partySize : service.partySize) })
     } catch (error) {
-      if (generation === this.serviceGeneration) this.setData({ serviceError: customerErrorMessage(error, '本份核销码暂时无法读取，请刷新或联系门口工作人员。') })
+      if (generation === this.serviceGeneration) this.setData({ serviceError: customerErrorMessage(error, '套餐服务码暂时无法读取，请刷新或联系餐饮服务点。') })
     } finally {
       if (generation === this.serviceGeneration) this.setData({ serviceBusy: false })
     }

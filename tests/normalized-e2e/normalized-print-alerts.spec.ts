@@ -6,7 +6,7 @@ for (const width of [320, 1280]) test(`active print alarms, sound and recovery a
   const fixture = JSON.parse(await readFile('artifacts/normalized-browser/fixture.json', 'utf8'))
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.setViewportSize({width, height: 900})
+  await page.setViewportSize({width, height: width === 320 ? 480 : 900})
   await page.addInitScript(() => {
     // The browser verifies the user-gesture and announcement flow, not speakers.
     Object.assign(window, {printTestTones: 0, AudioContext: class {
@@ -55,6 +55,13 @@ for (const width of [320, 1280]) test(`active print alarms, sound and recovery a
   const sizes = await notice.locator('button').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().height))
   expect(sizes.every(height => height >= 44)).toBe(true)
   expect(await notice.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await notice.getByRole('button',{name:'收起提醒'}).click()
+  await refresh()
+  await expect(notice.getByRole('button',{name:'查看打印异常（1）'})).toBeVisible()
+  expect(await tones()).toBe(6)
+  await notice.getByRole('button',{name:'查看打印异常（1）'}).click()
+  await notice.getByLabel('查看异常与处理方法',{exact:true}).click()
+  await expect(notice.getByText('2 张失败或结果不确定',{exact:false})).toBeVisible()
   status = 503
   await refresh()
   await expect(notice.getByText('打印监测连接中断', {exact: true})).toBeVisible()

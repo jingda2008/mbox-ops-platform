@@ -84,9 +84,9 @@
 .cashier-payment-block { display: grid; gap: 8px; padding: 10px; border: 1px solid #cdd3ca; border-radius: 6px; background: #fbfaf6; }
 .cashier-manual-collection { display: grid; gap: 8px; padding: 10px; border: 1px solid #9fc6b1; border-left: 4px solid #217a51; border-radius: 6px; background: #f0f8f3; }
 .cashier-manual-collection.is-blocked { border-color: #d2b86a; border-left-color: #b98d32; background: #fffaf0; }
-.cashier-manual-collection > div:first-child { display: grid; gap: 3px; }
-.cashier-manual-collection > div:first-child strong { color: #18563a; font-size: 13px; }
-.cashier-manual-collection > div:first-child small { color: #5d6e64; font-size: 12px; line-height: 1.5; }
+.cashier-manual-collection > div:first-of-type { display: grid; gap: 3px; }
+.cashier-manual-collection > div:first-of-type strong { color: #18563a; font-size: 13px; }
+.cashier-manual-collection > div:first-of-type small { color: #5d6e64; font-size: 12px; line-height: 1.5; }
 .cashier-manual-result > p { margin: 0; color: #5e5745; font-size: 13px; line-height: 1.5; }
 .cashier-provider-query { display: grid; gap: 7px; padding: 10px; border: 1px solid #d9e7df; border-radius: 6px; background: #f4faf6; }
 .cashier-provider-query p { margin: 0; color: #486055; font-size: 13px; line-height: 1.55; }
@@ -203,3 +203,23 @@
   width: 100%;
   font: inherit;
 }
+
+.cashier-ticket-supplement { color: #854300; background: #fff0cb; padding: .2em .5em; border-radius: .3em; font-variant-numeric: tabular-nums; }
+
+.cashier-ticket-amount { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin: 0 10px 8px; padding: 10px 12px; border-left: 4px solid #97500c; border-radius: 5px; background: #fff0cb; color: #693500; }
+.cashier-ticket-amount span { font-size: 14px; font-weight: 700; }
+.cashier-ticket-amount strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+
+.cashier-item-supplement { justify-items: end; text-align: right; }
+.cashier-line .cashier-item-supplement strong { font-size: 14px; }
+
+.cashier-line .cashier-portion-number { display: block; color: #425449; font-weight: 650; }
+.cashier-line.cashier-portioned-dish { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.cashier-portion-list { grid-column: 1 / -1; border-top: 1px solid #d7dbd4; }
+.cashier-portion-list > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding-top: 6px; }
+
+.cashier-dining-review, .cashier-review-handoff { display: grid; gap: 5px; margin: 0 10px 10px; padding: 12px; border-left: 4px solid #9a6215; border-radius: 5px; color: #52360f; background: #fff1cf; }
+.cashier-dining-review > strong { font-size: 19px; }
+.cashier-dining-review > small { font-weight: 700; }
+.cashier-dining-review p { margin: 2px 0; }
+.cashier-dining-review button, .cashier-review-handoff button { justify-self: start; }

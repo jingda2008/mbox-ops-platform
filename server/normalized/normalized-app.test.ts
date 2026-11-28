@@ -1,3 +1,4 @@
+import { GuestSessionService, GuestTableTransferredError } from './guest-session-repository.js'
 import {createHash,createCipheriv,generateKeyPairSync} from 'node:crypto'
 import {SocialAccountRepository} from './social-account-repository.js'
 import type {RuntimeDatabaseIdentity} from './runtime-database-identity.js'
@@ -63,6 +64,33 @@ const productionConfig = {...config, deploymentTier: 'production' as const,
 }
 
 describe('createNormalizedApp', () => {
+  it('returns the verified table destination across guest features after a move', async () => {
+    const runtime = await createNormalizedApp({ config, pool: fakePool(), logger: false })
+    const moved = new GuestTableTransferredError('A11')
+    const auth = vi.spyOn(GuestSessionService.prototype, 'authenticate').mockRejectedValue(moved)
+    const headers = { 'x-mbox-guest-device': 'original-device', 'x-mbox-guest-session': 'a'.repeat(48) }
+    try {
+      for (const [method, url] of [
+        ['GET', '/api/guest/shared-cart'],
+        ['GET', '/api/guest/service-requests'],
+        ['GET', '/api/guest/customer/benefits'],
+        ['GET', '/api/guest/performances/today'],
+        ['POST', '/api/guest/song-requests'],
+        ['GET', '/api/guest/experience/recommendations/configuration'],
+        ['POST', '/api/guest/checkout/upgrade-offers'],
+        ['POST', '/api/guest/channel/activate'],
+        ['GET', '/api/payments/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/status'],
+      ] as const) {
+        const response = await runtime.app.inject({ method, url, headers })
+        expect(response.statusCode, url).toBe(409)
+        expect(response.json().error, url).toEqual({ code: 'GUEST_TABLE_TRANSFERRED', message: moved.message })
+      }
+    } finally {
+      auth.mockRestore()
+      await runtime.app.close()
+    }
+  })
+
   it('returns 401 for missing or expired staff credentials on every audited read route',async()=>{
     const runtime=await createNormalizedApp({config,pool:fakePool({deviceLeaseValid:true,businessClockAvailable:true}),logger:false})
     try{
@@ -480,7 +508,7 @@ describe('createNormalizedApp', () => {
   })
 
   it('does not report ready when normalized migrations are older than registered plugins', async () => {
-    expect(NORMALIZED_MIN_SCHEMA_VERSION).toBe('377')
+    expect(NORMALIZED_MIN_SCHEMA_VERSION).toBe('385')
     const pool = fakePool({
       ready: { schema_flavor: NORMALIZED_SCHEMA_FLAVOR, schema_version: '227', store_active: true },
     })

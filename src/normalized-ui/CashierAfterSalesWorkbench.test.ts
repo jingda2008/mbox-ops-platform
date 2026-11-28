@@ -75,6 +75,56 @@ describe('CashierAfterSalesWorkbenchView', () => {
     const html=render(view)
     for(const label of ['出示付款二维码','扫顾客付款码','登记现金收款','登记实体POS收款'])expect(html).toContain(label)
   })
+  it('labels the confirmed ticket supplement with the amount still to collect',()=>{
+    const view=workbench([])
+    Object.assign(view.orders[0]!,{paymentStatus:'unpaid',outstandingAmountMinor:6800,confirmedTicketDiningMinor:6800,tableSessionStatus:'open'})
+    const order=view.orders[0]!
+    order.receivableIncreaseMinor=6800
+    const html=render(view)
+    expect(html).toMatch(/cashier-ticket-amount[^>]*>[\s\S]*?顾客待补收 ¥(?:<!-- -->)?68\.00/)
+    expect(html).not.toContain('套餐按单点价补差')
+    expect(html).toContain('补收明细待核对')
+    const made=order.items[0]!
+    made.ticketSupplementMinor=6800
+    order.items.push({...made,id:'unmade',productName:'薯条',status:'submitted',ticketSupplementMinor:0})
+    expect(render(view)).toMatch(/本次补收 ¥(?:<!-- -->)?68\.00/)
+    expect(render(view)).toMatch(/薯条[\s\S]*?无需补收/)
+    const pending={...payment('postar',[]),status:'pending' as const}
+    order.payments.push(pending)
+    expect(render(view)).toContain('待核对原收款')
+    expect(render(view)).not.toContain('顾客待补收')
+    expect(render(view)).not.toContain('本次补收')
+  })
+  it.each([
+    ['amount_changed',9600,14400,'原确认补收 ¥96.00','当前可核算菜款 ¥144.00'],
+    ['awaiting_confirmation',null,14400,'待顾客确认补款','已发给顾客确认 ¥144.00'],
+    ['details_missing',null,null,'补款明细待核对','请核对原餐单和积分记录'],
+  ] as const)('blocks every tender while the ticket bill is under review: %s',(step,previousMinor,currentMinor,title,description)=>{
+    const view=workbench([])
+    view.orders[0]!.ticketDiningReview={ticket:'original-ticket',step,previousMinor,currentMinor}
+    const html=render(view).replaceAll('<!-- -->','')
+    for(const label of ['暂停收款',title,description])expect(html).toContain(label)
+    for(const label of ['顾客待补收','无需补收','出示付款二维码','登记现金收款','登记实体POS收款'])expect(html).not.toContain(label)
+  })
+  it('shows the confirmed charge against the specific completed portion of a two-portion dish',()=>{
+    const view=workbench([]),order=view.orders[0]!,item=order.items[0]!
+    Object.assign(order,{confirmedTicketDiningMinor:4800,outstandingAmountMinor:4800,paymentStatus:'partially_paid'})
+    Object.assign(item,{quantity:2,ticketSupplementMinor:4800,ticketPortions:{first:1,total:2,states:['unfinished','made']}})
+    const html=render(view).replaceAll('<!-- -->','')
+    expect(html).toMatch(/第 1 份 · 未制作完成<\/span><strong>无需补收/)
+    expect(html).toMatch(/第 2 份 · 制作完成<\/span><strong[^>]*>本次补收 ¥48.00/)
+    expect(html).toContain('顾客待补收 ¥48.00')
+  })
+  it.each([[9600,'48.00','48.00'],[9599,'48.00','47.99']] as const)('shows the two completed shares of a three-portion dish for %i cents', (total,first,last)=>{
+    const view=workbench([]),order=view.orders[0]!,item=order.items[0]!
+    Object.assign(order,{confirmedTicketDiningMinor:total,outstandingAmountMinor:total,paymentStatus:'partially_paid'})
+    Object.assign(item,{quantity:3,ticketSupplementMinor:total,ticketPortions:{first:1,total:3,states:['made','unfinished','made']}})
+    const html=render(view).replaceAll('<!-- -->','')
+    expect(html).toContain(`顾客待补收 ¥${(total/100).toFixed(2)}`)
+    expect(html).toContain(`第 1 份 · 制作完成</span><strong class="cashier-ticket-supplement">本次补收 ¥${first}</strong>`)
+    expect(html).toContain('第 2 份 · 未制作完成</span><strong>无需补收</strong>')
+    expect(html).toContain(`第 3 份 · 制作完成</span><strong class="cashier-ticket-supplement">本次补收 ¥${last}</strong>`)
+  })
   it('explains unavailable collection methods instead of hiding the unpaid collection panel',()=>{
     const view=workbench([])
     Object.assign(view.orders[0]!,{paymentStatus:'unpaid',outstandingAmountMinor:6800,tableSessionStatus:'open'})
@@ -322,7 +372,7 @@ describe('CashierAfterSalesWorkbenchView', () => {
       onMutation: vi.fn(async () => true),
     }))
 
-    expect(html).toContain('完整桌号优先，也可查单号或金额')
+    expect(html).toContain('桌号、票号（如 A000001）、单号或金额')
     expect(html).toContain('全部区域')
     expect(html).toContain('室内区')
     expect(html).toContain('外摆区')

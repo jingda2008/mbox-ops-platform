@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkoutLinesWithNotes } from './checkout-line-notes.js'
+import { checkoutLinesWithNotes, StaleCheckoutLineNoteError } from './checkout-line-notes.js'
 import type { GuestSharedCartLine } from './guest-shared-cart-repository.js'
 
 const line: GuestSharedCartLine = { productId: 'cocktail', portionIds: ['first', 'second'], quantity: 2, name: '鸡尾酒',
@@ -13,9 +13,9 @@ describe('checkout portion instructions', () => {
     expect(line).not.toHaveProperty('note')
   })
   it('refuses stale, cross-cart or duplicate portions and overlong instructions', () => {
-    expect(() => checkoutLinesWithNotes([line], [{ portionId: 'removed', note: '少冰' }], false)).toThrow()
-    expect(() => checkoutLinesWithNotes([line], [{ portionId: 'first', note: 'A' }, { portionId: 'first', note: 'B' }], false)).toThrow()
-    expect(() => checkoutLinesWithNotes([line], [{ portionId: 'first', note: 'a'.repeat(301) }], false)).toThrow()
+    expect(() => checkoutLinesWithNotes([line], [{ portionId: 'removed', note: '少冰' }], false)).toThrow(StaleCheckoutLineNoteError)
+    expect(() => checkoutLinesWithNotes([line], [{ portionId: 'first', note: 'A' }, { portionId: 'first', note: 'B' }], false)).toThrow(StaleCheckoutLineNoteError)
+    expect(() => checkoutLinesWithNotes([line], [{ portionId: 'first', note: 'a'.repeat(301) }], false)).toThrow(StaleCheckoutLineNoteError)
   })
   it('preserves coupon allocation order even when only the second portion has a note', () => {
     const result = checkoutLinesWithNotes([line], [{ portionId: 'second', note: '不辣' }], true)

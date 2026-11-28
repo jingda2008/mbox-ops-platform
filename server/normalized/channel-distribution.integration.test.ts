@@ -606,7 +606,6 @@ integration('channel distribution real PostgreSQL authority', () => {
   const priceInput = (session:string, quantity=1) => ({tableSessionId:session,channel:'staff_assisted' as const,actorRef:`employee:${employee}`,lines:[{productId:product,quantity}]})
   const prepare = (session:string,quantity=1) => runner.run(scope,tx=>new ChannelPricingRepository(tx).prepare(priceInput(session,quantity)))
   const consumePrice = (session:string,quoteId:string,quantity=1,beforeCommit?:(pid:number)=>Promise<void>) => runner.run(scope,async tx=>{
-    await new ChannelDistributionRepository(tx).lockIdentity()
     const input=priceInput(session,quantity),policy=new PricingAuthorizationPolicy(new PostgresPricingAuthority())
     const authorization=await policy.authorize(tx,{scope,actor:{type:'employee',employeeId:employee},tableSessionId:session,channel:'staff_assisted',lines:input.lines},{sourceType:'channel_quote',sourceId:quoteId})
     const order=await new OrderRepository(tx).createSubmitted({tableSessionId:session,publicId:randomUUID(),channel:'staff_assisted',lines:input.lines,createdByEmployeeId:employee},authorization)
@@ -2432,7 +2431,6 @@ integration('channel distribution real PostgreSQL authority', () => {
     expect(quote).toMatchObject({subtotalMinor:23000,discountMinor:3000,payableMinor:20000})
     expect(quote.allocations.map(a=>a.discountAmountMinor)).toEqual([3000,0])
     const order=await runner.run(scope,async tx=>{
-      await new ChannelDistributionRepository(tx).lockIdentity()
       const policy=new PricingAuthorizationPolicy(new PostgresPricingAuthority())
       const authorization=await policy.authorize(tx,{scope,actor:{type:'employee',employeeId:employee},tableSessionId:session,channel:'staff_assisted',lines:input.lines},{sourceType:'channel_quote',sourceId:quote.id})
       const result=await new OrderRepository(tx).createSubmitted({tableSessionId:session,publicId:randomUUID(),channel:'staff_assisted',lines:input.lines,createdByEmployeeId:employee},authorization)
@@ -2918,6 +2916,34 @@ integration('channel distribution real PostgreSQL authority', () => {
     expect(view.json().data.activations[0]).toMatchObject({allowStacking:true,visitDiscountCapMinor:4000,usedDiscountMinor:'4000'})
     await admin.query("UPDATE mbox.table_sessions SET status='closed',closed_at=clock_timestamp() WHERE id=$1",[session])
     expect(await runner.run(scope,tx=>new ChannelFinanceRepository(tx).reconcile(visit))).toMatchObject({basis:14000,target:1400})
+  })
+  it('waits for a sibling table spending the same visit allowance before moving the source table',async()=>{
+    const owner=await customer(),companion=await customer(),source=await table([owner,companion])
+    const offer=await batch({minimumMinor:0,offer:{kind:'credit',amountMinor:1000}})
+    const claim=await issue(offer.code,owner)
+    const activation=await activate(claim.claimId,owner,source)
+    const split=await app.inject(await moveRequest(source,await emptyMovementTable(),'participant_split',null,[companion]))
+    expect(split.statusCode,split.body).toBe(200)
+    const sibling=split.json().data.targetTableSessionId
+    const quote=await prepare(sibling)
+    const request=await moveRequest(source,await emptyMovementTable(),'whole_table_transfer')
+    let release!:()=>void,locked!:(pid:number)=>void
+    const gate=new Promise<void>(resolve=>{release=resolve})
+    const entered=new Promise<number>(resolve=>{locked=resolve})
+    const checkout=consumePrice(sibling,quote.id,1,async pid=>{locked(pid);await gate})
+    const pid=await Promise.race([entered,checkout.then(()=>{throw Error('Expected a checkout transaction')})])
+    const transfer=app.inject(request)
+    try{
+      await vi.waitFor(async()=>{
+        const blocked=await admin.query('SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))',[pid])
+        expect(blocked.rowCount).toBe(1)
+      })
+    }finally{release();await Promise.allSettled([checkout,transfer])}
+    const result=await transfer,order=await checkout
+    expect(result.statusCode,result.body).toBe(200)
+    const applied=await admin.query('SELECT o.table_session_id,p.amount_minor::int amount FROM mbox.channel_price_applications p JOIN mbox.orders o ON o.id=p.order_id WHERE p.activation_id=$1',[activation.activationId])
+    expect(applied.rows).toEqual([{table_session_id:sibling,amount:1000}])
+    expect(order.discountAmountMinor).toBe(1000)
   })
   it('shares the remaining total cap between split tables under simultaneous add-on checkout',async()=>{
     const b=await batch({totalClaims:2,perCustomerClaims:2,perVisitUses:2,allowStacking:true,visitDiscountCapMinor:4000,offer:{kind:'discount',discountBps:1500,maximumMinor:5000}}),cid=await customer(),other=await customer(),source=await table([cid,other])

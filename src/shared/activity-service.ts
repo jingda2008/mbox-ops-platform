@@ -1,3 +1,8 @@
+export interface ActivityRefundHold {
+  pendingMinor: number
+  failedMinor: number
+}
+
 /** Activity meals share KDS and pickup screens without pretending to be table orders. */
 export interface ActivityServiceLine {
     id: string;
@@ -54,8 +59,9 @@ export interface ActivityServiceView {
     };
 }
 export type ActivityDoorCommand = {
-    action: 'admit' | 'redeem' | 'admit_and_redeem' | 'plaque_issued' | 'return_plaque' | 'restore_plaque' | 'recover' | 'update_location';
+    action: 'register_arrival' | 'admit' | 'redeem' | 'admit_and_redeem' | 'plaque_issued' | 'return_plaque' | 'restore_plaque' | 'recover' | 'update_location';
     arrivedCount?: number;
+    expectedAdmittedCount?: number;
     location?: string;
     credential?: string;
 };

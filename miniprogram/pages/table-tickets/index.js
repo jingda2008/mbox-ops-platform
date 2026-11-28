@@ -9,7 +9,7 @@ const {isPresentableWechatJsapiAction} = require('../../utils/wechat-payment')
 const {publicImageUrl} = require('../../utils/media')
 
 function clearMemberDisplay(){
-  return {receiptId:null,receipts:[],receiptStatus:null,member:null,phone:null,terms:null,mine:[],proposals:[],proposalId:null,reservations:[],eligibleReservations:[],
+  return {admissions:[],admissionCursor:null,admissionError:'',member:null,phone:null,terms:null,mine:[],proposals:[],proposalId:null,reservations:[],eligibleReservations:[],
     reservationLockId:null,originalOrder:null,agreed:false}
 }
 
@@ -31,7 +31,7 @@ function presentOrders(orders, historyFirst) {
     let nextAdmission = Infinity
     const tickets = order.tickets.map(ticket => {
       const show = ticket.currentShow || order
-      if (ticket.doorCode && !ticket.refundStatus && !ticket.deskClosed && parseInstant(show.endsAt) > now) {
+      if (ticket.ticketNo && !ticket.refundStatus && !ticket.deskClosed && parseInstant(show.endsAt) > now) {
         const start = parseInstant(show.startsAt)
         if (Number.isFinite(start)) nextAdmission = Math.min(nextAdmission, start)
       }
@@ -74,27 +74,6 @@ Page({
   },
   currentVisit(visit){return this.visible!==false && visit===this.visit},
   onUnload(){this.onHide()},
-  async toggleConsumption(event){
-    const id=event.currentTarget.dataset.id
-    const version=this.receiptVersion=(this.receiptVersion||0)+1
-    if(this.data.receiptId===id && this.data.receiptStatus!=='error'){
-      this.setData({receiptId:null,receipts:[],receiptStatus:null})
-      return
-    }
-    const generation=this.readGeneration
-    const memberNo=this.data.member?.memberNo
-    const current=()=>version===this.receiptVersion && generation===this.readGeneration && memberNo===this.data.member?.memberNo
-    this.setData({receiptId:id,receipts:[],receiptStatus:'loading'})
-    try {
-      const rows=await api.getTicketConsumption(id)
-      if(!current())return
-      const receipts=rows.map(row=>({...row,time:dateTime(row.createdAt),discount:money(row.used*100),
-        items:row.items.map(line=>({...line,original:line.originalMinor==null?'':money(line.originalMinor),discount:money(line.discountMinor)}))}))
-      this.setData({receipts,receiptStatus:'ready'})
-    } catch {
-      if(current())this.setData({receiptStatus:'error'})
-    }
-  },
   chooseAnother(){
     if(this.data.busy || this.data.historyLoading || this.data.historyError)return
     this.originalReceipt=null
@@ -106,7 +85,7 @@ Page({
     if(this.visible===false)return
     const generation=this.readGeneration=(this.readGeneration||0)+1
     const current=()=>generation===this.readGeneration
-    this.setData({receiptId:null,receipts:[],receiptStatus:null,mine:[],proposals:[],historyLoading:true, loginRequired:false, proposalLoading:true, catalogLoading:true, purchaseReady:false, historyError:'', identityError:'', proposalError:'', catalogError:'', purchaseError:''})
+    this.setData({admissions:[],admissionCursor:null,admissionError:'',admissionLoading:this.data.historyFirst,mine:[],proposals:[],historyLoading:true, loginRequired:false, proposalLoading:true, catalogLoading:true, purchaseReady:false, historyError:'', identityError:'', proposalError:'', catalogError:'', purchaseError:''})
     await Promise.all([this.readCatalog(current), this.readMember(current)])
   },
   async readCatalog(current){
@@ -134,7 +113,27 @@ Page({
     const switched=this.data.member && this.data.member.memberNo!==memberNo
     this.setData({...(switched?clearMemberDisplay():{}),member,terms:bootstrap.membershipTerms || null,originalOrder:this.originalReceipt?.id || null})
     if(!memberNo){this.setData({historyLoading:false,proposalLoading:false});return}
-    await Promise.all([this.readOwnedTickets(current), this.readProposals(current), this.readPurchaseDetails(current)])
+    await Promise.all([this.data.historyFirst && this.readAdmissions(current),this.readOwnedTickets(current), this.readProposals(current), this.readPurchaseDetails(current)])
+  },
+  async readAdmissions(current,before){
+    this.setData({admissionLoading:true,admissionError:''})
+    try{
+      const result=await api.getActivityRegistrationHistory({admissionOnly:true,before})
+      if(current())this.setData({admissions:(before?this.data.admissions:[]).concat(result.items.map(row=>({
+        ...row,
+        pendingRefundText:row.refundHold && row.refundHold.pendingMinor>0 ? money(row.refundHold.pendingMinor) : '',
+        failedRefundText:row.refundHold && row.refundHold.failedMinor>0 ? money(row.refundHold.failedMinor) : '',
+        compensationText:row.compensationMinor==null?'金额待核对':money(row.compensationMinor),
+        fulfillmentText:({retain_fulfillment:'按原约定继续履约',stop_unstarted:'停止尚未制作部分'})[row.serviceRefundDisposition],
+        statusText:({confirmed:'已确认报名',checked_in:'已签到',refunded:'已退款',cancelled:'已取消',no_show:'未到场'})[row.status] || '查看报名状态'
+      }))),admissionCursor:result.nextCursor})
+    }catch(e){if(current())this.setData({admissionError:customerErrorMessage(e,'入场套餐暂时无法读取')})}
+    finally{if(current())this.setData({admissionLoading:false})}
+  },
+  moreAdmissions(){
+    if(this.data.admissionLoading)return
+    const generation=this.readGeneration
+    return this.readAdmissions(()=>generation===this.readGeneration,this.data.admissionCursor)
   },
   async readOwnedTickets(current){
     try {
@@ -179,7 +178,7 @@ Page({
     } catch(e){if(current())this.setData({purchaseReady:false,purchaseError:'购票所需的联系方式或订桌信息暂时无法读取，请刷新重试。'})}
   },
   forOffer(offer,rows){
-    return offer?rows.filter(r=>r.areaId===offer.areaId&&parseInstant(r.startsAt)<=parseInstant(offer.startsAt)&&parseInstant(r.endsAt)>=parseInstant(offer.endsAt)):[]
+    return offer?rows.filter(r=>(offer.deskIds ? offer.deskIds.includes(r.tableId) : r.areaId===offer.areaId)&&parseInstant(r.startsAt)<=parseInstant(offer.startsAt)&&parseInstant(r.endsAt)>=parseInstant(offer.endsAt)):[]
   },
   chooseReservation(e){if(!this.data.busy)this.setData({reservationLockId:e.detail.value||null,agreed:false})},
   openProposal(event){
@@ -207,10 +206,10 @@ Page({
   toggleOffers(){this.setData({offersOpen:!this.data.offersOpen})},
   coverFailed(event){this.setData({failedCover:event.currentTarget.dataset.src})},
   stepQuantity(event){
-    const {selected,quantity,busy,proposalId,reservationLockId}=this.data
+    const {selected,quantity,busy,proposalId}=this.data
     if(!selected || busy || proposalId)return
     const next=Number(quantity)+Number(event.currentTarget.dataset.delta)
-    if(!Number.isSafeInteger(next) || next<1 || next>selected.remaining+(reservationLockId?1:0))return
+    if(!Number.isSafeInteger(next) || next<1 || next>selected.remaining+(selected.legacyInventory && this.data.reservationLockId?1:0))return
     this.setData({quantity:String(next),summary:priceSummary(selected,next)})
   },
   quantity(event){this.setData({quantity:event.detail.value,summary:priceSummary(this.data.selected,event.detail.value)})},
@@ -253,7 +252,7 @@ Page({
   async buy(){
     const {selected:o,quantity,agreed,member,phone}=this.data
     if(this.data.busy||!this.data.purchaseReady||this.data.catalogLoading||this.data.historyLoading||this.data.historyError||(this.data.proposalId && (this.data.proposalLoading || this.data.proposalError))||this.data.originalOrder||!o||(o.saleState && o.saleState!=='open')||!agreed||!member||!phone)return
-    if(!/^[1-9]\d*$/.test(quantity)||Number(quantity)>o.remaining+(this.data.reservationLockId?1:0)){this.setData({error:'请核对本场可售桌数'});return}
+    if(!/^[1-9]\d*$/.test(quantity)||Number(quantity)>o.remaining+(o.legacyInventory && this.data.reservationLockId?1:0)){this.setData({error:'请核对本票档剩余张数'});return}
     this.setData({busy:true,error:''})
     const visit=this.visit
     try {
@@ -267,33 +266,21 @@ Page({
     }catch(e){if(this.currentVisit(visit))this.setData({error:customerErrorMessage(e,'请在「我的门票」查看购票记录，避免重复付款')})}
     finally{await this.refresh();this.setData({busy:false})}
   },
-  contactStoreForTicket(event){
-    const {order:orderId,ticket:ticketId}=event.currentTarget.dataset
-    const order=this.data.mine.find(item=>item.registrationPublicId===orderId)
-    const ticket=order?.tickets.find(item=>item.id===ticketId)
-    if(!order || (ticketId && !ticket))return
+  contactForUnissuedPayment(event){
+    const orderId=event.currentTarget.dataset.order
+    const findOrder=()=>this.data.mine.find(item=>item.registrationPublicId===orderId && item.lateUnissued && !item.cashRefundPending && !item.tickets.length)
+    const order=findOrder()
+    if(!order)return
     const contact=String(order.purchaseTerms?.serviceContact || order.purchaseContact || '')
     const phone=contact.replace(/[\s()（）－-]/g,'')
     const visit=this.visit
     wx.showActionSheet({itemList:['复制购票信息',/^\+?\d{7,15}$/.test(phone)?'拨打本场客服电话':'查看门店联系方式'],success:res=>{
-      const currentOrder=this.data.mine.find(item=>item.registrationPublicId===orderId)
-      const currentTicket=currentOrder?.tickets.find(item=>item.id===ticketId)
-      if(!this.visible || !this.currentVisit(visit) || !currentOrder || (ticketId && !currentTicket))return
+      const currentOrder=findOrder()
+      if(!this.visible || !this.currentVisit(visit) || !currentOrder)return
       if(res.tapIndex===0){
-        const originalTime=[beijingDateTime(currentOrder.startsAt,'') || currentOrder.time, beijingDateTime(currentOrder.endsAt,'')].filter(Boolean).join(' — ')
-        const show=currentTicket?.currentShow
-        const reference=[
-          currentOrder.name,
-          '当前场次 '+(show ? [show.title,[beijingDateTime(show.startsAt,''),beijingDateTime(show.endsAt,'')].filter(Boolean).join(' — ')].filter(Boolean).join(' · ') : originalTime),
-          show && '原购场次 '+originalTime,
-          currentTicket && ('桌号 '+(currentTicket.deskClosed?'已清台':currentTicket.tableName || '待安排')),
-          '购票单号 '+orderId,
-          currentTicket?'第 '+currentTicket.number+' 张／共 '+currentOrder.quantity+' 张':'未出票',
-          currentTicket && '票号 '+currentTicket.id,
-        ].filter(Boolean).join('\n')
-        wx.setClipboardData({data:reference})
-      }
-      else if(/^\+?\d{7,15}$/.test(phone))wx.makePhoneCall({phoneNumber:phone})
+        const time=[beijingDateTime(currentOrder.startsAt,'') || currentOrder.time,beijingDateTime(currentOrder.endsAt,'')].filter(Boolean).join(' — ')
+        wx.setClipboardData({data:[currentOrder.name,time,'购票单号 '+orderId,'未出票'].filter(Boolean).join('\n')})
+      }else if(/^\+?\d{7,15}$/.test(phone))wx.makePhoneCall({phoneNumber:phone})
       else wx.navigateTo({url:'/pages/profile-contact/index'})
     }})
   },

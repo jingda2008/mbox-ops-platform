@@ -1,3 +1,4 @@
+import { GuestTableTransferredError } from './guest-session-repository.js'
 import { OrderProductUnavailableError, OrderProductCostUnavailableError } from './order-repository.js'
 import { InsufficientInventoryError, InventoryRecipeMissingError, InventoryBalanceMissingError } from './inventory-repository.js'
 import { giftBundleSelectionsSchema } from './gift-bundle-selections.js'
@@ -1037,6 +1038,7 @@ async function handleRoute(reply: FastifyReply, operation: () => Promise<Fastify
 }
 
 function mapError(error: unknown): { statusCode: number; body: ApiErrorBody } {
+  if (error instanceof GuestTableTransferredError) return apiError(409, error.code, error.message)
   if (error instanceof NormalizedAuthenticationRequiredError || error instanceof StaffSessionNotFoundError
     || error instanceof GuestAuthenticationRequiredError || error instanceof GuestDeviceBindingError
     || error instanceof ReservationGuestSessionInvalidError) {

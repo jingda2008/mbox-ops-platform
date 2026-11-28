@@ -1,3 +1,4 @@
+import { GuestTableTransferredError } from './guest-session-repository.js'
 import {registerStaffTableCreditApi} from './staff-table-credit-api.js'
 import { ProductSaleQuantityUnavailableError } from './product-sale-quantity-repository.js'
 import { readCashierTodoSummary } from './cashier-todo-summary.js'
@@ -321,6 +322,8 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
       readOptionalJsonObject(body.providerSnapshot, 'providerSnapshot'),
     )
     const {orderId,orderIds,amountMinor}=readOrderCollection(body)
+    const ticketDiningConfirmationId=body.ticketDiningConfirmationId===undefined?undefined:readUuid(body.ticketDiningConfirmationId,'补款确认记录')
+    if(ticketDiningConfirmationId && orderIds)throw new TypeError('退票补款须在原餐单单独收款')
     const expectedOutstandingMinor=body.expectedOutstandingMinor===undefined?undefined:readInteger(body.expectedOutstandingMinor,'确认剩余欠款',1,Number.MAX_SAFE_INTEGER)
     const carryoverCollection=readDirectCarryoverCollection(body)
     assertActorPaymentMethod(context.actor, method)
@@ -335,6 +338,7 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
         ...metadata(request, context, idempotencyKey, {
           orderId, orderIds:orderIds??null, amountMinor:amountMinor??null,
           ...(expectedOutstandingMinor===undefined?{}:{expectedOutstandingMinor}),
+          ...(ticketDiningConfirmationId?{ticketDiningConfirmationId}:{}),
           ...(carryoverCollection===undefined?{}:{carryoverCollection}),
           publicId,
           provider,
@@ -345,6 +349,7 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
         }),
         orderId, orderIds, amountMinor,
         ...(expectedOutstandingMinor===undefined?{}:{expectedOutstandingMinor}),
+          ...(ticketDiningConfirmationId?{ticketDiningConfirmationId}:{}),
           ...(carryoverCollection===undefined?{}:{carryoverCollection}),
         publicId,
         provider,
@@ -409,6 +414,8 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
       ?? (options.createPublicId ? createPublicId('payment')
         : `P${createHash('sha256').update(`${context.scope.tenantId}:${context.scope.storeId}:${idempotencyKey}`).digest('hex').slice(0, 32)}`)
     const {orderId,orderIds,amountMinor}=readOrderCollection(body)
+    const ticketDiningConfirmationId=body.ticketDiningConfirmationId===undefined?undefined:readUuid(body.ticketDiningConfirmationId,'补款确认记录')
+    if(ticketDiningConfirmationId && orderIds)throw new TypeError('退票补款须在原餐单单独收款')
     const expectedOutstandingMinor=body.expectedOutstandingMinor===undefined?undefined:readInteger(body.expectedOutstandingMinor,'确认剩余欠款',1,Number.MAX_SAFE_INTEGER)
     const carryoverCollection=readDirectCarryoverCollection(body)
     if (path === '/payments/manual/closed-debt' && body.closedDebtGuard === undefined) throw new TypeError('历史补收必须确认原欠款金额和授权')
@@ -421,6 +428,7 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
       ...metadata(request, context, idempotencyKey, {
         orderId, orderIds:orderIds??null, amountMinor:amountMinor??null,
           ...(expectedOutstandingMinor===undefined?{}:{expectedOutstandingMinor}),
+          ...(ticketDiningConfirmationId?{ticketDiningConfirmationId}:{}),
           ...(carryoverCollection===undefined?{}:{carryoverCollection}),
         ...(closedDebtGuard === undefined ? {} : {closedDebtGuard}),
         publicId,
@@ -430,6 +438,7 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
       }),
       orderId, orderIds, amountMinor,
         ...(expectedOutstandingMinor===undefined?{}:{expectedOutstandingMinor}),
+          ...(ticketDiningConfirmationId?{ticketDiningConfirmationId}:{}),
           ...(carryoverCollection===undefined?{}:{carryoverCollection}),
       ...(closedDebtGuard === undefined ? {} : {closedDebtGuard}),
       publicId,
@@ -1624,6 +1633,7 @@ async function handleRoute(
 }
 
 function mapError(error: unknown): { statusCode: number; body: ApiErrorBody } {
+  if (error instanceof GuestTableTransferredError) return apiError(409, error.code, error.message)
   if (error instanceof Error && 'code' in error && error.code==='P0001'
     && error.message.startsWith('原菜款或退菜记录已变化')) {
     return apiError(409,'TICKET_DINING_AMOUNT_CHANGED','原菜款或退菜记录已变化。请回到原票核对补款并重新确认，本次收款未登记。','not_committed')

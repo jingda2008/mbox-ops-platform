@@ -35,6 +35,7 @@ export interface PrintTicketSnapshot {
   documentRole?: 'checkout'
   /** Captured when a new bill is generated; reprints keep the original state. */
   checkoutState?: 'unpaid' | 'partial' | 'paid'
+  totalLabel?: '累计实付'
   subtitle: string
   test: boolean
   issuedAt: string
@@ -74,6 +75,9 @@ export function createPrintTicketSnapshot(input: Readonly<Omit<PrintTicketSnapsh
       !['order_summary', 'cashier_settlement'].includes(input.kind))) {
     throw new TypeError('结账收款状态或票种无效')
   }
+  if (input.totalLabel !== undefined && (input.totalLabel !== '累计实付' || input.documentRole !== 'checkout' || input.checkoutState !== 'paid')) {
+    throw new TypeError('结账合计名称无效')
+  }
   assertShortText(input.subtitle, 'subtitle', 1, 80)
   assertShortText(input.ticketReference, 'ticketReference', 3, 120)
   if (input.displayNumber !== undefined && (input.kind !== 'table_settlement' || !/^\d{8}-\d{6}-\d{6}$/.test(input.displayNumber))) {
@@ -102,6 +106,7 @@ export function createPrintTicketSnapshot(input: Readonly<Omit<PrintTicketSnapsh
       : input.documentRole === 'checkout' ? '结账单' : TICKET_TITLES[input.kind],
     ...(input.documentRole === undefined ? {} : { documentRole: input.documentRole }),
     ...(input.checkoutState === undefined ? {} : { checkoutState: input.checkoutState }),
+    ...(input.totalLabel === undefined ? {} : { totalLabel: input.totalLabel }),
     subtitle: input.subtitle.trim(),
     test: input.test,
     issuedAt: input.issuedAt,
@@ -143,7 +148,9 @@ export function paginatePrintTicket(input: Readonly<Omit<PrintTicketSnapshot, 's
 export function parsePrintTicketSnapshot(value: unknown): PrintTicketSnapshot {
   if (!isRecord(value)) throw new TypeError('打印票据快照必须是对象')
   if (value.schemaVersion !== PRINT_TICKET_SCHEMA_VERSION) throw new TypeError('不支持的打印票据版本')
+  if (value.totalLabel !== undefined && value.totalLabel !== '累计实付') throw new TypeError('结账合计名称无效')
   return createPrintTicketSnapshot({
+    ...(value.totalLabel === undefined ? {} : {totalLabel:value.totalLabel}),
     kind: readKind(value.kind),
     ...(value.documentRole === undefined ? {} : { documentRole: readDocumentRole(value.documentRole) }),
     ...(value.checkoutState === undefined ? {} : { checkoutState: readCheckoutState(value.checkoutState) }),
@@ -171,6 +178,7 @@ export function ticketToJson(ticket: Readonly<PrintTicketSnapshot>): JsonObject 
     title: ticket.title,
     ...(ticket.documentRole === undefined ? {} : { documentRole: ticket.documentRole }),
     ...(ticket.checkoutState === undefined ? {} : { checkoutState: ticket.checkoutState }),
+    ...(ticket.totalLabel === undefined ? {} : { totalLabel: ticket.totalLabel }),
     subtitle: ticket.subtitle,
     test: ticket.test,
     issuedAt: ticket.issuedAt,
@@ -200,7 +208,7 @@ export function renderPrintTicketHtml(
 ): string {
   const profile = normalizePrintTicketOutputProfile(requestedProfile)
   const production = ticket.kind === 'bar_production' || ticket.kind === 'kitchen_production' || ticket.kind === 'production_notice' || ticket.kind === 'delivery'
-  const amount = ticket.totalAmountMinor === null ? '' : `<section class="total"><span>${ticket.checkoutState === undefined ? '合计' : '应付合计'}</span><strong>${escapeHtml(formatCny(ticket.totalAmountMinor))}</strong></section>`
+  const amount = ticket.totalAmountMinor === null ? '' : `<section class="total"><span>${ticket.totalLabel ?? (ticket.checkoutState === undefined ? '合计' : '应付合计')}</span><strong>${escapeHtml(formatCny(ticket.totalAmountMinor))}</strong></section>`
   const table = ticket.tableCode === null ? '' : `<section class="table-hero"><span>桌台</span><strong>${escapeHtml(ticket.tableCode)}</strong></section>`
   const guest = production || ticket.guestCount === null ? '' : `<p class="guest-count"><span>消费人数</span><strong>${ticket.guestCount} 位</strong></p>`
   const operator = ticket.operatorLabel === null ? '' : `<span>${escapeHtml(ticket.operatorLabel)}</span>`

@@ -1,18 +1,24 @@
 import {ActivityRegistrationExpiryWorker} from './activity-registration-expiry-worker.js'
-import {VerifiedProviderObservationService} from './provider-verification-observation.js'
+import {retryPackageCompensation} from './package-compensation-retry.js'
+import {NormalizedProviderObservationAuthority,VerifiedProviderObservationService} from './provider-verification-observation.js'
 import {validateProductPaymentWindow} from './product-payment-window.js'
 import {PrintTicketSourceRepository,ActivityPrintHeldError} from './print-ticket-source.js'
 import {PrintSourceWorker} from './print-source-worker.js'
 import type {ActivityPackageChoiceGroup} from '../../src/shared/activity-service.js'
 import {ActivityServiceExceptionRepository} from './activity-service-exception-repository.js'
 import type {ActivityServiceExceptionCommand} from '../../src/shared/activity-service-exception.js'
+import {CustomerExperienceService} from './customer-experience-service.js'
+import {NormalizedCommandExecutor} from './command-executor.js'
 import {CustomerExperienceRepository} from './customer-experience-repository.js'
 import {PaymentRepository} from './payment-repository.js'
+import {PaymentCommandService} from './payment-command-service.js'
+import {NormalizedPaymentCapabilityAuthorization} from './payment-security-policy.js'
 import {RefundRepository} from './refund-repository.js'
 import {ActivityRecollectionAuthorizationRepository} from './activity-recollection-authorization-repository.js'
 import {ActivityOperationsRepository} from './activity-operations-repository.js'
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import {PostgresCashierWorkbenchQuery} from './cashier-workbench-query.js'
 import { beforeAll, afterAll, describe, it, expect } from 'vitest';
 import { runNormalizedMigrations } from '../migrate-normalized.js';
 import { ScopedPostgresTransactionRunner } from './transaction-runner.js';
@@ -151,6 +157,21 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       expect(rows.map(r=>[r.service_version,r.reserved_seats,r.party_size,r.service_items_snapshot[0].quantity])).toEqual([[3,5,1,2],[3,5,5,2]]);
       const list=await runner.run(scope,tx=>new CustomerExperienceRepository(tx,true).publicActivityRegistrations(customer));expect(list.find(r=>r.publicId===a.publicId)).toMatchObject({registrationRequestIdempotencyKey:a.publicId,serviceVersion:3,maxParticipants:5});
     });
+    it('issues a searchable number once per confirmed admission package and never for meal add-ons',async()=>{
+      const pkg=await salePackage(),purchase=await buy(pkg.id,2)
+      const tickets=(owner:string)=>runner.run(scope,tx=>new CustomerExperienceRepository(tx,true).publicActivityRegistrations(owner,{admissionOnly:true}))
+      expect((await tickets(customer)).some(row=>row.publicId===purchase.publicId)).toBe(false)
+      const paid=await pay(purchase)
+      const ticket=(await tickets(customer)).find(row=>row.publicId===purchase.publicId)!
+      expect(ticket.ticketNo).toMatch(/^[A-Z][0-9]{6}$/)
+      await runner.run(scope,tx=>new PaymentRepository(tx).syncActivityRegistrationPaymentStatus(paid))
+      const cashier=await new PostgresCashierWorkbenchQuery(runner).get({scope,employeeId:employee,businessDate:new Date().toISOString().slice(0,10),
+        query:ticket.ticketNo!.toLowerCase(),collectionScope:'history',activityFilter:'unpaid',limit:10,capabilities:['community.activity.cashier']})
+      expect(cashier.activityRegistrations).toMatchObject([{publicId:purchase.publicId,ticketNo:ticket.ticketNo,partySize:2,paidAmountMinor:5000}])
+      expect(await tickets(randomUUID())).toEqual([])
+      const meal=await buy(pkg.id,2,{purchaseKind:'meal_package',parentRegistrationPublicId:purchase.publicId});await pay(meal)
+      expect((await tickets(customer)).some(row=>row.publicId===meal.publicId)).toBe(false)
+    })
     it('counts package capacity in portions and rejects the losing concurrent purchase atomically',async()=>{
       const pkg=await salePackage({capacity:1});const results=await Promise.allSettled([buy(pkg.id,5),buy(pkg.id,1)]);expect(results.filter(x=>x.status==='fulfilled')).toHaveLength(1);
       const counts=(await admin.query('SELECT count(*)::int n FROM mbox.community_activity_registrations WHERE activity_package_id=$1',[pkg.id])).rows[0];expect(counts.n).toBe(1);
@@ -447,16 +468,60 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       });
     }
     const requestRefund=(paymentId:string,extra:Record<string,unknown>={})=>runner.run(scope,tx=>new RefundRepository(tx).requestActivity({paymentId,publicId:randomUUID(),reason:'按原单和顾客确认的售后方案',requestedByEmployeeId:employee,...extra}));
+    function buyerCredential(publicId:string){
+      const service=new CustomerExperienceService(runner,new NormalizedCommandExecutor(runner),{updateProfile:async()=>{throw Error('unused')}})
+      return service.activityServiceCode({scope,customerId:customer,actorRef:'local-buyer',businessDate:new Date().toISOString().slice(0,10)},publicId)
+    }
     it('completes a full original-payment refund then purchases a fresh portion without reviving the old code',async()=>{
       const pkg=await salePackage({capacity:1}),purchase=await buy(pkg.id,2),payment=await pay(purchase),row=await run(repo=>repo.registration(purchase.publicId));
       const refund=await requestRefund(payment.id);await completeRefund(payment,refund);
       expect(await run(repo=>repo.registration(purchase.publicId))).toMatchObject({status:'refunded',payment_status:'refunded'});
-      await expect(door({id:row.public_id,code:activityCredential(row.public_id,row.credential_token)},'redeem')).rejects.toMatchObject({code:'ACTIVITY_NOT_PAID'});
+      const credential=await buyerCredential(row.public_id)
+      expect(credential).not.toHaveProperty('code')
+      expect(credential).not.toHaveProperty('qrDataUrl')
+      const oldCode=activityCredential(row.public_id,row.credential_token)
+      await expect(run(repo=>repo.scan(oldCode))).rejects.toMatchObject({code:'ACTIVITY_NOT_PAID'})
+      await expect(door({id:row.public_id,code:oldCode},'admit',{arrivedCount:1})).rejects.toMatchObject({code:'ACTIVITY_NOT_PAID'})
+      await expect(run(repo=>repo.door(row.public_id,{action:'register_arrival',arrivedCount:1,expectedAdmittedCount:0},randomUUID(),employee,new Date().toISOString().slice(0,10)))).rejects.toMatchObject({code:'ACTIVITY_NOT_PAID'})
+      expect(await run(repo=>repo.view(row.public_id))).toMatchObject({remainingAdmission:0,admittedCount:0})
+      await expect(door({id:row.public_id,code:oldCode},'redeem')).rejects.toMatchObject({code:'ACTIVITY_NOT_PAID'});
       await expect(runner.run(scope,tx=>new ActivityRecollectionAuthorizationRepository(tx).authorize({activityRegistrationPublicId:row.public_id,employeeId:employee,reason:'尝试重收旧报名'}))).rejects.toThrow('新购');
       const fresh=await buy(pkg.id,1);expect(fresh.publicId).not.toBe(purchase.publicId);expect(fresh.totalFeeAmountMinor).toBe(5000);
       await runner.run(scope,tx=>new PaymentRepository(tx).syncActivityRegistrationRefundStatus(payment.id));
       expect(await run(repo=>repo.registration(fresh.publicId))).toMatchObject({status:'payment_pending',payment_status:'pending',reserved_seats:5});
     });
+    it('records attendance on the compensated original order and keeps settled money separate from pending refunds',async()=>{
+      const pkg=await salePackage({max:2}),purchase=await buy(pkg.id,2),payment=await pay(purchase)
+      const compensation=(amountMinor:number)=>requestRefund(payment.id,{amountMinor,disposition:'retain_fulfillment',customerConfirmed:true})
+      await completeRefund(payment,await compensation(2000))
+      const owner=async()=>(await runner.run(scope,tx=>new CustomerExperienceRepository(tx,true).publicActivityRegistrations(customer,{id:purchase.publicId})))[0]!
+      const ticket=(await owner()).ticketNo!
+      const workbench=async()=>(await new PostgresCashierWorkbenchQuery(runner).get({scope,employeeId:employee,businessDate:new Date().toISOString().slice(0,10),
+        query:ticket.toLowerCase(),limit:10,capabilities:['community.activity.cashier']})).activityRegistrations![0]!
+      expect(await workbench()).toMatchObject({publicId:purchase.publicId,compensationMinor:2000,paidAmountMinor:5000,payment:{remainingRefundableMinor:3000}})
+      const record=(key:string,expectedAdmittedCount:number,arrivedCount=1)=>run(repo=>repo.door(purchase.publicId,{action:'register_arrival',arrivedCount,expectedAdmittedCount},key,employee,new Date().toISOString().slice(0,10)))
+      const key=randomUUID()
+      const concurrent=await Promise.all([record(key,0),record(key,0)])
+      expect(concurrent).toMatchObject([{admittedCount:1,remainingAdmission:1,meal:null},{admittedCount:1,remainingAdmission:1,meal:null}])
+      await expect(record(randomUUID(),0)).rejects.toMatchObject({code:'ACTIVITY_ARRIVAL_CHANGED'})
+      await expect(record(randomUUID(),1,2)).rejects.toMatchObject({code:'ACTIVITY_ADMISSION_EXCEEDED'})
+      expect(await owner()).toMatchObject({ticketNo:ticket,compensationMinor:2000,serviceRefundDisposition:'retain_fulfillment',reservedSeats:2,admittedCount:1})
+      const further=await compensation(500)
+      expect(await owner()).toMatchObject({compensationMinor:2000,refundHold:{pendingMinor:500,failedMinor:0}})
+      expect(await workbench()).toMatchObject({refundHold:{pendingMinor:500,failedMinor:0},compensationMinor:2000,admittedCount:1,payment:{remainingRefundableMinor:2500}})
+      await expect(record(randomUUID(),1)).rejects.toMatchObject({code:'ACTIVITY_REFUND_PENDING'})
+      await completeRefund(payment,further)
+      expect(await owner()).not.toHaveProperty('refundHold')
+      expect(await workbench()).not.toHaveProperty('refundHold')
+      expect(await owner()).toMatchObject({compensationMinor:2500,admittedCount:1})
+      const other=randomUUID()
+      await admin.query("INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1::uuid,$2,$3,$1::text,'第二位收银')",[other,scope.tenantId,scope.storeId])
+      expect(await workbench()).toMatchObject({compensationMinor:2500,admittedCount:1,payment:{remainingRefundableMinor:2500}})
+      const attempts=await Promise.allSettled([employee,other].map(actor=>run(repo=>repo.door(purchase.publicId,{action:'register_arrival',arrivedCount:1,expectedAdmittedCount:1},randomUUID(),actor,new Date().toISOString().slice(0,10)))))
+      expect(attempts.filter(attempt=>attempt.status==='fulfilled')).toHaveLength(1)
+      expect(attempts.find(attempt=>attempt.status==='rejected')).toMatchObject({reason:{code:'ACTIVITY_ARRIVAL_CHANGED'}})
+      expect(await owner()).toMatchObject({admittedCount:2,reservedSeats:2})
+    })
     it('keeps actual attendance, original number and remaining food through partial and full compensation refunds',async()=>{
       const pkg=await salePackage({quantity:2}),purchase=await buy(pkg.id,2),payment=await pay(purchase),row=await run(repo=>repo.registration(purchase.publicId));
       const r={id:row.public_id,code:activityCredential(row.public_id,row.credential_token)};
@@ -471,6 +536,8 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       line=(await produce('ready',line,1)).lines[0]!;line=(await produce('take',line,1)).lines[0]!;
       const remainder=await requestRefund(payment.id,{amountMinor:4000,disposition:'retain_fulfillment',customerConfirmed:true});await completeRefund(payment,remainder);
       expect(await run(repo=>repo.registration(r.id))).toMatchObject({status:'confirmed',payment_status:'refunded',reserved_seats:5,service_refund_disposition:'retain_fulfillment'});
+      expect(await buyerCredential(r.id)).toMatchObject({code:r.code,service:{remainingAdmission:3}})
+      expect(await run(repo=>repo.scan(r.code))).toMatchObject({remainingAdmission:3})
       line=(await produce('start',line,1)).lines[0]!;line=(await produce('ready',line,1)).lines[0]!;line=(await produce('take',line,1)).lines[0]!;
       expect(line).toMatchObject({quantity:2,startedQuantity:2,takenQuantity:2});
       const after=await door(r,'redeem');expect(after.meal!.id).toBe(view.meal!.id);expect(after.meal!.lines).toHaveLength(1);expect(after.admittedCount).toBe(2);expect(after.remainingAdmission).toBe(3);
@@ -526,7 +593,7 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       await expect(door(ticket,'redeem')).rejects.toMatchObject({code:'ACTIVITY_SERVICE_WINDOW'});
       expect(await run(repo=>repo.view(ticket.id))).toMatchObject({admittedCount:2,remainingAdmission:3,meal:null});
     });
-    it('restores original service after rejecting compensation and freezes approved failures with their reserved balance',async()=>{
+    it.each(['requested','submitted'] as const)('reconciles late success when the compensation retry is %s',async(retryState)=>{
       const pkg=await salePackage({quantity:1}),purchase=await buy(pkg.id),payment=await pay(purchase),row=await run(repo=>repo.registration(purchase.publicId));
       const r={id:row.public_id,code:activityCredential(row.public_id,row.credential_token)};let line=(await door(r,'redeem')).meal!.lines[0]!;
       const approver=randomUUID();await admin.query("INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1::uuid,$2,$3,$1::text,'退款复核')",[approver,scope.tenantId,scope.storeId]);
@@ -540,8 +607,82 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       const reference=failed.id.replaceAll('-','');await admin.query("UPDATE mbox.refunds SET merchant_refund_id=$2,provider_submission_started_at=clock_timestamp(),provider_submission_state='submitted' WHERE id=$1",[failed.id,reference]);
       await runner.run(scope,tx=>new RefundRepository(tx).completeProviderExecution({refundPublicId:reference,provider:'postar',succeeded:false,providerRefundId:`RF${reference}`,originalProviderTransactionId:payment.providerTransactionId!,reportedAmountMinor:4000,reportedCurrency:'CNY',providerSnapshot:{test:true}}));
       await expect(produce('ready',line,1)).rejects.toMatchObject({code:'ACTIVITY_REFUND_PENDING'});
+      const [owner]=await runner.run(scope,tx=>new CustomerExperienceRepository(tx,true).publicActivityRegistrations(customer,{id:purchase.publicId}))
+      expect(owner).toMatchObject({refundHold:{pendingMinor:0,failedMinor:4000},compensationMinor:null})
+      await expect(requestRefund(payment.id,{amountMinor:500,disposition:'retain_fulfillment',customerConfirmed:true})).rejects.toMatchObject({code:'ACTIVITY_REFUND_REVIEW_REQUIRED'})
+      const day=new Date().toISOString().slice(0,10)
+      const view=await new PostgresCashierWorkbenchQuery(runner).get({scope,employeeId:employee,businessDate:day,query:owner!.ticketNo!.toLowerCase(),limit:10,capabilities:['community.activity.cashier']})
+      expect(view.activityRegistrations![0]).toMatchObject({refundHold:{pendingMinor:0,failedMinor:4000},payment:{remainingRefundableMinor:1000}})
+      await expect(run(repo=>repo.door(purchase.publicId,{action:'register_arrival',arrivedCount:1,expectedAdmittedCount:0},randomUUID(),employee,day))).rejects.toMatchObject({code:'ACTIVITY_REFUND_PENDING'})
       await expect(requestRefund(payment.id,{amountMinor:2000,disposition:'retain_fulfillment',customerConfirmed:true})).rejects.toThrow('remaining');
       expect(await run(repo=>repo.registration(r.id))).toMatchObject({status:'confirmed',payment_status:'paid',service_refund_disposition:null});
+      const retry=(actor:string,original=purchase.publicId)=>runner.run(scope,tx=>
+        retryPackageCompensation(tx,original,failed.id,actor,'对账凭据 TEST-002，原笔未退'))
+      await expect(retry(employee)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
+      const authority=new VerifiedProviderObservationService(runner)
+      const channel={scope,provider:'postar' as const,refundPublicId:reference,verificationKind:'active_query_binding' as const,
+        integrationRef:'local-refund-query',providerTransactionId:'RF'+reference,originalProviderTransactionId:payment.providerTransactionId!,
+        reportedAmountMinor:4000,reportedCurrency:'CNY',occurredAt:new Date().toISOString()}
+      const observationId=await authority.recordRefund({...channel,providerEventId:randomUUID(),status:'failed'})
+      await expect(retry(employee)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
+      await runner.run(scope,transaction=>new NormalizedProviderObservationAuthority().consume({...channel,transaction,observationId,
+        operation:'refund.result',observedStatus:'refund_failed',subjectPublicId:reference,idempotencyKey:randomUUID()}))
+      const other=await buy(pkg.id)
+      await pay(other)
+      await expect(retry(employee,other.publicId)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
+      const attempts=await Promise.allSettled([retry(employee),retry(approver)])
+      expect(attempts.filter(a=>a.status==='rejected')).toMatchObject([{reason:{code:'PACKAGE_RETRY_STATE'}}])
+      const accepted=attempts.find(a=>a.status==='fulfilled')!
+      const next=accepted.value.refundId
+      const saved=(await admin.query('SELECT * FROM mbox.refunds WHERE ticket_retry_of=$1',[failed.id])).rows
+      expect(saved).toMatchObject([{id:next,status:'requested',payment_id:payment.id,amount_minor:'4000',reason:failed.reason,
+        activity_disposition:'retain_fulfillment',activity_customer_confirmed:true,ticket_retry_evidence:'对账凭据 TEST-002，原笔未退'}])
+      await expect(retry(employee)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
+      await expect(requestRefund(payment.id,{amountMinor:100,disposition:'retain_fulfillment',customerConfirmed:true})).rejects.toMatchObject({code:'ACTIVITY_REFUND_REVIEW_REQUIRED'})
+      await expect(runner.run(scope,tx=>new RefundRepository(tx).approve(next,saved[0].requested_by_employee_id,'同人审批'))).rejects.toThrow()
+      const independent=saved[0].requested_by_employee_id===employee?approver:employee
+      const retryMerchantId=next.replaceAll('-','')
+      if(retryState==='submitted'){
+        await runner.run(scope,tx=>new RefundRepository(tx).approve(next,independent,'复核确认'))
+        await runner.run(scope,tx=>new RefundRepository(tx).beginExecution(next))
+        await admin.query(`UPDATE mbox.refunds SET merchant_refund_id=$2,provider_submission_started_at=clock_timestamp(),
+          provider_submission_state='submitted' WHERE id=$1`,[next,retryMerchantId])
+      }
+      // A verified success for the previous attempt freezes the replacement even after a cashier confirmed non-payment.
+      const lateChannel={...channel,providerTransactionId:'FINAL'+reference}
+      const successObservation=await authority.recordRefund({...lateChannel,providerEventId:randomUUID(),status:'succeeded'})
+      if(retryState==='requested')await expect(runner.run(scope,tx=>new RefundRepository(tx).approve(next,independent,'渠道回执矛盾'))).rejects.toThrow('conclusive failure receipt')
+      const callback={refundPublicId:reference,provider:'postar' as const,providerRefundId:lateChannel.providerTransactionId,
+        originalProviderTransactionId:channel.originalProviderTransactionId,reportedAmountMinor:4000,reportedCurrency:'CNY',succeeded:true,
+        verifiedObservationId:successObservation}
+      await expect(runner.run(scope,tx=>new RefundRepository(tx).completeProviderExecution(callback))).rejects.toThrow('terminal result conflicts')
+      const payments=new PaymentCommandService(new NormalizedCommandExecutor(runner),
+        new NormalizedPaymentCapabilityAuthorization(),new NormalizedProviderObservationAuthority())
+      const command={...callback,scope,businessDate:day,occurredAt:lateChannel.occurredAt,
+        actor:{type:'integration' as const,ref:lateChannel.integrationRef},providerSnapshot:{source:'test-query'},
+        idempotencyKey:randomUUID(),requestFingerprint:randomUUID()}
+      expect(await payments.recordProviderRefundResult(command)).toMatchObject({replayed:false,value:{id:failed.id,status:'succeeded'}})
+      expect(await payments.recordProviderRefundResult(command)).toMatchObject({replayed:true})
+      const repeat=await authority.recordRefund({...lateChannel,providerEventId:randomUUID(),status:'succeeded'})
+      await payments.recordProviderRefundResult({...command,verifiedObservationId:repeat,idempotencyKey:randomUUID(),requestFingerprint:randomUUID()})
+      expect((await admin.query(`SELECT amount_minor::int amount FROM mbox.reconciliation_entries
+        WHERE payment_id=$1 AND entry_type='refund'`,[payment.id])).rows).toEqual([{amount:-4000}])
+      const after=await new PostgresCashierWorkbenchQuery(runner).get({scope,employeeId:employee,businessDate:day,
+        query:owner!.ticketNo!.toLowerCase(),limit:10,capabilities:['community.activity.cashier']})
+      const cashierResult=after.activityRegistrations![0]
+      expect(cashierResult).toMatchObject({compensationMinor:4000,serviceRefundDisposition:'retain_fulfillment'})
+      const settled={id:failed.id,status:'succeeded',lateSuccess:true,canRetry:false}
+      if(retryState==='submitted'){
+        expect(cashierResult).toMatchObject({refundHold:{pendingMinor:4000,failedMinor:0},payment:{remainingRefundableMinor:0},
+          compensationRetries:[settled,{id:next,amountMinor:4000,status:'processing',submissionState:'submitted',merchantRefundId:retryMerchantId,canRetry:false}]})
+        await expect(requestRefund(payment.id,{amountMinor:100,disposition:'retain_fulfillment',customerConfirmed:true})).rejects.toThrow()
+      }else{
+        expect(cashierResult).toMatchObject({payment:{remainingRefundableMinor:1000},compensationRetries:[settled]})
+        expect((await admin.query('SELECT status FROM mbox.refunds WHERE id=$1',[next])).rows).toEqual([{status:'cancelled'}])
+      }
+      await expect(retry(employee)).rejects.toMatchObject({code:'PACKAGE_RETRY_STATE'})
+
+
     });
 
     const cancelLegacyEntry=(publicId:string)=>runner.run(scope,tx=>new ActivityOperationsRepository(tx).transitionRegistration(publicId,'cancel','顾客申请取消未用免费报名',employee));

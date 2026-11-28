@@ -1,3 +1,4 @@
+import {retryPackageCompensation} from './package-compensation-retry.js'
 import {readDraftRoster,saveDraftRoster} from './ticket-draft-roster.js'
 import {planTicketCashRefund} from './table-ticket-auto-review.js'
 import type {ActivityContactProtectionKeyring} from './personal-contact-protection.js'
@@ -5,8 +6,8 @@ import {buyTableTickets,publicTableTickets} from './table-ticket-purchase.js'
 import {ActivityOperationsError} from './activity-operations-repository.js'
 import {proposeTicketDining,type DiningSplit} from './table-ticket-dining.js'
 import {correctTicketGift} from './table-ticket-correction.js'
-import {ticketReception,assignTicketTable,admitTicketBatch,updateTicketContact} from './table-ticket-reception.js'
-import {requestTicketRefund,decideTicketCase,submitTicketCashRefund} from './table-ticket-refund.js'
+import {ticketReception,assignTicketTable,updateTicketContact} from './table-ticket-reception.js'
+import {requestTicketRefund,decideTicketCase,submitTicketCashRefund,retryFailedTicketRefund} from './table-ticket-refund.js'
 import { approveEventTicketTerms,type EventTicketTerms,saveTicketOffer, ticketOfferCatalog, type TableTicketOfferInput } from './table-ticket-offer-repository.js'
 import {readRefundApprovalLimits} from './refund-approval-limits.js'
 import {StaffAccessRepository} from './staff-access-repository.js'
@@ -49,21 +50,24 @@ export class ActivityOperationsService {
 
   serviceView(context:ActivityOperationsStaffContext,publicId:string){return this.transactions.run(context.scope,tx=>new ActivityServiceRepository(tx).view(publicId),{readOnly:true})}
   scanService(context:ActivityOperationsStaffContext,code:string){return this.transactions.run(context.scope,tx=>new ActivityServiceRepository(tx).scan(code),{readOnly:true})}
-  serviceCommand(context:ActivityOperationsStaffContext,publicId:string,command:ActivityDoorCommand,key:string){return staffAuthorizedCommands(this.commands, context.employeeId, ['recover','restore_plaque'].includes(command.action) ? 'community.activity.manage' : ['community.activity.manage','community.activity.verify'], true).execute({scope:context.scope,operationScope:'activity.service.door',idempotencyKey:key,requestFingerprint:JSON.stringify({employeeId:context.employeeId,publicId,command}),resultCodec:objectCodec<import('../../src/shared/activity-service.js').ActivityServiceView>(),retainReceipt:true},async tx=>{const result=await new ActivityServiceRepository(tx).door(publicId,command,key,context.employeeId,context.businessDate);return {result,auditEvents:[audit(context,{action:`activity.service.${command.action}`,objectType:'community_activity_registration',objectId:publicId,afterData:{action:command.action,arrivedCount:command.arrivedCount??0}})],outboxMessages:[]}})}
+  serviceCommand(context:ActivityOperationsStaffContext,publicId:string,command:ActivityDoorCommand,key:string){return staffAuthorizedCommands(this.commands, context.employeeId, ['recover','restore_plaque'].includes(command.action) ? 'community.activity.manage' : ['community.activity.manage','community.activity.verify'], true).execute({scope:context.scope,operationScope:'activity.service.door',idempotencyKey:key,requestFingerprint:JSON.stringify({employeeId:context.employeeId,publicId,command}),resultCodec:objectCodec<import('../../src/shared/activity-service.js').ActivityServiceView>(),retainReceipt:true},async tx=>{
+    if(command.action==='admit' || command.action==='admit_and_redeem' || command.action==='register_arrival')throw new ActivityOperationsError('到店由员工引导入座；套餐餐饮请单独办理。','ARRIVAL_REGISTRATION_CLOSED',409)
+    const result=await new ActivityServiceRepository(tx).door(publicId,command,key,context.employeeId,context.businessDate);return {result,auditEvents:[audit(context,{action:`activity.service.${command.action}`,objectType:'community_activity_registration',objectId:publicId,afterData:{action:command.action,arrivedCount:command.arrivedCount??0}})],outboxMessages:[]}})}
 
   ticketReception(context:ActivityOperationsStaffContext,activity:string) {
     return this.transactions.run(context.scope,tx=>ticketReception(tx,activity),{readOnly:true})
   }
 
-  ticketFrontDesk(context:ActivityOperationsStaffContext,id:string,input:{status:string}|{code:string;quantity:number},key:string) {
-    const door='code' in input
+  ticketFrontDesk(context:ActivityOperationsStaffContext,id:string,input:{status:string}|{code:string;quantity:number}|{expectedArrived:number;quantity:number},key:string) {
+    const door='quantity' in input
     return staffAuthorizedCommands(this.commands,context.employeeId,['community.activity.verify','community.activity.manage']).execute({
-      scope:context.scope,operationScope:door?'table_ticket.admit':'table_ticket.contact',idempotencyKey:key,
+      scope:context.scope,operationScope:'expectedArrived' in input?'table_ticket.arrival':door?'table_ticket.admit':'table_ticket.contact',idempotencyKey:key,
       requestFingerprint:fingerprint({id,input,actor:context.employeeId}),retainReceipt:true,resultCodec:objectCodec<{id:string}>(),
     },async tx=>{
-      const result='code' in input?await admitTicketBatch(tx,id,input.code,input.quantity,context.employeeId,key):await updateTicketContact(tx,id,input.status,context.employeeId)
-      return {result,auditEvents:[audit(context,{action:door?'table_ticket.admitted':'table_ticket.contact',objectType:door?'table_ticket':'community_activity_registration',objectId:result.id,
-        afterData:'code' in input?{quantity:input.quantity}:{status:input.status}})],outboxMessages:[]}
+      if('quantity' in input)throw new ActivityOperationsError('到店由员工引导入座。','ARRIVAL_REGISTRATION_CLOSED',409)
+      const result=await updateTicketContact(tx,id,input.status,context.employeeId)
+      return {result,auditEvents:[audit(context,{action:'table_ticket.contact',objectType:'community_activity_registration',objectId:result.id,
+        afterData:{status:input.status}})],outboxMessages:[]}
     })
   }
 
@@ -184,6 +188,30 @@ export class ActivityOperationsService {
       if(merchantReason)await new StaffAccessRepository(tx).assertPermission(context.employeeId,'community.activity.manage')
       const result=await submitTicketCashRefund(tx,id,context.employeeId,amount,merchantReason)
       return {result,auditEvents:[audit(context,{action:'table_ticket.refund.submitted',objectType:'refund',objectId:result.refundId,afterData:{caseId:id,amount,merchantReason}})],outboxMessages:[]}
+    })
+  }
+
+  retryPackageRefund(context:ActivityOperationsStaffContext,id:string,failedId:string,evidence:string,key:string){
+    return staffAuthorizedCommands(this.commands,context.employeeId,'refund.request').execute({
+      scope:context.scope,operationScope:'activity.compensation.retry',idempotencyKey:key,
+      requestFingerprint:fingerprint({id,failedId,evidence,employee:context.employeeId}),
+      retainReceipt:true,resultCodec:objectCodec<{refundId:string;failedRefundId:string}>(),
+    },async tx=>{
+      const result=await retryPackageCompensation(tx,id,failedId,context.employeeId,evidence)
+      return {result,auditEvents:[audit(context,{action:'activity.compensation.retry_requested',objectType:'refund',
+        objectId:result.refundId,afterData:{registrationPublicId:id,failedId,evidence,confirmedUnpaid:true}})],outboxMessages:[]}
+    })
+  }
+
+  retryTicketRefund(context:ActivityOperationsStaffContext,id:string,failedRefundId:string,evidence:string,key:string){
+    return staffAuthorizedCommands(this.commands,context.employeeId,'refund.request').execute({
+      scope:context.scope,operationScope:'table_ticket.refund.retry',idempotencyKey:key,
+      requestFingerprint:fingerprint({id,failedRefundId,evidence,employee:context.employeeId}),
+      retainReceipt:true,resultCodec:objectCodec<{caseId:string;refundId:string}>(),
+    },async tx=>{
+      const result=await retryFailedTicketRefund(tx,id,failedRefundId,context.employeeId,evidence)
+      return {result,auditEvents:[audit(context,{action:'table_ticket.refund.retry_verified',objectType:'refund',
+        objectId:result.refundId,afterData:{caseId:id,failedRefundId,evidence}})],outboxMessages:[]}
     })
   }
 

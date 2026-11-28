@@ -1,5 +1,6 @@
 import {readReceiptMembers,receiptMemberText,type ReceiptPhoneKeys,type ReceiptMember} from './print-receipt-member.js'
 import {readCheckoutPoints,type CheckoutPointsView} from './checkout-points-view.js'
+import {readTableBillTickets,tableBillItem,tableBillTicketSummary} from './table-bill-ticket-summary.js'
 import { settlementDisplayNumber } from './settlement-display-number.js'
 import { readCheckoutPrintSummary,readTableCreditPrintSummary } from './checkout-print-summary.js'
 import {orderReceivableSql} from './order-collection-sql.js'
@@ -96,7 +97,7 @@ interface ActivityPaymentContextRow extends Record<string, unknown> {
   succeeded_at: string | null
   business_date: string
   activity_public_id: string
-  ticket_desks?: {ordinal:number; desk:string|null; area:string; name:string; price:number}[] | null
+  ticket_desks?: {ordinal:number;ticketNo:string; desk:string|null; area:string; name:string; price:number}[] | null
   activity_title: string
   registration_public_id: string
   party_size: number
@@ -148,7 +149,7 @@ export class PrintTicketSourceRepository {
 
   async materializeManualTableBill(sourceId:string,sessionId:string,operatorLabel:string):Promise<readonly PrintJob[]>{
     if(!this.manualRequest)throw new Error('整桌账单须由订单中心明确请求')
-    const orders=(await this.transaction.query<{id:string;public_id:string;total_amount_minor:string;status:string;customer:string}>(`SELECT mbox.receipt_order_customer(tenant_id,store_id,id) AS customer,id,public_id,total_amount_minor::text,status FROM mbox.orders WHERE tenant_id=$1 AND store_id=$2 AND table_session_id=$3 AND status<>'draft' ORDER BY submitted_at,id LIMIT 1001 FOR SHARE`,[this.transaction.scope.tenantId,this.transaction.scope.storeId,sessionId])).rows
+    const orders=(await this.transaction.query<{id:string;public_id:string;subtotal_amount_minor:string;discount_amount_minor:string;total_amount_minor:string;status:string;customer:string}>(`SELECT mbox.receipt_order_customer(tenant_id,store_id,id) AS customer,id,public_id,subtotal_amount_minor::text,discount_amount_minor::text,total_amount_minor::text,status FROM mbox.orders WHERE tenant_id=$1 AND store_id=$2 AND table_session_id=$3 AND status<>'draft' ORDER BY submitted_at,id LIMIT 1001 FOR SHARE`,[this.transaction.scope.tenantId,this.transaction.scope.storeId,sessionId])).rows
     if(!orders.length)throw new Error('本桌次没有已提交订单，不能生成消费账单')
     if(orders.length>1000)throw new Error('本桌次超过1000单，请按订单分批打印，避免截断账单')
     const context=await this.loadOrderContext(orders[0]!.id)
@@ -159,25 +160,52 @@ export class PrintTicketSourceRepository {
     const lines:PrintTicketLine[]=[]
     const reductions=new Map((await this.transaction.query<{order_id:string;amount:string}>(`SELECT order_id,sum(amount_minor)::text AS amount FROM mbox.item_receivable_adjustment_facts WHERE tenant_id=$1 AND store_id=$2 AND order_id=ANY($3::uuid[]) GROUP BY order_id`,[this.transaction.scope.tenantId,this.transaction.scope.storeId,orders.map(order=>order.id)])).rows.map(row=>[row.order_id,signedAdjustment(row.amount)]))
     const pointsByOrder=await readCheckoutPoints(this.transaction,orders.map(order=>order.id))
-    const members=await readReceiptMembers(this.transaction,orders.map(o=>o.customer).filter(Boolean),this.phoneKeys)
+    const activeOrders=orders.filter(order=>order.status!=='cancelled')
+    const tickets=await readTableBillTickets(this.transaction,sessionId,activeOrders.map(order=>order.id))
+    let ticketSummary:ReturnType<typeof tableBillTicketSummary>|undefined
+    if(tickets.length){
+      let subtotal=0, usedPoints=0, restored=0, otherDiscount=0, held=0
+      for(const order of activeOrders){
+        const points=pointsByOrder.get(order.id)
+        const consumed=points?.state==='consumed'?points.used:0
+        const reserved=points?.state==='held'?points.used:0
+        subtotal+=numeric(order.subtotal_amount_minor,'餐饮商品金额')
+        usedPoints+=consumed
+        held+=reserved
+        restored+=points?.restored??0
+        otherDiscount+=numeric(order.discount_amount_minor,'优惠金额')-(consumed+reserved)*100
+      }
+      ticketSummary=tableBillTicketSummary(tickets,{...totals,subtotal,usedPoints,held,restored,otherDiscount})
+    }
+    const members=tickets.length?new Map<string,ReceiptMember>():await readReceiptMembers(this.transaction,orders.map(o=>o.customer).filter(Boolean),this.phoneKeys)
     for(const order of orders){
       const original=numeric(order.total_amount_minor,'total'),stopped=reductions.get(order.id)??0
       if(stopped>original)throw new Error('停止减免超过原订单金额，未生成整桌账单')
-      lines.push({name:`订单 ${order.public_id}${order.status==='cancelled'?'（已取消）':''}`,quantity:1,note:receiptMemberText(members.get(order.customer))},...(await this.loadItems(order.id,false,true)).map(toCashierLine),{name:'原订单应付',quantity:1,totalAmountMinor:original})
-      lines.push(...checkoutPointLines(pointsByOrder.get(order.id)))
+      const items=await this.loadItems(order.id,false,true)
+      if(tickets.length){
+        lines.push({name:`订单 ${order.public_id}${order.status==='cancelled'?'（已取消）':''}`,quantity:1})
+        lines.push(...items.map(item=>tableBillItem(toCashierLine(item))),...checkoutPointLines(pointsByOrder.get(order.id)))
+      }else{
+        lines.push({name:`订单 ${order.public_id}${order.status==='cancelled'?'（已取消）':''}`,quantity:1,note:receiptMemberText(members.get(order.customer))},...items.map(toCashierLine),{name:'原订单应付',quantity:1,totalAmountMinor:original})
+        lines.push(...checkoutPointLines(pointsByOrder.get(order.id)))
+      }
       if(stopped!==0)lines.push({name:stopped>0?'退菜减额（已扣除）':'套餐按单点价补差（已计入）',quantity:1,totalAmountMinor:Math.abs(stopped)},{name:'退菜重算后应付',quantity:1,totalAmountMinor:original-stopped})
     }
-    lines.push({name:'桌次实际收款',quantity:1,totalAmountMinor:totals.received},
+    if(!tickets.length)lines.push({name:'桌次实际收款',quantity:1,totalAmountMinor:totals.received},
       {name:'桌次实际退款',quantity:1,totalAmountMinor:totals.refunded},
       {name:'桌次实际净收',quantity:1,totalAmountMinor:totals.net},
       {name:'尚未收款',quantity:1,totalAmountMinor:totals.due})
     if(credit.received>0)lines.push({name:'其中本桌预收款累计（不另加收）',quantity:1,totalAmountMinor:credit.received},{name:'预收款已抵商品',quantity:1,totalAmountMinor:credit.allocated},{name:'本桌可继续点单余额',quantity:1,totalAmountMinor:credit.available})
     if(totals.pending>0)lines.push({name:'渠道待确认金额（不计入实收）',quantity:1,totalAmountMinor:totals.pending})
+    if(ticketSummary)lines.push(...ticketSummary.lines)
+    // Older bridges have a fixed 合计 caption. Repeat the explicitly named
+    // amount in the existing footer only for a fully settled, attributable bill.
+    const paidFooter=totals.state==='paid' && totals.due===0 && totals.pending===0 ? ticketSummary?.paidTotal : null
     // A manually generated bill is a document of its own. Keep the source UUID
     // for job idempotency and table tracing; older bridges print ticketReference directly.
     const billNumber=settlementDisplayNumber(source.occurred_at,this.transaction.scope.tenantId,this.transaction.scope.storeId,sourceId)
     const statusLabel=totals.state==='paid'?(pointsByOrder.size?'已确认结清':'已确认收款'):totals.state==='partial'?'部分收款 · 尚未结清':'未确认收款 · 不代表已付款'
-    return this.materializeDocument(sourceId,sessionId,{kind:'order_summary',documentRole:'checkout',checkoutState:totals.state,subtitle:`陆家嘴中心 L+MALL · 本桌次完整消费账单 · ${statusLabel}`,test:false,issuedAt:source.occurred_at,businessDate:context.business_date,ticketReference:billNumber,tableCode:context.table_code,guestCount:context.guest_count,operatorLabel,note:`合计为整桌应付，实收及退款另列。未履约取消商品不计入应付；已确认的关桌消费欠款按保留应收计入。付款后请重新生成账单；补打保留原快照。原始桌次追溯码：${sessionId}`,payment:null,lines,totalAmountMinor:totals.receivable,currency:currency(context.currency)})
+    return this.materializeDocument(sourceId,sessionId,{kind:'order_summary',documentRole:'checkout',checkoutState:totals.state,subtitle:`陆家嘴中心 L+MALL · 本桌次完整消费账单 · ${statusLabel}`,test:false,issuedAt:source.occurred_at,businessDate:context.business_date,ticketReference:billNumber,tableCode:context.table_code,guestCount:context.guest_count,operatorLabel,note:tickets.length?`按本桌次汇总，票款与餐饮分别核对。原始桌次追溯码：${sessionId}`:`合计为整桌应付，实收及退款另列。未履约取消商品不计入应付；已确认的关桌消费欠款按保留应收计入。付款后请重新生成账单；补打保留原快照。原始桌次追溯码：${sessionId}`,payment:null,lines,...(paidFooter==null?{}:{totalLabel:'累计实付' as const}),totalAmountMinor:ticketSummary?paidFooter??null:totals.receivable,currency:currency(context.currency)})
   }
 
   async materializeManualOrderBill(sourceId:string,orderId:string,operatorLabel:string):Promise<readonly PrintJob[]> {
@@ -576,9 +604,13 @@ export class PrintTicketSourceRepository {
     return this.materializeActivityCashier(sourceOutboxMessageId,snapshot.ticketReference,createPrintTicketSnapshot(snapshot))
   }
 
+  async materializePurchaseReceipt(sourceId:string,receipt:Omit<PrintTicketSnapshot,'title'|'schemaVersion'>):Promise<readonly PrintJob[]> {
+    return this.materializeDocument(sourceId,receipt.ticketReference,receipt)
+  }
+
   async readTicketDeskSlip(ticketId:string) {
-    const result=await this.transaction.query<{title:string;offer:string;desk:string;ordinal:number;orderNo:string;ticketId:string;customer:string}>(`
-      SELECT r.customer_id AS customer,a.title,offer.name AS offer,t.code AS desk,k.ordinal,r.public_id AS "orderNo",k.id AS "ticketId"
+    const result=await this.transaction.query<{title:string;offer:string;desk:string;ordinal:number;orderNo:string;ticketId:string;ticketNo:string;customer:string}>(`
+      SELECT r.customer_id AS customer,a.title,offer.name AS offer,t.code AS desk,k.ordinal,r.public_id AS "orderNo",k.id AS "ticketId",k.ticket_no AS "ticketNo"
       FROM mbox.table_tickets k JOIN mbox.table_ticket_purchases p USING(tenant_id,store_id,registration_id)
       JOIN mbox.community_activity_registrations r ON (r.tenant_id,r.store_id,r.id)=(p.tenant_id,p.store_id,p.registration_id)
       LEFT JOIN mbox.ticket_reschedule_offers moved ON moved.id=k.reschedule_id
@@ -610,7 +642,7 @@ export class PrintTicketSourceRepository {
       payment: paymentFromRow(payment),
       lines: desks.length ? desks.map(ticket=>({
         name:ticket.name,
-        note: `第${ticket.ordinal}张 · ${ticket.desk ? '桌号 '+ticket.desk : ticket.area+' · 桌号待安排'}`,
+        note: `第${ticket.ordinal}张 · 票号 ${ticket.ticketNo} · ${ticket.desk ? '桌号 '+ticket.desk : ticket.area+' · 桌号待安排'}`,
         quantity:1,totalAmountMinor:ticket.price
       })) : [{
         name: `活动报名 · ${payment.activity_title}`,
@@ -852,7 +884,7 @@ export class PrintTicketSourceRepository {
         COALESCE(reconciliation.business_date::text,(payment.succeeded_at AT TIME ZONE 'Asia/Shanghai')::date::text) AS business_date,
         activity.public_id AS activity_public_id,activity.title AS activity_title,
         CASE WHEN EXISTS (SELECT 1 FROM mbox.table_ticket_purchases p WHERE (p.tenant_id,p.store_id,p.registration_id)=(registration.tenant_id,registration.store_id,registration.id)) THEN registration.customer_id END AS receipt_customer,registration.public_id AS registration_public_id,registration.party_size,registration.currency
-        ,(SELECT jsonb_agg(jsonb_build_object('ordinal',k.ordinal,'desk',tab.code,'area',ar.name,'name',offer.name,'price',offer.price_minor) ORDER BY k.ordinal)
+        ,(SELECT jsonb_agg(jsonb_build_object('ordinal',k.ordinal,'ticketNo',k.ticket_no,'desk',tab.code,'area',ar.name,'name',offer.name,'price',offer.price_minor) ORDER BY k.ordinal)
           FROM mbox.table_ticket_purchases p JOIN mbox.table_tickets k USING(tenant_id,store_id,registration_id)
           JOIN mbox.table_ticket_offers offer ON offer.id=p.offer_id
           LEFT JOIN mbox.ticket_reschedule_offers moved ON moved.id=k.reschedule_id

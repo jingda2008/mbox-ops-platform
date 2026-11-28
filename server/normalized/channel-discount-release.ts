@@ -1,12 +1,13 @@
 import { orderHasUnpostedCaptureSql } from './verified-capture-sql.js'
 import type { ScopedTransaction } from './transaction-runner.js'
 
-/** Call before taking downstream row locks, or while already holding the movement
- * lock. The same lock is reentrant and shared with quote consumption and movement.
- * Pending/created payment attempts are not evidence of an unpaid final outcome. */
+// Take the movement guard before row locks, or reenter it inside checkout.
+// Lock the visit before inspecting releases so concurrent readers see prior
+// committed releases and the same visit budget as quote consumption.
 export async function releaseUnusedChannelDiscounts(tx:ScopedTransaction,visitId:string){
  const scope=[tx.scope.tenantId,tx.scope.storeId]
- await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('table-customer-movement:'||$1::text||':'||$2::text,0))`,scope)
+ await tx.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended('table-customer-movement:'||$1::text||':'||$2::text,0))`,scope)
+ await tx.query('SELECT id FROM mbox.channel_visits WHERE tenant_id=$1 AND store_id=$2 AND id=$3 FOR UPDATE',[...scope,visitId])
   const cancelled=await tx.query(`SELECT 1 FROM mbox.channel_activations a
     JOIN mbox.channel_price_applications p ON (p.tenant_id,p.store_id,p.activation_id)=(a.tenant_id,a.store_id,a.id)
     JOIN mbox.orders o ON (o.tenant_id,o.store_id,o.id)=(p.tenant_id,p.store_id,p.order_id)

@@ -5,6 +5,7 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { channelRuleSchema, type ChannelRule } from '../../src/shared/channel-distribution.js'
 import { CustomerRepository } from './customer-repository.js'
 import { assertChannelActivation, assertChannelClaimCapacity, ChannelDistributionError, ChannelBusinessError } from './channel-distribution-policy.js'
+import type { OrderChannel } from './order-repository.js'
 import type { ScopedTransaction } from './transaction-runner.js'
 
 interface Batch extends Record<string, unknown> {
@@ -24,6 +25,12 @@ export class ChannelDistributionRepository {
   async lockIdentity(mode: 'exclusive' | 'shared' = 'exclusive'): Promise<void> {
     const lock = mode === 'shared' ? 'pg_advisory_xact_lock_shared' : 'pg_advisory_xact_lock'
     await this.tx.query(`SELECT ${lock}(hashtextextended('table-customer-movement:'||$1::text||':'||$2::text,0))`, this.args)
+  }
+
+  // Cashier gift fulfillment locks the promised stock before pricing its visit.
+  // Table ordering locks the visit first and can share the movement guard.
+  async lockPricingIdentity(channel: OrderChannel): Promise<void> {
+    await this.lockIdentity(channel === 'guest_qr' || channel === 'staff_assisted' ? 'shared' : 'exclusive')
   }
 
   async verifiedCustomer(id: string): Promise<{ id: string; family: string[]; displayName: string | null }> {

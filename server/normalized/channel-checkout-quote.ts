@@ -10,13 +10,11 @@ export async function checkoutPriceSource(tx:ScopedTransaction,id:string):Promis
  const exists=await tx.query('SELECT id FROM mbox.channel_price_quotes WHERE tenant_id=$1 AND store_id=$2 AND id=$3',[tx.scope.tenantId,tx.scope.storeId,id])
  return exists.rows.length?'channel_quote':'checkout_quote'
 }
-// Both modes exclude a concurrent table move or identity merge. Only channel
-// quotes mutate shared channel budgets. Ordinary quotes lock the specific cart,
-// benefits, point account and lots during consumption.
+// Pin table and customer identity before taking table/cart locks. Channel
+// pricing serializes the discount budget on the visit row during consumption.
 export async function lockCheckoutPriceSource(tx: ScopedTransaction, id: string): Promise<CheckoutPriceSource> {
-  const source = await checkoutPriceSource(tx, id)
-  await new ChannelDistributionRepository(tx).lockIdentity(source === 'channel_quote' ? 'exclusive' : 'shared')
-  return source
+  await new ChannelDistributionRepository(tx).lockIdentity('shared')
+  return checkoutPriceSource(tx, id)
 }
 
 export async function findCheckoutPriceQuote(tx:ScopedTransaction,context:{customerId:string;tableSessionId:string;actorRef:string},id:string,source?:CheckoutPriceSource){

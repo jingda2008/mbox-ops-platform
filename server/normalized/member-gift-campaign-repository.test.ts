@@ -924,7 +924,8 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
     }finally{await app.close()}
   })
 
-  it.each(['simultaneous','channel-queued-first','coupon-first'] as const)('settles three independent tenders behind a stalled points cart (%s)',async schedule=>{
+  it.each(['simultaneous','channel-queued-first','coupon-first','all-in-flight-retry'] as const)('settles four tables once under cart contention (%s)',async schedule=>{
+    const holdAllCarts = schedule === 'all-in-flight-retry'
     const args=[tenantId,storeId], product=randomUUID(),area=randomUUID(), deviceSecret='local-tender-contention-fixture-32-characters'
     const day=(await runner.run(scope,tx=>tx.query<{d:string}>('SELECT mbox.current_operating_business_date($1,$2)::text d',args))).rows[0]!.d
     await pool.query("INSERT INTO mbox.areas(id,tenant_id,store_id,code,name,area_type) VALUES($3,$1,$2,$4,'模拟区域','indoor')",[...args,area,area.slice(0,8)])
@@ -998,14 +999,26 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
       const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
       const holder=await pool.connect(),pending:Promise<void>[]=[],errors:unknown[]=[]
       const orderIds:string[]=[],paymentIds:string[]=[],elapsed:number[]=[],timedOut:boolean[]=[]
+      let couponPaymentCompleted=false
+      const captureCouponPayment=async(paymentPublicId:string)=>{
+        // Deliver the same synthetic success observation twice after the coupon checkout.
+        const integrationRef='isolated-tender-payment',providerTransactionId=randomUUID(),occurredAt=new Date().toISOString()
+        const observation=await new VerifiedProviderObservationService(runner).recordPayment({scope,provider:'postar',verificationKind:'callback_signature',providerEventId:randomUUID(),integrationRef,paymentPublicId,providerTransactionId,reportedAmountMinor:8000,reportedCurrency:'CNY',status:'succeeded',occurredAt})
+        const capture={scope,businessDate:day,actor:{type:'integration' as const,ref:integrationRef},verifiedObservationId:observation,paymentPublicId,provider:'postar' as const,providerTransactionId,reportedAmountMinor:8000,reportedCurrency:'CNY',occurredAt,idempotencyKey:randomUUID(),requestFingerprint:randomUUID()}
+        expect((await payments.recordSucceededCallback(capture)).value.status).toBe('succeeded')
+        expect((await payments.recordSucceededCallback(capture)).replayed).toBe(true)
+        couponPaymentCompleted=true
+      }
       const replayOrderIds:string[]=[]
       const start=(i:number,retry=false)=>{
         const request=requests[i]!,at=performance.now()
-        pending.push(request.device.call(request.path,request.body,request.key).then(response=>{
+        pending.push(request.device.call(request.path,request.body,request.key).then(async response=>{
           expect(response.statusCode,request.device.name+' '+response.body).toBe(retry?200:201)
           const data=response.json().data
           if(retry){expect(response.json().meta.replayed).toBe(true);replayOrderIds[i]=data.order.publicId}
-          else {elapsed[i]=Math.round(performance.now()-at);orderIds[i]=data.order.publicId;paymentIds[i]=data.payment?.publicId}
+          else {elapsed[i]=Math.round(performance.now()-at);orderIds[i]=data.order.publicId;paymentIds[i]=data.payment?.publicId
+            if(request.device===coupon)await captureCouponPayment(paymentIds[i]!)
+          }
         }).catch(error=>{errors.push(String(error))}))
       }
       const waitForBlock=async(pid:number,requestIndex?:number)=>{
@@ -1020,11 +1033,12 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
       try{
         await holder.query('BEGIN')
         const pid=(await holder.query('SELECT pg_backend_pid() pid')).rows[0].pid
-        expect((await holder.query("SELECT id FROM mbox.guest_shared_carts WHERE table_session_id=$1 AND status='open' FOR UPDATE",[hot.session])).rowCount).toBe(1)
+        const heldSessions=holdAllCarts?devices.map(device=>device.session):[hot.session]
+        expect((await holder.query("SELECT id FROM mbox.guest_shared_carts WHERE table_session_id=ANY($1::uuid[]) AND status='open' ORDER BY id FOR UPDATE",[heldSessions])).rowCount).toBe(heldSessions.length)
         start(0)
         const hotPid=await waitForBlock(pid)
         if(hotPid===null)throw Error('The points checkout must be waiting on its cart')
-        if(schedule==='simultaneous'){
+        if(schedule==='simultaneous'||holdAllCarts){
           start(1)
           start(2)
         }else{
@@ -1036,20 +1050,20 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
         }
         start(3)
         await sleep(10000)
+        const waiters=await pool.query('SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))',[pid])
+        expect(waiters.rowCount).toBe(heldSessions.length)
         for(let i=0;i<4;i++){timedOut[i]=elapsed[i]===undefined;start(i,true)}
         await sleep(1000)
+        expect(timedOut).toEqual([true,holdAllCarts,holdAllCarts,holdAllCarts])
+        if(!holdAllCarts){
+          expect(couponPaymentCompleted).toBe(true)
+          expect(replayOrderIds.slice(1)).toEqual(orderIds.slice(1))
+        }
       }finally{await holder.query('ROLLBACK');holder.release();await Promise.all(pending)}
       console.info('cross_tender_contention',JSON.stringify({schedule,elapsed,timedOut,errors}))
       expect(errors).toEqual([])
       expect(replayOrderIds).toEqual(orderIds)
-      expect(timedOut[0]).toBe(true)
-      expect(timedOut[3]).toBe(false)
-      // Deliver the same synthetic success observation twice after the coupon checkout.
-      const integrationRef='isolated-tender-payment',providerTransactionId=randomUUID(),occurredAt=new Date().toISOString()
-      const observation=await new VerifiedProviderObservationService(runner).recordPayment({scope,provider:'postar',verificationKind:'callback_signature',providerEventId:randomUUID(),integrationRef,paymentPublicId:paymentIds[1]!,providerTransactionId,reportedAmountMinor:8000,reportedCurrency:'CNY',status:'succeeded',occurredAt})
-      const capture={scope,businessDate:day,actor:{type:'integration' as const,ref:integrationRef},verifiedObservationId:observation,paymentPublicId:paymentIds[1]!,provider:'postar' as const,providerTransactionId,reportedAmountMinor:8000,reportedCurrency:'CNY',occurredAt,idempotencyKey:randomUUID(),requestFingerprint:randomUUID()}
-      expect((await payments.recordSucceededCallback(capture)).value.status).toBe('succeeded')
-      expect((await payments.recordSucceededCallback(capture)).replayed).toBe(true)
+      expect(couponPaymentCompleted).toBe(true)
       for(const [i,r] of requests.entries()){
         const replay=await r.device.call(r.path,r.body,r.key)
         expect(replay.statusCode,replay.body).toBe(200)
@@ -1059,6 +1073,8 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
         expect(stale.statusCode,stale.body).toBeLessThan(500)
         expect((await pool.query('SELECT public_id FROM mbox.orders WHERE table_session_id=$1',[r.device.session])).rows).toEqual([{public_id:orderIds[i]}])
       }
+      const pointDebits=await pool.query("SELECT source_id,points_delta FROM mbox.loyalty_point_ledger WHERE tenant_id=$1 AND store_id=$2 AND membership_id=$3 AND entry_type='redeem'",[...args,member])
+      expect(pointDebits.rows).toEqual([{source_id:hotQuote.id,points_delta:-100}])
       const paymentRow=(await pool.query('SELECT id FROM mbox.payments WHERE public_id=$1',[paymentIds[1]])).rows[0]
       expect([...new Set(providerPaymentIds)]).toEqual([paymentRow.id])
       expect((await pool.query('SELECT quantity_reserved,quantity_redeemed FROM mbox.benefits WHERE id=$1',[benefitId])).rows[0]).toEqual({quantity_reserved:0,quantity_redeemed:1})

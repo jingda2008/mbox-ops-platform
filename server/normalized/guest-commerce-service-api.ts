@@ -562,9 +562,9 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     if(!options.commerce.submitOrderInTransaction)throw new Error('Shared cart checkout service is unavailable')
     const submit=options.commerce.submitOrderInTransaction.bind(options.commerce),idempotencyKey=readIdempotencyKey(request)
     await recordSharedCartWriteAttempt(options,context,idempotencyKey,'checkout')
-    const execution=await options.commandExecutor.execute<JsonObject>({scope:context.scope,operationScope:'guest.shared-cart.channel-settlement',idempotencyKey,retainReceipt:true,rejectExpiredReceipt:true,authorizeReplay:async tx=>{await new ChannelDistributionRepository(tx).lockIdentity();if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()},
+    const execution=await options.commandExecutor.execute<JsonObject>({scope:context.scope,operationScope:'guest.shared-cart.channel-settlement',idempotencyKey,retainReceipt:true,rejectExpiredReceipt:true,authorizeReplay:async tx=>{await new ChannelDistributionRepository(tx).lockIdentity('shared');if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()},
       requestFingerprint:stableJson({customerId:context.customerId,tableSessionId:context.tableSessionId,...input}),resultCodec:{encode:value=>value,decode:value=>jsonObject(value)}},async tx=>{
-      if(input.couponQuoteId)await new ChannelDistributionRepository(tx).lockIdentity()
+      await new ChannelDistributionRepository(tx).lockIdentity('shared')
       if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()
       await requireGuestCartProtocol(tx,context.tableSessionId,2)
       const quote=await findCheckoutPriceQuote(tx,context,input.couponQuoteId!)
@@ -667,7 +667,7 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     const generation=readInteger(body.expectedGeneration,'expectedGeneration',1,2_147_483_647),version=readInteger(body.expectedVersion,'expectedVersion',0,2_147_483_647)
     const notes=readCheckoutLineNotes(body.lineNotes)
     const data=await options.transactions.run(context.scope,async tx=>{
-      await new ChannelDistributionRepository(tx).lockIdentity()
+      await new ChannelDistributionRepository(tx).lockIdentity('shared')
       if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()
       const cart=await new GuestSharedCartRepository(tx,context.customerId).readOpen(context.tableSessionId,createSharedCartPublicId())
       if(cart.generation!==generation||cart.version!==version)throw new CheckoutCartPricingError('购物车已变化，请刷新后重新报价')

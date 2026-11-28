@@ -105,10 +105,9 @@
       <text class="admission-type">含入场套餐 · {{item.statusText}}</text><text class="order-title">{{item.activityTitle}}</text>
       <text wx:if="{{item.activityPackage.name}}">{{item.activityPackage.name}}</text><text class="admission-type">票号</text><text class="admission-serial">{{item.ticketNo}}</text>
       <text wx:if="{{item.partySize}}" class="admission-type">报名人数 {{item.partySize}} 人</text>
-      <text wx:if="{{item.remainingSeats != null}}" class="admission-type">套餐名额 {{item.reservedSeats}} 人 · 已到场 {{item.admittedCount}} 人 · 剩余 {{item.remainingSeats}} 人</text>
-      <view wx:if="{{item.refundHold}}" class="admission-compensation"><text wx:if="{{item.pendingRefundText}}">退款办理中 {{item.pendingRefundText}}</text><text wx:if="{{item.failedRefundText}}">退款待门店核对 {{item.failedRefundText}}</text><text>暂停到场登记</text></view>
-      <view wx:if="{{item.fulfillmentText}}" class="admission-compensation"><text>已补偿退款 {{item.compensationText}}</text><text>{{item.fulfillmentText}}</text></view>
-      <text wx:if="{{item.status === 'refunded'}}" class="admission-type">整份已退订，到场登记已关闭</text>
+      <view wx:if="{{item.refundHold}}" class="admission-compensation"><text wx:if="{{item.pendingRefundText}}">退款办理中 {{item.pendingRefundText}}</text><text wx:if="{{item.failedRefundText}}">退款待门店核对 {{item.failedRefundText}}</text></view>
+      <view wx:if="{{item.fulfillmentText}}" class="admission-compensation"><text>已补偿退款 {{item.compensationText}}</text><text>{{item.fulfillmentText}}</text><text wx:if="{{item.serviceRefundDisposition === 'retain_fulfillment'}}">到店后由工作人员引导入座</text></view>
+      <text wx:if="{{item.status === 'refunded'}}" class="admission-type">整份已退订</text>
     </navigator>
     <text wx:if="{{member && admissionLoading}}" class="empty-note">正在读取入场套餐…</text>
     <text wx:if="{{admissionError}}" class="error-banner">{{admissionError}}</text>

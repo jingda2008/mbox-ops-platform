@@ -273,10 +273,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
                 mutationCoordinator.current.complete(attempt.signature)
                 await refreshQueue.requestConfirmed()
               }
-              if(key.startsWith('package-arrival-') && error instanceof NormalizedApiError && (error.commitDisposition==='not_committed' || ['ACTIVITY_ARRIVAL_CHANGED','ACTIVITY_ADMISSION_EXCEEDED','ACTIVITY_NOT_PAID','ACTIVITY_SERVICE_WINDOW','ACTIVITY_REFUND_PENDING'].includes(error.code))){
-                mutationCoordinator.current.complete(attempt.signature)
-                if(error.code==='ACTIVITY_ARRIVAL_CHANGED')await refreshQueue.requestConfirmed()
-              }
+
               throw error
             }
           },
@@ -401,14 +398,14 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       <div className="ticket-refund-summary"><div className="ticket-refund-identity"><div><span>票号</span><strong className="ticket-refund-serial">{packageMatch.ticketNo}</strong></div>
         <b className="ticket-refund-position">{packageReturned ? '整份已退款' : packageMatch.refundHold?.failedMinor ? '退款待核对' : packageMatch.refundHold ? '退款办理中' : compensationTerms ? '已补偿退款' : paymentStatusLabel(packageMatch.paymentStatus)}</b></div>
         <div className="ticket-refund-terms"><b>{packageMatch.activityTitle}</b><span>报名编号 {packageMatch.publicId}</span></div>
-        {compensationTerms && <div className="ticket-refund-receipt"><strong>{compensationTerms}</strong></div>}
-        {packageReturned && <div className="ticket-refund-receipt"><strong>本单已退订，到场登记已关闭</strong></div>}
+        {compensationTerms && <div className="ticket-refund-receipt"><strong>{compensationTerms}</strong>{packageMatch.serviceRefundDisposition==='retain_fulfillment' && <span>到店后由工作人员引导入座</span>}</div>}
+        {packageReturned && <div className="ticket-refund-receipt"><strong>本单已退订</strong></div>}
         <dl className="ticket-refund-money"><div><dt>{packageReturned || compensationTerms ? '原单实付' : '本单实付'}</dt><dd><small>¥</small>{formatAmount(packageMatch.paidAmountMinor)}</dd></div>
           <div><dt>报名人数</dt><dd>{packageMatch.partySize} 人</dd></div></dl>
         {refundedAmount!=null && packageMatch.payment && <dl className="ticket-refund-money"><div><dt>已退金额</dt><dd><small>¥</small>{formatAmount(refundedAmount)}</dd></div>
-          <div><dt>{packageMatch.refundHold?'可退余额（暂停申请）':'还能退'}</dt><dd><small>¥</small>{formatAmount(packageMatch.payment.remainingRefundableMinor)}</dd></div></dl>}
+          <div><dt>{packageMatch.refundHold?'可退余额（暂停申请）':'原单剩余可退'}</dt><dd><small>¥</small>{formatAmount(packageMatch.payment.remainingRefundableMinor)}</dd></div></dl>}
         {(packageReturned || compensationTerms) && (refundedAmount==null || !packageMatch.payment) && <p>退款金额待核对</p>}</div>
-      <PackageAttendance key={packageMatch.id} registration={packageMatch} auth={auth} busyKey={phase==='ready'?busyKey:'awaiting-fresh-read'} onMutation={mutate}/>
+      <PackageRefundHistory key={packageMatch.id} registration={packageMatch} auth={auth} busyKey={phase==='ready'?busyKey:'awaiting-fresh-read'} onMutation={mutate}/>
       </section>
     : ticketLookup && !waitingForTicketSearch && auth.permissions.some(p => p === 'refund.request' || p === 'refund.approve')
     ? <TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup} searchRevision={ticketSearchRevision} onClose={() => setTicketLookup('')}/>
@@ -1404,20 +1401,22 @@ function ActivityCashierPanel({ registrations, auth, actions, busyKey, onMutatio
   </section>
 }
 
-function PackageAttendance({registration,auth,busyKey,onMutation}:{
+function PackageRefundHistory({registration,auth,busyKey,onMutation}:{
   registration:CashierWorkbenchActivityRegistration;auth:StaffAuthView;busyKey:string|null
   onMutation(key:string,endpoint:string,body:unknown,successMessage:string):Promise<boolean>
 }){
-  const [quantity,setQuantity]=useState('1')
-  const {admittedCount,reservedSeats}=registration
-  if(!registration.ticketNo || admittedCount==null || reservedSeats==null || !['confirmed','checked_in'].includes(registration.status))return null
-  const remaining=Math.max(0,reservedSeats-admittedCount),count=Number(quantity)
-  const canRegister=auth.permissions.some(p=>p==='community.activity.verify'||p==='community.activity.manage')
+  if(!registration.ticketNo)return null
   const payment=registration.payment
   return <>
     {payment && registration.compensationRetries?.map(attempt=>{
       return <div key={attempt.id}>
-        {attempt.evidence && <div className="ticket-retry-note">
+        {attempt.lateSuccess && <div className="ticket-retry-note" role="status">
+          <strong>原渠道已退 ¥{formatAmount(attempt.amountMinor)}</strong>
+          <p>本笔补偿已结清，不能重复退款。</p>
+          {registration.refundHold && <p>原单另有退款流水待核对，暂停新申请。</p>}
+          <details><summary>查看渠道回执</summary><p>原退款单 {attempt.publicId}</p>
+            <p>渠道先报失败，随后确认退款成功。</p><p>成功回执 {attempt.providerReference}</p></details></div>}
+        {attempt.evidence && !attempt.lateSuccess && <div className="ticket-retry-note">
           <strong>{attempt.status==='succeeded'?'重试退款成功':('原案重试 · '+refundStatusLabel(attempt.status))} · ¥{formatAmount(attempt.amountMinor)}</strong>
           <details><summary>查看原案核对记录</summary><p>原失败退款单 {attempt.previousPublicId}</p>
             <p>核对凭据 {attempt.evidence}</p><p>重试退款单 {attempt.publicId}</p>
@@ -1431,18 +1430,10 @@ function PackageAttendance({registration,auth,busyKey,onMutation}:{
             {failedRefundId:attempt.id,confirmedUnpaid:true,evidence},'核对记录已保存，重试已提交独立复核。')}/>}
       </div>
     })}
-    <section className="cashier-package-arrival" aria-label="原单到场登记">
-    <h4>到场登记</h4><p>套餐名额 {reservedSeats} 人 · 已到场 <b>{admittedCount}</b> 人 · 剩余 <b>{remaining}</b> 人</p>
-    {registration.refundHold && <div role="status">
+    {registration.refundHold && <div className="ticket-retry-note" role="status">
       {registration.refundHold.pendingMinor>0 && <p>退款办理中 ¥{formatAmount(registration.refundHold.pendingMinor)}</p>}
       {registration.refundHold.failedMinor>0 && <p>退款失败待核对 ¥{formatAmount(registration.refundHold.failedMinor)}</p>}
-      <strong>暂停到场登记</strong></div>}
-    {!registration.refundHold && canRegister && remaining>0 && <div className="cashier-action-row"><label>本次到场人数
-      <input type="number" min={1} max={remaining} inputMode="numeric" value={quantity} disabled={busyKey!==null} onChange={e=>setQuantity(e.target.value)}/></label>
-      <button type="button" disabled={busyKey!==null || !Number.isSafeInteger(count) || count<1 || count>remaining}
-        onClick={()=>void onMutation('package-arrival-'+registration.id,'/api/staff/activity-operations/registrations/'+encodeURIComponent(registration.publicId)+'/arrivals',
-          {arrivedCount:count,expectedAdmittedCount:admittedCount},'已在原单登记到场 '+count+' 人。')}>登记到场</button></div>}
-    </section>
+    </div>}
   </>
 }
 
@@ -1532,7 +1523,7 @@ function ActivityCashierRegistrationCard({ registration, auth, actions, busyKey,
     </button>
     {expanded && <div className="cashier-order-detail">
       <section>
-        {registration.ticketNo && <PackageAttendance registration={registration} auth={auth} busyKey={busyKey} onMutation={onMutation}/>}
+        {registration.ticketNo && <PackageRefundHistory registration={registration} auth={auth} busyKey={busyKey} onMutation={onMutation}/>}
         <h3>{registration.cashTicketPending ? '现金购票单' : '活动报名记录'}</h3>
         {registration.cashTicketPending && <p>购票单号 {registration.publicId}{registration.cashTicketDueAt && ' · 付款截止 '+formatTime(registration.cashTicketDueAt)}{cashExpired && ' · 已超时，请顾客重新选票。'}</p>}
         <div className="cashier-line"><span><b>活动编号</b><small>{shortReference(registration.activityPublicId)} · 报名状态：{businessStatus(registration.status,'registration')}</small></span><strong>{registration.partySize} 人</strong></div>

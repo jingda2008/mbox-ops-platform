@@ -108,7 +108,7 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
       const notCommitted = cause && typeof cause === 'object' && 'commitDisposition' in cause && cause.commitDisposition === 'not_committed'
       // A definitive validation refusal can be corrected. Unknown and access
       // failures retain the original command; reading counts is not a retry.
-      if (cause && typeof cause==='object' && 'code' in cause && cause.code==='MANUAL_ARRIVAL_REQUIRED') {
+      if (cause && typeof cause==='object' && 'code' in cause && ['MANUAL_ARRIVAL_REQUIRED','ARRIVAL_REGISTRATION_CLOSED'].includes(String(cause.code))) {
         try { keepAttempt(null, attempt.registrationPublicId) } catch { setRecoveryBlocked(true) }
       } else if (!pending && typeof status === 'number' && ([400, 404, 422].includes(status) || status === 409 && notCommitted)) {
         try { keepAttempt(null, attempt.registrationPublicId) } catch { setRecoveryBlocked(true) }
@@ -117,9 +117,8 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
     } finally { inFlight.current = false; setBusy(false) }
   }
 
-  const remaining = service?.remainingAdmission ?? 0
   return <section className="staff-scan-panel" aria-label="扫码与套餐餐饮">
-    <header><div><h1>扫码与套餐餐饮</h1><p>套餐服务码用于出餐和领牌。到场人数由员工在原订单登记。</p></div>
+    <header><div><h1>扫码与套餐餐饮</h1><p>套餐服务码用于出餐和领牌。</p></div>
       <button type="button" disabled={busy} onClick={() => setCamera(true)}><ScanLine size={20}/>扫码</button></header>
     <form onSubmit={event => { event.preventDefault(); void lookup(input) }}>
       <label>会员号或套餐码<input value={input} maxLength={280} disabled={busy} autoComplete="off" onChange={event => setInput(event.target.value)}/></label>
@@ -131,7 +130,7 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
     {service && <article>
       <h2>{service.activityTitle} · {service.packageName || '活动入场'}</h2>
       <p>报名号：{service.registrationPublicId}</p>
-      <p>本份预计 {service.partySize} 人 · 已入场 {service.admittedCount} 人 · 剩余入场 {remaining} 人</p>
+      <p>本份预计 {service.partySize} 人</p>
       {service.meal && <div className="activity-number"><span>餐号</span><strong>{service.meal.number}</strong>
         <span>{service.meal.plaqueState === 'pending' ? '请交付对应号码牌，再点下一位' : service.meal.plaqueState === 'returned' ? '号码牌已归还' : '号码牌已发出'}</span>
         <span>{service.meal.location || '请在固定位置摆好号码牌'}</span></div>}

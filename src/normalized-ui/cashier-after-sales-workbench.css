@@ -223,9 +223,3 @@
 .cashier-dining-review > small { font-weight: 700; }
 .cashier-dining-review p { margin: 2px 0; }
 .cashier-dining-review button, .cashier-review-handoff button { justify-self: start; }
-
-.cashier-package-arrival { padding: 12px 14px; border: 1px solid #c9d6ca; border-radius: 10px; background: #f6f9f3; }
-.cashier-package-arrival h4 { margin: 0; color: #244738; font-size: 16px; }
-.cashier-package-arrival p { margin: 5px 0 10px; font-variant-numeric: tabular-nums; }
-.cashier-package-arrival label { display: flex; align-items: center; gap: 8px; }
-.cashier-package-arrival input { width: 4em; min-height: 40px; }

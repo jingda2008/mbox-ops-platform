@@ -94,6 +94,7 @@ interface PaymentTargetRow extends Record<string, unknown> {
 }
 
 interface RefundTargetRow extends Record<string, unknown> {
+  package_compensation_failed: boolean
   id: string
   public_id: string
   merchant_refund_id: string | null
@@ -227,7 +228,10 @@ export class VerifiedProviderObservationService implements ProviderObservationRe
       if (target.currency !== input.reportedCurrency) {
         throw new ProviderObservationAuthorizationError('Verified refund observation currency does not match refund authority')
       }
-      if (target.provider_refund_id !== null
+      // Some failure receipts use the merchant reference until the provider assigns its final transaction ID.
+      const sameMerchantRefund = target.package_compensation_failed && input.status==='succeeded'
+        && target.merchant_refund_id !== null && input.refundPublicId===target.merchant_refund_id
+      if (target.provider_refund_id !== null && !sameMerchantRefund
         && target.provider_refund_id !== input.providerTransactionId) {
         throw new ProviderObservationAuthorizationError('Verified refund observation terminal result conflicts with refund authority')
       }
@@ -346,6 +350,8 @@ async function findRefund(
   requireText(refundPublicId, 'refundPublicId', 128, 8)
   const result = await transaction.query<RefundTargetRow>(`
     SELECT refund.id, refund.public_id, refund.merchant_refund_id,
+      (refund.status='failed' AND refund.activity_disposition IS NOT NULL AND EXISTS(SELECT 1 FROM mbox.community_activity_registrations reg
+        WHERE (reg.tenant_id,reg.store_id,reg.payment_id)=(refund.tenant_id,refund.store_id,refund.payment_id) AND reg.admission_ticket_no IS NOT NULL)) AS package_compensation_failed,
       refund.provider_refund_id, refund.amount_minor, refund.currency,
       payment.provider AS payment_provider,
       payment.provider_transaction_id AS payment_provider_transaction_id

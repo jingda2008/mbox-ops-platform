@@ -1070,6 +1070,7 @@ export class PaymentCommandService {
       })
       const refunds = new RefundRepository(transaction)
       const application = await refunds.completeProviderExecution({
+        verifiedObservationId: input.verifiedObservationId,
         refundPublicId: input.refundPublicId,
         provider: input.provider,
         succeeded: input.succeeded,

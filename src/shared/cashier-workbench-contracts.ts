@@ -134,6 +134,9 @@ export interface CashierWorkbenchPayment {
  */
 export interface CashierWorkbenchActivityRegistration {
   ticketNo?: string | null
+  admittedCount?: number
+  reservedSeats?: number
+  compensationMinor?: number | null
   cashTicketPending?: boolean
   cashTicketDueAt?: string | null
   serviceVersion?: number

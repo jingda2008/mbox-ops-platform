@@ -9,6 +9,7 @@ import {closedDebtEligibilitySql,localUnpresentedPaymentSql} from './closed-debt
 import {canonicalTableCode} from '../../src/shared/table-code-alias.js'
 import {historyTableIdSql} from './history-table-filter.js'
 import {approvedFailedRefundReservesSql,failedActivityRefundReservesSql} from './refund-attempt-sql.js'
+import {settledPackageCompensationSql,packageAdmittedCountSql} from './activity-package-summary-sql.js'
 import {fullyWaivedQuantityItemSql,unreservedOrderExcessSql} from './quantity-late-capture-refund.js'
 import type {
   CashierPaymentMethod as PaymentMethod,
@@ -170,6 +171,9 @@ interface RecollectionAuthorizationRow extends Record<string, unknown> {
 }
 
 interface ActivityRegistrationRow extends Record<string, unknown> {
+  reserved_seats: number
+  admitted_count: number | null
+  compensation_minor: string | number | null
   admission_ticket_no: string | null
   cash_ticket_pending: boolean
   cash_ticket_due_at: string | null
@@ -508,6 +512,8 @@ export class PostgresCashierWorkbenchQuery {
             SELECT registration.id,registration.public_id,registration.admission_ticket_no,registration.service_version,
               (registration.requested_payment_method='cash' AND registration.service_version=4 AND registration.payment_status='pending') AS cash_ticket_pending,
               registration.payment_due_at::text AS cash_ticket_due_at,registration.service_refund_disposition,
+              ${settledPackageCompensationSql} AS compensation_minor,registration.reserved_seats,
+              ${packageAdmittedCountSql} AS admitted_count,
               (SELECT COALESCE(SUM(reserved.amount_minor),0) FROM mbox.refunds reserved
                WHERE (reserved.tenant_id,reserved.store_id,reserved.payment_id)=(registration.tenant_id,registration.store_id,registration.payment_id)
                 AND (reserved.status IN('requested','approved','processing','succeeded') OR ${failedActivityRefundReservesSql('reserved')})) AS activity_refund_reserved_minor,
@@ -1187,6 +1193,8 @@ function mapRefund(
 
 function mapActivityRegistration(row: ActivityRegistrationRow): CashierWorkbenchActivityRegistration {
   return {
+    ...(row.admitted_count!=null && {admittedCount:row.admitted_count,reservedSeats:row.reserved_seats}),
+    compensationMinor:row.compensation_minor==null?null:asSafeMinor(row.compensation_minor,'settled compensation'),
     id: row.id, ticketNo:row.admission_ticket_no??null, cashTicketPending: row.cash_ticket_pending===true, cashTicketDueAt: row.cash_ticket_pending ? row.cash_ticket_due_at : null, serviceVersion: row.service_version, serviceRefundDisposition: row.service_refund_disposition,
     publicId: row.public_id,
     activityPublicId: row.activity_public_id,

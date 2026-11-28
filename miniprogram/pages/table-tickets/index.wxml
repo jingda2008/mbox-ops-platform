@@ -104,7 +104,10 @@
     <navigator wx:for="{{admissions}}" wx:key="publicId" class="admission-ticket" url="/pages/profile-activities/index?id={{item.publicId}}">
       <text class="admission-type">含入场套餐 · {{item.statusText}}</text><text class="order-title">{{item.activityTitle}}</text>
       <text wx:if="{{item.activityPackage.name}}">{{item.activityPackage.name}}</text><text class="admission-type">票号</text><text class="admission-serial">{{item.ticketNo}}</text>
-      <text wx:if="{{item.status === 'refunded'}}" class="admission-type">整份已退订，原核销码已失效</text>
+      <text wx:if="{{item.partySize}}" class="admission-type">报名人数 {{item.partySize}} 人</text>
+      <text wx:if="{{item.remainingSeats != null}}" class="admission-type">套餐名额 {{item.reservedSeats}} 人 · 已到场 {{item.admittedCount}} 人 · 剩余 {{item.remainingSeats}} 人</text>
+      <view wx:if="{{item.fulfillmentText}}" class="admission-compensation"><text>已补偿退款 {{item.compensationText}}</text><text>{{item.fulfillmentText}}</text></view>
+      <text wx:if="{{item.status === 'refunded'}}" class="admission-type">整份已退订，到场登记已关闭</text>
     </navigator>
     <text wx:if="{{member && admissionLoading}}" class="empty-note">正在读取入场套餐…</text>
     <text wx:if="{{admissionError}}" class="error-banner">{{admissionError}}</text>

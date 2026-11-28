@@ -710,7 +710,8 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
     })
     const items = rows.slice(0, 20).map(row => {
       const { publicId, activityTitle, startsAt, endsAt, status, activityPackage } = row
-      const summary = { ...(row.ticketNo ? {ticketNo:row.ticketNo} : {}), publicId, activityTitle, startsAt, endsAt, status, activityPackage }
+      const summary = { ...(row.ticketNo ? {ticketNo:row.ticketNo,partySize:row.partySize,admittedCount:row.admittedCount,reservedSeats:row.reservedSeats,
+        ...(row.serviceRefundDisposition && {serviceRefundDisposition:row.serviceRefundDisposition,compensationMinor:row.compensationMinor})} : {}), publicId, activityTitle, startsAt, endsAt, status, activityPackage }
       if (!id) return summary
       const { activityPublicId, liveDetailAvailable, location, activityDescription, refundSummary, purchasedItems,
         partySize, registeredAt, serviceVersion, totalFeeAmountMinor, paidAmountMinor, paymentStatus, note } = row

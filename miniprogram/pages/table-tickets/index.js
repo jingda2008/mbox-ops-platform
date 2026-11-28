@@ -120,7 +120,11 @@ Page({
     try{
       const result=await api.getActivityRegistrationHistory({admissionOnly:true,before})
       if(current())this.setData({admissions:(before?this.data.admissions:[]).concat(result.items.map(row=>({
-        ...row,statusText:({confirmed:'已确认报名',checked_in:'已签到',refunded:'已退款',cancelled:'已取消',no_show:'未到场'})[row.status] || '查看报名状态'
+        ...row,remainingSeats:['confirmed','checked_in'].includes(row.status) && Number.isInteger(row.reservedSeats) && Number.isInteger(row.admittedCount)
+          ? Math.max(0,row.reservedSeats-row.admittedCount) : null,
+        compensationText:row.compensationMinor==null?'金额待核对':money(row.compensationMinor),
+        fulfillmentText:({retain_fulfillment:'按原约定继续履约',stop_unstarted:'停止尚未制作部分'})[row.serviceRefundDisposition],
+        statusText:({confirmed:'已确认报名',checked_in:'已签到',refunded:'已退款',cancelled:'已取消',no_show:'未到场'})[row.status] || '查看报名状态'
       }))),admissionCursor:result.nextCursor})
     }catch(e){if(current())this.setData({admissionError:customerErrorMessage(e,'入场套餐暂时无法读取')})}
     finally{if(current())this.setData({admissionLoading:false})}

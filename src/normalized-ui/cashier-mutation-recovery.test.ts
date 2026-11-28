@@ -12,6 +12,13 @@ describe('cashier uncertain outcomes',()=>{
   expect(await c.execute('pay',body,async attempt=>{expect(attempt).toEqual(original);return 'confirmed'},async()=>{})).toBe('confirmed')
   expect(c.prepare('pay',body).idempotencyKey).not.toBe(original.idempotencyKey)
  })
+ it('recovers the original arrival if the order count refreshed after a lost reply',()=>{
+  const c=new CashierMutationCoordinator(),action='package-arrival-registration'
+  const prior=c.prepare(action,{arrivedCount:1,expectedAdmittedCount:0})
+  expect(c.prepare(action,{arrivedCount:1,expectedAdmittedCount:1})).toEqual(prior)
+  c.complete(prior.signature)
+  expect(c.prepare(action,{arrivedCount:1,expectedAdmittedCount:1}).idempotencyKey).not.toBe(prior.idempotencyKey)
+ })
  it('coalesces double taps while the receipt and readback are pending',async()=>{
   const c=new CashierMutationCoordinator(),send=vi.fn(async()=>42)
   let release!:()=>void

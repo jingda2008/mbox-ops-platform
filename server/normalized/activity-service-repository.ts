@@ -18,6 +18,7 @@ export function parseActivityCredential(code: string) {
 interface Registration extends Record<string, unknown> {
     id: string;
     public_id: string;
+    admission_ticket_no: string | null;
     service_version: number;
     service_has_meal: boolean;
     fee_amount_minor: string | number;
@@ -133,15 +134,20 @@ export class ActivityServiceRepository {
         await assertActivityServiceAvailable(this.tx, r.id);
         await this.tx.query(`SELECT id FROM mbox.community_activity_registrations WHERE tenant_id=$1 AND store_id=$2 AND parent_registration_id=$3 AND purchase_kind='single_dish' ORDER BY id FOR UPDATE`, [...this.scope, r.id]);
         const take = command.action === 'redeem' || command.action === 'admit_and_redeem', admit = command.action === 'admit' || command.action === 'admit_and_redeem';
+        const manualArrival = command.action === 'register_arrival';
+        if (manualArrival && (!r.admission_ticket_no || r.purchase_kind !== 'admission_package'))
+            fail('请从已出票的含入场套餐原单登记到场');
         if (admit || take)
             this.checkCredential(r, command.credential);
-        if (admit) {
+        if (admit || manualArrival) {
             await this.within(r, false);
             if (!r.includes_admission || !Number.isSafeInteger(command.arrivedCount) || command.arrivedCount! < 1)
                 fail('请选择本次实际首次到场人数');
             const count = Number((await this.tx.query<{
                 n: number;
             }>('SELECT COALESCE(sum(quantity),0)::int n FROM mbox.activity_admission_batches WHERE tenant_id=$1 AND store_id=$2 AND registration_id=$3', [...this.scope, r.id])).rows[0]!.n);
+            if (manualArrival && count !== command.expectedAdmittedCount)
+                fail('已到场人数已变化，请刷新原单核对后再登记', 'ACTIVITY_ARRIVAL_CHANGED');
             if (count + command.arrivedCount! > r.reserved_seats)
                 fail('本次到场人数超过剩余入场额度', 'ACTIVITY_ADMISSION_EXCEEDED');
             await this.tx.query('INSERT INTO mbox.activity_admission_batches(tenant_id,store_id,registration_id,operation_key,quantity,employee_id) VALUES($1,$2,$3,$4,$5,$6)', [...this.scope, r.id, key, command.arrivedCount, employeeId]);

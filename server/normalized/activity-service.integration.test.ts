@@ -486,6 +486,29 @@ const database = process.env.TEST_NORMALIZED_DATABASE_URL;
       await runner.run(scope,tx=>new PaymentRepository(tx).syncActivityRegistrationRefundStatus(payment.id));
       expect(await run(repo=>repo.registration(fresh.publicId))).toMatchObject({status:'payment_pending',payment_status:'pending',reserved_seats:5});
     });
+    it('records attendance on the compensated original order and keeps settled money separate from pending refunds',async()=>{
+      const pkg=await salePackage({max:2}),purchase=await buy(pkg.id,2),payment=await pay(purchase)
+      const compensation=(amountMinor:number)=>requestRefund(payment.id,{amountMinor,disposition:'retain_fulfillment',customerConfirmed:true})
+      await completeRefund(payment,await compensation(2000))
+      const owner=async()=>(await runner.run(scope,tx=>new CustomerExperienceRepository(tx,true).publicActivityRegistrations(customer,{id:purchase.publicId})))[0]!
+      const ticket=(await owner()).ticketNo!
+      const workbench=async()=>(await new PostgresCashierWorkbenchQuery(runner).get({scope,employeeId:employee,businessDate:new Date().toISOString().slice(0,10),
+        query:ticket.toLowerCase(),limit:10,capabilities:['community.activity.cashier']})).activityRegistrations![0]!
+      expect(await workbench()).toMatchObject({publicId:purchase.publicId,compensationMinor:2000,paidAmountMinor:5000,payment:{remainingRefundableMinor:3000}})
+      const record=(key:string,expectedAdmittedCount:number,arrivedCount=1)=>run(repo=>repo.door(purchase.publicId,{action:'register_arrival',arrivedCount,expectedAdmittedCount},key,employee,new Date().toISOString().slice(0,10)))
+      const key=randomUUID()
+      const concurrent=await Promise.all([record(key,0),record(key,0)])
+      expect(concurrent).toMatchObject([{admittedCount:1,remainingAdmission:1,meal:null},{admittedCount:1,remainingAdmission:1,meal:null}])
+      await expect(record(randomUUID(),0)).rejects.toMatchObject({code:'ACTIVITY_ARRIVAL_CHANGED'})
+      await expect(record(randomUUID(),1,2)).rejects.toMatchObject({code:'ACTIVITY_ADMISSION_EXCEEDED'})
+      expect(await owner()).toMatchObject({ticketNo:ticket,compensationMinor:2000,serviceRefundDisposition:'retain_fulfillment',reservedSeats:2,admittedCount:1})
+      const further=await compensation(500)
+      expect(await workbench()).toMatchObject({compensationMinor:2000,admittedCount:1,payment:{remainingRefundableMinor:2500}})
+      await expect(record(randomUUID(),1)).rejects.toMatchObject({code:'ACTIVITY_REFUND_PENDING'})
+      await completeRefund(payment,further)
+      expect(await owner()).toMatchObject({compensationMinor:2500,admittedCount:1})
+      expect(await workbench()).toMatchObject({compensationMinor:2500,admittedCount:1,payment:{remainingRefundableMinor:2500}})
+    })
     it('keeps actual attendance, original number and remaining food through partial and full compensation refunds',async()=>{
       const pkg=await salePackage({quantity:2}),purchase=await buy(pkg.id,2),payment=await pay(purchase),row=await run(repo=>repo.registration(purchase.publicId));
       const r={id:row.public_id,code:activityCredential(row.public_id,row.credential_token)};

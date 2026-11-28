@@ -299,6 +299,15 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
     const result=await options.service.saveTicketOffer(context,activityId,offer,key)
     return reply.code(result.replayed?200:201).send({data:result.value,meta:{replayed:result.replayed}})
   }))
+  app.post<{Params:{registrationPublicId:string}}>('/staff/activity-operations/registrations/:registrationPublicId/arrivals',async(request,reply)=>handle(reply,async()=>{
+    const ctx=await authorizedAny(options,request,['community.activity.manage','community.activity.verify'])
+    const body=object(request.body,'原单到场登记')
+    const result=await options.service.serviceCommand(ctx,publicId(request.params.registrationPublicId),{
+      action:'register_arrival',arrivedCount:integer(body.arrivedCount,'本次到场人数',1,50),
+      expectedAdmittedCount:integer(body.expectedAdmittedCount,'原已到场人数',0,2147483647),
+    },idempotencyKey(request))
+    return reply.send({data:result.value,meta:{replayed:result.replayed}})
+  }))
   app.post('/staff/activity-operations/scan',async(request,reply)=>handle(reply,async()=>{const context=await authorizedAny(options,request,['community.activity.view','community.activity.manage','community.activity.verify']);return reply.send({data:await options.service.scanService(context,text(object(request.body,'扫码').code,'套餐核销码',10,300))})}))
   app.get<{Params:{registrationPublicId:string}}>('/staff/activity-operations/registrations/:registrationPublicId/service',async(request,reply)=>handle(reply,async()=>{const context=await authorizedAny(options,request,['community.activity.view','community.activity.manage','community.activity.verify']);return reply.send({data:await options.service.serviceView(context,publicId(request.params.registrationPublicId))})}))
   app.post<{Params:{registrationPublicId:string}}>('/staff/activity-operations/registrations/:registrationPublicId/service',async(request,reply)=>handle(reply,async()=>{const body=object(request.body,'现场办理');const context=await authorizedAny(options,request,['recover','restore_plaque'].includes(String(body.action))?['community.activity.manage']:['community.activity.manage','community.activity.verify']);const action=enumeration(body.action,'现场操作',['admit','redeem','admit_and_redeem','plaque_issued','return_plaque','restore_plaque','recover','update_location'] as const);const command:ActivityDoorCommand={action,...(body.arrivedCount===undefined?{}:{arrivedCount:integer(body.arrivedCount,'本次到场',1,50)}),...(body.location===undefined?{}:{location:text(body.location,'收餐位置',1,100)}),...(body.credential===undefined?{}:{credential:text(body.credential,'核销凭证',10,300)})};const result=await options.service.serviceCommand(context,publicId(request.params.registrationPublicId),command,idempotencyKey(request));return reply.send({data:result.value,meta:{replayed:result.replayed}})}))

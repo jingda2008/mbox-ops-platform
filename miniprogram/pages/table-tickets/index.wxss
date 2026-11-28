@@ -82,3 +82,6 @@
 .admission-ticket { display:flex; flex-direction:column; gap:10rpx; margin:18rpx 0; padding:26rpx; color:#173e31; background:#f0f6ef; border:1rpx solid #c3d5c9; border-radius:18rpx; }
 .admission-ticket .admission-type {font-size:24rpx;color:#426151;}
 .admission-ticket .admission-serial {font:700 52rpx/1.1 ui-monospace,monospace;letter-spacing:2rpx;}
+
+.admission-compensation { display: flex; flex-direction: column; gap: 6rpx; border-top: 1rpx solid #c3d5c9; padding-top: 14rpx; }
+.admission-compensation text:first-child { font-weight: 700; }

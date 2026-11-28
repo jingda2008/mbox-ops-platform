@@ -333,6 +333,7 @@ export interface StaffActionsApiPort {
   }>): Promise<void>
   endTableAssignment(assignmentId: string, reason: string): Promise<void>
   openTable(input: Readonly<{
+    forTicketHolder?: boolean
     primaryServiceEmployeeId?: string
     minimumSpendMode?:'order_gate'|'prepaid'
     minimumSpendMinor?: number
@@ -761,6 +762,7 @@ export class StaffActionsApi implements StaffActionsApiPort {
   }
 
   async openTable(input: Readonly<{
+    forTicketHolder?: boolean
     primaryServiceEmployeeId?: string
     minimumSpendMode?:'order_gate'|'prepaid'
     minimumSpendMinor?: number

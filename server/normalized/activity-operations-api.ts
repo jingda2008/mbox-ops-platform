@@ -276,7 +276,16 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
       draftTableIds=body.draftTableIds.map(id=>uuid(id,'桌台'))
       if(new Set(draftTableIds.map(id=>id.toLowerCase())).size!==draftTableIds.length)throw invalid('桌台不能重复选择')
     }
+    const usageDeskIds=body.usageDeskIds
+    if(usageDeskIds!==undefined && (!Array.isArray(usageDeskIds) || usageDeskIds.length>200))
+      throw invalid('请选择有效的门店桌号')
+    const labels=body.areaLabels
+    if(labels!==undefined && (!Array.isArray(labels) || labels.length>20))
+      throw invalid('每个票档最多填写20个区域标签')
     const offer = {
+      ...(Array.isArray(usageDeskIds)?{usageDeskIds:usageDeskIds.map(id=>uuid(id,'适用桌号'))}:{}),
+      ...(Array.isArray(labels)?{areaLabels:[...new Set(labels.map(label=>text(label,'适用区域标签',1,40)))]}:{}),
+      ...(body.saleQuota===undefined?{}:{saleQuota:integer(body.saleQuota,'票档总张数',0,2147483647)}),
       ...(body.allowWaitlist===undefined?{}:{allowWaitlist:body.allowWaitlist}),
       ...(draftTableIds===undefined?{}:{draftTableIds}),
       ...(body.expectedTermsVersion===undefined?{}:{expectedTermsVersion:integer(body.expectedTermsVersion,'公示版本',1,2147483647)}),

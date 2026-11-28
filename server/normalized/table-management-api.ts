@@ -303,6 +303,7 @@ export const tableManagementApiPlugin: FastifyPluginAsync<TableManagementApiOpti
     const context = await authorizedContext(options, request)
     const body = readObject(request.body)
     const execution = await options.commands.open(commandBase(request, context, body, '现场开台', {
+      ...(body.forTicketHolder === true ? { forTicketHolder: true } : {}),
       tableId: readUuid(body.tableId, 'tableId'),
       ...(body.primaryServiceEmployeeId === undefined ? {} : { primaryServiceEmployeeId: readUuid(body.primaryServiceEmployeeId, '主服务员') }),
       publicId: optionalString(body.publicId, 'publicId', 128) ?? `table-session-${randomUUID()}`,

@@ -118,7 +118,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     await admin.query("INSERT INTO mbox.tables(tenant_id,store_id,area_id,code,display_name,capacity) SELECT $1,$2,$3,'T'||n,'靠窗'||n,6 FROM generate_series(1,3)n",[scope.tenantId,scope.storeId,area])
   })
   afterAll(async()=>{await admin?.end()})
-  const offerInput={areaId:area,expectedVersion:0,name:'整桌演出票',priceMinor:50000,giftPoints:550,status:'published' as const,visibleFrom:null,visibleUntil:null}
+  const offerInput={areaId:area,saleQuota:3,expectedVersion:0,name:'整桌演出票',priceMinor:50000,giftPoints:550,status:'published' as const,visibleFrom:null,visibleUntil:null}
   it('commits concurrent reception and cashier opens once per desk before ticket sales',async()=>{
     const scope={tenantId:randomUUID(),storeId:randomUUID()}
     const walkInArea=randomUUID(),cashier=randomUUID(),employee=randomUUID()
@@ -485,7 +485,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     expect((await admin.query('SELECT count(*)::int n FROM mbox.refunds WHERE payment_id=$1',[first.payment_id])).rows[0].n).toBe(0)
 
     const table=(await admin.query('SELECT id FROM mbox.tables WHERE area_id=$1 ORDER BY code',[area])).rows[0]!.id
-    // One ticket takes A, the second still needs a desk. B and C cannot both open.
+    // Only the explicitly assigned desk belongs to the ticket holder.
     const others=(await admin.query<{id:string}>('SELECT id FROM mbox.tables WHERE area_id=$1 AND id<>$2 ORDER BY code',[area,table])).rows
     const cashier=randomUUID()
     await admin.query("INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($3,$1,$2,'MIXCASH','收银测试')",[scope.tenantId,scope.storeId,cashier])
@@ -500,27 +500,27 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await floor.ready()
       const [assigned,opens]=await Promise.all([run(tx=>assignTicketTable(tx,first.id,table,employee,null)),Promise.all(requests.map(req=>floor.inject(req)))])
       expect(assigned).toEqual({id:first.id,tableId:table})
-      expect(opens.map(r=>r.statusCode).sort()).toEqual([201,409])
+      expect(opens.map(r=>r.statusCode).sort()).toEqual([201,201])
       const replays=await Promise.all(requests.map(req=>floor.inject(req)))
       for(const [index,response] of opens.entries()){
         expect(replays[index]!.statusCode).toBe(response.statusCode)
-        if(response.statusCode===409){
-          expect(response.json().error.code).toBe('TABLE_TICKET_CAPACITY_RESERVED')
-          expect(replays[index]!.json().error).toEqual(response.json().error)
-        }else{
-          expect(replays[index]!.json().meta.replayed).toBe(true)
-        }
+        expect(replays[index]!.json().meta.replayed).toBe(true)
       }
       const [show]=await run(publicTableTickets)
-      expect(show!.remaining).toBe(0)
+      expect(show!.remaining).toBe(1)
+      const heldView=(await run(tx=>readTables(tx,employee,true))).find(row=>row.id===table)
+      expect(heldView?.ticketTableHeld).toBe(true)
+      const blocked=await floor.inject({...requests[0]!,headers:{'idempotency-key':randomUUID()},payload:{...requests[0]!.payload,tableId:table}})
+      expect(blocked.statusCode).toBe(409)
+      expect(blocked.json().error.message).toContain('已为桌票留位')
       const bookAssignedDesk=()=>run(tx=>new ReservationRepository(tx).create({publicId:randomUUID(),source:'phone',guestCount:1,
         customerName:'电话订桌',contactToken:'test',tableIds:[table],arrivalAt:show!.startsAt,expectedEndAt:show!.endsAt,
         initialStatus:'confirmed',reservationPolicyVersion:1,arrivalGraceEndsAt:show!.endsAt}))
       await expect(bookAssignedDesk()).rejects.toMatchObject({name:'ReservationConflictError'})
       expect((await admin.query("SELECT count(*)::int n FROM mbox.reservation_table_locks WHERE table_id=$1 AND status IN ('held','confirmed')",[table])).rows[0].n).toBe(1)
       const active=await admin.query('SELECT id,public_id FROM mbox.table_sessions WHERE table_id=ANY($1::uuid[]) AND status=\'open\'',[others.map(t=>t.id)])
-      expect(active.rows.map(s=>s.public_id)).toEqual([requests[opens.findIndex(r=>r.statusCode===201)]!.payload.publicId])
-      await run(tx=>new TableSessionRepository(tx).cancelOpenSession(active.rows[0]!.id,employee))
+      expect(active.rows.map(s=>s.public_id).sort()).toEqual(requests.map(r=>r.payload.publicId).sort())
+      for(const session of active.rows) await run(tx=>new TableSessionRepository(tx).cancelOpenSession(session.id,employee))
     }finally{await floor.close()}
     expect(await run(tx=>assignTicketTable(tx,first.id,table,employee,null))).toEqual({id:first.id,tableId:table})
     expect((await run(publicTableTickets))[0]?.remaining).toBe(1)
@@ -741,7 +741,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       expect(await assignTicketTable(tx,first.id,newDesk.id,employee,null)).toMatchObject({tableId:newDesk.id})
       expect(await admitTicketBatch(tx,first.id,first.door_code,1,employee,randomUUID())).toMatchObject({quantity:1})
       await tx.query("UPDATE mbox.table_sessions SET status='closed',closed_at=clock_timestamp(),closed_by_employee_id=$2 WHERE id=$1",[se.id,employee])
-      expect((await publicTableTickets(tx))[0]?.remaining).toBe(2)
+      expect((await publicTableTickets(tx))[0]?.remaining).toBe(1)
       expect((await ticketReception(tx,activity)).orders.find(r=>r.id===first.id)).toMatchObject({tableName:null,deskClosed:true,awaitingDuringShow:false})
       await expect(assignTicketTable(tx,first.id,table,employee,null)).rejects.toMatchObject({code:'TICKET_NOT_ASSIGNABLE'})
       await expect(admitTicketBatch(tx,first.id,first.door_code,1,employee,randomUUID())).rejects.toMatchObject({code:'TICKET_DOOR_INVALID'})
@@ -791,8 +791,8 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     await admin.query(`INSERT INTO mbox.loyalty_policy_versions(tenant_id,store_id,policy_code,version,status,points_numerator,points_denominator_minor,growth_numerator,growth_denominator_minor,rounding_mode,points_validity_months,effective_from,drafted_by_employee_id,approved_by_employee_id,approved_at,published_by_employee_id,published_at,publication_mode,reason,points_rounding_scope,cash_redemption_enabled)
       VALUES($1,$2,'BASE',1,'published',1,2000,1,100,'floor',12,'2020-01-01',$3,$4,'2020-01-01',$5,'2020-01-02','separated','餐饮收款测试规则','order',true)`,[...args,employee,checker,publisher])
     await admin.query("INSERT INTO mbox.tables(id,tenant_id,store_id,area_id,code,display_name,capacity) VALUES($3,$1,$2,$4,'DIN','餐桌',6)",[...args,table,area])
-    await run(tx=>tx.query(`INSERT INTO mbox.table_sessions(id,tenant_id,store_id,table_id,public_id,business_date,guest_count,capacity_at_open,status,opened_by_employee_id,primary_service_employee_id,minimum_spend_minor,minimum_spend_mode)
-      VALUES($3::uuid,$1,$2,$4,$3::text,current_date,1,6,'open',$5,$5,0,'order_gate')`,[...args,session,table,employee]))
+    const {rows:[{business_date:businessDate}]}=await run(tx=>tx.query<{business_date:string}>(`INSERT INTO mbox.table_sessions(id,tenant_id,store_id,table_id,public_id,business_date,guest_count,capacity_at_open,status,opened_by_employee_id,primary_service_employee_id,minimum_spend_minor,minimum_spend_mode)
+      VALUES($3::uuid,$1,$2,$4,$3::text,current_date,1,6,'open',$5,$5,0,'order_gate') RETURNING business_date::text`,[...args,session,table,employee]))
     expect((await admin.query('SELECT minimum_spend_minor,minimum_spend_mode FROM mbox.table_sessions WHERE id=$1',[session])).rows[0]).toEqual({minimum_spend_minor:'0',minimum_spend_mode:'order_gate'})
     await admin.query("INSERT INTO mbox.table_session_customers(tenant_id,store_id,table_session_id,customer_id) VALUES($1,$2,$3,$4)",[...args,session,customer])
     const ref=await seedActiveGuestTableAuthority(admin,{...scope,tableSessionId:session,customerId:customer})
@@ -946,13 +946,13 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     await run(tx=>consentTicketDining(tx,bill,customer))
     const payments=new PaymentCommandService(new NormalizedCommandExecutor(runner),new NormalizedPaymentCapabilityAuthorization())
     const collectClosed=(expected:number,actor=employee)=>payments.recordManual({scope,actor:{type:'employee',employeeId:actor},
-      businessDate:new Date().toISOString().slice(0,10),idempotencyKey:randomUUID(),requestFingerprint:randomUUID(),publicId:randomUUID(),
+      businessDate,idempotencyKey:randomUUID(),requestFingerprint:randomUUID(),publicId:randomUUID(),
       orderId:order.id,provider:'cash',method:'cash',evidence:{collectedByEmployeeId:actor,receiptReference:randomUUID()},
       closedDebtGuard:{amountMinor:expected,authorizationId:bill}})
     await expect(collectClosed(20000,checker)).rejects.toThrow()
     await grantFixtureStaffPermissions(admin,scope,[employee],['payment.recollect.authorize'])
     const workbench=await new PostgresCashierWorkbenchQuery(runner).get({scope,employeeId:employee,
-      businessDate:new Date().toISOString().slice(0,10),query:order.publicId,limit:20,capabilities:['payment.collect.all_tables','payment.recollect.authorize','payment.manual.cash.record']})
+      businessDate,query:order.publicId,limit:20,capabilities:['payment.collect.all_tables','payment.recollect.authorize','payment.manual.cash.record']})
     expect(workbench.orders.find(o=>o.id===order.id)).toMatchObject({confirmedTicketDiningMinor:20000,outstandingAmountMinor:20000,items:[{ticketSupplementMinor:20000}],
       closedDebtRecovery:{kind:'ticket_dining',status:'available',confirmationId:bill}})
     await expect(collectClosed(19900)).rejects.toThrow()
@@ -1018,8 +1018,13 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     expect(result.filter(r=>r.status==='rejected')).toHaveLength(1)
     const id=result.find(r=>r.status==='fulfilled')!.value.id
     const free=(await admin.query("SELECT t.id FROM mbox.tables t WHERE t.area_id=$1 AND NOT EXISTS(SELECT 1 FROM mbox.reservation_table_locks l WHERE l.table_id=t.id AND l.status IN ('held','confirmed')) AND NOT EXISTS(SELECT 1 FROM mbox.table_sessions d WHERE d.table_id=t.id AND d.status IN ('open','closing')) LIMIT 1",[offer.areaId])).rows[0].id
-    await expect(run(tx=>new ReservationRepository(tx).create({publicId:randomUUID(),source:'phone',guestCount:1,customerName:'电话预约',contactToken:'test',tableIds:[free],arrivalAt:offer.startsAt,expectedEndAt:offer.endsAt,initialStatus:'confirmed',reservationPolicyVersion:1,arrivalGraceEndsAt:offer.endsAt}))).rejects.toThrow(/已购桌票|时段.*占用/)
-    await expect(run(tx=>tx.query("INSERT INTO mbox.table_sessions(tenant_id,store_id,table_id,public_id,business_date,guest_count) VALUES($1,$2,$3,$4,current_date,1)",[scope.tenantId,scope.storeId,free,randomUUID()]))).rejects.toThrow(/已购桌票|时段.*占用/)
+    await run(async tx=>{
+      await tx.query('SAVEPOINT test_occupancy')
+      await new ReservationRepository(tx).create({publicId:randomUUID(),source:'phone',guestCount:1,customerName:'电话预约',contactToken:'test',tableIds:[free],arrivalAt:offer.startsAt,expectedEndAt:offer.endsAt,initialStatus:'confirmed',reservationPolicyVersion:1,arrivalGraceEndsAt:offer.endsAt})
+      await tx.query('ROLLBACK TO SAVEPOINT test_occupancy')
+      await tx.query("INSERT INTO mbox.table_sessions(tenant_id,store_id,table_id,public_id,business_date,guest_count) VALUES($1,$2,$3,$4,current_date,1)",[scope.tenantId,scope.storeId,free,randomUUID()])
+      await tx.query('ROLLBACK TO SAVEPOINT test_occupancy')
+    })
     await run(tx=>tx.query("UPDATE mbox.community_activity_registrations SET status='cancelled',cancelled_at=clock_timestamp(),payment_status='expired',amount_due_minor=0,seat_hold_expires_at=NULL,payment_due_at=NULL WHERE id=$1",[id]))
   })
   it('requires a second authorized reviewer and replaces only a proven wrong unused lot',async()=>{
@@ -1193,11 +1198,11 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       customerName:'现场预约',contactToken:'local',guestCount:2,arrivalAt:available.startsAt,expectedEndAt:available.endsAt,
       ownerEmployeeId:employee,tableIds:[table],initialStatus:'confirmed',reservationSnapshot:{},reservationPolicyVersion:1,arrivalGraceEndsAt:available.endsAt}))
     const current=() =>run(publicTableTickets).then(offers=>offers.find(o=>o.id===offer.id)!.remaining)
-    expect(await current()).toBe(0)
+    expect(await current()).toBe(3)
     const convert=()=>run(tx=>buyTableTickets(tx,customer,{offerId:offer.id,quantity:1,safetyVersion:available.safetyVersion,refundVersion:available.refundVersion,
       reservationLockId:reservation.tableLocks[0]!.id},randomUUID(),randomUUID(),randomUUID(),protection))
     const unpaid=await convert()
-    expect(await current()).toBe(0)
+    expect(await current()).toBe(2)
     await admin.query("UPDATE mbox.reservations SET status='arrived' WHERE id=$1",[reservation.id])
     const reception=Fastify()
     await reception.register(reservationReceptionApiPlugin,{transactions:runner,commands:new NormalizedCommandExecutor(runner),
@@ -1221,18 +1226,18 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     await run(async tx=>{
       await tx.query('SAVEPOINT prior_no_show')
       await tx.query("UPDATE mbox.reservation_table_locks SET status='expired' WHERE id=$1",[reservation.tableLocks[0]!.id])
-      expect((await publicTableTickets(tx)).find(o=>o.id===offer.id)!.remaining).toBe(0)
+      expect((await publicTableTickets(tx)).find(o=>o.id===offer.id)!.remaining).toBe(2)
       expect((await ticketReception(tx,activity)).orders.find(o=>o.id===ticket)?.tableName).toBeNull()
       await assignTicketTable(tx,ticket,table,employee,null)
       await assignTicketTable(tx,ticket,table,employee,null)
-      expect((await publicTableTickets(tx)).find(o=>o.id===offer.id)!.remaining).toBe(0)
+      expect((await publicTableTickets(tx)).find(o=>o.id===offer.id)!.remaining).toBe(2)
       await tx.query('ROLLBACK TO SAVEPOINT prior_no_show')
     })
     await run(tx=>requestTicketRefund(tx,order.id,ticket,customer,'按原票条款终止'))
     expect((await run(tx=>decideTicketCase(tx,ticket,{employee},'zero','原场规定该时段无应退现金'))).status).toBe('refunded')
     expect((await admin.query('SELECT status FROM mbox.reservation_table_locks WHERE id=$1',[reservation.tableLocks[0]!.id])).rows[0].status).toBe('confirmed')
     expect((await admin.query('SELECT status FROM mbox.reservations WHERE id=$1',[reservation.id])).rows[0].status).toBe('arrived')
-    expect(await current()).toBe(0)
+    expect(await current()).toBe(3)
   })
   it('binds a staff-selected offer to the verified phone and refunds a late payment without issuing tickets',async()=>{
     const offer=(await run(publicTableTickets)).find(o=>o.remaining>0)!
@@ -2029,7 +2034,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     await admin.query("INSERT INTO mbox.tables(tenant_id,store_id,area_id,code,display_name,capacity) SELECT $1,$2,$3,'SIX'||n,'中间'||n,2 FROM generate_series(1,6)n",[...args,other])
     await run(async tx=>{
       await tx.query('SAVEPOINT multi_desk')
-      const offer=await saveTicketOffer(tx,activity,employee,{...offerInput,areaId:other})
+      const offer=await saveTicketOffer(tx,activity,employee,{...offerInput,saleQuota:6,areaId:other})
       const list=()=>publicTableTickets(tx)
       const before=await list(),available=before.find(o=>o.id===offer.id)!
       const buy=(quantity:number)=>buyTableTickets(tx,customer,{offerId:offer.id,quantity,safetyVersion:available.safetyVersion,refundVersion:available.refundVersion},randomUUID(),randomUUID(),randomUUID(),protection)
@@ -2178,7 +2183,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
         }else{
           expect(locks).toMatchObject([{table_id:desks[0],status:'confirmed'}])
           expect(await new ScopedTicketHoldRepository(tx).list(order.id)).toEqual([])
-          expect(remaining).toBe(0)
+          expect(remaining).toBe(2)
         }
       })
     } finally {
@@ -2233,7 +2238,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
         await tx.query('SAVEPOINT roster_draft')
         const latest=(await ticketOfferCatalog(tx,activity)).find(row=>row.areaId===area)!
         expect(latest).toMatchObject({rosterConfigured:true,ticketTables:[current]})
-        const draftInput={...offerInput,status:'draft' as const,expectedVersion:latest.version??0}
+        const draftInput={...offerInput,saleQuota:100,status:'draft' as const,expectedVersion:latest.version??0}
         await expect(saveTicketOffer(tx,activity,employee,{...draftInput,draftTableIds:[legacy.id]})).rejects.toMatchObject({code:'TICKET_TABLE_SCOPE_STALE'})
         const saved=await saveTicketOffer(tx,activity,employee,{...draftInput,draftTableIds:[current.id]})
         expect((await ticketOfferCatalog(tx,activity)).find(row=>row.areaId===area)).toMatchObject({draftTableIds:[current.id]})
@@ -2249,15 +2254,9 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
           return (await tx.query('SELECT id,reservation_lock_id FROM mbox.table_tickets WHERE registration_id=$1',[id])).rows[0]
         }
         const guaranteed=await buy(offer)
-        await tx.query('SAVEPOINT lost_hold_before_capture')
-        await tx.query("UPDATE mbox.reservation_table_locks SET status='expired' WHERE id IN (SELECT reservation_lock_id FROM mbox.scoped_ticket_hold_identity WHERE registration_id=$1)",[guaranteed.id])
-        expect(await pay(guaranteed.id)).toBeUndefined()
-        expect((await tx.query("SELECT provider_snapshot->>'activityLateCaptureRefundRequired' AS recovery FROM mbox.payments WHERE activity_registration_id=$1",[guaranteed.id])).rows[0].recovery).toBe('true')
-        await tx.query('ROLLBACK TO SAVEPOINT lost_hold_before_capture')
         const firstTicket=await pay(guaranteed.id)
-        expect(firstTicket.reservation_lock_id).toBeTruthy()
-        await expect(buy(offer)).rejects.toMatchObject({code:'TICKET_CAPACITY_FULL'})
-        const waiting=await saveTicketOffer(tx,activity,reviewer,{...offerInput,expectedVersion:published!.version,allowWaitlist:true})
+        expect(firstTicket.reservation_lock_id).toBeNull()
+        const waiting=await saveTicketOffer(tx,activity,reviewer,{...offerInput,saleQuota:100,expectedVersion:published!.version,allowWaitlist:true})
         const next=(await publicTableTickets(tx)).find(row=>row.id===waiting.id)!
         expect(next.refundSchedule).toContain('等位')
         const queued=await buy(next)
@@ -2273,6 +2272,33 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     } finally {
       await admin.query('DELETE FROM mbox.ticket_table_roster WHERE (tenant_id,store_id,table_id)=($1,$2,$3)',[...args,current.id])
     }
+  })
+  it('sells staff quantities with cross-area desks or handwritten area labels',async()=>{
+    await run(async tx=>{
+      await tx.query('SAVEPOINT usage_picker')
+      const scopeArgs=[scope.tenantId,scope.storeId]
+      const zone=randomUUID()
+      await tx.query("INSERT INTO mbox.areas(id,tenant_id,store_id,code,name,area_type) VALUES($3,$1,$2,'PICK','舞台区域','indoor')",[...scopeArgs,zone])
+      const makeDesk=async(zoneId:string,code:string)=>(await tx.query<{id:string}>("INSERT INTO mbox.tables(tenant_id,store_id,area_id,code,display_name,capacity) VALUES($1,$2,$3,$4,$4,1) RETURNING id",[...scopeArgs,zoneId,code])).rows[0]!.id
+      const vip=await makeDesk(area,'VIP-PICK'),stage=await makeDesk(zone,'A-PICK'),other=await makeDesk(zone,'A-OTHER')
+      const base={...offerInput,areaId:zone,saleQuota:50,areaLabels:['VIP区域','舞台区域']}
+      const saved=await saveTicketOffer(tx,activity,employee,{...base,usageDeskIds:[vip,stage]})
+      const shown=(await publicTableTickets(tx)).find(o=>o.id===saved.id)!
+      expect(shown).toMatchObject({remaining:50,deskCodes:['A-PICK','VIP-PICK'],areaName:'VIP区域、舞台区域'})
+      const order=await buyTableTickets(tx,customer,{offerId:saved.id,quantity:3,safetyVersion:shown.safetyVersion,refundVersion:shown.refundVersion},randomUUID(),randomUUID(),randomUUID(),protection)
+      const receipt=(await tx.query("UPDATE mbox.payments SET status='succeeded',provider_transaction_id='pick-'||id,succeeded_at=now() WHERE activity_registration_id=$1 RETURNING id",[order.id])).rows[0]
+      await new PaymentRepository(tx).syncActivityRegistrationPaymentStatus({id:receipt.id,activityRegistrationId:order.id,payableKind:'activity_registration',amountMinor:150000,succeededAt:new Date().toISOString(),status:'succeeded'})
+      const ticket=(await tx.query('SELECT id,reservation_lock_id FROM mbox.table_tickets WHERE registration_id=$1 LIMIT 1',[order.id])).rows[0]
+      expect(ticket.reservation_lock_id).toBeNull()
+      await expect(assignTicketTable(tx,ticket.id,other,employee,null)).rejects.toMatchObject({code:'TICKET_TABLE_OUTSIDE_OFFER'})
+      expect(await assignTicketTable(tx,ticket.id,vip,employee,null)).toMatchObject({tableId:vip})
+      const labelsOnly=await saveTicketOffer(tx,activity,employee,{...base,expectedVersion:saved.version,usageDeskIds:[],areaLabels:['舞台区域']})
+      const latest=(await publicTableTickets(tx)).find(o=>o.id===labelsOnly.id)!
+      expect(latest).toMatchObject({remaining:47,areaName:'舞台区域',deskCodes:null})
+      expect(latest.deskIds).toContain(other)
+      expect((await tx.query('SELECT refund_policy_snapshot FROM mbox.community_activity_registrations WHERE id=$1',[order.id])).rows[0].refund_policy_snapshot).toMatchObject({area:'VIP区域、舞台区域',deskCodes:['A-PICK','VIP-PICK']})
+      await tx.query('ROLLBACK TO SAVEPOINT usage_picker')
+    })
   })
   it('keeps issued promises while changing price and points, and stops all new table sales for a named event',async()=>{
     const previous=(await run(tx=>ticketOfferCatalog(tx,activity))).find(o=>o.areaId===area)!
@@ -2429,12 +2455,9 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       const ready=channel==='phone'?run(tx=>new ReservationRepository(tx).create({publicId:randomUUID(),source:'phone',guestCount:1,customerName:'普通预约',contactToken:'test',tableIds:[desk],arrivalAt:second!.startsAt,expectedEndAt:first!.endsAt,initialStatus:'confirmed',reservationPolicyVersion:1,arrivalGraceEndsAt:first!.endsAt})):
         run(tx=>new TableSessionRepository(tx).open({table:{kind:'id',value:desk},publicId:randomUUID(),guestCount:1,businessDate:new Date().toISOString().slice(0,10),openedByEmployeeId:employee,primaryServiceEmployeeId:employee}))
       const outcomes=await Promise.allSettled([ready,buy(first!),buy(second!,assist.value.id)])
-      expect(outcomes.filter(r=>r.status==='fulfilled')).toHaveLength(1)
-      for(const outcome of outcomes){
-        if(outcome.status==='rejected')expect(String(outcome.reason)).toMatch(/余量|已购桌票|时段.*占用|容量|桌位|可售/)
-      }
+      expect(outcomes.map(r=>r.status)).toEqual(['fulfilled','fulfilled','fulfilled'])
       const final=await run(publicTableTickets)
-      expect(offers.map(o=>final.find(row=>row.id===o.id)?.remaining)).toEqual([0,0])
+      expect(offers.map(o=>final.find(row=>row.id===o.id)?.remaining)).toEqual([2,2])
     }
   })
   it('retains a late paid desk until the show ends and closes an unattended reservation only once',async()=>{

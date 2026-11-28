@@ -30,6 +30,7 @@ export interface OperationsTableView {
   code: string
   displayName: string
   areaId: string
+  ticketTableHeld?: boolean
   areaName: string
   capacity: number
   status: 'available' | 'paused' | 'retired'
@@ -123,6 +124,7 @@ interface TableRow extends Record<string, unknown> {
   code: string
   display_name: string
   area_id: string
+  ticket_table_held: boolean
   area_name: string
   capacity: number
   status: OperationsTableView['status']
@@ -290,7 +292,7 @@ export async function readTables(
 ): Promise<OperationsTableView[]> {
   const result = await transaction.query<TableRow>(`
     SELECT venue_table.id, venue_table.code, venue_table.display_name,
-      venue_table.area_id, area.name AS area_name, venue_table.capacity, venue_table.status,
+      venue_table.area_id, area.name AS area_name, mbox.current_ticket_table_hold(venue_table.tenant_id,venue_table.store_id,venue_table.id) AS ticket_table_held, venue_table.capacity, venue_table.status,
       EXISTS (
         SELECT 1 FROM mbox.table_assignments assignment
         WHERE assignment.tenant_id = venue_table.tenant_id
@@ -535,6 +537,7 @@ function mapTable(row: TableRow): OperationsTableView {
     displayName: row.display_name,
     areaId: row.area_id,
     areaName: row.area_name,
+    ticketTableHeld: row.ticket_table_held,
     capacity: row.capacity,
     status: row.status,
     assignedToActor: row.assigned_to_actor,

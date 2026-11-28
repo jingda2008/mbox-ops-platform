@@ -177,7 +177,7 @@ Page({
     } catch(e){if(current())this.setData({purchaseReady:false,purchaseError:'购票所需的联系方式或订桌信息暂时无法读取，请刷新重试。'})}
   },
   forOffer(offer,rows){
-    return offer?rows.filter(r=>r.areaId===offer.areaId&&(!offer.deskIds || offer.deskIds.includes(r.tableId))&&parseInstant(r.startsAt)<=parseInstant(offer.startsAt)&&parseInstant(r.endsAt)>=parseInstant(offer.endsAt)):[]
+    return offer?rows.filter(r=>(offer.deskIds ? offer.deskIds.includes(r.tableId) : r.areaId===offer.areaId)&&parseInstant(r.startsAt)<=parseInstant(offer.startsAt)&&parseInstant(r.endsAt)>=parseInstant(offer.endsAt)):[]
   },
   chooseReservation(e){if(!this.data.busy)this.setData({reservationLockId:e.detail.value||null,agreed:false})},
   openProposal(event){
@@ -205,10 +205,10 @@ Page({
   toggleOffers(){this.setData({offersOpen:!this.data.offersOpen})},
   coverFailed(event){this.setData({failedCover:event.currentTarget.dataset.src})},
   stepQuantity(event){
-    const {selected,quantity,busy,proposalId,reservationLockId}=this.data
+    const {selected,quantity,busy,proposalId}=this.data
     if(!selected || busy || proposalId)return
     const next=Number(quantity)+Number(event.currentTarget.dataset.delta)
-    if(!Number.isSafeInteger(next) || next<1 || next>selected.remaining+(reservationLockId?1:0))return
+    if(!Number.isSafeInteger(next) || next<1 || next>selected.remaining)return
     this.setData({quantity:String(next),summary:priceSummary(selected,next)})
   },
   quantity(event){this.setData({quantity:event.detail.value,summary:priceSummary(this.data.selected,event.detail.value)})},
@@ -251,7 +251,7 @@ Page({
   async buy(){
     const {selected:o,quantity,agreed,member,phone}=this.data
     if(this.data.busy||!this.data.purchaseReady||this.data.catalogLoading||this.data.historyLoading||this.data.historyError||(this.data.proposalId && (this.data.proposalLoading || this.data.proposalError))||this.data.originalOrder||!o||(o.saleState && o.saleState!=='open')||!agreed||!member||!phone)return
-    if(!/^[1-9]\d*$/.test(quantity)||Number(quantity)>o.remaining+(this.data.reservationLockId?1:0)){this.setData({error:'请核对本场可售桌数'});return}
+    if(!/^[1-9]\d*$/.test(quantity)||Number(quantity)>o.remaining){this.setData({error:'请核对本票档剩余张数'});return}
     this.setData({busy:true,error:''})
     const visit=this.visit
     try {

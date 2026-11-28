@@ -12,8 +12,8 @@ export async function ticketReception(tx:ScopedTransaction,activityPublicId:stri
       (SELECT v.public_id FROM mbox.community_activity_registration_contact_versions v
        WHERE(v.tenant_id,v.store_id,v.registration_id,v.registration_cycle)=(r.tenant_id,r.store_id,r.id,r.registration_cycle)
          AND v.status='active' ORDER BY v.version DESC LIMIT 1) AS "contactVersionPublicId",k.id,k.ticket_no AS "ticketNo",k.ordinal,o.name,pre.public_id AS "originalReservation",prelock.table_id AS "originalTable",task.status AS "contactStatus",owner.display_name AS "contactOwner",
-      (SELECT coalesce(sum(b.quantity),0)::int FROM mbox.ticket_admission_batches b WHERE(b.tenant_id,b.store_id,b.ticket_id)=(k.tenant_id,k.store_id,k.id)) AS arrived,c.masked_value AS "maskedPhone",p.quantity,o.allow_waitlist AS "allowWaitlist",
-      mbox.ticket_assignable_desk_ids(k.tenant_id,k.store_id,coalesce(move.offer_id,p.offer_id)) AS "assignableDeskIds",
+      (SELECT coalesce(sum(b.quantity),0)::int FROM mbox.ticket_admission_batches b WHERE(b.tenant_id,b.store_id,b.ticket_id)=(k.tenant_id,k.store_id,k.id)) AS arrived,c.masked_value AS "maskedPhone",p.quantity,(o.allow_waitlist OR coalesce(r.refund_policy_snapshot->>'inventoryMode'='quota',false)) AS "allowWaitlist",
+      mbox.ticket_usage_desks(k.tenant_id,k.store_id,coalesce(move.offer_id,p.offer_id)) AS "assignableDeskIds",r.refund_policy_snapshot->>'area' AS "purchaseArea",
       coalesce(move.ends_at,p.ends_at)<=statement_timestamp() AS "showEnded",
       EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id) WHERE NOT active) AS "deskClosed",
       coalesce(move.starts_at,p.starts_at)<=statement_timestamp() AND coalesce(move.ends_at,p.ends_at)>statement_timestamp() AND NOT mbox.ticket_lock_active(k.tenant_id,k.store_id,k.reservation_lock_id) AND NOT EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id)) AS "awaitingDuringShow",
@@ -49,7 +49,7 @@ export async function assignTicketTable(tx:ScopedTransaction,id:string,tableId:s
   const scope=[tx.scope.tenantId,tx.scope.storeId]
   await lockReservationPolicy(tx)
   const k=(await tx.query<{assignable_desks:string[]|null;customer_id:string;starts_at:string;ends_at:string;area_id:string;lock_id:string|null;old_lock_id:string|null;reservation_guests:number;previous_table:string|null;original_lock_id:string|null;closed:boolean}>(`
-    SELECT mbox.ticket_assignable_desk_ids(k.tenant_id,k.store_id,coalesce(move.offer_id,p.offer_id)) AS assignable_desks,
+    SELECT mbox.ticket_usage_desks(k.tenant_id,k.store_id,coalesce(move.offer_id,p.offer_id)) AS assignable_desks,
       CASE WHEN k.ordinal=1 AND k.reschedule_id IS NULL AND mbox.ticket_lock_active(k.tenant_id,k.store_id,p.original_lock_id) THEN p.original_lock_id END AS original_lock_id,r.customer_id,coalesce(move.starts_at,p.starts_at)::text AS starts_at,coalesce(move.ends_at,p.ends_at)::text AS ends_at,o.area_id,CASE WHEN k.reschedule_id IS NULL THEN 1 ELSE r.reserved_seats/p.quantity END reservation_guests,k.reservation_lock_id AS old_lock_id,CASE WHEN mbox.ticket_lock_active(k.tenant_id,k.store_id,k.reservation_lock_id) THEN k.reservation_lock_id END AS lock_id,mbox.ticket_current_table(l.tenant_id,l.store_id,l.id) previous_table,
       (k.refunded_at IS NOT NULL OR EXISTS(SELECT 1 FROM mbox.ticket_seating(k.tenant_id,k.store_id,k.reservation_lock_id) WHERE NOT active) OR r.status NOT IN('confirmed','checked_in') OR coalesce(move.ends_at,p.ends_at)<=clock_timestamp()
         OR EXISTS(SELECT 1 FROM mbox.table_ticket_refund_requests f WHERE (f.tenant_id,f.store_id,f.ticket_id)=(k.tenant_id,k.store_id,k.id) AND f.status NOT IN('rejected','cancelled'))) closed
@@ -64,10 +64,10 @@ export async function assignTicketTable(tx:ScopedTransaction,id:string,tableId:s
   if(k.lock_id)throw new ActivityOperationsError('原票已经分配桌号，请核对原安排','TICKET_ALREADY_ASSIGNED',409)
   if(k.assignable_desks && !k.assignable_desks.includes(tableId.toLowerCase()))
     throw new ActivityOperationsError('请选择本票档可排的桌号','TICKET_TABLE_OUTSIDE_OFFER',409)
-  const physical=(await tx.query(`SELECT id FROM mbox.tables t WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND area_id=$4
+  const physical=(await tx.query(`SELECT id FROM mbox.tables t WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND ($6::boolean OR area_id=$4)
     AND status='available' AND NOT EXISTS(SELECT 1 FROM mbox.table_sessions s
       WHERE (s.tenant_id,s.store_id,s.table_id)=(t.tenant_id,t.store_id,t.id) AND s.status IN('open','closing')
-      AND $5::timestamptz<=clock_timestamp()) FOR UPDATE`,[...scope,tableId,k.area_id,k.starts_at])).rows[0]
+      AND $5::timestamptz<=clock_timestamp()) FOR UPDATE`,[...scope,tableId,k.area_id,k.starts_at,k.assignable_desks!==null])).rows[0]
   if(!physical)throw new ActivityOperationsError('桌号与原票桌区或实际桌况不符','TICKET_TABLE_UNAVAILABLE',409)
   let lockId:string
   if(reservationPublicId){

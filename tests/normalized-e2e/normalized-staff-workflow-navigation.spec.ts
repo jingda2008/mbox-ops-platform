@@ -433,15 +433,15 @@ test('mobile floor keeps paid tables compact and pending amounts actionable', as
     ...source.activeSession!, financialState: 'paid' as const, guestCount: 2, latestMood: null,
     orderCount: 1, unpaidOrderCount: 0, pendingPaymentCount: 0, refundAttentionCount: 0,
     diningOriginalMinor:41600,diningPoints:200,diningTicket:true,orderAmountMinor: 21600, grossCollectedAmountMinor: 21600, outstandingAmountMinor: 0,
-    refundedAmountMinor: 0, prepaidReceivedMinor: 0, cashPaymentCount: 0,
+    refundedAmountMinor: 2000, netCollectedAmountMinor: 19600, prepaidReceivedMinor: 0, cashPaymentCount: 0,
   }
   const neighbours = operations.tables.filter(table => table.id !== source.id).slice(0, 7)
   const tables = [source, ...neighbours].map((table, i) => ({
     ...table, code: 'A' + (6 + i), areaId: source.areaId, areaName: source.areaName, assignedToActor: false,
     activeSession: i === 0 ? settled : i === 3 ? {
       ...settled, id: 'pending-test-session', financialState: 'payment_pending' as const,
-      grossCollectedAmountMinor: 6000, outstandingAmountMinor: 15600, pendingPaymentCount: 1, unpaidOrderCount: 1,
-    } : i === 4 ? { ...settled, id: 'collect-test-session', financialState: 'unpaid' as const, grossCollectedAmountMinor: 0, outstandingAmountMinor: 4500, unpaidOrderCount: 1 } : null,
+      grossCollectedAmountMinor: 6000, refundedAmountMinor: 0, netCollectedAmountMinor: 6000, outstandingAmountMinor: 15600, pendingPaymentCount: 1, unpaidOrderCount: 1,
+    } : i === 4 ? { ...settled, id: 'collect-test-session', financialState: 'unpaid' as const, grossCollectedAmountMinor: 0, refundedAmountMinor: 0, netCollectedAmountMinor: 0, outstandingAmountMinor: 4500, unpaidOrderCount: 1 } : null,
   }))
   await page.route('**/api/operations', route => route.fulfill({ json: { data: { ...operations, tables } } }))
   const clean = {id: 'clean-order', publicId: '单独可收原单', currency: 'CNY', paymentStatus: 'unpaid', outstandingAmountMinor: 4500, hasOnlinePaymentInProgress: false, unresolvedOnlinePaymentId: null}
@@ -469,7 +469,7 @@ test('mobile floor keeps paid tables compact and pending amounts actionable', as
     await testInfo.attach('paid-table-height-' + width, { body: String(height), contentType: 'text/plain' })
     expect(height).toBeLessThanOrEqual(96)
     expect((await tile('A7').boundingBox())!.height).toBeLessThanOrEqual(96)
-    await expect(tile('A6').getByText('餐饮 ¥416.00')).toBeVisible()
+    await expect(tile('A6').getByText('餐饮净实付（含积分） ¥396.00',{exact:true})).toBeVisible()
     await expect(tile('A6').getByLabel('持票桌')).toBeVisible()
     await expect(tile('A6').getByLabel('本桌次收退款')).toBeHidden()
     await expect(tile('A9').getByText('待收 ¥156.00', { exact: true })).toBeVisible()
@@ -479,13 +479,14 @@ test('mobile floor keeps paid tables compact and pending amounts actionable', as
   }
   await tile('A6').click()
   const dialog = page.getByRole('dialog', { name: 'A6桌台操作' })
-  await expect(dialog.getByText('餐饮原价 ¥416.00')).toBeVisible()
+  await expect(dialog.getByText('点单时餐饮原价 ¥416.00',{exact:true})).toBeVisible()
+  await expect(dialog.getByText('餐饮净实付（含积分） ¥396.00',{exact:true})).toBeVisible()
   await expect(dialog.getByText('积分抵扣 ¥200.00')).toBeVisible()
-  await expect(dialog.getByLabel('本桌次收退款')).toContainText('净收 ¥216.00 · 待收 ¥0.00')
+  await expect(dialog.getByLabel('本桌次收退款')).toContainText('净收 ¥196.00 · 待收 ¥0.00')
   await dialog.getByRole('button', { name: '关闭桌台操作' }).click()
   await page.getByRole('button', {name:'A6查看账单'}).click()
   const bill = page.getByRole('dialog', {name:'A6账单'})
-  await expect(bill.getByLabel('本桌次收退款')).toContainText('净收 ¥216.00')
+  await expect(bill.getByLabel('本桌次收退款')).toContainText('净收 ¥196.00')
   await expect(bill.getByRole('button',{name:'调出付款二维码'})).toHaveCount(0)
   await bill.getByRole('button',{name:'关闭',exact:true}).click()
   await page.getByRole('button',{name:'A9查原付款'}).click()

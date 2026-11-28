@@ -681,6 +681,7 @@
   .staff-table-tile .session-money-summary,
   .staff-table-due + .staff-table-spend { display: none; }
   .staff-table-due { display: block; }
+  .staff-table-tile.is-financial-paid { padding-block: 5px; }
   .staff-table-spend { max-width: 100%; overflow-wrap: anywhere; }
   .staff-table-state { display: inline-block; max-width: 100%; }
 }

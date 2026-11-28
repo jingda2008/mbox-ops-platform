@@ -62,10 +62,10 @@ export async function readTableBillTickets(tx: ScopedTransaction, session: strin
 export function tableBillTicketSummary(tickets: readonly TicketFunds[], dining: {
   subtotal: number; usedPoints: number; held: number; restored: number; otherDiscount: number
   received: number; refunded: number; due: number
-}): PrintTicketLine[] {
+}) {
   const lines: PrintTicketLine[] = []
-  function row(name: string, amount: number, style: 'summary' | 'total' = 'summary') {
-    lines.push({name, quantity:1, totalAmountMinor:amount, receiptStyle:style})
+  function row(name: string, amount: number) {
+    lines.push({name, quantity:1, totalAmountMinor:amount})
   }
   const complete = tickets.every(ticket => ticket.attributable && ticket.received !== null)
   const confirmed = tickets.filter(ticket => ticket.attributable && ticket.received !== null)
@@ -74,19 +74,20 @@ export function tableBillTicketSummary(tickets: readonly TicketFunds[], dining: 
   const gift = confirmed.reduce((sum,t) => sum + (t.original_points ?? 0),0)
   if (confirmed.length) row(`购票实付${gift ? `（赠 ${gift} 分）` : ''}`,received)
   if (refunded) row('购票已退款',refunded)
-  if (!complete) lines.push({name:'部分票款无法单独归入本桌，未计入合计',quantity:1,receiptStyle:'summary'})
+  if (!complete) lines.push({name:'部分票款无法单独归入本桌，未计入合计',quantity:1})
   row('酒水菜品金额（优惠前）',dining.subtotal)
   const ticketPoints = tickets.reduce((sum,t) => sum + t.ticket_points,0)
   if (ticketPoints) row(`减：门票积分抵扣 ${ticketPoints} 分`,ticketPoints*100)
   if (dining.usedPoints > ticketPoints) row(`减：其他积分抵扣 ${dining.usedPoints-ticketPoints} 分`,(dining.usedPoints-ticketPoints)*100)
   if (dining.held) row(`待确认积分抵扣 ${dining.held} 分`,dining.held*100)
   if (dining.otherDiscount > 0) row('减：其他优惠',dining.otherDiscount)
-  if (dining.restored) lines.push({name:`原抵扣积分已返还 ${dining.restored} 分`,quantity:1,receiptStyle:'summary'})
+  if (dining.restored) lines.push({name:`原抵扣积分已返还 ${dining.restored} 分`,quantity:1})
   row('餐饮另外实付',dining.received)
   if (dining.refunded) row('餐饮已退款',dining.refunded)
-  row(complete ? '累计实付' : '可确认款项净实付',received-refunded+dining.received-dining.refunded,'total')
   row('本次还需支付',dining.due)
-  return lines
+  const paidTotal=received-refunded+dining.received-dining.refunded
+  row(complete ? '累计实付' : '可确认款项净实付',paidTotal)
+  return {lines, paidTotal:complete ? paidTotal : null}
 }
 
 /** The dish column on a ticket-funded bill shows prices before deductions.

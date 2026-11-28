@@ -16,7 +16,6 @@ export const DEFAULT_PRINT_TICKET_OUTPUT_PROFILE: Readonly<PrintTicketOutputProf
 })
 
 export interface PrintTicketLine {
-  receiptStyle?: 'summary' | 'total'
   name: string
   quantity: number
   note?: string | null
@@ -36,6 +35,7 @@ export interface PrintTicketSnapshot {
   documentRole?: 'checkout'
   /** Captured when a new bill is generated; reprints keep the original state. */
   checkoutState?: 'unpaid' | 'partial' | 'paid'
+  totalLabel?: '累计实付'
   subtitle: string
   test: boolean
   issuedAt: string
@@ -75,6 +75,9 @@ export function createPrintTicketSnapshot(input: Readonly<Omit<PrintTicketSnapsh
       !['order_summary', 'cashier_settlement'].includes(input.kind))) {
     throw new TypeError('结账收款状态或票种无效')
   }
+  if (input.totalLabel !== undefined && (input.totalLabel !== '累计实付' || input.documentRole !== 'checkout' || input.checkoutState !== 'paid')) {
+    throw new TypeError('结账合计名称无效')
+  }
   assertShortText(input.subtitle, 'subtitle', 1, 80)
   assertShortText(input.ticketReference, 'ticketReference', 3, 120)
   if (input.displayNumber !== undefined && (input.kind !== 'table_settlement' || !/^\d{8}-\d{6}-\d{6}$/.test(input.displayNumber))) {
@@ -103,6 +106,7 @@ export function createPrintTicketSnapshot(input: Readonly<Omit<PrintTicketSnapsh
       : input.documentRole === 'checkout' ? '结账单' : TICKET_TITLES[input.kind],
     ...(input.documentRole === undefined ? {} : { documentRole: input.documentRole }),
     ...(input.checkoutState === undefined ? {} : { checkoutState: input.checkoutState }),
+    ...(input.totalLabel === undefined ? {} : { totalLabel: input.totalLabel }),
     subtitle: input.subtitle.trim(),
     test: input.test,
     issuedAt: input.issuedAt,
@@ -144,7 +148,9 @@ export function paginatePrintTicket(input: Readonly<Omit<PrintTicketSnapshot, 's
 export function parsePrintTicketSnapshot(value: unknown): PrintTicketSnapshot {
   if (!isRecord(value)) throw new TypeError('打印票据快照必须是对象')
   if (value.schemaVersion !== PRINT_TICKET_SCHEMA_VERSION) throw new TypeError('不支持的打印票据版本')
+  if (value.totalLabel !== undefined && value.totalLabel !== '累计实付') throw new TypeError('结账合计名称无效')
   return createPrintTicketSnapshot({
+    ...(value.totalLabel === undefined ? {} : {totalLabel:value.totalLabel}),
     kind: readKind(value.kind),
     ...(value.documentRole === undefined ? {} : { documentRole: readDocumentRole(value.documentRole) }),
     ...(value.checkoutState === undefined ? {} : { checkoutState: readCheckoutState(value.checkoutState) }),
@@ -172,6 +178,7 @@ export function ticketToJson(ticket: Readonly<PrintTicketSnapshot>): JsonObject 
     title: ticket.title,
     ...(ticket.documentRole === undefined ? {} : { documentRole: ticket.documentRole }),
     ...(ticket.checkoutState === undefined ? {} : { checkoutState: ticket.checkoutState }),
+    ...(ticket.totalLabel === undefined ? {} : { totalLabel: ticket.totalLabel }),
     subtitle: ticket.subtitle,
     test: ticket.test,
     issuedAt: ticket.issuedAt,
@@ -184,7 +191,6 @@ export function ticketToJson(ticket: Readonly<PrintTicketSnapshot>): JsonObject 
     note: ticket.note,
     payment: ticket.payment === null ? null : { ...ticket.payment },
     lines: ticket.lines.map((line) => ({
-      ...(line.receiptStyle ? {receiptStyle:line.receiptStyle} : {}),
       name: line.name,
       quantity: line.quantity,
       note: line.note ?? null,
@@ -202,7 +208,7 @@ export function renderPrintTicketHtml(
 ): string {
   const profile = normalizePrintTicketOutputProfile(requestedProfile)
   const production = ticket.kind === 'bar_production' || ticket.kind === 'kitchen_production' || ticket.kind === 'production_notice' || ticket.kind === 'delivery'
-  const amount = ticket.totalAmountMinor === null ? '' : `<section class="total"><span>${ticket.checkoutState === undefined ? '合计' : '应付合计'}</span><strong>${escapeHtml(formatCny(ticket.totalAmountMinor))}</strong></section>`
+  const amount = ticket.totalAmountMinor === null ? '' : `<section class="total"><span>${ticket.totalLabel ?? (ticket.checkoutState === undefined ? '合计' : '应付合计')}</span><strong>${escapeHtml(formatCny(ticket.totalAmountMinor))}</strong></section>`
   const table = ticket.tableCode === null ? '' : `<section class="table-hero"><span>桌台</span><strong>${escapeHtml(ticket.tableCode)}</strong></section>`
   const guest = production || ticket.guestCount === null ? '' : `<p class="guest-count"><span>消费人数</span><strong>${ticket.guestCount} 位</strong></p>`
   const operator = ticket.operatorLabel === null ? '' : `<span>${escapeHtml(ticket.operatorLabel)}</span>`
@@ -215,13 +221,7 @@ export function renderPrintTicketHtml(
   const venue = checkoutVenue ? '<p class="venue">陆家嘴中心 L+MALL</p>' : ''
   const note = ticket.note === null ? '' : `<section class="note"><b>备注</b>${escapeHtml(ticket.note)}</section>`
   const columns = '<div class="item-head"><span>品名 / 单价</span><span>数量</span><span>小计</span></div>'
-  const hasSummary = ticket.lines.some(line => line.receiptStyle)
-  const ticketDate = hasSummary
-    ? `营业日 ${escapeHtml(ticket.businessDate)}<br>出单 ${escapeHtml(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(ticket.issuedAt)))}`
-    : `${escapeHtml(ticket.businessDate)} ${escapeHtml(formatTime(ticket.issuedAt))}`
-  const summaryLine = (line: PrintTicketLine) => `<div class="receipt-row ${line.receiptStyle === 'total' ? 'receipt-total' : ''}"><span>${escapeHtml(line.name)}</span>${line.totalAmountMinor == null ? '' : `<strong>${escapeHtml(formatCny(line.totalAmountMinor))}</strong>`}</div>`
-  const summary = ticket.lines.filter(line => line.receiptStyle).map(summaryLine).join('')
-  const lines = ticket.lines.filter(line => !line.receiptStyle).map((line) => `<li><div><b>${escapeHtml(line.name)}</b>${line.unitAmountMinor == null ? '' : `<small>单价 ${escapeHtml(formatCny(line.unitAmountMinor))}</small>`}${line.note ? `<small>${escapeHtml(line.note)}</small>` : ''}</div><strong>×${line.quantity}</strong><em>${line.totalAmountMinor == null ? '—' : escapeHtml(formatCny(line.totalAmountMinor))}</em></li>`).join('')
+  const lines = ticket.lines.map((line) => `<li><div><b>${escapeHtml(line.name)}</b>${line.unitAmountMinor == null ? '' : `<small>单价 ${escapeHtml(formatCny(line.unitAmountMinor))}</small>`}${line.note ? `<small>${escapeHtml(line.note)}</small>` : ''}</div><strong>×${line.quantity}</strong><em>${line.totalAmountMinor == null ? '—' : escapeHtml(formatCny(line.totalAmountMinor))}</em></li>`).join('')
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
     @page { size: ${profile.paper === 'a4' ? 'A4' : `${profile.paper} auto`}; margin: 0; }
     :root { --ticket-width: ${profile.paper === 'a4' ? '80mm' : profile.paper}; --ticket-padding-x: ${profile.paper === '58mm' ? '4.5mm' : '6mm'}; --ticket-padding-y: ${profile.paper === '58mm' ? '5.5mm' : '7mm'}; --brand: ${profile.thermal ? '#15291f' : '#176a4a'}; --brand-soft: ${profile.thermal ? '#f4f4f4' : '#eff7f2'}; --text: #18241e; }
@@ -267,12 +267,7 @@ export function renderPrintTicketHtml(
     main.paper-58 li em { grid-column:auto; font-size:8pt; } main.paper-58 .table-hero strong { font-size:25pt; }
     main.paper-58 .total strong { font-size:21pt; } main.paper-58.production li b { font-size:12pt; }
     footer { margin-top:3mm; overflow-wrap:anywhere; } .dash { margin-top:3mm; border-color:#000; }
-    main .center .test { background:#fff; color:#000; }
-    .receipt-row { display:flex; justify-content:space-between; align-items:baseline; gap:2mm; padding:.9mm 0; font-size:9pt; }
-    .receipt-row strong { white-space:nowrap; font-variant-numeric:tabular-nums; }
-    .receipt-total { border-top:.4mm solid #000; margin-top:1mm; padding-top:2mm; font-size:12pt; font-weight:700; }
-    .receipt-total strong { font-size:16pt; }
-  </style></head><body><main class="${production ? 'production' : 'cashier'} paper-${profile.paper.replace('mm', '')}"><div class="brand">M-BOX · SHANGHAI</div><div class="center">${ticket.test ? '<span class="test">系统打印测试</span>' : ''}</div>${venue}<h1>${escapeHtml(displayTitle)}</h1>${subtitle ? `<p class="subtitle">${escapeHtml(subtitle)}</p>` : ''}${table}${guest}<section class="meta"><div class="meta-line"><span>${ticket.displayNumber ? `单号：${escapeHtml(ticket.displayNumber)}` : escapeHtml(ticket.ticketReference)}</span><span>${ticketDate}</span></div><div class="meta-line">${operator}</div></section>${summary}${lines ? columns : ''}<ul>${lines}</ul>${payment}${note}${amount}<div class="dash"></div><footer>${ticket.displayNumber ? `原始追溯码：${escapeHtml(ticket.ticketReference)}<br>` : ''}请按票据内容执行；如有异常请联系当班负责人。<br>此票据为${ticket.test ? '测试' : '系统'}留痕，不替代支付凭证。</footer></main></body></html>`
+  </style></head><body><main class="${production ? 'production' : 'cashier'} paper-${profile.paper.replace('mm', '')}"><div class="brand">M-BOX · SHANGHAI</div><div class="center">${ticket.test ? '<span class="test">系统打印测试</span>' : ''}</div>${venue}<h1>${escapeHtml(displayTitle)}</h1>${subtitle ? `<p class="subtitle">${escapeHtml(subtitle)}</p>` : ''}${table}${guest}<section class="meta"><div class="meta-line"><span>${ticket.displayNumber ? `单号：${escapeHtml(ticket.displayNumber)}` : escapeHtml(ticket.ticketReference)}</span><span>${escapeHtml(ticket.businessDate)} ${escapeHtml(formatTime(ticket.issuedAt))}</span></div><div class="meta-line">${operator}</div></section>${columns}<ul>${lines}</ul>${payment}${note}${amount}<div class="dash"></div><footer>${ticket.displayNumber ? `原始追溯码：${escapeHtml(ticket.ticketReference)}<br>` : ''}请按票据内容执行；如有异常请联系当班负责人。<br>此票据为${ticket.test ? '测试' : '系统'}留痕，不替代支付凭证。</footer></main></body></html>`
 }
 
 export function normalizePrintTicketOutputProfile(value: Readonly<PrintTicketOutputProfile>): PrintTicketOutputProfile {
@@ -317,23 +312,20 @@ export function printTicketPageHeightMm(ticket: Readonly<PrintTicketSnapshot>, p
 }
 
 function normalizeLine(input: Readonly<PrintTicketLine>): PrintTicketLine {
-  if(input.receiptStyle !== undefined && input.receiptStyle !== 'summary' && input.receiptStyle !== 'total') throw new TypeError('line.receiptStyle无效')
   assertShortText(input.name, 'line.name', 1, 120)
   if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > 999) throw new TypeError('line.quantity无效')
   if (input.note !== undefined && input.note !== null) assertShortText(input.note, 'line.note', 1, 300)
   for (const [key, value] of [['unitAmountMinor', input.unitAmountMinor], ['totalAmountMinor', input.totalAmountMinor]] as const) {
     if (value !== undefined && value !== null && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(`line.${key}无效`)
   }
-  return Object.freeze({ ...(input.receiptStyle ? {receiptStyle:input.receiptStyle} : {}), name: input.name.trim(), quantity: input.quantity, note: input.note?.trim() ?? null, unitAmountMinor: input.unitAmountMinor ?? null, totalAmountMinor: input.totalAmountMinor ?? null })
+  return Object.freeze({ name: input.name.trim(), quantity: input.quantity, note: input.note?.trim() ?? null, unitAmountMinor: input.unitAmountMinor ?? null, totalAmountMinor: input.totalAmountMinor ?? null })
 }
 
 function readLines(value: unknown): PrintTicketLine[] {
   if (!Array.isArray(value)) throw new TypeError('lines必须是数组')
   return value.map((line) => {
     if (!isRecord(line)) throw new TypeError('line无效')
-    const receiptStyle = line.receiptStyle
-    if (receiptStyle !== undefined && receiptStyle !== 'summary' && receiptStyle !== 'total') throw new TypeError('line.receiptStyle无效')
-    return { ...(receiptStyle ? {receiptStyle} : {}), name: readString(line.name, 'line.name'), quantity: readInteger(line.quantity, 'line.quantity'), note: nullableString(line.note, 'line.note'), unitAmountMinor: nullableInteger(line.unitAmountMinor, 'line.unitAmountMinor'), totalAmountMinor: nullableInteger(line.totalAmountMinor, 'line.totalAmountMinor') }
+    return { name: readString(line.name, 'line.name'), quantity: readInteger(line.quantity, 'line.quantity'), note: nullableString(line.note, 'line.note'), unitAmountMinor: nullableInteger(line.unitAmountMinor, 'line.unitAmountMinor'), totalAmountMinor: nullableInteger(line.totalAmountMinor, 'line.totalAmountMinor') }
   })
 }
 

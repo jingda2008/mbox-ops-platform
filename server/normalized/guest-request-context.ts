@@ -40,12 +40,13 @@ export class GuestRequestContextResolver {
     private readonly authentication: GuestAuthenticationPort,
   ) {}
 
-  async resolve(request: FastifyRequest): Promise<GuestRequestContext> {
+  async resolve(request: FastifyRequest, purpose?: 'optional-upgrade'): Promise<GuestRequestContext> {
     const scope = await this.resolveTrustedScope(request)
     const session = await this.authentication.authenticate({
       scope,
       sessionToken: readGuestSessionToken(request),
       deviceFingerprint: this.devices.resolve(request),
+      ...(purpose ? { purpose } : {}),
     })
     return Object.freeze({
       scope,

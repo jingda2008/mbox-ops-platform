@@ -1,3 +1,4 @@
+import { GuestTableTransferredError } from './guest-session-repository.js'
 import { ticketCapacityConflict } from './reservation-policy-lock.js'
 import { appendAuditEvent } from './command-executor.js'
 import type { ActivityContactProtectionKeyring } from './personal-contact-protection.js'
@@ -1616,6 +1617,7 @@ async function handleRoute(
 }
 
 function mapError(error: unknown): { statusCode: number; body: ApiErrorBody } {
+  if (error instanceof GuestTableTransferredError) return apiError(409, error.code, error.message)
   const capacity = ticketCapacityConflict(error)
   if (capacity) return apiError(409, capacity.code, capacity.message)
   if(error instanceof ReservationTablePreassignmentRetiredError)return apiError(409,'RESERVATION_RECEPTION_REQUIRED',error.message)

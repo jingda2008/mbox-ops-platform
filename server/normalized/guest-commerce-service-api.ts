@@ -3,7 +3,7 @@ import {adoptAssistedPoints,readAssistedPoints} from './assisted-points-proposal
 import { NativeCommandNotCommittedError } from './command-executor.js'
 import { ChannelPricingRepository } from './channel-pricing-repository.js'
 import { ChannelDistributionRepository } from './channel-distribution-repository.js'
-import { findCheckoutPriceQuote, checkoutPriceSource } from './channel-checkout-quote.js'
+import { findCheckoutPriceQuote, lockCheckoutPriceSource } from './channel-checkout-quote.js'
 import {LoyaltyAccrualRepository} from './loyalty-accrual-repository.js'
 import {RecommendationFinancialAttributionRepository} from './recommendation-financial-attribution-repository.js'
 import {TablePrepaymentRepository,TablePrepaymentError} from './table-prepayment-repository.js'
@@ -16,7 +16,7 @@ import { IdempotencyConflictError, IdempotencyInProgressError, IdempotencyReceip
 import { InventoryReturnCostProjectionBusyError } from './inventory-return-cost-projection.js'
 import { GuestServiceReceiptUnattributedError, readGuestServiceReceipt, saveGuestServiceReceipt } from './guest-service-command-receipt.js'
 import { publicProductTasteProfile } from '../../src/shared/product-taste-profile.js'
-import { checkoutLinesWithNotes, type CheckoutLineNote } from './checkout-line-notes.js'
+import { checkoutLinesWithNotes, StaleCheckoutLineNoteError, type CheckoutLineNote } from './checkout-line-notes.js'
 import {CheckoutPointsRepository} from './checkout-points-repository.js'
 import {hasCheckoutTicket} from './ticket-dining-session.js'
 import {CheckoutCouponQuoteRepository} from './checkout-coupon-quote-repository.js'
@@ -108,7 +108,7 @@ import {
   requireGuestSessionIdFromActorRef,
 } from './guest-table-authority.js'
 import { ReservationGuestSessionInvalidError } from './reservation-guest-session.js'
-import { GuestSessionInvalidError, GuestTableSessionEndedError } from './guest-session-repository.js'
+import { GuestTableTransferredError, GuestSessionInvalidError, GuestTableSessionEndedError } from './guest-session-repository.js'
 import { publicMiniProgramImageUrl } from './media-asset-url.js'
 import type {
   ScopedPostgresTransactionRunner,
@@ -127,7 +127,7 @@ export interface GuestCommerceServiceApiOptions {
     & Partial<Pick<PaymentCommandService, 'initiateInTransaction' | 'recordProviderQueryResult'>>
   onlinePayments: Pick<OnlinePaymentService, 'create' | 'assertGuestJsapiReady' | 'assertGuestAlipayJsapiReady' | 'assertAvailable' | 'resolveActivePayment'>
     & Partial<Pick<OnlinePaymentService, 'close'>>
-  resolveGuestContext(request: FastifyRequest): Promise<GuestRequestContext> | GuestRequestContext
+  resolveGuestContext(request: FastifyRequest, purpose?: 'optional-upgrade'): Promise<GuestRequestContext> | GuestRequestContext
   resolvePublicContext(request: FastifyRequest): Promise<{ scope: Readonly<StoreScope>; customerId?:string }> | { scope: Readonly<StoreScope>; customerId?:string }
   resolveDeviceFingerprint(request: FastifyRequest): string
   paymentMode: GuestCheckoutPaymentMode
@@ -415,21 +415,31 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
   }))
 
   app.post('/guest/shared-cart/upgrade-opportunity',async(request,reply)=>handleRoute(reply,async()=>{
-    const context=await requireTableContext(options,request,'guest.order.create')
-    const body=readStrictObject(request.body,'升级推荐请求',['expectedGeneration','expectedVersion','occasion','alcoholPreference','selections'])
-    const expectedGeneration=readInteger(body.expectedGeneration,'expectedGeneration',1,2_147_483_647),expectedVersion=readInteger(body.expectedVersion,'expectedVersion',0,2_147_483_647)
-    const occasion=readOptionalString(body.occasion,'occasion',120)??null,alcoholPreference=readOptionalString(body.alcoholPreference,'alcoholPreference',120)??null
-    const rawSelections=body.selections??[]
-    if(!Array.isArray(rawSelections)||rawSelections.length>10)throw new GuestApiRequestError('COUPON_SELECTION_INVALID','最多选择10份券权益')
-    const selections=rawSelections.map(raw=>{const value=readStrictObject(raw,'用券份次',['benefitId','portionId']);return{benefitId:readUuid(value.benefitId,'benefitId'),portionId:readUuid(value.portionId,'portionId')}})
-    const requestKey=readIdempotencyKey(request)
     let preparationReason='unreported'
-    const opportunity=await options.transactions.run(context.scope,async tx=>{
-      await tx.query("SET LOCAL lock_timeout='150ms'")
-      await tx.query("SET LOCAL statement_timeout='500ms'")
-      if(!await lockBoundGuestTablePosition(tx,context))throw new GuestAuthenticationRequiredError()
-      return new CheckoutUpgradeCandidateRepository(tx,reason=>{preparationReason=reason}).prepare({customerId:context.customerId,tableSessionId:context.tableSessionId,expectedGeneration,expectedVersion,occasion,alcoholPreference,selections,requestKey})
-    })
+    let opportunity = null
+    try {
+      const context=await requireTableContext(options,request,'guest.order.create','optional-upgrade')
+      const body=readStrictObject(request.body,'升级推荐请求',['expectedGeneration','expectedVersion','occasion','alcoholPreference','selections'])
+      const expectedGeneration=readInteger(body.expectedGeneration,'expectedGeneration',1,2_147_483_647),expectedVersion=readInteger(body.expectedVersion,'expectedVersion',0,2_147_483_647)
+      const occasion=readOptionalString(body.occasion,'occasion',120)??null,alcoholPreference=readOptionalString(body.alcoholPreference,'alcoholPreference',120)??null
+      const rawSelections=body.selections??[]
+      if(!Array.isArray(rawSelections)||rawSelections.length>10)throw new GuestApiRequestError('COUPON_SELECTION_INVALID','最多选择10份券权益')
+      const selections=rawSelections.map(raw=>{const value=readStrictObject(raw,'用券份次',['benefitId','portionId']);return{benefitId:readUuid(value.benefitId,'benefitId'),portionId:readUuid(value.portionId,'portionId')}})
+      const requestKey=readIdempotencyKey(request)
+      opportunity=await options.transactions.run(context.scope,async tx=>{
+        await tx.query("SET LOCAL lock_timeout='150ms'")
+        await tx.query("SET LOCAL statement_timeout='500ms'")
+        const authorizePosition = async () => {
+          if (!await lockBoundGuestTablePosition(tx,context)) throw new GuestAuthenticationRequiredError()
+        }
+        return new CheckoutUpgradeCandidateRepository(tx,reason=>{preparationReason=reason},authorizePosition).prepare({customerId:context.customerId,tableSessionId:context.tableSessionId,expectedGeneration,expectedVersion,occasion,alcoholPreference,selections,requestKey})
+      })
+    } catch (error) {
+      // Both guest authentication and candidate evaluation can contend with checkout.
+      // Their transactions have rolled back. No guest data or write is returned.
+      if (!(error instanceof Error) || !('code' in error) || error.code !== '55P03') throw error
+      preparationReason='lock_timeout'
+    }
     try{request.log.info({event:'checkout_upgrade_preparation',reason:preparationReason},'Checkout upgrade preparation decision')}catch{/* Logging is not a checkout dependency. */}
     reply.header('cache-control','no-store')
     return{data:opportunity}
@@ -524,7 +534,7 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     await recordSharedCartWriteAttempt(options,context,idempotencyKey,'checkout')
     const execution=await options.commandExecutor.execute<JsonObject>({scope:context.scope,operationScope:'guest.shared-cart.points-settlement',idempotencyKey,
       requestFingerprint:stableJson({customerId:context.customerId,tableSessionId:context.tableSessionId,...input}),resultCodec:{encode:value=>value,decode:value=>jsonObject(value)}},async tx=>{
-      if(input.couponQuoteId)await new ChannelDistributionRepository(tx).lockIdentity()
+      await new ChannelDistributionRepository(tx).lockIdentity('shared')
       if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()
       await requireGuestCartProtocol(tx,context.tableSessionId,2)
       const quote=await findCheckoutPriceQuote(tx,context,input.couponQuoteId!)
@@ -552,9 +562,9 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     if(!options.commerce.submitOrderInTransaction)throw new Error('Shared cart checkout service is unavailable')
     const submit=options.commerce.submitOrderInTransaction.bind(options.commerce),idempotencyKey=readIdempotencyKey(request)
     await recordSharedCartWriteAttempt(options,context,idempotencyKey,'checkout')
-    const execution=await options.commandExecutor.execute<JsonObject>({scope:context.scope,operationScope:'guest.shared-cart.channel-settlement',idempotencyKey,retainReceipt:true,rejectExpiredReceipt:true,authorizeReplay:async tx=>{await new ChannelDistributionRepository(tx).lockIdentity();if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()},
+    const execution=await options.commandExecutor.execute<JsonObject>({scope:context.scope,operationScope:'guest.shared-cart.channel-settlement',idempotencyKey,retainReceipt:true,rejectExpiredReceipt:true,authorizeReplay:async tx=>{await new ChannelDistributionRepository(tx).lockIdentity('shared');if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()},
       requestFingerprint:stableJson({customerId:context.customerId,tableSessionId:context.tableSessionId,...input}),resultCodec:{encode:value=>value,decode:value=>jsonObject(value)}},async tx=>{
-      if(input.couponQuoteId)await new ChannelDistributionRepository(tx).lockIdentity()
+      await new ChannelDistributionRepository(tx).lockIdentity('shared')
       if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()
       await requireGuestCartProtocol(tx,context.tableSessionId,2)
       const quote=await findCheckoutPriceQuote(tx,context,input.couponQuoteId!)
@@ -623,12 +633,12 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     await recordSharedCartWriteAttempt(options,context,idempotencyKey,'checkout')
     const execution=await options.commandExecutor.execute<JsonObject>({scope:context.scope,operationScope:'guest.shared-cart.prepayment-settlement',idempotencyKey,retainReceipt:true,rejectExpiredReceipt:true,authorizeReplay:async tx=>{await new TablePrepaymentRepository(tx).lock(context.tableSessionId);if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()},
       requestFingerprint:stableJson({customerId:context.customerId,tableSessionId:context.tableSessionId,...input}),resultCodec:{encode:value=>value,decode:value=>jsonObject(value)}},async tx=>{
-      if(input.couponQuoteId)await new ChannelDistributionRepository(tx).lockIdentity()
+      const source=input.couponQuoteId ? await lockCheckoutPriceSource(tx,input.couponQuoteId) : null
       const prepayment=new TablePrepaymentRepository(tx);await prepayment.lock(context.tableSessionId)
       await prepayment.assertCurrent(context.tableSessionId,input.expectedLocationVersion,input.expectedMinimumMinor)
       if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()
       await requireGuestCartProtocol(tx,context.tableSessionId,2)
-      const quote=input.couponQuoteId?await findCheckoutPriceQuote(tx,context,input.couponQuoteId):null
+      const quote=input.couponQuoteId && source ? await findCheckoutPriceQuote(tx,context,input.couponQuoteId,source) : null
       if(quote&&(!quote.current||quote.tableSessionId!==context.tableSessionId||quote.generation!==input.expectedGeneration||quote.version!==input.expectedVersion))throw new CheckoutCartPricingError('优惠报价已失效，请重新确认')
       const carts=new GuestSharedCartRepository(tx,context.customerId)
       const cart=await carts.beginCheckout(context.tableSessionId,createSharedCartPublicId(),{expectedGeneration:input.expectedGeneration,expectedVersion:input.expectedVersion,operationId:idempotencyKey,actorSessionRef:context.actorRef})
@@ -657,7 +667,7 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     const generation=readInteger(body.expectedGeneration,'expectedGeneration',1,2_147_483_647),version=readInteger(body.expectedVersion,'expectedVersion',0,2_147_483_647)
     const notes=readCheckoutLineNotes(body.lineNotes)
     const data=await options.transactions.run(context.scope,async tx=>{
-      await new ChannelDistributionRepository(tx).lockIdentity()
+      await new ChannelDistributionRepository(tx).lockIdentity('shared')
       if(!await lockBoundGuestCheckoutPosition(tx,context))throw new GuestAuthenticationRequiredError()
       const cart=await new GuestSharedCartRepository(tx,context.customerId).readOpen(context.tableSessionId,createSharedCartPublicId())
       if(cart.generation!==generation||cart.version!==version)throw new CheckoutCartPricingError('购物车已变化，请刷新后重新报价')
@@ -769,11 +779,11 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
       requestFingerprint,
       resultCodec: sharedCartCheckoutCodec,
     }, async (transaction) => {
-      if(input.couponQuoteId)await new ChannelDistributionRepository(transaction).lockIdentity()
+      const source=input.couponQuoteId ? await lockCheckoutPriceSource(transaction,input.couponQuoteId) : null
       if (!await lockBoundGuestCheckoutPosition(transaction, context)) throw new GuestAuthenticationRequiredError()
       await requireGuestCartProtocol(transaction, context.tableSessionId, 2)
-      if(input.couponQuoteId){
-        const quote=await findCheckoutPriceQuote(transaction,context,input.couponQuoteId)
+      if(input.couponQuoteId && source){
+        const quote=await findCheckoutPriceQuote(transaction,context,input.couponQuoteId,source)
         if(!quote.current||quote.tableSessionId!==context.tableSessionId||quote.generation!==input.expectedGeneration||quote.version!==input.expectedVersion)throw new CheckoutCartPricingError('优惠报价已失效，请重新选择优惠或按原价提交')
       }
       const repository = new GuestSharedCartRepository(transaction, context.customerId)
@@ -782,11 +792,9 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
         expectedVersion: input.expectedVersion,
         operationId: idempotencyKey,
         actorSessionRef: context.actorRef,
-        ...(input.couponQuoteId&&await checkoutPriceSource(transaction,input.couponQuoteId)==='checkout_quote'?{couponQuoteId:input.couponQuoteId}:{}),
+        ...(input.couponQuoteId && source==='checkout_quote'?{couponQuoteId:input.couponQuoteId}:{}),
       })
-      let checkoutLines
-      try { checkoutLines = checkoutLinesWithNotes(cart.lines, input.lineNotes, Boolean(input.couponQuoteId)) }
-      catch { throw new GuestApiRequestError('CART_NOTE_STALE', '菜品备注对应的份次已变化，请刷新购物车后重新核对', 409) }
+      const checkoutLines = checkoutLinesWithNotes(cart.lines, input.lineNotes, Boolean(input.couponQuoteId))
       const orderOutcome = await submitOrderInTransaction(transaction, {
         scope: context.scope,
         actor: guestActor(context),
@@ -797,7 +805,7 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
         channel: 'guest_qr',
         settlementMode: 'immediate_payment',
         lines: checkoutLines,
-        ...(input.couponQuoteId?{pricingAuthorization:{sourceType:await checkoutPriceSource(transaction,input.couponQuoteId),sourceId:input.couponQuoteId}}:{}),
+        ...(input.couponQuoteId && source ? {pricingAuthorization:{sourceType:source,sourceId:input.couponQuoteId}}:{}),
         note: input.note,
         createdByCustomerId: context.customerId,
         confirmedDuplicateOrderPublicId: input.confirmedDuplicateOrderId,
@@ -1172,16 +1180,20 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
   }))
 }
 
+const verifiedGuestRequests = new WeakMap<FastifyRequest, GuestCommerceServiceApiOptions>()
+
 async function requireTableContext(
   options: GuestCommerceServiceApiOptions,
   request: FastifyRequest,
   capability: string,
+  purpose?: 'optional-upgrade',
 ): Promise<GuestRequestContext & { tableSessionId: string; businessDate: string }> {
-  const context = await options.resolveGuestContext(request)
+  const context = await options.resolveGuestContext(request, purpose)
   requireGuestCapability(context, capability)
   if (context.sessionKind !== 'table' || context.tableSessionId === null || context.businessDate === null) {
     throw new GuestApiRequestError('TABLE_SESSION_REQUIRED', '请扫描已开台桌面的二维码后再继续', 409)
   }
+  verifiedGuestRequests.set(request,options)
   return context as GuestRequestContext & { tableSessionId: string; businessDate: string }
 }
 
@@ -2734,8 +2746,21 @@ async function handleRoute(reply: FastifyReply, operation: () => Promise<unknown
     if(error instanceof CheckoutCartPricingError||error instanceof CouponCalendarError||error instanceof StackingPricingError||error instanceof PricingAuthorizationDeniedError||error instanceof BenefitUnavailableError||error instanceof BenefitOwnershipError){
       return reply.code(409).send({error:{code:'CHECKOUT_COUPON_RECONFIRM_REQUIRED',message:error instanceof BenefitOwnershipError?'优惠券不属于当前会员，请重新选择':error.message}})
     }
+    if (error instanceof StaleCheckoutLineNoteError) return reply.code(409).send({error:{code:'CART_NOTE_STALE',message:error.message}})
     if (error instanceof GuestApiRequestError) {
+      if (reply.request.routeOptions.url?.endsWith('/guest/shared-cart/checkout')) {
+        reply.log.info({ event: 'guest_checkout_rejected', code: error.code }, 'Guest checkout rejected')
+      }
       return reply.code(error.statusCode).send({ error: { code: error.code, message: error.message } })
+    }
+    // A transfer can commit between authentication and the write-side position lock.
+    const verified = verifiedGuestRequests.get(reply.request)
+    if (verified && (error instanceof GuestAuthenticationRequiredError || error instanceof GuestTablePositionChangedError)) {
+      try { await verified.resolveGuestContext(reply.request) }
+      catch (current) { if (current instanceof GuestTableTransferredError) return reply.code(409).send({error:{code:current.code,message:current.message}}) }
+    }
+    if (error instanceof GuestTableTransferredError) {
+      return reply.code(409).send({ error: { code: error.code, message: error.message } })
     }
     if (error instanceof GuestAuthenticationRequiredError
       || error instanceof GuestDeviceBindingError
@@ -2850,6 +2875,9 @@ async function handleRoute(reply: FastifyReply, operation: () => Promise<unknown
       return reply.code(409).send({ error: { code: 'PROVIDER_PAYMENT_REJECTED', message: '支付机构未受理本次付款，请核对后重试' } })
     }
     if (error instanceof TypeError) {
+      if (reply.request.routeOptions.url?.endsWith('/guest/shared-cart/checkout')) {
+        reply.log.info({ event: 'guest_checkout_rejected', code: 'INVALID_REQUEST' }, 'Guest checkout rejected')
+      }
       return reply.code(400).send({ error: { code: 'INVALID_REQUEST', message: error.message } })
     }
     reply.log.error({ err: error }, 'normalized guest commerce/service API failed')

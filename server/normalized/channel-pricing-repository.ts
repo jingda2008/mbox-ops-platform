@@ -29,7 +29,7 @@ export class ChannelPricingRepository {
  constructor(private readonly tx:ScopedTransaction){}
  private get scope(){return[this.tx.scope.tenantId,this.tx.scope.storeId]}
  async guard(input:PriceContext){
-  await new ChannelDistributionRepository(this.tx).lockIdentity()
+  await new ChannelDistributionRepository(this.tx).lockPricingIdentity(input.channel)
   if(input.channel==='staff_assisted'||input.channel==='cashier'){
    const employee=/^employee:([0-9a-f-]{36})$/i.exec(input.actorRef)?.[1]
    if(!employee)deny('请使用员工本人账号确认渠道价格')

@@ -21,6 +21,7 @@ async function loadRequestModule() {
     module: { exports: {} },
     exports: {},
     require(specifier) { if (specifier === './format') return actualMiniFormat;
+      if (specifier === './table-transfer') return loadActualDateModule(new URL('../miniprogram/utils/table-transfer.js', import.meta.url))
       if (specifier === '../config/index') {
         return { getRuntimeConfig: () => ({
           apiBaseUrl: 'https://mini.example.test',

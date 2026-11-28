@@ -29,6 +29,7 @@ function harness(platform, mode = 'confirm') {
     randomId: () => `attempt-${++seq}`, customerErrorMessage: e => e.message, money: String,
     checkoutSharedCart: async (body, key) => {
       calls.push({ body, key })
+      if (mode === 'invalid-note') throw Object.assign(new Error('同一份菜品不能重复填写备注'), { statusCode: 400, code: 'CART_NOTE_INVALID' })
       if (!body.confirmedDuplicateOrderId || mode === 'latest-conflict' && calls.length === 2) {
         throw Object.assign(new Error('重复点单'), { status: 409, code: 'GUEST_ORDER_DUPLICATE_CONFIRMATION_REQUIRED', details: { conflictingOrderId: calls.length === 1 ? 'original-order-123' : 'latest-order-456' } })
       }
@@ -151,3 +152,11 @@ for (const platform of ['miniprogram', 'alipay-miniprogram']) {
     assert.match(p.data.success,/积分结账成功/)
   })
 }
+
+test('WeChat can edit the cart after the initial checkout payload is rejected', async () => {
+  const h = harness('miniprogram', 'invalid-note')
+  await h.instance.submitOrder(null, false, null, h.request)
+  assert.equal(h.instance.data.checkoutLocked, false)
+  assert.equal(h.storage.has('pending-checkout'), false)
+  assert.equal(h.calls.length, 1)
+})

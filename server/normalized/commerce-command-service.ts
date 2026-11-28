@@ -138,7 +138,7 @@ export class CommerceCommandService {
   ): Promise<CommandOutcome<SubmittedCommerceResult>> {
       validateCommand(input)
       if(input.replacementPreviousOrderId&&!input.replacementCaseId)throw new TypeError('原换品关联缺失，请重新打开商品')
-      if(input.pricingAuthorization?.sourceType==='channel_quote')await new ChannelDistributionRepository(transaction).lockIdentity()
+      if(input.pricingAuthorization?.sourceType==='channel_quote')await new ChannelDistributionRepository(transaction).lockPricingIdentity(input.channel)
       const context = await resolveAuthoritativeTableContext(transaction, input)
       if(input.replacementCaseId){
         if(!this.options.quantityAfterSalesEnabled)throw new ItemQuantityConflict('QUANTITY_BATCH_NOT_ENABLED','暂不新增换品关联；已经创建的新单仍按原订单继续')

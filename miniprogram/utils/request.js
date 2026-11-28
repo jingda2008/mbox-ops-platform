@@ -1,3 +1,4 @@
+const { currentTransfer, recordTransfer } = require('./table-transfer')
 const { parseInstant } = require('./format')
 const { getRuntimeConfig } = require('../config/index')
 const { getTableSession, clearTableConnection } = require('./session')
@@ -226,6 +227,9 @@ function request(path, options) {
   const expectedTableScope = guardGuestCookiePersistence
     ? String(settings.expectedTableScope || tableRequestScope(session))
     : null
+  const guestRequest = requestCredentialDomain(path) === 'guest'
+  const transfer = guestRequest && currentTransfer(session)
+  if (transfer) return Promise.reject(Object.assign(new Error(transfer), { code: 'GUEST_TABLE_TRANSFERRED', statusCode: 409 }))
   if (!config.apiBaseUrl || !config.storeId) return Promise.reject(new Error('尚未配置 API 地址或门店编号'))
   if (settings.requireTableSession !== false && !session.tableCode) return Promise.reject(new Error('请先扫描桌码进入当前桌次'))
   return new Promise((resolve, reject) => {
@@ -255,6 +259,10 @@ function request(path, options) {
           const error = new Error(detail.message || `请求失败（${response.statusCode}）`)
           error.code = detail.code || (detail.status === 'rate_limited' ? 'GUEST_SERVICE_RATE_LIMITED' : 'HTTP_ERROR')
           error.statusCode = response.statusCode
+          const currentSession = getTableSession()
+          if (guestRequest && error.code === 'GUEST_TABLE_TRANSFERRED' && expectedTableScope === tableRequestScope(currentSession)
+            && session.scanNonce === currentSession.scanNonce) recordTransfer(session, error.message)
+
           if (detail.commitDisposition === 'not_committed') error.commitDisposition = 'not_committed'
           attachErrorDetails(error, detail)
           if (typeof detail.retryAt === 'string') error.retryAt = detail.retryAt

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {readFile} from 'node:fs/promises'
 import {createOrderPage} from './test-support/order-performance-harness.mjs'
+import {pageFixture} from './miniprogram-full-page-fixture.mjs'
 const event=id=>({currentTarget:{dataset:{id}}})
 for(const kind of ['single','bundle']) {
  test(`menu plus adds ${kind} without opening details`,async()=>{
@@ -21,4 +22,14 @@ test('menu action area does not bubble into detail, and choice actions are visib
  assert.ok(card);assert.doesNotMatch(card,/bindtap="openProductDetail"/)
  assert.match(active,/catchtap="addProduct"[^>]*>\{\{item.bundleChoiceGroups.length \? '选规格' : '＋'\}\}/)
  assert.match(source,/class="product-detail-mask sheet-mask" style="bottom: \{\{\(customTabBarHeight \|\| 50\) \+ 1\}\}px"/)
+})
+
+test('pending checkout explains blocked menu, cart quantity and bundle actions', async () => {
+  const {page,state} = pageFixture('order')
+  page.setData({checkoutLocked:true})
+  for (const action of ['addProduct','changeQuantity','confirmBundleProduct']) {
+    assert.equal(await page[action](event('p-0')), false)
+  }
+  assert.deepEqual(state.calls.map(([name,options]) => [name,options.title]), Array(3).fill(['toast','上一笔提交待确认，请点购物车「继续确认」']))
+  assert.equal(page.data.checkoutLocked,true)
 })

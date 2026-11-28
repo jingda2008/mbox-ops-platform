@@ -1,5 +1,9 @@
 import type { GuestSharedCartLine } from './guest-shared-cart-repository.js'
 
+export class StaleCheckoutLineNoteError extends Error {
+  constructor() { super('菜品备注对应的份次已变化，请刷新购物车后重新核对') }
+}
+
 export interface CheckoutLineNote { portionId: string; note: string }
 
 /** Bind instructions to stable portions, never an array position or product name. */
@@ -8,7 +12,7 @@ export function checkoutLinesWithNotes(lines: readonly GuestSharedCartLine[], no
   const byPortion = new Map<string, string>()
   for (const entry of notes) {
     if (!known.has(entry.portionId) || byPortion.has(entry.portionId) || entry.note.length > 300) {
-      throw new Error('菜品备注对应的份次已变化，请刷新购物车后重新核对')
+      throw new StaleCheckoutLineNoteError()
     }
     byPortion.set(entry.portionId, entry.note.trim())
   }

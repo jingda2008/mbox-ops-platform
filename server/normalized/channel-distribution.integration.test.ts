@@ -606,7 +606,6 @@ integration('channel distribution real PostgreSQL authority', () => {
   const priceInput = (session:string, quantity=1) => ({tableSessionId:session,channel:'staff_assisted' as const,actorRef:`employee:${employee}`,lines:[{productId:product,quantity}]})
   const prepare = (session:string,quantity=1) => runner.run(scope,tx=>new ChannelPricingRepository(tx).prepare(priceInput(session,quantity)))
   const consumePrice = (session:string,quoteId:string,quantity=1,beforeCommit?:(pid:number)=>Promise<void>) => runner.run(scope,async tx=>{
-    await new ChannelDistributionRepository(tx).lockIdentity()
     const input=priceInput(session,quantity),policy=new PricingAuthorizationPolicy(new PostgresPricingAuthority())
     const authorization=await policy.authorize(tx,{scope,actor:{type:'employee',employeeId:employee},tableSessionId:session,channel:'staff_assisted',lines:input.lines},{sourceType:'channel_quote',sourceId:quoteId})
     const order=await new OrderRepository(tx).createSubmitted({tableSessionId:session,publicId:randomUUID(),channel:'staff_assisted',lines:input.lines,createdByEmployeeId:employee},authorization)
@@ -2432,7 +2431,6 @@ integration('channel distribution real PostgreSQL authority', () => {
     expect(quote).toMatchObject({subtotalMinor:23000,discountMinor:3000,payableMinor:20000})
     expect(quote.allocations.map(a=>a.discountAmountMinor)).toEqual([3000,0])
     const order=await runner.run(scope,async tx=>{
-      await new ChannelDistributionRepository(tx).lockIdentity()
       const policy=new PricingAuthorizationPolicy(new PostgresPricingAuthority())
       const authorization=await policy.authorize(tx,{scope,actor:{type:'employee',employeeId:employee},tableSessionId:session,channel:'staff_assisted',lines:input.lines},{sourceType:'channel_quote',sourceId:quote.id})
       const result=await new OrderRepository(tx).createSubmitted({tableSessionId:session,publicId:randomUUID(),channel:'staff_assisted',lines:input.lines,createdByEmployeeId:employee},authorization)

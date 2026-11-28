@@ -1,14 +1,24 @@
+import { ChannelDistributionRepository } from './channel-distribution-repository.js'
 import { CheckoutCouponQuoteRepository } from './checkout-coupon-quote-repository.js'
 import { CheckoutCartPricingError } from './checkout-cart-pricing.js'
 import type { ScopedTransaction } from './transaction-runner.js'
 
+type CheckoutPriceSource = 'channel_quote' | 'checkout_quote'
+
 /** Both quote types retain their original owner and authorization mechanism. */
-export async function checkoutPriceSource(tx:ScopedTransaction,id:string):Promise<'channel_quote'|'checkout_quote'>{
+export async function checkoutPriceSource(tx:ScopedTransaction,id:string):Promise<CheckoutPriceSource>{
  const exists=await tx.query('SELECT id FROM mbox.channel_price_quotes WHERE tenant_id=$1 AND store_id=$2 AND id=$3',[tx.scope.tenantId,tx.scope.storeId,id])
  return exists.rows.length?'channel_quote':'checkout_quote'
 }
-export async function findCheckoutPriceQuote(tx:ScopedTransaction,context:{customerId:string;tableSessionId:string;actorRef:string},id:string){
- if(await checkoutPriceSource(tx,id)==='checkout_quote')return{...await new CheckoutCouponQuoteRepository(tx).find(id,context.customerId),sourceType:'checkout_quote' as const}
+// Pin table and customer identity before taking table/cart locks. Channel
+// pricing serializes the discount budget on the visit row during consumption.
+export async function lockCheckoutPriceSource(tx: ScopedTransaction, id: string): Promise<CheckoutPriceSource> {
+  await new ChannelDistributionRepository(tx).lockIdentity('shared')
+  return checkoutPriceSource(tx, id)
+}
+
+export async function findCheckoutPriceQuote(tx:ScopedTransaction,context:{customerId:string;tableSessionId:string;actorRef:string},id:string,source?:CheckoutPriceSource){
+ if((source ?? await checkoutPriceSource(tx,id))==='checkout_quote')return{...await new CheckoutCouponQuoteRepository(tx).find(id,context.customerId),sourceType:'checkout_quote' as const}
  const row=(await tx.query<{id:string;table_session_id:string;snapshot:{cart?:{id:string;generation:number;version:number};subtotalMinor:number;discountMinor:number;payableMinor:number;currency:string};expires_at:string;current:boolean}>(`SELECT q.*,q.expires_at::text,
   q.expires_at>clock_timestamp() AND EXISTS(SELECT 1 FROM mbox.guest_shared_carts c WHERE (c.tenant_id,c.store_id,c.id)=(q.tenant_id,q.store_id,(q.snapshot->'cart'->>'id')::uuid)
    AND c.table_session_id=q.table_session_id AND c.status='open' AND c.generation=(q.snapshot->'cart'->>'generation')::bigint AND c.version=(q.snapshot->'cart'->>'version')::bigint) AS current

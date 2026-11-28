@@ -1,3 +1,4 @@
+import {loyaltyRuleDisplay} from './loyalty-rule-display.js'
 import {customerTicketDining} from './customer-ticket-dining.js'
 import type { DuplicateMembershipReviews } from './duplicate-membership-review.js'
 import {CheckoutCartPricingError} from './checkout-cart-pricing.js'
@@ -355,6 +356,7 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
         growth: loyalty.growth,
         processing: loyalty.processing,
         earningPolicy: loyalty.earningPolicy,
+        ruleDisplay: loyalty.earningPolicy ? loyaltyRuleDisplay(loyalty.earningPolicy) : null,
       },
     })
   }))

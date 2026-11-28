@@ -1,3 +1,4 @@
+import {checkoutPointValueMinor,loyaltyRuleDisplay} from './loyalty-rule-display.js'
 import type {ScopedTransaction} from './transaction-runner.js'
 import {LoyaltyOperationalControlRepository} from './loyalty-operational-control-repository.js'
 import {CustomerRepository} from './customer-repository.js'
@@ -22,10 +23,11 @@ export class CheckoutPointsRepository {
     const control=await new LoyaltyOperationalControlRepository(this.tx).state('points_redemption',true)
     if(control.state==='paused')throw new CheckoutCartPricingError('门店已暂停新增积分抵扣，原订单仍可查询和处理')
     const account=await this.account(customerId)
-    const policy=(await this.tx.query<{id:string; points_denominator_minor:number}>(`SELECT id, points_denominator_minor FROM mbox.loyalty_policy_versions WHERE tenant_id=$1 AND store_id=$2 AND policy_code='BASE' AND status='published' AND points_rounding_scope='order' AND cash_redemption_enabled AND effective_from<=clock_timestamp() AND (effective_until IS NULL OR effective_until>clock_timestamp()) ORDER BY version DESC LIMIT 1`,this.scope)).rows[0]
+    const policy=(await this.tx.query<{id:string; points_numerator:number; points_denominator_minor:number}>(`SELECT id, points_numerator, points_denominator_minor FROM mbox.loyalty_policy_versions WHERE tenant_id=$1 AND store_id=$2 AND policy_code='BASE' AND status='published' AND points_rounding_scope='order' AND cash_redemption_enabled AND effective_from<=clock_timestamp() AND (effective_until IS NULL OR effective_until>clock_timestamp()) ORDER BY version DESC LIMIT 1`,this.scope)).rows[0]
     if(!policy)throw new CheckoutCartPricingError('积分抵扣规则尚未发布或已停用')
     const lots=(await this.tx.query<{points:string}>(`SELECT COALESCE(sum(remaining_points),0)::text AS points FROM mbox.loyalty_point_lots WHERE tenant_id=$1 AND store_id=$2 AND membership_id=$3 AND status='available' AND available_at<=clock_timestamp() AND (expires_at IS NULL OR expires_at>clock_timestamp())`,[...this.scope,account.membership_id])).rows[0]!
-    return {availablePoints:Math.min(account.available_points,Number(lots.points)),policyId:policy.id,minorPerPoint:100,minimumPayableMinor:0,allowCoupons:false,earnMinorPerPoint:policy.points_denominator_minor}
+    return {availablePoints:Math.min(account.available_points,Number(lots.points)),policyId:policy.id,minorPerPoint:checkoutPointValueMinor,minimumPayableMinor:0,allowCoupons:false,earnMinorPerPoint:policy.points_denominator_minor,
+      ruleDisplay:{...loyaltyRuleDisplay({pointsNumerator:policy.points_numerator,pointsDenominatorMinor:policy.points_denominator_minor,pointsRoundingScope:'order',cashRedemptionEnabled:true}), redemptionBasis:'已有积分按商品原价抵扣。'}}
   }
   async reserve(quoteId:string,customerId:string){
     const account=await this.account(customerId,true)
@@ -54,8 +56,8 @@ export class CheckoutPointsRepository {
         shares AS(SELECT *,base+CASE WHEN row_number() OVER(ORDER BY remainder DESC,request_index)<=$5::bigint-sum(base) OVER() THEN 1 ELSE 0 END share FROM bases),
         saved AS(INSERT INTO mbox.checkout_point_portion_sources(tenant_id,store_id,quote_id,portion_id,lot_id,amount_minor)
           SELECT $1,$2,$3,portion_id,$4,share FROM shares WHERE share>0 RETURNING amount_minor)
-        SELECT coalesce(sum(amount_minor),0)::text total FROM saved`,[...this.scope,quoteId,lot.id,used*100])
-      if(Number(allocation.rows[0]?.total)!==used*100)throw new CheckoutCartPricingError('菜品分摊与原批次不符')
+        SELECT coalesce(sum(amount_minor),0)::text total FROM saved`,[...this.scope,quoteId,lot.id,used*checkoutPointValueMinor])
+      if(Number(allocation.rows[0]?.total)!==used*checkoutPointValueMinor)throw new CheckoutCartPricingError('菜品分摊与原批次不符')
       remaining-=used
     }
     if(remaining)throw new CheckoutCartPricingError('积分批次发生变化，请重新核对')

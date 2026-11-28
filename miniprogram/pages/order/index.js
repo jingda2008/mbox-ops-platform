@@ -2177,17 +2177,17 @@ Page({
       || !this.data.membershipTerms || !this.data.cart.length || this.data.checkoutLocked
       || this.checkoutMemberInvitedScope === request.scope) return false
     this.checkoutMemberInvitedScope = request.scope
-    this.setData({ checkoutMemberInviteVisible: true, checkoutConfirmVisible: false, cartExpanded: false, inviteEarningPolicy: null })
+    this.setData({ checkoutMemberInviteVisible: true, checkoutConfirmVisible: false, cartExpanded: false, inviteRuleDisplay: null })
     void this.loadInviteEarningPolicy(request)
     return true
   },
 
   async loadInviteEarningPolicy(request) {
     try {
-      const {earningPolicy} = await getMiniLoyaltyLedger()
+      const {ruleDisplay} = await getMiniLoyaltyLedger()
       if (this.data.checkoutMemberInviteVisible && this.isCurrentTableRequest(request)
-        && earningPolicy?.pointsRoundingScope === 'order' && earningPolicy.pointsDenominatorMinor > 0 && earningPolicy.pointsNumerator > 0) {
-        this.setData({inviteEarningPolicy: earningPolicy})
+        && ruleDisplay) {
+        this.setData({inviteRuleDisplay: ruleDisplay})
       }
     } catch { /* Joining and checkout also work when the points rules are unavailable. */ }
   },

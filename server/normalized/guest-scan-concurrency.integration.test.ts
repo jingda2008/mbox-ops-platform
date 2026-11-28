@@ -1,6 +1,7 @@
 import {createNormalizedApp} from './normalized-app.js'
 import {loadNormalizedRuntimeConfig} from './normalized-runtime-config.js'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runNormalizedMigrations } from '../migrate-normalized.js'
@@ -48,32 +49,42 @@ integration('guest scans preserve identity and location under contention', () =>
     }
     return { scope, businessDate, tables, customers }
   }
-  it.each(['VIP7', 'VIP8'])('%s can place a second order after quote notes or an upgrade lock wait', async name => {
-    const f = await fixture(1, 1)
-    const { tenantId, storeId } = f.scope
+  async function orderingApplication(scope: {tenantId:string; storeId:string}) {
+    const { tenantId, storeId } = scope
     const config = loadNormalizedRuntimeConfig({ NODE_ENV:'test', DATABASE_URL:runtimeUrl,
       MBOX_TENANT_ID:tenantId, MBOX_STORE_ID:storeId, MBOX_NORMALIZED_SECRET:secret,
       MBOX_GUEST_PAYMENT_MODE:'simulation' })
+    const product = randomUUID()
+    const staff = [randomUUID(), randomUUID(), randomUUID()]
+    for (const id of staff) await admin.query('INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1,$2,$3,$4,$4)',[id,tenantId,storeId,id])
+    await admin.query("INSERT INTO mbox.store_commerce_policies(tenant_id,store_id,online_payment_enabled,reason,updated_by_employee_id) VALUES($1,$2,true,'隔离模拟支付',$3) ON CONFLICT(tenant_id,store_id) DO UPDATE SET online_payment_enabled=true",[tenantId,storeId,staff[0]])
+    await admin.query(`INSERT INTO mbox.loyalty_policy_versions(tenant_id,store_id,policy_code,version,status,points_numerator,points_denominator_minor,growth_numerator,growth_denominator_minor,rounding_mode,points_validity_months,effective_from,drafted_by_employee_id,approved_by_employee_id,approved_at,published_by_employee_id,published_at,publication_mode,reason,points_rounding_scope,cash_redemption_enabled)
+      VALUES($1,$2,'BASE',1,'published',1,1000,1,100,'floor',18,now()-interval '1 day',$3,$4,now(),$5,now(),'separated','隔离测试','order',true)`,[tenantId,storeId,...staff])
+    await admin.query("INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station,inventory_control_mode) VALUES($1,$2,$3,'TEST','测试饮品','drink','none','not_managed')",[product,tenantId,storeId])
+    await admin.query("INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,price_type,amount_minor,currency,valid_from) VALUES($1,$2,$3,'standard',39000,'CNY',now()-interval '1 day')",[tenantId,storeId,product])
+    await admin.query("INSERT INTO mbox.customer_experience_features(tenant_id,store_id,feature_code,rollout_state,reason) VALUES($1,$2,'checkout_upgrade','enabled','隔离测试') ON CONFLICT(tenant_id,store_id,feature_code) DO UPDATE SET rollout_state='enabled'",[tenantId,storeId])
     const application = await createNormalizedApp({ config:{...config,startWorkers:false}, logger:false })
+    return { product, application }
+  }
+  async function fundMember(scope: {tenantId:string;storeId:string}, customer:string) {
+    const { tenantId, storeId } = scope
+    const membership = randomUUID()
+    await admin.query("INSERT INTO mbox.customer_memberships(id,tenant_id,store_id,customer_id,member_no,level,status) VALUES($1,$2,$3,$4,$5,'member','active')",[membership,tenantId,storeId,customer,'MBX'+membership.replaceAll('-','').slice(0,12).toUpperCase()])
+    await admin.query('INSERT INTO mbox.loyalty_accounts(tenant_id,store_id,membership_id,customer_id,available_points) VALUES($1,$2,$3,$4,1600)',[tenantId,storeId,membership,customer])
+    await admin.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','fixture',1600,1600,now()-interval '1 day',now()+interval '1 year')",[tenantId,storeId,membership,customer])
+    return membership
+  }
+  it.each(['VIP7', 'VIP8'])('%s can place a second order after quote notes or an upgrade lock wait', async name => {
+    const f = await fixture(1, 1)
+    const { tenantId, storeId } = f.scope
+    const { product, application } = await orderingApplication(f.scope)
     try {
-      const product = randomUUID()
-      const staff = [randomUUID(), randomUUID(), randomUUID()]
-      for (const id of staff) await admin.query('INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1,$2,$3,$4,$4)',[id,tenantId,storeId,id])
-      await admin.query("INSERT INTO mbox.store_commerce_policies(tenant_id,store_id,online_payment_enabled,reason,updated_by_employee_id) VALUES($1,$2,true,'隔离模拟支付',$3) ON CONFLICT(tenant_id,store_id) DO UPDATE SET online_payment_enabled=true",[tenantId,storeId,staff[0]])
-      await admin.query(`INSERT INTO mbox.loyalty_policy_versions(tenant_id,store_id,policy_code,version,status,points_numerator,points_denominator_minor,growth_numerator,growth_denominator_minor,rounding_mode,points_validity_months,effective_from,drafted_by_employee_id,approved_by_employee_id,approved_at,published_by_employee_id,published_at,publication_mode,reason,points_rounding_scope,cash_redemption_enabled)
-        VALUES($1,$2,'BASE',1,'published',1,1000,1,100,'floor',18,now()-interval '1 day',$3,$4,now(),$5,now(),'separated','隔离测试','order',true)`,[tenantId,storeId,...staff])
-      await admin.query("INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station,inventory_control_mode) VALUES($1,$2,$3,'TEST','测试饮品','drink','none','not_managed')",[product,tenantId,storeId])
-      await admin.query("INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,price_type,amount_minor,currency,valid_from) VALUES($1,$2,$3,'standard',39000,'CNY',now()-interval '1 day')",[tenantId,storeId,product])
-      await admin.query("INSERT INTO mbox.customer_experience_features(tenant_id,store_id,feature_code,rollout_state,reason) VALUES($1,$2,'checkout_upgrade','enabled','隔离测试') ON CONFLICT(tenant_id,store_id,feature_code) DO UPDATE SET rollout_state='enabled'",[tenantId,storeId])
       const table = f.tables[0]!
       const customer = f.customers[0]!
-      const membership = randomUUID()
+      const membership = await fundMember(f.scope,customer)
       const deviceFingerprint = 'simulation-device-' + name
       await admin.query('UPDATE mbox.tables SET code=$2, display_name=$2 WHERE id=$1',[table.tableId,name])
       await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])
-      await admin.query("INSERT INTO mbox.customer_memberships(id,tenant_id,store_id,customer_id,member_no,level,status) VALUES($1,$2,$3,$4,$5,'member','active')",[membership,tenantId,storeId,customer,'MBX'+membership.replaceAll('-','').slice(0,12).toUpperCase()])
-      await admin.query('INSERT INTO mbox.loyalty_accounts(tenant_id,store_id,membership_id,customer_id,available_points) VALUES($1,$2,$3,$4,1600)',[tenantId,storeId,membership,customer])
-      await admin.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','fixture',1600,1600,now()-interval '1 day',now()+interval '1 year')",[tenantId,storeId,membership,customer])
       const scan = await service.scanTable({scope:f.scope,businessDate:f.businessDate,customerId:customer,deviceFingerprint,tableQrToken:table.token})
       if(scan.status !== 'active') throw new Error('Expected a new test guest')
       const call = async (path:string, payload?:Record<string,unknown>, key=randomUUID()) => application.app.inject({
@@ -138,6 +149,152 @@ integration('guest scans preserve identity and location under contention', () =>
       expect((await admin.query('SELECT available_points FROM mbox.loyalty_accounts WHERE membership_id=$1',[membership])).rows[0].available_points).toBe(1600-390-points)
     } finally { await application.app.close() }
   },20000)
+  const clientTimeoutMs = JSON.parse(readFileSync(new URL('../../miniprogram/config/runtime-config.production.json',import.meta.url),'utf8')).mbox.requestTimeoutMs as number
+  it.each([1200, clientTimeoutMs + 1000])('reconciles four occupied tables with a %i ms hold on one cart', async holdMs => {
+    const guestsPerTable = 4
+    const f = await fixture(4, 4 * guestsPerTable)
+    const { product, application } = await orderingApplication(f.scope)
+    const cartVersion = (cart: {generation:number;version:number}) =>
+      ({expectedGeneration:cart.generation,expectedVersion:cart.version})
+    const sleep = (ms:number) => new Promise(resolve => setTimeout(resolve,ms))
+    try {
+      const tables = await Promise.all(f.tables.map(async (table, tableIndex) => {
+        await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])
+        const members = await Promise.all(Array.from({length:guestsPerTable}, async (_,index) => {
+          const customerId = f.customers[tableIndex * guestsPerTable + index]!
+          const deviceFingerprint = 'device-' + customerId
+          const membership = await fundMember(f.scope,customerId)
+          const scan = await service.scanTable({scope:f.scope,businessDate:f.businessDate,
+            tableQrToken:table.token,customerId,deviceFingerprint})
+          if (scan.status !== 'active') throw new Error('Expected a distinct guest session')
+          const call = (path:string, payload?:Record<string,unknown>, key = randomUUID()) =>
+            application.app.inject({method:payload?'POST':'GET',url:'/api/guest/shared-cart'+path,
+              headers:{'x-mbox-guest-session':scan.sessionToken,'x-mbox-guest-device':deviceFingerprint,'idempotency-key':key},
+              ...(payload ? {payload} : {})})
+          const read = async (path:string, payload?:Record<string,unknown>, key?:ReturnType<typeof randomUUID>) => {
+            const res = await call(path,payload,key)
+            expect([200,201],path+' '+res.body).toContain(res.statusCode)
+            return res.json().data
+          }
+          return { call, read, membership }
+        }))
+        return { table, members }
+      }))
+      const add = (version:{generation:number;version:number}) => ({...cartVersion(version),productId:product,delta:1})
+      const prepared = await Promise.all(tables.map(async ({members,table}, tableIndex) => {
+        const first=members[0]!, second=members[1]!, third=members[2]!, fourth=members[3]!
+        const empty = await first.read('')
+        const adds = await Promise.all(members.map(member => member.call('/lines',add(empty))))
+        expect(adds.filter(r => r.statusCode === 200)).toHaveLength(1)
+        for (const [index,result] of adds.entries()) {
+          if (result.statusCode === 200) continue
+          expect(result.statusCode,result.body).toBe(409)
+          expect(result.json().error.code).toBe('SHARED_CART_VERSION_CONFLICT')
+          const member = members[index]!
+          await member.read('/lines',add(await member.read('')))
+        }
+        const reviewed = await first.read('')
+        expect(reviewed.lines[0].quantity).toBe(4)
+        // Two tables isolate simultaneous checkout. The other two also race a third guest adding a portion.
+        const keys = [randomUUID(),randomUUID()] as const
+        const payload = cartVersion(reviewed)
+        const [payA,payB,extra,offer] = await Promise.all([
+          first.call('/checkout',payload,keys[0]),second.call('/checkout',payload,keys[1]),
+          tableIndex < 2 ? undefined : third.call('/lines',add(reviewed)),fourth.call('/upgrade-opportunity',payload),
+        ])
+        expect(offer.statusCode,offer.body).toBe(200)
+        const results = extra ? [payA,payB,extra] : [payA,payB]
+        for (const res of results.filter(r=>r.statusCode!==201 && r.statusCode!==200)) {
+          expect(res.statusCode,res.body).toBe(409)
+          expect(res.json().error.code).toBe('SHARED_CART_VERSION_CONFLICT')
+        }
+        const paid = [payA,payB].findIndex(r=>r.statusCode===201)
+        expect(results.filter(r=>r.statusCode===201 || r.statusCode===200)).toHaveLength(1)
+        if (paid >= 0) {
+          const replay = await members[paid]!.read('/checkout',payload,keys[paid])
+          expect(replay.order.publicId).toBe(results[paid]!.json().data.order.publicId)
+        } else {
+          const updated = await first.read('')
+          expect(updated.lines[0].quantity).toBe(5)
+          await first.read('/checkout',cartVersion(updated))
+        }
+        const recorded = await admin.query(`SELECT o.total_amount_minor AS amount,p.amount_minor AS payment
+          FROM mbox.orders o JOIN mbox.payments p ON p.order_id=o.id WHERE o.table_session_id=$1`,[table.sessionId])
+        expect(recorded.rows.map(r=>[Number(r.amount),Number(r.payment)])).toEqual([[39000*(paid>=0?4:5),39000*(paid>=0?4:5)]])
+        const next = await fourth.read('')
+        expect(next.lines).toHaveLength(0)
+        const cart = await fourth.read('/lines',add(next))
+        const quote = await fourth.read('/points-quote',{...cartVersion(cart),points:390})
+        return { cart, settlement:{...cartVersion(cart),couponQuoteId:quote.id}, customer:fourth,
+          mixedWinner:paid>=0?'checkout':'add' }
+      }))
+      // Hold only T0's cart row, and establish the PostgreSQL blocker chain before sending controls.
+      const holder = await admin.connect()
+      const finished: Record<string,number> = {}
+      const durations: Record<string,number> = {}
+      const errors: unknown[] = []
+      const otherPointsKey = randomUUID()
+      let chain: string[] = []
+      let releaseAt = 0
+      let clientTimedOut = false
+      const pending: Promise<unknown>[] = []
+      const started = performance.now()
+      const track = (name:string, request:Promise<unknown>) => {
+        const dispatched = performance.now()
+        pending.push(request.then(() => {
+          finished[name]=Math.round(performance.now()-started)
+          durations[name]=Math.round(performance.now()-dispatched)
+        }, error => {errors.push(error)}))
+      }
+      try {
+        await holder.query('BEGIN')
+        const holderPid = (await holder.query('SELECT pg_backend_pid() AS pid')).rows[0].pid
+        const locked = await holder.query("SELECT id FROM mbox.guest_shared_carts WHERE table_session_id=$1 AND status='open' FOR UPDATE",[tables[0]!.table.sessionId])
+        expect(locked.rowCount).toBe(1)
+        const hot = prepared[0]!, other = prepared[1]!, ordinary = prepared[2]!, adding = prepared[3]!
+        track('hotPoints',hot.customer.read('/points-settlement',hot.settlement))
+        let waitingPid:number|undefined
+        for (let i=0;i<150 && !waitingPid;i++) {
+          waitingPid=(await admin.query('SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))',[holderPid])).rows[0]?.pid
+          if(!waitingPid) await sleep(10)
+        }
+        expect(waitingPid,'the hot checkout must have reached the held row').toBeTruthy()
+        // Simulate the client ending its wait while the already dispatched server transaction continues.
+        const deadline = setTimeout(() => {clientTimedOut=true},clientTimeoutMs)
+        track('otherPoints',other.customer.read('/points-settlement',other.settlement,otherPointsKey).finally(()=>clearTimeout(deadline)))
+        track('otherCash',ordinary.customer.read('/checkout',cartVersion(ordinary.cart)))
+        track('otherAdd',adding.customer.read('/lines',add(adding.cart)))
+        await sleep(holdMs)
+        chain=(await admin.query(`SELECT wait_event, query LIKE '%table-customer-movement:%' AS store_movement_lock
+          FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))`,[waitingPid])).rows.map(r=>
+          r.store_movement_lock ? 'store table-customer-movement' : String(r.wait_event))
+      } finally {
+        releaseAt=Math.round(performance.now()-started)
+        await holder.query('ROLLBACK')
+        holder.release()
+        await Promise.all(pending)
+      }
+      console.info('multi_table_cart_simulation',JSON.stringify({holdMs,mixed:prepared.map(p=>p.mixedWinner),releaseAt,finished,durations,clientTimedOut,chain,errors:errors.map(String)}))
+      expect(errors).toEqual([])
+      const other = prepared[1]!
+      const replay = await other.customer.call('/points-settlement',other.settlement,otherPointsKey)
+      expect(replay.statusCode,replay.body).toBe(200)
+      expect(replay.json().meta.replayed).toBe(true)
+      expect(finished.otherAdd).toBeLessThan(releaseAt)
+      expect(finished.otherCash).toBeLessThan(releaseAt)
+      for (const [index,{table,members}] of tables.entries()) {
+        const count=await admin.query('SELECT count(*)::int AS orders FROM mbox.orders WHERE table_session_id=$1',[table.sessionId])
+        expect(count.rows[0].orders).toBe(index<3?2:1)
+        for (const [memberIndex,member] of members.entries()) {
+          const balance=await admin.query('SELECT available_points FROM mbox.loyalty_accounts WHERE membership_id=$1',[member.membership])
+          expect(balance.rows[0].available_points).toBe(index<2 && memberIndex===3?1210:1600)
+        }
+        const cart=await members[0]!.read('')
+        expect(cart.lines.length).toBe(index===3?1:0)
+        if(index===3)expect(cart.lines[0].quantity).toBe(2)
+      }
+    } finally { await application.app.close() }
+  },30000)
   for (const scenario of [
     { name: 'twelve anonymous devices at the same table', tables: 1, guests: 12, known: false },
     { name: 'twelve anonymous devices at different tables', tables: 12, guests: 12, known: false },

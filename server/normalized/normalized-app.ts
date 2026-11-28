@@ -965,7 +965,7 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
       commerce,
       payments: paymentCommands,
       onlinePayments,
-      resolveGuestContext: (request) => guestContext.resolve(request),
+      resolveGuestContext: (request, purpose) => guestContext.resolve(request, purpose),
       resolvePublicContext: async (request) => {
         const identity = await authenticateReservationGuest(request)
         return { scope, customerId: identity.customerId }

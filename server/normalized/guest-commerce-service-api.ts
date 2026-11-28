@@ -127,7 +127,7 @@ export interface GuestCommerceServiceApiOptions {
     & Partial<Pick<PaymentCommandService, 'initiateInTransaction' | 'recordProviderQueryResult'>>
   onlinePayments: Pick<OnlinePaymentService, 'create' | 'assertGuestJsapiReady' | 'assertGuestAlipayJsapiReady' | 'assertAvailable' | 'resolveActivePayment'>
     & Partial<Pick<OnlinePaymentService, 'close'>>
-  resolveGuestContext(request: FastifyRequest): Promise<GuestRequestContext> | GuestRequestContext
+  resolveGuestContext(request: FastifyRequest, purpose?: 'optional-upgrade'): Promise<GuestRequestContext> | GuestRequestContext
   resolvePublicContext(request: FastifyRequest): Promise<{ scope: Readonly<StoreScope>; customerId?:string }> | { scope: Readonly<StoreScope>; customerId?:string }
   resolveDeviceFingerprint(request: FastifyRequest): string
   paymentMode: GuestCheckoutPaymentMode
@@ -415,28 +415,31 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
   }))
 
   app.post('/guest/shared-cart/upgrade-opportunity',async(request,reply)=>handleRoute(reply,async()=>{
-    const context=await requireTableContext(options,request,'guest.order.create')
-    const body=readStrictObject(request.body,'升级推荐请求',['expectedGeneration','expectedVersion','occasion','alcoholPreference','selections'])
-    const expectedGeneration=readInteger(body.expectedGeneration,'expectedGeneration',1,2_147_483_647),expectedVersion=readInteger(body.expectedVersion,'expectedVersion',0,2_147_483_647)
-    const occasion=readOptionalString(body.occasion,'occasion',120)??null,alcoholPreference=readOptionalString(body.alcoholPreference,'alcoholPreference',120)??null
-    const rawSelections=body.selections??[]
-    if(!Array.isArray(rawSelections)||rawSelections.length>10)throw new GuestApiRequestError('COUPON_SELECTION_INVALID','最多选择10份券权益')
-    const selections=rawSelections.map(raw=>{const value=readStrictObject(raw,'用券份次',['benefitId','portionId']);return{benefitId:readUuid(value.benefitId,'benefitId'),portionId:readUuid(value.portionId,'portionId')}})
-    const requestKey=readIdempotencyKey(request)
     let preparationReason='unreported'
-    const opportunity=await options.transactions.run(context.scope,async tx=>{
-      await tx.query("SET LOCAL lock_timeout='150ms'")
-      await tx.query("SET LOCAL statement_timeout='500ms'")
-      const authorizePosition = async () => {
-        if (!await lockBoundGuestTablePosition(tx,context)) throw new GuestAuthenticationRequiredError()
-      }
-      return new CheckoutUpgradeCandidateRepository(tx,reason=>{preparationReason=reason},authorizePosition).prepare({customerId:context.customerId,tableSessionId:context.tableSessionId,expectedGeneration,expectedVersion,occasion,alcoholPreference,selections,requestKey})
-    }).catch((error:unknown)=>{
-      // The transaction has rolled back. A contended optional offer may be omitted.
+    let opportunity = null
+    try {
+      const context=await requireTableContext(options,request,'guest.order.create','optional-upgrade')
+      const body=readStrictObject(request.body,'升级推荐请求',['expectedGeneration','expectedVersion','occasion','alcoholPreference','selections'])
+      const expectedGeneration=readInteger(body.expectedGeneration,'expectedGeneration',1,2_147_483_647),expectedVersion=readInteger(body.expectedVersion,'expectedVersion',0,2_147_483_647)
+      const occasion=readOptionalString(body.occasion,'occasion',120)??null,alcoholPreference=readOptionalString(body.alcoholPreference,'alcoholPreference',120)??null
+      const rawSelections=body.selections??[]
+      if(!Array.isArray(rawSelections)||rawSelections.length>10)throw new GuestApiRequestError('COUPON_SELECTION_INVALID','最多选择10份券权益')
+      const selections=rawSelections.map(raw=>{const value=readStrictObject(raw,'用券份次',['benefitId','portionId']);return{benefitId:readUuid(value.benefitId,'benefitId'),portionId:readUuid(value.portionId,'portionId')}})
+      const requestKey=readIdempotencyKey(request)
+      opportunity=await options.transactions.run(context.scope,async tx=>{
+        await tx.query("SET LOCAL lock_timeout='150ms'")
+        await tx.query("SET LOCAL statement_timeout='500ms'")
+        const authorizePosition = async () => {
+          if (!await lockBoundGuestTablePosition(tx,context)) throw new GuestAuthenticationRequiredError()
+        }
+        return new CheckoutUpgradeCandidateRepository(tx,reason=>{preparationReason=reason},authorizePosition).prepare({customerId:context.customerId,tableSessionId:context.tableSessionId,expectedGeneration,expectedVersion,occasion,alcoholPreference,selections,requestKey})
+      })
+    } catch (error) {
+      // Both guest authentication and candidate evaluation can contend with checkout.
+      // Their transactions have rolled back. No guest data or write is returned.
       if (!(error instanceof Error) || !('code' in error) || error.code !== '55P03') throw error
       preparationReason='lock_timeout'
-      return null
-    })
+    }
     try{request.log.info({event:'checkout_upgrade_preparation',reason:preparationReason},'Checkout upgrade preparation decision')}catch{/* Logging is not a checkout dependency. */}
     reply.header('cache-control','no-store')
     return{data:opportunity}
@@ -1183,8 +1186,9 @@ async function requireTableContext(
   options: GuestCommerceServiceApiOptions,
   request: FastifyRequest,
   capability: string,
+  purpose?: 'optional-upgrade',
 ): Promise<GuestRequestContext & { tableSessionId: string; businessDate: string }> {
-  const context = await options.resolveGuestContext(request)
+  const context = await options.resolveGuestContext(request, purpose)
   requireGuestCapability(context, capability)
   if (context.sessionKind !== 'table' || context.tableSessionId === null || context.businessDate === null) {
     throw new GuestApiRequestError('TABLE_SESSION_REQUIRED', '请扫描已开台桌面的二维码后再继续', 409)

@@ -1,3 +1,5 @@
+import {createNormalizedApp} from './normalized-app.js'
+import {loadNormalizedRuntimeConfig} from './normalized-runtime-config.js'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -46,6 +48,96 @@ integration('guest scans preserve identity and location under contention', () =>
     }
     return { scope, businessDate, tables, customers }
   }
+  it.each(['VIP7', 'VIP8'])('%s can place a second order after quote notes or an upgrade lock wait', async name => {
+    const f = await fixture(1, 1)
+    const { tenantId, storeId } = f.scope
+    const config = loadNormalizedRuntimeConfig({ NODE_ENV:'test', DATABASE_URL:runtimeUrl,
+      MBOX_TENANT_ID:tenantId, MBOX_STORE_ID:storeId, MBOX_NORMALIZED_SECRET:secret,
+      MBOX_GUEST_PAYMENT_MODE:'simulation' })
+    const application = await createNormalizedApp({ config:{...config,startWorkers:false}, logger:false })
+    try {
+      const product = randomUUID()
+      const staff = [randomUUID(), randomUUID(), randomUUID()]
+      for (const id of staff) await admin.query('INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1,$2,$3,$4,$4)',[id,tenantId,storeId,id])
+      await admin.query("INSERT INTO mbox.store_commerce_policies(tenant_id,store_id,online_payment_enabled,reason,updated_by_employee_id) VALUES($1,$2,true,'隔离模拟支付',$3) ON CONFLICT(tenant_id,store_id) DO UPDATE SET online_payment_enabled=true",[tenantId,storeId,staff[0]])
+      await admin.query(`INSERT INTO mbox.loyalty_policy_versions(tenant_id,store_id,policy_code,version,status,points_numerator,points_denominator_minor,growth_numerator,growth_denominator_minor,rounding_mode,points_validity_months,effective_from,drafted_by_employee_id,approved_by_employee_id,approved_at,published_by_employee_id,published_at,publication_mode,reason,points_rounding_scope,cash_redemption_enabled)
+        VALUES($1,$2,'BASE',1,'published',1,1000,1,100,'floor',18,now()-interval '1 day',$3,$4,now(),$5,now(),'separated','隔离测试','order',true)`,[tenantId,storeId,...staff])
+      await admin.query("INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station,inventory_control_mode) VALUES($1,$2,$3,'TEST','测试饮品','drink','none','not_managed')",[product,tenantId,storeId])
+      await admin.query("INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,price_type,amount_minor,currency,valid_from) VALUES($1,$2,$3,'standard',39000,'CNY',now()-interval '1 day')",[tenantId,storeId,product])
+      await admin.query("INSERT INTO mbox.customer_experience_features(tenant_id,store_id,feature_code,rollout_state,reason) VALUES($1,$2,'checkout_upgrade','enabled','隔离测试') ON CONFLICT(tenant_id,store_id,feature_code) DO UPDATE SET rollout_state='enabled'",[tenantId,storeId])
+      const table = f.tables[0]!
+      const customer = f.customers[0]!
+      const membership = randomUUID()
+      const deviceFingerprint = 'simulation-device-' + name
+      await admin.query('UPDATE mbox.tables SET code=$2, display_name=$2 WHERE id=$1',[table.tableId,name])
+      await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])
+      await admin.query("INSERT INTO mbox.customer_memberships(id,tenant_id,store_id,customer_id,member_no,level,status) VALUES($1,$2,$3,$4,$5,'member','active')",[membership,tenantId,storeId,customer,'MBX'+membership.replaceAll('-','').slice(0,12).toUpperCase()])
+      await admin.query('INSERT INTO mbox.loyalty_accounts(tenant_id,store_id,membership_id,customer_id,available_points) VALUES($1,$2,$3,$4,1600)',[tenantId,storeId,membership,customer])
+      await admin.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','fixture',1600,1600,now()-interval '1 day',now()+interval '1 year')",[tenantId,storeId,membership,customer])
+      const scan = await service.scanTable({scope:f.scope,businessDate:f.businessDate,customerId:customer,deviceFingerprint,tableQrToken:table.token})
+      if(scan.status !== 'active') throw new Error('Expected a new test guest')
+      const call = async (path:string, payload?:Record<string,unknown>, key=randomUUID()) => application.app.inject({
+        method:payload ? 'POST' : 'GET', url:'/api/guest/shared-cart'+path,
+        headers:{'x-mbox-guest-device':deviceFingerprint,'x-mbox-guest-session':scan.sessionToken,'idempotency-key':key},
+        ...(payload ? {payload} : {}),
+      })
+      const read = async (path:string,payload?:Record<string,unknown>,key?:ReturnType<typeof randomUUID>) => {
+        const response = await call(path,payload,key)
+        expect([200,201],name+' '+path+' '+response.body).toContain(response.statusCode)
+        return response.json().data
+      }
+      const version = (cart:{generation:number;version:number}) => ({expectedGeneration:cart.generation,expectedVersion:cart.version})
+      const empty = await read('')
+      const firstCart = await read('/lines',{...version(empty),productId:product,delta:1})
+      const firstQuote = await read('/points-quote',{...version(firstCart),points:390})
+      await read('/points-settlement',{...version(firstCart),couponQuoteId:firstQuote.id})
+      const next = await read('')
+      expect(next.lines).toHaveLength(0)
+      let cart = await read('/lines',{...version(next),productId:product,delta:2})
+      if (name === 'VIP8') {
+        const wrongDevice = await application.app.inject({
+          method:'POST', url:'/api/guest/shared-cart/upgrade-opportunity', payload:version(cart),
+          headers:{'x-mbox-guest-device':'another-test-device','x-mbox-guest-session':scan.sessionToken,'idempotency-key':randomUUID()},
+        })
+        expect(wrongDevice.statusCode,wrongDevice.body).toBe(401)
+        const blocker = await admin.connect()
+        try {
+          await blocker.query('BEGIN')
+          await blocker.query('SELECT id FROM mbox.table_sessions WHERE id=$1 FOR UPDATE',[table.sessionId])
+          const started = performance.now()
+          const fallback = setTimeout(() => { void blocker.query('ROLLBACK') },2500)
+          try {
+            expect(await read('/upgrade-opportunity',version(cart))).toBeNull()
+            expect(performance.now()-started,'optional offer waited for guest authentication').toBeLessThan(1500)
+          } finally { clearTimeout(fallback) }
+        } finally { await blocker.query('ROLLBACK'); blocker.release() }
+        cart = await read('/lines',{...version(cart),productId:product,delta:1})
+      }
+      if (name === 'VIP7') {
+        const invalid = await call('/checkout',{...version(cart),lineNotes:[{portionId:randomUUID(),note:'少冰'}]})
+        expect(invalid.statusCode,invalid.body).toBe(409)
+        expect(invalid.json().error.code).toBe('CART_NOTE_STALE')
+        const retained = await read('')
+        expect(retained.version).toBe(cart.version)
+        expect(retained.lines[0].quantity).toBe(2)
+      }
+      const points = name === 'VIP7' ? 410 : 1170
+      const quote = await read('/points-quote',{...version(cart),points})
+      expect(quote).toMatchObject({subtotalMinor:name === 'VIP7'?78000:117000,pointsUsed:points,payableMinor:name === 'VIP7'?37000:0})
+      const payload = {...version(cart),couponQuoteId:quote.id,lineNotes:[{portionId:cart.lines[0].portionIds[0],note:'少冰'}]}
+      const key = randomUUID(), path = name === 'VIP7' ? '/checkout' : '/points-settlement'
+      const placed = await read(path,payload,key)
+      const replay = await read(path,payload,key)
+      expect(replay.order.publicId).toBe(placed.order.publicId)
+      const orders = await admin.query('SELECT id FROM mbox.orders WHERE table_session_id=$1',[table.sessionId])
+      expect(orders.rowCount).toBe(2)
+      const facts = await admin.query(`SELECT i.note, (SELECT count(*)::int FROM mbox.payments p WHERE p.order_id=o.id) payments,
+        (SELECT max(amount_minor)::int FROM mbox.payments p WHERE p.order_id=o.id) amount
+        FROM mbox.order_items i JOIN mbox.orders o ON o.id=i.order_id WHERE o.public_id=$1 AND i.note=$2`,[placed.order.publicId,'少冰'])
+      expect(facts.rows).toEqual([{note:'少冰',payments:name==='VIP7'?1:0,amount:name==='VIP7'?37000:null}])
+      expect((await admin.query('SELECT available_points FROM mbox.loyalty_accounts WHERE membership_id=$1',[membership])).rows[0].available_points).toBe(1600-390-points)
+    } finally { await application.app.close() }
+  },20000)
   for (const scenario of [
     { name: 'twelve anonymous devices at the same table', tables: 1, guests: 12, known: false },
     { name: 'twelve anonymous devices at different tables', tables: 12, guests: 12, known: false },

@@ -818,6 +818,7 @@ export class GuestSessionService {
     scope: Readonly<StoreScope>
     sessionToken: string
     deviceFingerprint: string
+    purpose?: 'optional-upgrade'
   }>): Promise<GuestSessionRecord> {
     validateGuestToken(input.sessionToken)
     validateDeviceFingerprint(input.deviceFingerprint)
@@ -834,14 +835,15 @@ export class GuestSessionService {
       'guest-invalid-token-rate-v1',
       `${tokenHash}:${deviceHash}`,
     )
-    const outcome = await this.transactions.run(input.scope, (transaction) => (
-      new GuestSessionRepository(transaction).authenticate({
+    const outcome = await this.transactions.run(input.scope, async transaction => {
+      if (input.purpose === 'optional-upgrade') await transaction.query("SET LOCAL lock_timeout='150ms'")
+      return new GuestSessionRepository(transaction).authenticate({
         tokenHash,
         deviceHash,
         invalidPrincipalHash,
         now: this.now().toISOString(),
       })
-    ))
+    })
     if (outcome.status === 'active') return outcome.session
     if (outcome.status === 'transferred') throw new GuestTableTransferredError(outcome.destination)
     if (outcome.status === 'ended') throw new GuestTableSessionEndedError()

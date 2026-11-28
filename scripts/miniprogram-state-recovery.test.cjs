@@ -44,14 +44,28 @@ for (const platform of ['miniprogram', 'alipay-miniprogram']) {
 
   for(const code of ['CART_NOTE_STALE','FULFILLMENT_CAPACITY_EXCEEDED','FULFILLMENT_CAPACITY_CONFIGURATION_INCOMPLETE']){
     check('initial '+code+' releases the cart, uncertain recovery preserves the original key',async()=>{
-      const {page,state}=setup('order',{checkoutSharedCart:async()=>{throw Object.assign(Error('无法提交'),{code})}})
+      let adjustments = 0
+      const {page,state}=setup('order',{
+        checkoutSharedCart:async()=>{throw Object.assign(Error('无法提交'),{code})},
+        adjustSharedCart:async(productId,delta,generation,version)=>{
+          adjustments++
+          assert.deepEqual([productId,delta,generation,version],['p1',1,1,1])
+          const updated = cart(2)
+          Object.assign(updated.lines[0],{quantity:2,portionIds:['portion-1','portion-2'],subtotalAmountMinor:200})
+          return {...updated,totalAmountMinor:200}
+        },
+      })
       await page.submitOrder(null,false)
       assert.equal(page.data.checkoutLocked,false)
       assert.equal(state.storage.has(checkoutKey),false)
+      assert.equal(await page.adjustSharedCart('p1',1),true)
+      assert.equal(page.data.cart[0].quantity,2)
       const attempt={...page.checkoutDraft(null),idempotencyKey:'original-uncertain'}
       state.storage.set(checkoutKey,attempt)
       await page.retryCheckout()
       assert.equal(page.data.checkoutLocked,true)
+      assert.equal(await page.adjustSharedCart('p1',1),false)
+      assert.equal(adjustments,1)
       assert.equal(state.storage.get(checkoutKey).idempotencyKey,'original-uncertain')
     })
   }

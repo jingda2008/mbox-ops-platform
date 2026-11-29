@@ -425,8 +425,11 @@ test('未出票但已扣款可核对原单，离开页面后不复制订单',()=
 })
 
 test('代选和在售场次读取异常时，已识别会员仍能查票，单独重试代选',async()=>{
-  const {page,api}=fixture()
+  const titles=[]
+  const {page,api}=fixture(undefined,undefined,{setNavigationBarTitle:({title})=>titles.push(title)})
+  assert.deepEqual(titles,[])
   page.onLoad({view:'mine'})
+  assert.deepEqual(titles,['入场凭证'])
   api.getMiniBootstrap=async()=>({membership:{memberNo:'A'}})
   let release, ticketReads=0
   api.getTicketProposals=()=>new Promise(resolve=>{release=resolve})
@@ -554,8 +557,8 @@ test('顾客自购仅走微信，即使缓存的票档曾允许现金',async()=>
   assert.match(template,/item.paymentMethod === 'cash'/)
 })
 
-test('微信活动详情将整桌票送到我的门票，并将通用退订和取消提示留给其他报名',()=>{
+test('微信活动详情将整桌票送到入场凭证，并将通用退订和取消提示留给其他报名',()=>{
   const template=readFileSync(new URL('../miniprogram/pages/community-detail/index.wxml',import.meta.url),'utf8')
-  assert.match(template,/<navigator wx:elif="{{registration\.serviceVersion === 4 && !creatingPurchase}}"[^>]+view=mine">查看我的门票/)
+  assert.match(template,/<navigator wx:elif="{{registration\.serviceVersion === 4 && !creatingPurchase}}"[^>]+view=mine">查看入场凭证/)
   assert.match(template,/<block wx:if="{{registration\.serviceVersion !== 4}}">(?:(?!<\/block>)[\s\S])*取消订单请联系工作人员/)
 })

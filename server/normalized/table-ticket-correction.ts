@@ -79,7 +79,7 @@ export async function correctTicketGift(tx:ScopedTransaction,ticketId:string,emp
     if(pending.consumed_points && !sameMember)await access.assertPermission(employee,'community.activity.manage')
     if((k.expired && !k.refunded)||k.status!=='ticket_hold'||k.original_points-pending.consumed_points!==k.remaining_points)throw new ActivityOperationsError('原批次已变化，请重新核算','TICKET_CORRECTION_CHANGED',409)
     if (pending.consumption_resolution==='buyer_use' && !pending.buyer_confirmed_at)
-      throw new ActivityOperationsError('需要原购票会员在我的门票中确认原消费','TICKET_BUYER_CONFIRM_REQUIRED',409)
+      throw new ActivityOperationsError('需要原购票会员在「入场凭证」中确认原消费','TICKET_BUYER_CONFIRM_REQUIRED',409)
     if(pending.consumption_resolution==='buyer_use'){
       const current=await readBuyerUseItems(tx,k.lot_id)
       if(current.length!==pending.consumption_items.length || current.some((line,i)=>{

@@ -28,7 +28,7 @@
         <text wx:if="{{selected.paid}}">已付金额　{{selected.paid}}</text>
         <text wx:if="{{selected.refund}}" class="description">报名时的退款约定　{{selected.refund}}</text>
       </view>
-      <navigator wx:if="{{selected.ticket}}" class="action" url="/pages/table-tickets/index?view=mine">查看我的门票 ›</navigator>
+      <navigator wx:if="{{selected.ticket}}" class="action" url="/pages/table-tickets/index?view=mine">查看入场凭证 ›</navigator>
       <navigator wx:elif="{{selected.liveUrl}}" class="action" url="{{selected.liveUrl}}">进入活动办理 ›</navigator>
     </block>
     <block wx:elif="{{!id}}">

@@ -57,7 +57,9 @@ Page({
   onLoad(query){
     this.visit=0
     this.offerId=query.id||''
-    this.setData({historyFirst:query.view==='mine' && !this.offerId})
+    const historyFirst=query.view==='mine' && !this.offerId
+    this.setData({historyFirst})
+    if(historyFirst)wx.setNavigationBarTitle({title:'入场凭证'})
     if(typeof query.quantity==='string' && /^[1-9]\d{0,8}$/.test(query.quantity))this.setData({quantity:query.quantity})
   },
   onShareAppMessage(){
@@ -263,7 +265,7 @@ Page({
         if(this.data.member)this.setData({originalOrder:order.registrationPublicId,agreed:false})
       }
       if(this.currentVisit(visit) && this.data.member?.memberNo===member.memberNo)await this.payOriginal(order.registrationPublicId,visit)
-    }catch(e){if(this.currentVisit(visit))this.setData({error:customerErrorMessage(e,'请在「我的门票」查看购票记录，避免重复付款')})}
+    }catch(e){if(this.currentVisit(visit))this.setData({error:customerErrorMessage(e,'请在「入场凭证」查看购票记录，避免重复付款')})}
     finally{await this.refresh();this.setData({busy:false})}
   },
   contactForUnissuedPayment(event){

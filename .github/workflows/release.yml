@@ -16,7 +16,7 @@ jobs:
   publish-pre-release:
     name: Publish staff, service and database release
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 80
     environment:
       name: production
     steps:
@@ -49,8 +49,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           run_id=
-          # 330 x 10s = 55 minutes. Browser is 30 minutes, then image up to 15 and verify.
-          for _ in $(seq 1 330); do
+          # Allow 50 minutes for browser checks, 15 for the image and 5 for verification.
+          for _ in $(seq 1 420); do
             run_id=$(gh run list \
               --workflow ci.yml \
               --branch "${GITHUB_REF_NAME}" \

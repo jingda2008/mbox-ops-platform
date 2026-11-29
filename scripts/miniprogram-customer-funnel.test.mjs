@@ -42,7 +42,7 @@ test('customer navigation promotes familiar choices without mutating custom or o
     const productEnd = source.indexOf('function serviceSummaryView(', productStart)
     const views = vm.runInNewContext(source.slice(productStart,productEnd) + ';({products:menuProducts,recommend:menuRecommendations})', {
       menuAvailability:()=>({text:'可下单',detail:''}), bundleValuePresentation:()=>({}), customerCategoryName:p=>p.categoryName,
-      publicImageUrl:x=>x, money:x=>String(x),
+      getRuntimeConfig:()=>({apiBaseUrl:'https://menu.example.test'}), publicImageUrl:x=>x, money:x=>String(x),
     })
     const presented = views.products([{productId:'fixed',productKind:'bundle',available:true,bundleChoiceGroups:[]},
       {productId:'choice',productKind:'bundle',available:true,bundleChoiceGroups:[{name:'鸡尾酒',selectionCount:2,options:[]}]}])
@@ -809,12 +809,12 @@ test('customers can browse a read-only menu before scanning, but the browse view
   assert.doesNotMatch(browseView, /已到店，扫描桌码开始点单/)
   assert.doesNotMatch(browseView, /bindtap="addProduct"/)
   assert.match(orderLogic, /const \{ publicImageUrl \} = require\('\.\.\/\.\.\/utils\/media'\)/)
-  assert.match(orderLogic, /imageUrl: publicImageUrl\(item\.imageUrl\)/)
+  assert.match(orderLogic, /imageUrl: publicImageUrl\(item\.imageUrl, undefined, apiBaseUrl\)/)
   assert.match(orderLogic, /function menuProducts\(items\)/)
   assert.match(orderLogic, /if \(connected\.status === 'waiting_for_table'\)[\s\S]*?await this\.loadBrowseData\('', waitingView, request\)/)
   assert.match(orderLogic, /connectionMessage: '请联系服务人员开台。开台后可直接下单。'/)
   assert.doesNotMatch(orderLogic, /includeUnavailable/)
-  assert.match(orderLogic, /const products = menuProducts\(results\[0\]\)/)
+  assert.match(orderLogic, /const products = menuProducts\(menu\)/)
   assert.match(orderLogic, /function menuRecommendations\(items, products\)/)
   assert.match(orderLogic, /const recommendations = menuRecommendations\(result\.recommendations, this\.data\.products\)/)
   assert.match(orderView, /wx:elif="\{\{!item\.scheduledDisplay\}\}" class="product-unavailable" disabled="\{\{true\}\}"/)

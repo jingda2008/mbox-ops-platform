@@ -286,3 +286,48 @@ test('WeChat SYS-211: leaving the page discards a late bill response', async () 
     assert.equal(h.page.data.pendingPayment, null)
   } finally { h.dispose() }
 })
+
+test('WeChat scans keep the rendered menu when the shared cart arrives', async () => {
+  const cart = deferred()
+  const visible = deferred()
+  let pointsReads = 0
+  const h = createOrderPage({overrides: {
+    getSharedCart: () => cart.promise,
+    getTabPoints: async () => { pointsReads++; return [] },
+    getTableTicketOffers: async () => [],
+  }})
+  const setData = h.page.setData
+  let catalogWrites = 0
+  h.page.setData = (patch, callback) => {
+    setData(patch, callback)
+    if (patch.products) catalogWrites++
+    if (patch.visibleProducts?.length) visible.resolve()
+  }
+  try {
+    const load = h.page.onShow()
+    await visible.promise
+    assert.equal(h.page.data.orderReady, false)
+    assert.equal(pointsReads, 0)
+    assert.ok(h.state.configReads < 10, 'image URL construction must not read runtime settings for each menu item')
+    h.page.onSearchInput({detail: {value: '最后一款'}})
+    const product = h.page.data.visibleProducts[0]
+    h.page.productImageFailed({type: 'error', currentTarget: {dataset: {
+      id: product.productId, imageIndex: 0, loadGeneration: h.page.data.menuImageGeneration,
+    }}})
+    assert.equal(catalogWrites, 1)
+    cart.resolve(h.state.cart)
+    await load
+    assert.equal(catalogWrites, 1)
+    assert.equal(h.page.data.visibleProducts.length, 1)
+    assert.equal(h.page.data.visibleProducts[0].listImageUrl, product.imageUrl)
+    assert.equal(h.page.data.orderReady, true)
+    assert.equal(pointsReads, 1)
+    const timing = h.page.getOrderPerformance()
+    for (const stage of ['table_session', 'menu_read', 'cart_read', 'ready']) {
+      assert.equal(timing[stage].count, 1)
+      assert.equal(timing[stage].failures, 0)
+    }
+    await h.page.addProduct({currentTarget: {dataset: {id: product.productId}}})
+    assert.equal(h.page.data.cartCount, 1)
+  } finally { h.dispose() }
+})

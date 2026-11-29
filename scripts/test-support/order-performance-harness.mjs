@@ -38,7 +38,10 @@ export function createOrderPage({ platform='miniprogram', baseline=false, delays
         const target=resolve(dirname(file),spec)+(spec.endsWith('.js')?'':'.js')
         if(spec.endsWith('/api')||spec==='./api')return api
         if(spec.endsWith('/platform'))return runtime
-        if(spec.endsWith('/config/index')||spec==='../config/index')return {getRuntimeConfig:()=>({apiBaseUrl:'https://menu.example.test',isDevelopment:false,mode:'production',wechatIdentityEnabled:false,alipayPaymentEnabled})}
+        if(spec.endsWith('/config/index')||spec==='../config/index')return {getRuntimeConfig:()=>{
+          state.configReads = (state.configReads || 0) + 1
+          return {apiBaseUrl:'https://menu.example.test',isDevelopment:false,mode:'production',wechatIdentityEnabled:false,alipayPaymentEnabled}
+        }}
         if(spec.endsWith('/session')||spec==='./session')return {getTableSession:()=>state.session,tableSessionCacheScope:()=>`${state.session.tableToken}:${state.session.cartScope}`}
         if(spec.endsWith('/public-share'))return {enablePublicShareMenu:()=>{},publicSharePayload:v=>v,publicTimelinePayload:v=>v}
         if(/\/(wechat|alipay)-subscription$/.test(spec))return {
@@ -55,7 +58,16 @@ export function createOrderPage({ platform='miniprogram', baseline=false, delays
   }
   readModule(resolve(root,'pages/order/index.js'))
   const page=Object.assign({},definition,{data:JSON.parse(JSON.stringify(definition.data))})
-  page.setData=(patch,callback)=>{Object.assign(page.data,patch);if(patch.loading===false && page.data.products.length && state.timings.menu===undefined)state.timings.menu=Date.now();if(patch.orderReady===true)state.timings.ready=Date.now();callback?.()}
+  page.setData = (patch, callback) => {
+    for (const [path, value] of Object.entries(patch)) {
+      const indexed = /^(\w+)\[(\d+)\]\.(\w+)$/.exec(path)
+      if (indexed) page.data[indexed[1]][Number(indexed[2])][indexed[3]] = value
+      else page.data[path] = value
+    }
+    if (patch.loading === false && page.data.products.length && state.timings.menu === undefined) state.timings.menu = Date.now()
+    if (patch.orderReady === true) state.timings.ready = Date.now()
+    callback?.()
+  }
   // Background polling is a different test surface; retain real filtering, cart, scoped guards and mutations.
   page.startSharedCartPolling=()=>{};page.startServicePolling=()=>{};page.ensureInitialRecommendations=()=>{}
   page.handlePaymentAction=async()=>{}

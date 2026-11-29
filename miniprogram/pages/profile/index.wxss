@@ -873,15 +873,8 @@
   line-height: 56rpx;
 }
 .login-sheet__close::after { border: 0; }
-.login-sheet__kicker {
-  display: block;
-  color: #8a8278;
-  font-size: 21rpx;
-  letter-spacing: 4rpx;
-}
 .login-sheet__title {
   display: block;
-  margin-top: 14rpx;
   color: #211e1a;
   font-size: 40rpx;
   font-weight: 700;
@@ -1018,15 +1011,8 @@
   line-height: 56rpx;
 }
 .login-sheet__close::after { border: 0; }
-.login-sheet__kicker {
-  display: block;
-  color: #8a8278;
-  font-size: 21rpx;
-  letter-spacing: 4rpx;
-}
 .login-sheet__title {
   display: block;
-  margin-top: 14rpx;
   color: #211e1a;
   font-size: 40rpx;
   font-weight: 700;
@@ -1155,16 +1141,17 @@
   padding-top: 8px;
 }
 .login-sheet-frame .login-sheet { flex: none; max-height: none; overflow: visible; }
-.login-sheet__brand {
+.login-sheet__heading {
   display: flex;
+  justify-content: center;
   align-items: center;
-  gap: 12rpx;
-  padding-right: 44px;
-  text-align: left;
+  gap: 10rpx;
+  padding: 0 36px;
+  font-size: 32rpx;
 }
 .login-sheet__brand-mark {
-  width: 42rpx;
-  height: 42rpx;
+  width: 1.25em;
+  height: 1.25em;
   flex: none;
   border-radius: 50%;
 }

@@ -214,11 +214,10 @@
       <view class="login-sheet-frame" style="min-height: calc(100vh - {{(customTabBarHeight || 50) + 1}}px)">
         <view class="login-sheet" catchtap="noop">
           <button class="login-sheet__close compact-icon-action" aria-label="关闭登录" bindtap="closeLoginSheet">×</button>
-          <view class="login-sheet__brand">
+          <view class="login-sheet__heading">
             <image class="login-sheet__brand-mark" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" aria-hidden="true" />
-            <text class="login-sheet__kicker">M-BOX 会员</text>
+            <text class="login-sheet__title">邀请加入 M-BOX 会员</text>
           </view>
-          <text class="login-sheet__title">邀请加入 M-BOX 会员</text>
           <text class="login-sheet__copy">勾选协议后，授权微信手机号即可加入并享受积分、优惠券与活动资格。</text>
           <checkbox-group bindchange="onAgreementChange">
             <label class="login-agree">

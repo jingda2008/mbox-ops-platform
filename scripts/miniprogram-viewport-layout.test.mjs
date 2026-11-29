@@ -64,7 +64,11 @@ test('tab pages do not double-count the native tab-bar safe area or force viewpo
   assert.match(homeStyle, /do not add the phone inset twice[\s\S]*?\.member-invite-sheet\s*\{[^}]*overflow-y:\s*auto;[^}]*padding-bottom:\s*34rpx;/)
   assert.match(communityStyle, /native tab bar owns the device safe area[\s\S]*?\.community-member-sheet\s*\{[^}]*overflow-y:\s*auto;[^}]*padding-bottom:\s*34rpx;/)
   assert.match(profileStyle, /\.profile-page\s*\{[^}]*padding:\s*0 28rpx 48rpx;/)
-  assert.match(profileStyle, /This sheet is already above the native tab bar[\s\S]*?\.login-sheet\s*\{[^}]*padding-bottom:\s*34rpx;/)
+  const profileView = await read('miniprogram/pages/profile/index.wxml')
+  assert.match(profileView, /class="login-sheet-mask" style="bottom: {{\(customTabBarHeight \|\| 50\) \+ 1}}px"/)
+  assert.match(profileView, /<scroll-view scroll-y class="login-sheet-scroll">/)
+  assert.match(profileStyle, /\.login-sheet-scroll\s*\{[^}]*height:\s*100%;/)
+  assert.doesNotMatch(profileView, /class="login-sheet__logo"/)
 })
 
 test('non-tab detail actions retain the physical device safe area and flexible narrow-screen buttons', async () => {

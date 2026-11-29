@@ -1,9 +1,11 @@
 const { beijingDate, parseInstant, dateTime, money } = require('../../utils/format')
+const { beginMemberPage } = require('../../utils/member-pagination')
 const { beginMemberAction, invalidateMemberActions } = require('../../utils/member-page-action')
 const { memberCardProgress: buildMemberCardProgress, progressNumber } = require('../../utils/member-card-progress')
 const {
   getMiniBootstrap,
   getCustomerBenefits,
+  getChannelWalletPage,
   getReservations,
   startMembershipRecovery,
   verifyMembershipRecovery,
@@ -322,6 +324,9 @@ Page({
       const data = results[0]
       const benefitsAvailable = Array.isArray(results[1])
       const benefits = (results[1] || []).map(benefitView)
+      const memberBenefitCount = benefitsAvailable
+        ? benefits.reduce((sum, item) => sum + item.quantityAvailable, 0)
+        : null
       const reservations = (results[2].reservations || []).filter((item) => {
         if (!['pending', 'confirmed'].includes(item.status)) return false
         const arrivalMs = parseInstant(item.arrivalAt)
@@ -331,6 +336,7 @@ Page({
         publicId: item.publicId, title: `${dateTime(item.arrivalAt)} · ${item.guestCount}人`, statusText: ({ pending: '等待确认', confirmed: '预约已确认' })[item.status] || '状态待确认',
       })).slice(0, 3)
       const membership = data.membership ? membershipView(data.membership) : null
+      const hasWalletIdentity = Boolean(membership || wx.getStorageSync('mbox.wechat.identity.principal.v1'))
       const productRestrictions = (results[5] || []).map((item) => Object.assign({}, item, {
         restrictionText: item.restrictionType === 'allergy_or_cannot_consume'
           ? '过敏或不能饮用' : '不喜欢',
@@ -370,9 +376,7 @@ Page({
         supportContact: data.supportContact || null,
         points: (data.points || []).slice(0, 8),
         benefits,
-        benefitCount: benefitsAvailable
-          ? benefits.reduce((sum, item) => sum + Number(item.quantityAvailable || 0), 0)
-          : null,
+        benefitCount: hasWalletIdentity ? null : memberBenefitCount,
         reservations,
         redemptionItems,
         redemptions,
@@ -395,6 +399,9 @@ Page({
       if (isCurrent() && typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/profile/index') }
       if (isCurrent()) rememberPresentationOptions('coupon_open', extractPromptPresentation(results[7]))
       if (isCurrent()) rememberPresentationOptions('member_card', extractPromptPresentation(results[8]))
+      if (hasWalletIdentity && memberBenefitCount !== null && isCurrent()) {
+        await this.loadCouponCount(memberBenefitCount, isCurrent)
+      }
     } catch (error) {
       if (!isCurrent()) return
       const message = String((error && error.message) || '')
@@ -414,6 +421,24 @@ Page({
         expiryNotificationOption:null,wechatNotificationAuthorizations:[],wechatNotificationPromptOptions:[],showRedemptions:false,
         preferenceFacts:[],preferenceSources:[],preferenceSourceCount:0,preferenceActiveCount:0,
       })
+    }
+  },
+
+  async loadCouponCount(memberBenefitCount, isCurrent) {
+    const claimIds = new Set()
+    let cursor = null
+    try {
+      do {
+        const acceptPage = beginMemberPage(this, 'profile-channel-count', cursor)
+        const page = await getChannelWalletPage({ status: 'available', cursor })
+        if (!isCurrent()) return
+        acceptPage(page.nextCursor)
+        for (const claim of page.items) claimIds.add(claim.id)
+        cursor = page.nextCursor
+      } while (cursor)
+      this.setData({ benefitCount: memberBenefitCount + claimIds.size })
+    } catch (_error) {
+      if (isCurrent()) this.setData({ benefitCount: null })
     }
   },
 

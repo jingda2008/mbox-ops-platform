@@ -242,7 +242,7 @@ describe('mini-program mobile business flow contract', () => {
     expect(profile).toContain('const benefitsAvailable = Array.isArray(results[1])')
     expect(profile).toContain('benefitCount:null')
     expect(profile).toContain('membership:null')
-    expect(view).toContain("benefitError ? '—'")
+    expect(view).toContain("benefitCount === null ? '—' : benefitCount")
     expect(view).toContain('<view wx:if="{{benefitError}}" class="warning">{{benefitError}}</view>')
   })
 

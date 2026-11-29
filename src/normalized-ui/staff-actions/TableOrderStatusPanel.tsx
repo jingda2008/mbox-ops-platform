@@ -1,3 +1,4 @@
+import {OrderCallContact} from '../OrderCallContact'
 import {ItemAfterSalesPanel} from '../ItemAfterSalesPanel'
 import {ItemAfterSalesApi} from '../item-after-sales-api'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -116,6 +117,8 @@ function TableOrderStatusContent({ api, table, onOpenAfterSales }: TableOrderSta
             <div className="staff-table-order-status-list">
               {orders.map((order) => <article key={order.publicId}>
                 <header><strong title={order.publicId}>{shortOrderLabel(order.publicId)}</strong><small>{order.paymentStatus === 'refunded' ? '已退款 · ' : order.paymentStatus === 'partially_refunded' ? '含退款 · ' : ''}{order.items.length} 个商品</small></header>
+                {order.hasCallContact && api.revealOrderCallContact && <OrderCallContact key={order.publicId}
+                  load={() => api.revealOrderCallContact!(table.activeSession.id,order.publicId)} />}
                 {order.receipts && <p>实际付款 ¥{(order.receipts.reduce((sum,r)=>sum+r.amountMinor,0)/100).toFixed(2)}</p>}
                 {order.receipts?.map(r=><p key={r.publicId}>{({cash:'现金（收银登记）',physical_pos:'实体POS登记',external_manual:'其他线下登记',wechat:'微信支付',postar:'星驿支付',simulation:'模拟支付'})[r.provider]}
                   {' · '}{shortOrderLabel(r.publicId)} · {r.shared?'本单分摊':'已收'} ¥{(r.amountMinor/100).toFixed(2)} · 已退 ¥{(r.refundMinor/100).toFixed(2)} · 净收 ¥{((r.amountMinor-r.refundMinor)/100).toFixed(2)}</p>)}

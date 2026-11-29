@@ -36,7 +36,7 @@ test('unavailable identity remains optional and does not fabricate a binding', a
   const h=authFixture({fail:true}); assert.equal(await h.auth.obtainWechatIdentityForMembership(),null)
   const disabled=authFixture({enabled:false}); assert.equal(await disabled.auth.obtainWechatIdentityForMembership(),null); assert.equal(disabled.calls.length,0)
 })
-function apiFixture(identity = token) {
+function apiFixture(identity = token, firstError = Object.assign(Error('offline'), { code:'NETWORK_ERROR' })) {
   const module={exports:{}}, storage=new Map(), requests=[]; let fail=true, clears=0
   const wx={getStorageSync:k=>storage.get(k),setStorageSync:(k,v)=>storage.set(k,v),removeStorageSync:k=>storage.delete(k)}
   const recovery={exports:{}}
@@ -44,7 +44,7 @@ function apiFixture(identity = token) {
   vm.runInNewContext(read('miniprogram/utils/api.js'), { module, wx, require:name=> { if (name === './format') return actualMiniFormat;
     if(name==='./recoverable-command')return recovery.exports
     if(name==='./auth') return { obtainWechatIdentityForMembership:async()=>identity, ensureCustomerSession:async()=>{}, isCustomerSessionInvalid:()=>false, clearMembershipLoggedOut:()=>{clears++} }
-    if(name==='./request') return { request:async(path,options)=> { requests.push({path,...options}); if(fail) throw Object.assign(Error('offline'),{code:'NETWORK_ERROR'}); return {data:{memberNo:'100001'}} } }
+    if(name==='./request') return { request:async(path,options)=> { requests.push({path,...options}); if(fail) throw firstError; return {data:{memberNo:'100001'}} } }
     if(name==='./id') return { randomId:()=> 'stable-attempt-id' }
     return {}
   } })
@@ -56,6 +56,19 @@ test('phone enrollment carries verified identity, preserves retry key, and only 
   assert.equal((await h.api.enrollMembership(1,'mini_profile','phone-code')).memberNo,'100001')
   assert.equal(h.requests[1].headers['x-mbox-wechat-identity'],token); assert.equal(h.requests[1].headers['idempotency-key'],key)
   assert.equal(h.requests[1].data.phoneAuthorizationProvider,'wechat'); assert.equal(h.clears(),1); assert.equal(h.storage.size,0)
+})
+test('fresh authorization can retry a rolled back agreement, while an unknown result keeps its original attempt', async () => {
+  const stale = Object.assign(Error('协议已更新'), { code:'MEMBERSHIP_TERMS_STALE', statusCode:409, commitDisposition:'not_committed' })
+  const rolledBack = apiFixture(token, stale)
+  await assert.rejects(rolledBack.api.enrollMembership(1,'mini_menu','old-phone-code'), { code:stale.code })
+  rolledBack.succeed()
+  await rolledBack.api.enrollMembership(2,'mini_menu','fresh-phone-code')
+  assert.equal(rolledBack.requests.length, 2)
+  const unknown = apiFixture()
+  await assert.rejects(unknown.api.enrollMembership(1,'mini_menu','old-phone-code'), {code:'NETWORK_ERROR'})
+  unknown.succeed()
+  await assert.rejects(unknown.api.enrollMembership(2,'mini_menu','fresh-phone-code'), {code:'COMMAND_RECOVERY_PENDING'})
+  assert.equal(unknown.requests.length, 1)
 })
 test('optional identity failure sends no invented identity header', async()=>{
   const h=apiFixture(null);h.succeed();await h.api.enrollMembership(1,'mini_profile','phone-code');assert.equal(h.requests[0].headers['x-mbox-wechat-identity'],undefined)

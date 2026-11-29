@@ -1,6 +1,6 @@
 const { beginMemberPage } = require('../../utils/member-pagination')
 const {isPresentableWechatJsapiAction}=require('../../utils/wechat-payment')
-const { getTableOrders, getCustomerOrderHistory, payTableOrders } = require('../../utils/api')
+const { getTableOrders, getCustomerOrderHistory, revokeOrderCallContact, payTableOrders } = require('../../utils/api')
 const { getRuntimeConfig } = require('../../config/index')
 const { parseScanValue, getTableSession, tableSessionCacheScope } = require('../../utils/session')
 const { createTableRequestGuard, tableRequestScope } = require('../../utils/table-request-scope')
@@ -121,6 +121,17 @@ Page({
       },
     })
   },
+  async revokeContact(event) {
+    const id = event.currentTarget.dataset.id
+    if (!this.historyMode || !this.data.orders.some(order => order.publicId === id && order.canRevokeCallContact)) return
+    try {
+      await revokeOrderCallContact(id)
+      this.setData({orders: this.data.orders.map(order => order.publicId === id ? Object.assign({}, order, {canRevokeCallContact:false}) : order)})
+      wx.showToast({title:'本单联系电话已删除',icon:'none'})
+    } catch (error) {
+      wx.showToast({title:customerErrorMessage(error,'暂时无法撤回，请重试'),icon:'none'})
+    }
+  },
   loadMoreHistory() {
     if (this.data.loading || !this.data.hasMoreHistory || !this.data.orders.length) return
     return this.loadData(true, this.data.orders[this.data.orders.length - 1].publicId)
@@ -163,6 +174,7 @@ Page({
       }
       const orders = (rawOrders || []).map((order) => ({
         publicId: order.publicId,
+        canRevokeCallContact: order.canRevokeCallContact === true,
         roundText: this.historyMode ? (order.tableCode ? order.tableCode + '桌' : '原桌号未留存') : `第 ${order.round} 轮`,
         statusText: ORDER_STATUS[order.status] || '状态待确认',
         paymentText: order.receivableReductionMinor > 0 && order.paymentAccess === 'not_required' && order.paymentStatus === 'unpaid'

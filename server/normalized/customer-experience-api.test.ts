@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { customerExperienceApiPlugin } from './customer-experience-api.js'
+import { CustomerExperienceRequestError } from './customer-experience-repository.js'
 import type { CustomerExperienceService } from './customer-experience-service.js'
 import type { ActivityPaymentService } from './activity-payment-service.js'
 import type { MembershipRecoveryService } from './membership-recovery-service.js'
@@ -162,6 +163,17 @@ describe('customer experience activity contact API', () => {
     expect(createRedemption).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ tableAuthority: null }))
   })
 
+  it('checkout reads the effective policy without fetching the customer ledger', async () => {
+    const ledger = vi.fn()
+    const policy = {pointsNumerator:1,pointsDenominatorMinor:2000,pointsRoundingScope:'order',cashRedemptionEnabled:true,redemptionPaused:false}
+    const app = loyaltyFixture(ledger, vi.fn().mockResolvedValue(policy))
+    const response = await app.inject({method:'GET',url:'/public/mini/loyalty/ledger?view=policy'})
+    expect(response.statusCode).toBe(200)
+    expect(response.json().data).toEqual({earningPolicy:policy,ruleDisplay:expect.objectContaining({redemptionMinorPerPoint:100})})
+    expect(ledger).not.toHaveBeenCalled()
+    await app.close()
+  })
+
   it('returns the safe loyalty ledger contract with customer-facing processing progress', async () => {
     const loyalty = vi.fn(async () => ({
       membership: null,
@@ -186,7 +198,7 @@ describe('customer experience activity contact API', () => {
 
     expect(response.statusCode).toBe(200)
     expect(response.json()).toEqual({ data: {
-      ruleDisplay: { earning: '可攒分的餐品和酒水，单笔实付每满 20 元攒 1 分。', basis: '只计微信、现金等实付金额，优惠减免和积分抵扣部分不计入。', redemption: '已有 1 分可抵 1 元餐费。' },
+      ruleDisplay: { redemptionMinorPerPoint: 100, earning: '可攒分的餐品和酒水，单笔实付每满 20 元攒 1 分。', basis: '只计微信、现金等实付金额，优惠减免和积分抵扣部分不计入。', redemption: '1 积分可抵 1 元餐费。' },
       earningPolicy: { pointsNumerator: 1, pointsDenominatorMinor: 2000, pointsRoundingScope: 'order', cashRedemptionEnabled: true },
       points: expect.arrayContaining([expect.objectContaining({
         sourceKind: 'order', sourceReference: 'ORDER-PUBLIC-001',
@@ -689,6 +701,18 @@ describe('customer experience activity contact API', () => {
       verifiedPhone: expect.objectContaining({ providerReference: 'wechat-phone-event-0001' }),
     }))
     expect(JSON.stringify(response.json())).not.toMatch(/13800138000|memberNo|points|candidate/i)
+  })
+
+  it('marks an outdated enrollment agreement as rolled back so a new phone code can be used', async () => {
+    const enroll = vi.fn().mockRejectedValue(new CustomerExperienceRequestError('协议已更新', 'MEMBERSHIP_TERMS_STALE', 409))
+    const app = membershipTermsFixture({} as MembershipTermsService, enroll)
+    const response = await app.inject({
+      method: 'POST', url: '/public/mini/membership/enroll-with-phone',
+      headers: { 'idempotency-key': 'membership-stale-version-test' },
+      payload: { termsVersion: 1, acknowledgementSource: 'mini_menu', phoneAuthorizationCode: 'wechat-phone-demo-code' },
+    })
+    expect(response.statusCode).toBe(409)
+    expect(response.json().error).toMatchObject({ code: 'MEMBERSHIP_TERMS_STALE', commitDisposition: 'not_committed' })
   })
 
   it('requires the typed current membership terms contract for public enrollment', async () => {
@@ -1332,12 +1356,12 @@ function registerActivityRequest(app: FastifyInstance) {
   })
 }
 
-function loyaltyFixture(loyalty: ReturnType<typeof vi.fn>): FastifyInstance {
+function loyaltyFixture(loyalty: ReturnType<typeof vi.fn>, loyaltyEarningPolicy = vi.fn()): FastifyInstance {
   const app = Fastify()
   apps.push(app)
   void app.register(customerExperienceApiPlugin, {
     transactions: { run: async () => { throw new Error('not used') } },
-    service: { loyalty } as unknown as CustomerExperienceService,
+    service: { loyalty, loyaltyEarningPolicy } as unknown as CustomerExperienceService,
     resolvePublicContext: () => ({
       scope: {
         tenantId: '82000000-0000-4000-8000-000000000001',

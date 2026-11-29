@@ -50,21 +50,41 @@ test('persistent customer actions occupy layout rows instead of covering scrolla
 })
 
 test('tab pages do not double-count the native tab-bar safe area or force viewport width', async () => {
-  const [appStyle, orderStyle, homeStyle, communityStyle, profileStyle] = await Promise.all([
+  const [appStyle, orderStyle, profileStyle] = await Promise.all([
     read('miniprogram/app.wxss'),
     read('miniprogram/pages/order/index.wxss'),
-    read('miniprogram/pages/home/index.wxss'),
-    read('miniprogram/pages/community/index.wxss'),
     read('miniprogram/pages/profile/index.wxss'),
   ])
 
   assert.match(appStyle, /\.home-page,[\s\S]*?\.profile-page\s*\{\s*padding-bottom:\s*48rpx;/)
   assert.doesNotMatch(orderStyle, /width:\s*100vw/)
   assert.match(orderStyle, /Tab pages already sit above WeChat's native tab bar[\s\S]*?\.checkout-confirm\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;/)
-  assert.match(homeStyle, /do not add the phone inset twice[\s\S]*?\.member-invite-sheet\s*\{[^}]*overflow-y:\s*auto;[^}]*padding-bottom:\s*34rpx;/)
-  assert.match(communityStyle, /native tab bar owns the device safe area[\s\S]*?\.community-member-sheet\s*\{[^}]*overflow-y:\s*auto;[^}]*padding-bottom:\s*34rpx;/)
   assert.match(profileStyle, /\.profile-page\s*\{[^}]*padding:\s*0 28rpx 48rpx;/)
-  assert.match(profileStyle, /This sheet is already above the native tab bar[\s\S]*?\.login-sheet\s*\{[^}]*padding-bottom:\s*34rpx;/)
+  const profileView = await read('miniprogram/pages/profile/index.wxml')
+  assert.match(profileView, /class="login-sheet-mask" style="bottom: {{\(customTabBarHeight \|\| 50\) \+ 1}}px"/)
+  assert.match(profileView, /<scroll-view scroll-y class="login-sheet-scroll">/)
+  assert.match(profileStyle, /\.login-sheet-scroll\s*\{[^}]*height:\s*100%;/)
+  assert.doesNotMatch(profileView, /class="login-sheet__logo"/)
+})
+
+test('customer sheets scroll within the area above the custom navigation', async () => {
+  const appStyle = await read('miniprogram/app.wxss')
+  assert.match(appStyle, /\.tab-sheet-scroll\s*\{[^}]*height:\s*100%;/)
+  assert.match(appStyle, /\.tab-sheet-frame\s*\{[^}]*min-height:\s*calc\(100vh - var\(--tab-clearance\)\)/)
+  for (const [page, masks] of [
+    ['home', ['performance-panel-mask', 'editorial-panel-mask', 'member-invite-mask']],
+    ['community', ['community-member-mask']],
+    ['order', ['recommend-question sheet-mask', 'payment-result sheet-mask']],
+  ]) {
+    const markup = await read(`miniprogram/pages/${page}/index.wxml`)
+    for (const mask of masks) {
+      const start = markup.indexOf(`class="${mask}"`)
+      assert.ok(start >= 0, mask)
+      const opening = markup.slice(start, markup.indexOf('>', start) + 1)
+      assert.ok(opening.includes('--tab-clearance: {{(customTabBarHeight || 50) + 1}}px; bottom: var(--tab-clearance)'), mask)
+      assert.match(markup.slice(start + opening.length), /^\s*<scroll-view scroll-y class="tab-sheet-scroll">\s*<view class="tab-sheet-frame/)
+    }
+  }
 })
 
 test('non-tab detail actions retain the physical device safe area and flexible narrow-screen buttons', async () => {

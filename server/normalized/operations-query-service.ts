@@ -221,7 +221,8 @@ export class OperationsQueryService {
         'SELECT mbox.current_operating_business_date($1::uuid,$2::uuid)::text AS business_date', [scope.tenantId,scope.storeId])
       if (!clock.rows[0]) throw new Error('门店营业日暂不可用')
       const stations=resolveFulfillmentAllowedStations(access.dataScopes)
-      return readOperatingHistory(transaction,{...filter,...orderHistoryAccess(access.permissions,clock.rows[0].business_date),includeStockReturnWork:access.permissions.includes('inventory.receive')&&!filter.workKind,
+      return readOperatingHistory(transaction,{...filter,...orderHistoryAccess(access.permissions,clock.rows[0].business_date),includeCallContact:!filter.workKind && !filter.exportAll && access.permissions.includes('order.history.all') && access.permissions.includes('refund.request'),
+        includeStockReturnWork:access.permissions.includes('inventory.receive')&&!filter.workKind,
         sharedDeliveryScope:filter.workKind==='delivered'?{employeeId,canViewAllTables:access.permissions.includes('table.view_all')||access.permissions.includes('fulfillment.view_all')}:undefined,
         ...(filter.workKind?{allowFinancialSummary:false,workEmployeeId:employeeId,workStations:filter.workKind==='prepared'?stations:undefined}:{})})
     },{isolation:'repeatable-read',readOnly:true})

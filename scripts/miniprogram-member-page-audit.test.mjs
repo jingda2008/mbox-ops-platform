@@ -162,3 +162,17 @@ test('history fresh reload failure does not retain another members old orders',a
   let fail=false;const f=pageFixture('account',{getCustomerOrderHistory:async()=>{if(fail)throw Error('offline');return [{publicId:'old',items:[]}]}});f.page.historyMode=true
   await f.page.loadData();assert.equal(f.page.data.orders.length,1);fail=true;f.state.storage.set(principal,{principalId:'new'});await f.page.loadData();assert.equal(f.page.data.orders.length,0);assert.ok(f.page.data.error)
 })
+
+test('declining profile enrollment keeps the guest profile available after closing the invitation', async () => {
+  const { page } = profile()
+  Object.assign(page.data, { membership: null, membershipTerms: {version: 1}, error: '' })
+  page.openLoginSheet()
+  page.setData({agreedToPolicies: true})
+  await page.quickLoginAndEnroll({detail: {errMsg:'getPhoneNumber:fail user deny'}})
+  assert.ok(page.data.loginError)
+  assert.equal(page.data.error, '')
+  page.closeLoginSheet()
+  assert.equal(page.data.loginSheetVisible, false)
+  assert.equal(page.data.loginError, '')
+  assert.equal(page.data.membership, null)
+})

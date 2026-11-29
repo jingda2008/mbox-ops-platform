@@ -161,6 +161,19 @@ export const customerBenefitApiPlugin: FastifyPluginAsync<CustomerBenefitApiOpti
       return reply.send({ data, meta: { count: data.length, limit: 30, scope: 'own_orders' } })
     })
   })
+  app.delete<{Params:{orderId:string}}>('/public/mini/customer/orders/:orderId/call-contact', async (request,reply) => {
+    privateNoStore(reply)
+    return handleRoute(reply,async () => {
+      const {scope,customerId} = await options.resolveSelfContext(request)
+      await options.transactions.run(scope, tx => tx.query(`
+        DELETE FROM mbox.guest_order_call_contacts c USING mbox.orders o
+        WHERE (c.tenant_id,c.store_id,c.order_id)=(o.tenant_id,o.store_id,o.id)
+          AND (o.tenant_id,o.store_id,o.public_id)=($1,$2,$3)
+          AND mbox.canonical_customer_id($1,$2,o.created_by_customer_id)=mbox.canonical_customer_id($1,$2,$4)
+      `,[scope.tenantId,scope.storeId,request.params.orderId,customerId]))
+      return reply.send({data:{authorized:false}})
+    })
+  })
   app.get('/public/mini/customer/profile', async (request, reply) => {
     privateNoStore(reply)
     return handleRoute(reply, async () => {

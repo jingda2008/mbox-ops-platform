@@ -28,6 +28,7 @@ async function harness(name, bootstrap = async () => ({}), platform = 'miniprogr
     ...overrides,
   }, { get: (o, k) => o[k] || (async () => []) })
   const fallback = new Proxy({
+    commandIdentityScope: () => runtime.getStorageSync('mbox.wechat.identity.principal.v1')?.principalId || 'visitor',
     getTableConnection: () => ({ status: 'none' }),
     readWechatPhoneAuthorization: () => ({code:'phone-authorized'}),
     obtainAlipayPhoneAuthorization: async () => ({code:'phone-authorized'}),
@@ -257,12 +258,16 @@ for (const platform of ['miniprogram', 'alipay-miniprogram']) {
     })
   }
   test(`${platform}/profile: stale secondary failures cannot overwrite current rights`, async () => {
-    const old = deferred()
+    const old = deferred(), started = deferred()
     let count = 0
     const { page } = await harness('profile', async () => response(680), platform, {
-      getCustomerBenefits: () => count++ ? Promise.resolve([]) : old.promise,
+      getCustomerBenefits: () => {
+        started.resolve()
+        return count++ ? Promise.resolve([]) : old.promise
+      },
     })
     const first = page.load()
+    await started.promise
     await page.load()
     old.reject(new Error('old rights failed')); await first
     assert.equal(page.data.benefitError, '')
@@ -367,4 +372,85 @@ test('wechat: next-tier entry opens the correct preview, not a coupon wallet or 
   const preview=template.slice(template.indexOf('class="tier-benefits panel"'),template.indexOf('class="member-code-panel panel"'))
   assert.match(preview,/暂无可展示的等级权益/)
   assert.doesNotMatch(preview,/claimDailySnack|claimable|openCoupons/)
+})
+
+
+test('WeChat profile confirms the member and opens a queued service while subscription data is pending', async () => {
+  const identity = deferred(), coupon = deferred()
+  const { page, navigation } = await harness('profile', () => identity.promise, 'miniprogram', {
+    getWechatNotificationPrompt: context => context === 'coupon_open' ? coupon.promise : Promise.resolve({}),
+    getCustomerBenefits: async () => [{ quantityAvailable: 3 }],
+  })
+  const load = page.load()
+  page.openOrders()
+  assert.equal(page.data.loginSheetVisible, false)
+  assert.deepEqual(navigation, [])
+  identity.resolve(response(680))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.data.loading, false)
+  assert.equal(page.data.membership.cardGrowthText, '成长值 680 / 2,000')
+  assert.equal(page.data.benefitCount, 3)
+  assert.deepEqual(navigation, ['/pages/account/index?mode=history'])
+  coupon.reject(new Error('offline'))
+  await load
+  assert.equal(page.data.error, '')
+})
+
+test('WeChat profile opens the join sheet only after a protected menu tap resolves to a visitor', async () => {
+  const identity = deferred()
+  const { page, navigation } = await harness('profile', () => identity.promise)
+  const load = page.load()
+  page.openPreferenceSettings()
+  assert.equal(page.data.loginSheetVisible, false)
+  identity.resolve({ membership: null })
+  await load
+  assert.deepEqual(navigation, [])
+  assert.equal(page.data.loginSheetVisible, true)
+  assert.equal(page.pendingMembershipAction, 'preferences')
+})
+
+test('opening the coupon wallet reuses the profile subscription lookup in progress', async () => {
+  const coupon = deferred()
+  let reads = 0
+  const { page, navigation } = await harness('profile', async () => response(680), 'miniprogram', {
+    getWechatNotificationPrompt: async context => {
+      if (context === 'coupon_open') { reads++; return coupon.promise }
+      return {}
+    },
+  })
+  await page.load({ identityOnly: true })
+  const navigationPending = page.openCoupons()
+  assert.equal(reads, 1)
+  coupon.resolve({})
+  await navigationPending
+  assert.deepEqual(navigation, ['/pages/profile-coupons/index'])
+})
+
+
+test('a secondary profile read cannot populate benefits after the active identity changes', async () => {
+  const rights = deferred(), started = deferred()
+  const { page, runtime } = await harness('profile', async () => response(680), 'miniprogram', {
+    getCustomerBenefits: () => { started.resolve(); return rights.promise },
+  })
+  let principalId = 'first'
+  runtime.getStorageSync = key => key === 'mbox.wechat.identity.principal.v1' ? { principalId } : ''
+  const load = page.load()
+  await started.promise
+  principalId = 'second'
+  rights.resolve([{ quantityAvailable: 3 }])
+  await load
+  assert.equal(page.data.benefits.length, 0)
+  assert.equal(page.data.benefitCount, null)
+})
+
+test('a failed identity read keeps a protected menu intent from opening a visitor login', async () => {
+  const identity = deferred()
+  const { page, navigation } = await harness('profile', () => identity.promise)
+  const load = page.load()
+  page.openOrders()
+  identity.reject(new Error('offline'))
+  await load
+  assert.equal(page.data.identityUnavailable, true)
+  assert.equal(page.data.loginSheetVisible, false)
+  assert.deepEqual(navigation, [])
 })

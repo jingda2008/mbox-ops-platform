@@ -21,6 +21,7 @@ export interface GuestTableOrderView {
   receivableReductionMinor?:number
   receivableIncreaseMinor?:number
   settlementReviewRequired?:boolean
+  canRevokeCallContact?: boolean
   publicId: string
   tableCode?: string
   businessDate?: string
@@ -49,6 +50,7 @@ interface GuestTableOrderRow extends Record<string, unknown> {
   has_unresolved_unpaid_stop?:boolean
   quantity_facts?:GuestQuantityFacts|null
   item_note: string | null
+  has_call_contact?: boolean
   public_id: string
   round_number: number
   channel: GuestTableOrderView['channel']
@@ -200,6 +202,8 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
       LIMIT CASE WHEN $3::uuid IS NULL THEN 30 ELSE 2147483647 END
     )
     SELECT ordering.public_id, ordering.original_table_code, ordering.business_date::text, ordering.round_number,
+      ${tableSessionId === null ? `EXISTS (SELECT 1 FROM mbox.guest_order_call_contacts c
+        WHERE (c.tenant_id,c.store_id,c.order_id)=(ordering.tenant_id,ordering.store_id,ordering.id)) AS has_call_contact,` : ''}
       ordering.channel, ordering.status AS order_status,
       CASE WHEN $3::uuid IS NULL THEN 'private' ELSE 'shared' END AS visibility,
       COALESCE(ordering.created_by_customer_id IN (SELECT id FROM family), false) AS is_mine,
@@ -241,6 +245,7 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
     if (order === undefined) {
       order = {
         publicId: row.public_id,
+        ...(row.has_call_contact ? {canRevokeCallContact:true} : {}),
         round: Number(row.round_number),
         channel: row.channel,
         sourceText: orderSourceText(row.channel),

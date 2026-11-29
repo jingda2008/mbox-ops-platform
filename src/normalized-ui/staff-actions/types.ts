@@ -281,6 +281,7 @@ export type StaffTableOrderItemFulfillmentStatus =
   | 'attention'
 
 export interface StaffTableOrderDetail {
+  hasCallContact?: boolean
   originalMinor?:number
   receipts?: import('../../shared/cashier-workbench-contracts.js').OriginalReceiptSummary[]
   collectionSettled?: boolean

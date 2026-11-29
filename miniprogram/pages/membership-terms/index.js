@@ -66,6 +66,10 @@ Page({
     this.setData({ agreedToPolicies: values.indexOf('agree') >= 0 })
   },
 
+  leaveEnrollment() {
+    wx.navigateBack({ fail: () => wx.switchTab({ url: '/pages/profile/index' }) })
+  },
+
   remindAgreement() {
     wx.showToast({ title: '请先勾选同意协议与隐私政策', icon: 'none' })
   },
@@ -114,9 +118,7 @@ Page({
       wx.showToast({ title: '入会成功', icon: 'success', duration: 1200 })
       this.enrollmentNavigationTimer = setTimeout(() => {
         if (generation !== (this.pageGeneration || 0)) return
-        wx.navigateBack({
-          fail: () => wx.switchTab({ url: '/pages/profile/index' }),
-        })
+        this.leaveEnrollment()
       }, 1200)
     } catch (error) {
       if (generation !== (this.pageGeneration || 0)) return

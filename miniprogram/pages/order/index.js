@@ -1,7 +1,7 @@
 const { currentTransfer, observeTransfers } = require('../../utils/table-transfer')
 const { commandIdentityScope } = require('../../utils/recoverable-command')
 const {
-  getGuestSession, getMiniLoyaltyLedger,
+  getGuestSession, getMiniLoyaltyPolicy, getMembershipTerms, enrollMembership,
   getMenu,
   getPublicMenu,
   recommendExperience,
@@ -30,6 +30,8 @@ const { getRuntimeConfig } = require('../../config/index')
 const { parseScanValue, getTableSession, tableSessionCacheScope, rememberTableConnection } = require('../../utils/session')
 const { createTableRequestGuard, tableRequestScope } = require('../../utils/table-request-scope')
 const { randomId } = require('../../utils/id')
+const { reportCheckoutChoice } = require('../../utils/checkout-choice-report')
+const { readWechatPhoneAuthorization } = require('../../utils/wechat-phone')
 const { money, dateTime, beijingDate } = require('../../utils/format')
 const { checkoutRecommendationAttribution } = require('../../utils/recommendation-attribution')
 const { publicImageUrl } = require('../../utils/media')
@@ -88,6 +90,15 @@ function repeatedQuantityLines(lines) {
     grouped.set(line.productId, item)
   }
   return Array.from(grouped.values()).filter((item) => item.quantity > 1)
+}
+
+function invitePoints(policy, minor) {
+  if (!policy || policy.accrualPaused !== false || policy.pointsRoundingScope !== 'order'
+    || !Number.isSafeInteger(minor) || minor <= 0
+    || !Number.isSafeInteger(policy.pointsNumerator) || policy.pointsNumerator <= 0
+    || !Number.isSafeInteger(policy.pointsDenominatorMinor) || policy.pointsDenominatorMinor <= 0) return 0
+  const scaled = minor * policy.pointsNumerator
+  return Number.isSafeInteger(scaled) ? Math.floor(scaled / policy.pointsDenominatorMinor) : 0
 }
 
 function compactMoney(amount) {
@@ -713,7 +724,7 @@ Page({
     checkoutLocked: false,
     paymentResult: null,
     benefitCount: 0,
-    checkoutMemberInviteVisible: false,
+    checkoutMemberInviteVisible: false, checkoutEnrollBusy: false, checkoutEnrollMessage: '', invitePoints: 0, menuInviteAvailable: false, inviteRedemption: '', redemptionMinorPerPoint: 0, inviteSource: 'checkout',
     membershipStatus: 'unknown',
     membershipTerms: null,
     wechatNotificationPromptOptions: [],
@@ -827,10 +838,23 @@ Page({
       if (this.data.orderReady && this.data.connectionState === 'active') { wx.removeStorageSync('mbox.issued-coupon-entry-request.v1'); await this.openIssuedCouponEntry() }
       else this.setData({ error: '请先扫码确认桌台，再使用已有兑换券。' })
     }
-    const resumeScope = this.checkoutMemberReturnScope
-    this.checkoutMemberReturnScope = null
+    const resume = this.membershipDocumentReturn
+    this.membershipDocumentReturn = null
     const request = this.currentTableRequest()
-    if (resumeScope && request && request.scope === resumeScope && this.isCurrentTableRequest(request)) await this.openCheckout()
+    if (resume && request && request.scope === resume.scope && this.isCurrentTableRequest(request)) {
+      await this.loadOrderExtra('membership',request)
+      if (this.isCurrentTableRequest(request)) {
+        if (resume.source === 'menu') {
+          this.maybeInviteCheckoutMember(request, 'menu', true)
+        } else if (resume.productId) {
+          if (this.data.detailProduct && this.data.detailProduct.productId === resume.productId) {
+            this.maybeInviteCheckoutMember(request, 'product', true)
+          }
+        } else if (!this.maybeInviteCheckoutMember(request, 'checkout', true)) {
+          await this.openCheckout()
+        }
+      }
+    }
   },
 
   onShareAppMessage() {
@@ -1069,7 +1093,7 @@ Page({
     if (transfer) return this.showTableTransfer(transfer)
     const request = this.beginTableRequest(session)
     this.orderLoadStartedAt = Date.now()
-    this.setData({ menuUpdateBusy: false, orderReady: false, paymentStateReady: false, membershipStatus: 'unknown', checkoutMemberInviteVisible: false, membershipTerms: null })
+    this.setData({ menuUpdateBusy: false, orderReady: false, paymentStateReady: false, membershipStatus: 'unknown', checkoutMemberInviteVisible: false, menuInviteAvailable: false, membershipTerms: null })
     const scopeChanged = this.visibleTableScope !== request.scope
     const retainedCartScope = !scopeChanged && session.cartScope
       && this.data.connectionState === 'active' && this.cartSnapshotScope === tableSessionCacheScope()
@@ -1318,6 +1342,7 @@ Page({
         kind: 'success',
         mark: '✓',
         title: '付款成功',
+        contactOrderId: storedOrder.isMine === true ? storedOrder.publicId : '',
         copy: `已收到 ${storedPending.amountText || '本次款项'}，订单已进入本桌出品流程。`,
         canRetry: false,
       }
@@ -1415,6 +1440,9 @@ Page({
     try {
       const update = await loaders[name]()
       if (!current()) return
+      if (name === 'membership') {
+        update.menuInviteAvailable = update.membershipStatus === 'nonmember' && !!update.membershipTerms && !this.hasSeenOrderInvite()
+      }
       this.setData(update)
       if (name === 'order_checkout') rememberPresentationOptions(name, update.wechatNotificationPromptOptions)
       if (name === 'order_selection') rememberPresentationOptions(name, update.wechatOrderSelectionPromptOptions)
@@ -1512,10 +1540,12 @@ Page({
   openProductDetail(event) {
     const productId = String(event.currentTarget.dataset.id || '')
     const detailProduct = this.data.products.find((item) => item.productId === productId) || null
-    if (detailProduct) this.setData({ detailProduct:Object.assign(resetBundleChoiceSelections(detailProduct),{
+    if (!detailProduct || this.data.checkoutMemberInviteVisible) return
+    this.setData({ detailProduct:Object.assign(resetBundleChoiceSelections(detailProduct),{
         selectionSource:String(event.currentTarget.dataset.source||''), imageFailed:false,
       }),
       detailSelectionsComplete:(detailProduct.bundleChoiceGroups||[]).length===0,detailEditUnitIndex:-1 })
+    this.maybeInviteCheckoutMember(this.currentTableRequest(), 'product')
   },
   closeProductDetail() { const issued = this.data.detailProduct && this.data.detailProduct.issuedCouponBenefitId; this.setData({ detailProduct: null,detailInformationExpanded:false,detailSelectionsComplete:true,detailEditUnitIndex:-1, ...(issued ? { checkoutConfirmVisible: true, couponEntryOpen: true } : {}) }) },
   toggleDetailInformation() { this.setData({ detailInformationExpanded: !this.data.detailInformationExpanded }) },
@@ -2026,8 +2056,10 @@ Page({
     const total = Number.isSafeInteger(serverTotal) && serverTotal >= 0
       ? serverTotal
       : cart.reduce((sum, item) => sum + item.subtotalAmountMinor, 0)
+    this.inviteEligibleMinor = sharedCart && sharedCart.eligibleMenuAmountMinor
     const attribution = this.data.recommendationAttribution
     this.setData({
+      invitePoints: this.data.checkoutMemberInviteVisible ? invitePoints(this.invitePolicy,this.inviteEligibleMinor) : 0,
       cart,
       prepayment: sharedCart && sharedCart.prepayment || null,
       prepaymentAmount: this.data.prepaymentAmount || (sharedCart && sharedCart.prepayment && sharedCart.prepayment.initialFundingRequiredMinor > 0 ? (sharedCart.prepayment.initialFundingRequiredMinor / 100).toFixed(2) : ''),
@@ -2039,7 +2071,7 @@ Page({
       couponReviewRequired: cart.some(item => !item.available),
       cartExpanded: false,
       checkoutConfirmVisible: cart.length || this.data.couponEntryOpen ? this.data.checkoutConfirmVisible : false,
-      checkoutMemberInviteVisible: cart.length ? this.data.checkoutMemberInviteVisible : false,
+      checkoutMemberInviteVisible: this.data.checkoutMemberInviteVisible && (this.data.inviteSource !== 'checkout' || cart.length > 0),
       cartVersion: sharedCart ? Number(sharedCart.version || 0) : this.data.cartVersion,
       cartGeneration: sharedCart ? Number(sharedCart.generation || 0) : this.data.cartGeneration,
       cartWritesFrozen: Boolean(sharedCart && sharedCart.guestWritesFrozen),
@@ -2220,42 +2252,118 @@ Page({
     this.loadCheckoutUpgrade()
   },
 
-  maybeInviteCheckoutMember(request) {
+  hasSeenOrderInvite() {
+    const key = 'mbox.order.membership-invite.v1:' + commandIdentityScope()
+    const scope = tableSessionCacheScope()
+    if (this.lastOrderInvite === key + ':' + scope) return true
+    try { return wx.getStorageSync(key) === scope } catch (_) { return false }
+  },
+
+  openMenuMembershipInvite() {
+    this.maybeInviteCheckoutMember(this.currentTableRequest(), 'menu')
+  },
+
+  maybeInviteCheckoutMember(request, source = 'checkout', resume = false) {
     if (!request || !this.isCurrentTableRequest(request) || this.data.membershipStatus !== 'nonmember'
-      || !this.data.membershipTerms || !this.data.cart.length || this.data.checkoutLocked
-      || this.checkoutMemberInvitedScope === request.scope) return false
-    this.checkoutMemberInvitedScope = request.scope
-    this.setData({ checkoutMemberInviteVisible: true, checkoutConfirmVisible: false, cartExpanded: false, inviteRuleDisplay: null })
-    void this.loadInviteEarningPolicy(request)
+      || !this.data.membershipTerms || !this.data.orderReady || this.data.connectionState !== 'active'
+      || this.data.cartWritesFrozen || this.data.checkoutLocked || (source === 'checkout' && !this.data.cart.length)) return false
+    if (this.data.checkoutMemberInviteVisible || (!resume && this.hasSeenOrderInvite())) return false
+    if (!resume) {
+      const key = 'mbox.order.membership-invite.v1:' + commandIdentityScope()
+      const scope = tableSessionCacheScope()
+      this.lastOrderInvite = key + ':' + scope
+      try { wx.setStorageSync(key, scope) } catch (_) { /* This page still remembers the invitation. */ }
+      this.checkoutInviteFunnelScope = request.scope
+      this.membershipInviteScene = {product:'product_membership',menu:'menu_membership',checkout:'membership'}[source]
+      reportCheckoutChoice(this.membershipInviteScene,'shown')
+    }
+    this.setData({ checkoutMemberInviteVisible: true, checkoutConfirmVisible: false, cartExpanded: false,
+      checkoutEnrollMessage: '', checkoutEnrollBusy: false, checkoutStaleTermsVersion: 0, menuInviteAvailable: false, invitePoints: 0, inviteSource: source, inviteRedemption: '' })
+    void this.loadCheckoutEarningPolicy(request)
     return true
   },
 
-  async loadInviteEarningPolicy(request) {
+  async loadCheckoutEarningPolicy(request) {
+    if (!request || !this.isCurrentTableRequest(request)) return
+    this.invitePolicy = null
+    this.setData({invitePoints: 0, inviteRedemption: '', redemptionMinorPerPoint: 0})
     try {
-      const {ruleDisplay} = await getMiniLoyaltyLedger()
-      if (this.data.checkoutMemberInviteVisible && this.isCurrentTableRequest(request)
-        && ruleDisplay) {
-        this.setData({inviteRuleDisplay: ruleDisplay})
-      }
-    } catch { /* Joining and checkout also work when the points rules are unavailable. */ }
+      const {earningPolicy, ruleDisplay} = await getMiniLoyaltyPolicy()
+      if (!this.data.checkoutMemberInviteVisible || !this.isCurrentTableRequest(request)) return
+      this.invitePolicy = earningPolicy
+      const redemption = earningPolicy && earningPolicy.redemptionPaused === false && ruleDisplay
+      const rate = redemption && redemption.redemptionMinorPerPoint
+      this.setData({invitePoints: invitePoints(earningPolicy, this.inviteEligibleMinor),
+        inviteRedemption: redemption && redemption.redemption || '',
+        redemptionMinorPerPoint: Number.isSafeInteger(rate) && rate > 0 ? rate : 0})
+    } catch (_) { /* The invitation works without an estimate. */ }
   },
   keepCheckoutMemberInviteOpen() {},
 
   async skipCheckoutMembership() {
-    if (!this.data.checkoutMemberInviteVisible) return
-    this.setData({ checkoutMemberInviteVisible: false })
-    await this.openCheckout()
+    if (!this.data.checkoutMemberInviteVisible || this.data.checkoutEnrollBusy) return
+    reportCheckoutChoice(this.membershipInviteScene,'skipped')
+    await this.resumeAfterMembershipInvite()
   },
 
-  joinFromCheckout() {
-    const request = this.currentTableRequest()
-    if (!this.data.checkoutMemberInviteVisible || !request || !this.isCurrentTableRequest(request)) return
-    this.checkoutMemberReturnScope = request.scope
+  async resumeAfterMembershipInvite() {
     this.setData({ checkoutMemberInviteVisible: false })
-    wx.navigateTo({
-      url: '/pages/membership-terms/index?source=mini_menu&action=enroll',
-      fail: () => { this.checkoutMemberReturnScope = null; this.openCheckout() },
-    })
+    if (this.data.inviteSource === 'checkout') await this.openCheckout()
+  },
+
+  readCheckoutMembershipDocument(event) {
+    const request = this.currentTableRequest()
+    if (!this.data.checkoutMemberInviteVisible || this.data.checkoutEnrollBusy || !this.isCurrentTableRequest(request)) return
+    this.membershipDocumentReturn = {scope: request.scope, source: this.data.inviteSource,
+      productId: this.data.inviteSource === 'product' && this.data.detailProduct && this.data.detailProduct.productId}
+    const url = event.currentTarget.dataset.document === 'privacy' ? '/pages/privacy/index' : '/pages/membership-terms/index?source=mini_menu&action=view'
+    wx.navigateTo({url, fail: () => { this.membershipDocumentReturn = null }})
+  },
+
+  async refreshCheckoutTerms() {
+    const request = this.currentTableRequest()
+    if (!this.data.checkoutMemberInviteVisible || !this.data.checkoutStaleTermsVersion || !this.isCurrentTableRequest(request)) return
+    const rejectedVersion = this.data.checkoutStaleTermsVersion
+    const current = () => this.isCurrentTableRequest(request) && this.data.checkoutMemberInviteVisible && this.data.checkoutStaleTermsVersion === rejectedVersion
+    try {
+      const terms = await getMembershipTerms()
+      if (!current()) return
+      if (!terms || !terms.version || terms.version === rejectedVersion) throw new Error()
+      this.setData({ membershipTerms: terms, checkoutStaleTermsVersion: 0, checkoutEnrollMessage: '协议已更新，请阅读后重新确认加入。' })
+    } catch (_) {
+      if (current()) this.setData({ checkoutEnrollMessage: '新版协议暂未读到，可以重试或先继续点单。' })
+    }
+  },
+
+  async joinFromCheckout(event) {
+    const request = this.currentTableRequest()
+    const terms = this.data.membershipTerms
+    if (!this.data.checkoutMemberInviteVisible || this.data.checkoutEnrollBusy || this.data.checkoutStaleTermsVersion || !terms || !this.isCurrentTableRequest(request)) return
+    const {code,message} = readWechatPhoneAuthorization(event, '已取消授权，你可以直接下单。')
+    if (!code) {
+      if (/deny|cancel/i.test(String(event && event.detail && event.detail.errMsg || ''))) {
+        reportCheckoutChoice(this.membershipInviteScene,'declined')
+        await this.resumeAfterMembershipInvite()
+      } else this.setData({checkoutEnrollMessage:message})
+      return
+    }
+    this.setData({checkoutEnrollBusy:true,checkoutEnrollMessage:''})
+    try {
+      const result = await enrollMembership(terms.version,'mini_menu',code)
+      if (!this.isCurrentTableRequest(request) || !this.data.checkoutMemberInviteVisible) return
+      if (!result || !result.membership) throw new Error('暂时无法确认会员状态，请重试')
+      reportCheckoutChoice(this.membershipInviteScene,'joined')
+      this.setData({membershipStatus:'member'})
+      wx.showToast({title:'已加入会员',icon:'success'})
+      await this.resumeAfterMembershipInvite()
+    } catch (error) {
+      if (this.isCurrentTableRequest(request)) this.setData({
+        checkoutEnrollMessage: customerErrorMessage(error,'暂时无法加入，请稍后再试。'),
+        checkoutStaleTermsVersion: error && error.code === 'MEMBERSHIP_TERMS_STALE' ? terms.version : 0,
+      })
+    } finally {
+      if (this.isCurrentTableRequest(request)) this.setData({checkoutEnrollBusy:false})
+    }
   },
 
   issuedCouponAttemptStorageKey() {
@@ -2570,12 +2678,16 @@ Page({
         submitMeasured = true
         if (!this.isCurrentTableRequest(tableRequest)) return
         const data = result.data || result
+        if (this.checkoutInviteFunnelScope && this.checkoutInviteFunnelScope === tableRequest.scope && data.order && data.order.publicId) {
+          this.checkoutInviteFunnelScope = null
+          reportCheckoutChoice(this.membershipInviteScene,'order_submitted')
+        }
         if ((data.prepaymentSettlement === true && data.payment === null) || ((data.pointsSettlement === true || data.channelSettlement === true) && data.payment === null && data.settlement && data.settlement.payableAmountMinor === 0)) {
           wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
           wx.removeStorageSync(PENDING_PAYMENT_KEY)
           this.updateCart([], data.sharedCart || null)
           this.invalidateCheckoutCoupons(false, false)
-          this.setData({ pendingPayment: null, checkoutLocked: false, success: data.prepaymentSettlement ? '余额支付成功' : data.channelSettlement ? '优惠已抵扣' : '积分结账成功', paymentResult: { kind: 'success', mark: '✓', title: data.prepaymentSettlement ? '余额支付成功' : data.channelSettlement ? '优惠已抵扣' : '积分结账成功', copy: data.prepaymentSettlement ? '已从本桌余额扣款，订单已送出。' : data.channelSettlement ? '订单已送出，本单无需付款。' : '已使用 ' + data.pointsUsed + ' 积分，订单已送出。', canRetry: false } })
+          this.setData({ pendingPayment: null, checkoutLocked: false, success: data.prepaymentSettlement ? '余额支付成功' : data.channelSettlement ? '优惠已抵扣' : '积分结账成功', paymentResult: { kind: 'success', contactOrderId: data.order && data.order.publicId, mark: '✓', title: data.prepaymentSettlement ? '余额支付成功' : data.channelSettlement ? '优惠已抵扣' : '积分结账成功', copy: data.prepaymentSettlement ? '已从本桌余额扣款，订单已送出。' : data.channelSettlement ? '订单已送出，本单无需付款。' : '已使用 ' + data.pointsUsed + ' 积分，订单已送出。', canRetry: false } })
           return
         }
         const pendingPayment = {
@@ -2956,6 +3068,7 @@ Page({
         kind: 'success',
         mark: '✓',
         title: '付款成功',
+        contactOrderId: order.isMine === true ? order.publicId : '',
         copy: `已收到 ${pendingPayment.amountText}，订单已进入本桌出品流程。`,
         canRetry: false,
       }

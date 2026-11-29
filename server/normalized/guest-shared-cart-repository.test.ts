@@ -193,6 +193,7 @@ integration('GuestSharedCartRepository PostgreSQL authority', () => {
     ))
     expect(changed).toMatchObject({
       version: 1,
+      eligibleMenuAmountMinor: 5600,
       totalAmountMinor: 5600,
       currency: 'CNY',
       lines: [{ productId, quantity: 2, unitPriceMinor: 2800, subtotalAmountMinor: 5600, available: true }],

@@ -257,7 +257,7 @@ export const NORMALIZED_LOG_REDACTION_PATHS = Object.freeze([
   'payment.publicKey',
 ])
 
-export const NORMALIZED_MIN_SCHEMA_VERSION = '385'
+export const NORMALIZED_MIN_SCHEMA_VERSION = '386'
 export const NORMALIZED_INJECTABLE_PLUGIN_PORTS = Object.freeze([
   'customer-table-side',
 ] as const)
@@ -750,6 +750,7 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
             alipay: alipayPhoneAuthorization,
           }))
     instance.register(memberReportApiPlugin,{prefix:'/api',transactions,protection:activityContactProtection,resolveStaffContext:staffReservationContext})
+    const orderContactPhone = options.recoveryPhoneAuthorization ?? wechatPhoneAuthorization
     const membershipPhoneProtection = createMembershipRecoveryPhoneProtector(activityContactProtection)
     const membershipRecovery = new MembershipRecoveryService(
       transactions,
@@ -780,6 +781,7 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
       createOrderRepository: transaction => new OrderRepository(transaction),
     })
     instance.register(commerceKdsApiPlugin, {
+      orderContactProtection: activityContactProtection,
       threeScreenWorkflowEnabled:options.config.threeScreenWorkflowEnabled===true,
       quantityActionsEnabled:(options.quantityAfterSalesEnabled ?? options.config.quantityAfterSalesEnabled)===true,
       prefix: '/api',
@@ -959,6 +961,7 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
     })
     instance.register(websiteMenuApiPlugin, { prefix: "/api", transactions, scope })
     instance.register(guestCommerceServiceApiPlugin, {
+      ...(orderContactPhone && {orderCallContact: {phone: orderContactPhone, protection: activityContactProtection}}),
       prefix: '/api',
       transactions,
       commandExecutor,

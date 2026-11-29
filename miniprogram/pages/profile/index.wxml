@@ -22,18 +22,15 @@
       </view>
     </view>
 
-    <view wx:else class="identity-card">
-      <view class="identity-main" bindtap="onIdentityTap" hover-class="identity-main--hover">
-        <image class="identity-avatar" src="{{avatarUrl || '/assets/brand/mbox-logo-badge.png'}}" mode="aspectFill" />
-        <view class="identity-copy">
-          <view class="identity-name-row">
-            <text class="identity-name">访客</text>
-          </view>
-          <text class="identity-sub">加入会员，解锁积分、权益与超嗨活动</text>
-        </view>
+    <button wx:else class="identity-card" bindtap="focusJoinInvitation" hover-class="identity-card--pressed" aria-label="访客，加入 M-BOX 会员，查看积分和优惠券">
+      <image class="identity-avatar" src="{{avatarUrl || '/assets/brand/mbox-logo-badge.png'}}" mode="aspectFill" aria-hidden="true" />
+      <view class="identity-main">
+        <text class="identity-account">访客</text>
+        <text class="identity-name">加入 M-BOX 会员</text>
+        <text class="identity-sub">查看积分、优惠券和会员活动</text>
       </view>
-      <button class="identity-action" bindtap="focusJoinInvitation">邀请加入</button>
-    </view>
+      <view class="identity-arrow" aria-hidden="true"><view></view></view>
+    </button>
 
     <button wx:if="{{!membership}}" class="panel order-history-entry" bindtap="openOrderHistory"><view><text>我的已付订单</text><text>查看菜品与收款明细</text></view><text>›</text></button>
     <view class="metric-card">
@@ -75,6 +72,7 @@
       <text wx:if="{{membership.pendingRecoveryPoints > 0}}" class="progress-warn">当前有 {{membership.pendingRecoveryPoints}} 积分欠额；新到账积分会优先冲抵</text>
     </view>
 
+  </block>
     <view class="module-card service-module">
       <text class="module-eyebrow">服务</text>
       <text class="module-title">我的服务</text>
@@ -82,7 +80,7 @@
         <view class="service-chip" bindtap="openOrders" hover-class="service-chip--hover" role="button">
           <view class="service-chip__face"><image class="service-chip__icon" src="/assets/tabbar/order-active.png" mode="aspectFit" /><view class="service-chip__copy"><text>我的订单</text><text>查看本人点单记录</text></view><text class="service-chip__arrow">›</text></view>
         </view>
-        <navigator wx:if="{{membership}}" class="service-chip" url="/pages/table-tickets/index?view=mine" hover-class="service-chip--hover">
+        <navigator wx:if="{{!loading && !identityUnavailable && membership}}" class="service-chip" url="/pages/table-tickets/index?view=mine" hover-class="service-chip--hover">
           <view class="service-chip__face"><image class="service-chip__icon" src="/assets/tabbar/community-active.png" mode="aspectFit" /><view class="service-chip__copy"><text>我的凭证</text><text>票号与桌位安排</text></view><text class="service-chip__arrow">›</text></view>
         </navigator>
         <view class="service-chip" bindtap="openReservations" hover-class="service-chip--hover" role="button">
@@ -100,12 +98,13 @@
         <view class="service-chip" bindtap="openContact" hover-class="service-chip--hover" role="button">
           <view class="service-chip__face"><image class="service-chip__icon service-chip__icon--badge" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" /><view class="service-chip__copy"><text>联系我们</text><text>门店客服</text></view><text class="service-chip__arrow">›</text></view>
         </view>
-        <view wx:if="{{membershipTerms}}" class="service-chip" bindtap="openMembershipBenefits" hover-class="service-chip--hover" role="button">
+        <view wx:if="{{!loading && !identityUnavailable && membershipTerms}}" class="service-chip" bindtap="openMembershipBenefits" hover-class="service-chip--hover" role="button">
           <view class="service-chip__face"><image class="service-chip__icon service-chip__icon--badge" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" /><view class="service-chip__copy"><text>会员权益</text><text>等级与规则</text></view><text class="service-chip__arrow">›</text></view>
         </view>
       </view>
     </view>
 
+  <block wx:if="{{!loading && !error && !identityUnavailable}}">
     <view wx:if="{{membership}}" class="account-footer">
       <button class="logout-button" loading="{{logoutBusy}}" bindtap="logoutMember">退出登录</button>
     </view>
@@ -205,44 +204,37 @@
     <text class="profile-legal-link" bindtap="showMembershipTerms">用户服务协议</text>
     <text class="profile-legal-link" bindtap="openPrivacy">隐私政策</text>
   </view>
-  <view wx:if="{{loginSheetVisible}}" class="login-sheet-mask" bindtap="closeLoginSheet">
-    <scroll-view scroll-y class="login-sheet" catchtap="noop">
-      <button class="login-sheet__close compact-icon-action" aria-label="关闭登录" bindtap="closeLoginSheet">×</button>
-      <text class="login-sheet__kicker">M-BOX 会员</text>
-      <text class="login-sheet__title">邀请加入 M-BOX 会员</text>
-      <text class="login-sheet__copy">勾选协议后，授权微信手机号即可加入并享受积分、优惠券与活动资格。</text>
-      <image class="login-sheet__logo" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" aria-label="M-BOX" />
-      <checkbox-group bindchange="onAgreementChange">
-        <label class="login-agree">
-          <checkbox value="agree" checked="{{agreedToPolicies}}" color="#315d46" />
-          <text class="login-agree-text">我已阅读并同意</text>
-          <text class="login-agree-link" catchtap="showMembershipTerms">《用户服务协议》</text>
-          <text class="login-agree-text">与</text>
-          <text class="login-agree-link" catchtap="openPrivacy">《隐私政策》</text>
-        </label>
-      </checkbox-group>
-      <view class="login-actions">
-        <button
-          wx:if="{{agreedToPolicies}}"
-          class="login-action-link login-action-link--primary wx-phone-button"
-          open-type="getPhoneNumber"
-          bindgetphonenumber="quickLoginAndEnroll"
-          hover-class="none"
-          loading="{{busy}}"
-        >确定加入并授权手机号</button>
-        <button wx:else class="login-action-link login-action-link--primary login-action-link--pending" bindtap="remindAgreement">确定加入并授权手机号</button>
-        <button
-          wx:if="{{agreedToPolicies}}"
-          class="login-action-link wx-phone-button"
-          open-type="getPhoneNumber"
-          bindgetphonenumber="recoverMembership"
-          hover-class="none"
-          loading="{{recoveryBusy}}"
-        >找回原会员</button>
-        <button wx:else class="login-action-link login-action-link--pending" bindtap="remindAgreement">找回原会员</button>
+  <view wx:if="{{loginSheetVisible}}" class="login-sheet-mask" style="bottom: {{(customTabBarHeight || 50) + 1}}px" bindtap="closeLoginSheet">
+    <scroll-view scroll-y class="login-sheet-scroll">
+      <view class="login-sheet-frame" style="min-height: calc(100vh - {{(customTabBarHeight || 50) + 1}}px)">
+        <view class="login-sheet" catchtap="noop">
+          <button class="login-sheet__close compact-icon-action" aria-label="关闭登录" bindtap="closeLoginSheet">×</button>
+          <view class="membership-invite-heading">
+            <image class="membership-invite-mark" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" aria-hidden="true" />
+            <text class="login-sheet__title">邀请加入 M-BOX 会员</text>
+          </view>
+          <text class="login-sheet__copy">用微信手机号加入，积分和优惠券随时可查。</text>
+          <checkbox-group bindchange="onAgreementChange">
+            <label class="login-agree">
+              <checkbox value="agree" checked="{{agreedToPolicies}}" color="#315d46" />
+              <text class="login-agree-text">我已阅读并同意</text>
+              <text class="login-agree-link" catchtap="showMembershipTerms">《用户服务协议》</text>
+              <text class="login-agree-text">与</text>
+              <text class="login-agree-link" catchtap="openPrivacy">《隐私政策》</text>
+            </label>
+          </checkbox-group>
+
+          <text wx:if="{{recoveryMessage}}" class="login-recovery-note">{{recoveryMessage}}</text>
+          <text wx:if="{{loginError}}" class="login-recovery-note login-recovery-note--error" role="alert">{{loginError}}</text>
+          <view class="membership-actions">
+            <button class="membership-action-secondary" bindtap="closeLoginSheet">暂不加入</button>
+            <button wx:if="{{agreedToPolicies}}" class="membership-action-primary wx-phone-button" open-type="getPhoneNumber" bindgetphonenumber="quickLoginAndEnroll" loading="{{busy}}" hover-class="none">授权手机号并加入</button>
+            <button wx:else class="membership-action-primary" bindtap="remindAgreement">授权手机号并加入</button>
+          </view>
+          <button wx:if="{{agreedToPolicies}}" class="login-action-link login-recover-link wx-phone-button" open-type="getPhoneNumber" bindgetphonenumber="recoverMembership" loading="{{recoveryBusy}}" hover-class="none">找回原会员</button>
+          <button wx:else class="login-action-link login-recover-link" bindtap="remindAgreement">找回原会员</button>
+        </view>
       </view>
-      <text wx:if="{{recoveryMessage}}" class="login-recovery-note">{{recoveryMessage}}</text>
-      <text wx:if="{{error}}" class="login-recovery-note login-recovery-note--error">{{error}}</text>
     </scroll-view>
   </view>
 </view>

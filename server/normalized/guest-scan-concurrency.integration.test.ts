@@ -1,3 +1,4 @@
+import {hashOpaqueToken} from './staff-session-repository.js'
 import {createNormalizedApp} from './normalized-app.js'
 import {loadNormalizedRuntimeConfig} from './normalized-runtime-config.js'
 import { randomUUID } from 'node:crypto'
@@ -74,6 +75,97 @@ integration('guest scans preserve identity and location under contention', () =>
     await admin.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','fixture',1600,1600,now()-interval '1 day',now()+interval '1 year')",[tenantId,storeId,membership,customer])
     return membership
   }
+  it('saves a consenting guest phone for one paid order and allows restricted after-sales contact until withdrawal',async () => {
+    const f = await fixture(1,2), table = f.tables[0]!, owner = f.customers[0]!
+    const { tenantId,storeId } = f.scope
+    const config = loadNormalizedRuntimeConfig({NODE_ENV:'test',DATABASE_URL:runtimeUrl,MBOX_TENANT_ID:tenantId,
+      MBOX_STORE_ID:storeId,MBOX_NORMALIZED_SECRET:secret,MBOX_GUEST_PAYMENT_MODE:'simulation'})
+    let exchanges = 0
+    const app = await createNormalizedApp({config:{...config,startWorkers:false},logger:false,
+      recoveryPhoneAuthorization:{verify:async ({customerId,provider,authorizationCode}) => {
+        expect([customerId,provider,authorizationCode]).toEqual([owner,'wechat','test-one-use-code'])
+        exchanges++
+        return {e164Phone:'+8613800000000',providerReference:'fixture',verifiedAt:new Date().toISOString()}
+      }}})
+    try {
+      const headers = await Promise.all(f.customers.map(async customerId => {
+        const deviceFingerprint = 'device-'+customerId
+        const scan = await service.scanTable({scope:f.scope,businessDate:f.businessDate,customerId,deviceFingerprint,tableQrToken:table.token})
+        if (scan.status!=='active') throw new Error('expected active table')
+        return {'x-mbox-guest-session':scan.sessionToken,'x-mbox-guest-device':deviceFingerprint}
+      }))
+      const id=randomUUID(), url='/api/guest/orders/'+id+'/call-contact'
+      const call=(who:number,post=false)=>app.app.inject({method:post?'POST':'GET',url,headers:headers[who]!,
+        ...(post?{payload:{phoneAuthorizationCode:'test-one-use-code'}}:{})})
+      await admin.query(`INSERT INTO mbox.orders(id,tenant_id,store_id,table_session_id,public_id,channel,status,payment_status,
+        subtotal_amount_minor,total_amount_minor,created_by_customer_id,submitted_at)
+        VALUES($1::uuid,$2,$3,$4,$1::text,'guest_qr','submitted','unpaid',500,500,$5,clock_timestamp())`,[id,tenantId,storeId,table.sessionId,owner])
+      const product=randomUUID()
+      await admin.query("INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station,inventory_control_mode) VALUES($1,$2,$3,'CALL','饮品','drink','none','not_managed')",[product,tenantId,storeId])
+      await admin.query(`INSERT INTO mbox.order_items(tenant_id,store_id,order_id,product_id,quantity,unit_price_minor,total_amount_minor,fulfillment_station,product_snapshot)
+        VALUES($1,$2,$3,$4,1,500,500,'none','{"name":"饮品"}')`,[tenantId,storeId,id,product])
+      expect((await call(0)).json().data).toEqual({available:false,authorized:false})
+      await admin.query(`INSERT INTO mbox.payments(tenant_id,store_id,order_id,public_id,provider,provider_transaction_id,method,amount_minor,currency,status,succeeded_at)
+        VALUES($1,$2,$3,$4,'simulation',$4,'native_qr',500,'CNY','succeeded',clock_timestamp())`,[tenantId,storeId,id,randomUUID()])
+      const eligible=await call(0)
+      expect(eligible.json().data,eligible.body).toEqual({available:true,authorized:false})
+      expect((await call(1,true)).statusCode).toBe(409)
+      expect((await call(0,true)).json().data).toEqual({authorized:true})
+      expect((await call(0,true)).json().data).toEqual({authorized:true})
+      expect(exchanges).toBe(1)
+      expect((await call(0)).json().data).toEqual({available:true,authorized:true})
+      expect((await call(1)).json().data).toEqual({available:false,authorized:false})
+      const counts=await admin.query('SELECT (SELECT count(*) FROM mbox.guest_order_call_contacts WHERE order_id=$1) AS contacts,(SELECT count(*) FROM mbox.customer_memberships WHERE customer_id=$2) AS memberships',[id,owner])
+      expect(counts.rows[0]).toEqual({contacts:'1',memberships:'0'})
+      const employee=randomUUID(), role=randomUUID(), credential=randomUUID(), lease=randomUUID(), token=randomUUID()
+      await admin.query("INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1,$2,$3,'contact-test','本桌服务员')",[employee,tenantId,storeId])
+      await admin.query("INSERT INTO mbox.roles(id,tenant_id,store_id,code,name) VALUES($1,$2,$3,'CALL_TEST','服务员')",[role,tenantId,storeId])
+      await admin.query("INSERT INTO mbox.employee_roles(tenant_id,store_id,employee_id,role_id,starts_at) VALUES($1,$2,$3,$4,now()-interval '1 hour')",[tenantId,storeId,employee,role])
+      const permission=await admin.query("INSERT INTO mbox.staff_permission_definitions(tenant_id,store_id,code,name,category) VALUES($1,$2,'service.execute','服务','operations') ON CONFLICT(tenant_id,store_id,code) DO UPDATE SET name=EXCLUDED.name RETURNING id",[tenantId,storeId])
+      await admin.query("INSERT INTO mbox.role_permission_assignments(tenant_id,store_id,role_id,permission_id) VALUES($1,$2,$3,$4)",[tenantId,storeId,role,permission.rows[0].id])
+      await admin.query("INSERT INTO mbox.store_daily_credentials(id,tenant_id,store_id,business_date,credential_hash,valid_from,valid_until,configured_by_employee_id) VALUES($1,$2,$3,$4,'scrypt$fixture',now()-interval '1 hour',now()+interval '8 hours',$5)",[credential,tenantId,storeId,f.businessDate,employee])
+      await admin.query("INSERT INTO mbox.store_device_access_leases(id,tenant_id,store_id,daily_credential_id,business_date,device_key_hash,lease_token_hash,issued_at,expires_at) VALUES($1,$2,$3,$4,$5,repeat('a',64),repeat('b',64),now()-interval '1 hour',now()+interval '8 hours')",[lease,tenantId,storeId,credential,f.businessDate])
+      await admin.query("INSERT INTO mbox.staff_sessions(tenant_id,store_id,employee_id,device_access_lease_id,session_token_hash,issued_at,expires_at,online_lease_until) VALUES($1,$2,$3,$4,$5,now(),now()+interval '6 hours',now()+interval '30 minutes')",[tenantId,storeId,employee,lease,hashOpaqueToken(token)])
+      const viewContact=()=>app.app.inject({method:'POST',url:`/api/commerce/table-sessions/${table.sessionId}/orders/${id}/call-contact`,headers:{authorization:'Bearer '+token},payload:{}})
+      expect((await viewContact()).statusCode).toBe(403)
+      await admin.query("INSERT INTO mbox.table_assignments(tenant_id,store_id,table_id,employee_id,role_id,reason) VALUES($1,$2,$3,$4,$5,'本桌服务')",[tenantId,storeId,table.tableId,employee,role])
+      const revealed=await viewContact()
+      expect(revealed.json().data,revealed.body).toEqual({contact:'+8613800000000'})
+      expect(revealed.headers['cache-control']).toBe('no-store')
+      expect((await admin.query("SELECT actor_employee_id FROM mbox.audit_events WHERE object_id=$1 AND action='order.call_contact.viewed'",[id])).rows).toEqual([{actor_employee_id:employee}])
+      await admin.query("UPDATE mbox.orders SET status='completed',completed_at=clock_timestamp() WHERE id=$1",[id])
+      const stored = await admin.query('SELECT * FROM mbox.guest_order_call_contacts WHERE order_id=$1',[id])
+      expect(stored.rows).toHaveLength(1)
+      expect(stored.rows[0].encrypted_contact.toString()).not.toContain('13800000000')
+      expect((await call(0,true)).statusCode).toBe(409)
+      expect((await viewContact()).statusCode).toBe(404)
+      const historical = (action?:string) => app.app.inject({method:'POST',
+        url:`/api/commerce/orders/${id}/after-sales-call-contact`,headers:{authorization:'Bearer '+token},payload:action?{action}:{}})
+      expect((await historical()).statusCode).toBe(403)
+      for (const perm of ['order.history.all','refund.request']) {
+        const definition=await admin.query("INSERT INTO mbox.staff_permission_definitions(tenant_id,store_id,code,name,category) VALUES($1,$2,$3,$3,'operations') ON CONFLICT(tenant_id,store_id,code) DO UPDATE SET name=EXCLUDED.name RETURNING id",[tenantId,storeId,perm])
+        await admin.query('INSERT INTO mbox.role_permission_assignments(tenant_id,store_id,role_id,permission_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[tenantId,storeId,role,definition.rows[0].id])
+      }
+      expect((await historical()).json().data).toEqual({contact:'+8613800000000'})
+      const selfHeaders=await Promise.all(f.customers.map(async customer=>{
+        const session=randomUUID(), device='device-'+customer
+        await admin.query(`INSERT INTO mbox.reservation_guest_sessions(tenant_id,store_id,customer_id,token_hash,device_hash,identity_provider,identity_subject_hash,scopes,issued_at,expires_at)
+          VALUES($1,$2,$3,$4,$5,'anonymous',$4,ARRAY['guest.reservation.read'],now(),now()+interval '1 hour')`,[tenantId,storeId,customer,hashOpaqueToken(session),hashOpaqueToken(device)])
+        return {'x-mbox-reservation-session':session,'x-mbox-guest-device':device}
+      }))
+      const history=()=>app.app.inject({method:'GET',url:'/api/public/mini/customer/orders',headers:selfHeaders[0]!})
+      const revoke=(who:number)=>app.app.inject({method:'DELETE',url:`/api/public/mini/customer/orders/${id}/call-contact`,headers:selfHeaders[who]!})
+      const receipt=await history()
+      expect(receipt.json().data,receipt.body).toEqual([expect.objectContaining({publicId:id,canRevokeCallContact:true})])
+      expect((await revoke(1)).statusCode).toBe(200)
+      expect((await historical()).statusCode).toBe(200)
+      expect((await revoke(0)).statusCode).toBe(200)
+      expect((await historical()).statusCode).toBe(404)
+      expect((await revoke(0)).statusCode).toBe(200)
+      expect((await history()).json().data[0]).not.toHaveProperty('canRevokeCallContact')
+
+    } finally {await app.app.close()}
+  })
   it.each(['VIP7', 'VIP8'])('%s can place a second order after quote notes or an upgrade lock wait', async name => {
     const f = await fixture(1, 1)
     const { tenantId, storeId } = f.scope

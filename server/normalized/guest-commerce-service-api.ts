@@ -1,3 +1,6 @@
+import { findCallableGuestOrder, saveOrderCallContact } from './guest-order-call-contact.js'
+import type { ActivityContactProtectionKeyring } from './personal-contact-protection.js'
+import type { MembershipRecoveryPhoneAuthorizationPort } from './membership-recovery-service.js'
 import {DiningTicketRequiredError} from './ticket-dining-session.js'
 import {adoptAssistedPoints,readAssistedPoints} from './assisted-points-proposal.js'
 import { NativeCommandNotCommittedError } from './command-executor.js'
@@ -119,6 +122,7 @@ import type {
 export type GuestCheckoutPaymentMode = 'wechat_jsapi' | 'alipay_jsapi' | 'wechat_native_qr' | 'simulation'
 
 export interface GuestCommerceServiceApiOptions {
+  orderCallContact?: { phone: MembershipRecoveryPhoneAuthorizationPort; protection: ActivityContactProtectionKeyring }
   transactions: Pick<ScopedPostgresTransactionRunner, 'run'>
   commandExecutor: Pick<NormalizedCommandExecutor, 'execute'>
   commerce: Pick<CommerceCommandService, 'submitOrder'>
@@ -312,6 +316,31 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
       checkoutResponse(orderExecution, payment, paymentMode, providerAction),
     )
   }))
+
+  app.route<{Params:{orderId:string};Body:{phoneAuthorizationCode?:unknown}}>({
+    method: ['GET','POST'], url: '/guest/orders/:orderId/call-contact',
+    handler: async (request,reply) => handleRoute(reply,async () => {
+      reply.header('cache-control','no-store')
+      const guest = await requireTableContext(options,request,'guest.session.read')
+      const id = request.params.orderId
+      const service = options.orderCallContact
+      const lookup = (tx: ScopedTransaction) => findCallableGuestOrder(tx,guest,id)
+      const order = service && id.length <= 128 ? await options.transactions.run(guest.scope,lookup) : null
+      if (request.method==='GET') return reply.send({data:{available:Boolean(order),authorized:Boolean(order?.authorized)}})
+      if (!service || !order) throw new GuestApiRequestError('ORDER_CONTACT_UNAVAILABLE','本单暂不能留联系电话',409)
+      if (!order.authorized) {
+        const code = request.body?.phoneAuthorizationCode
+        if (typeof code!=='string' || code.length<8 || code.length>512) throw new GuestApiRequestError('PHONE_CODE_INVALID','请重新点击授权手机号',400)
+        const proof = await service.phone.verify({authorizationCode:code,customerId:guest.customerId,provider:'wechat'})
+        await options.transactions.run(guest.scope,async tx => {
+          const current = await lookup(tx)
+          if (!current) throw new GuestApiRequestError('ORDER_CONTACT_ENDED','订单已变化，未保存手机号',409)
+          if (!current.authorized) await saveOrderCallContact(tx,current.id,proof.e164Phone,service.protection)
+        })
+      }
+      return reply.send({data:{authorized:true}})
+    }),
+  })
 
   app.get('/guest/orders/table', async (request, reply) => handleRoute(reply, async () => {
     const context = await requireTableContext(options, request, 'guest.session.read')
@@ -2035,6 +2064,7 @@ function publicSharedCart(cart: GuestSharedCart) {
     ...(cart.prepayment?{prepayment:{...cart.prepayment}}:{}),
     ...(cart.ticketRequired ? {ticketRequired:true} : {}),
     ...(cart.minimumSpend ? {minimumSpend: {...cart.minimumSpend}} : {}),
+    ...(cart.eligibleMenuAmountMinor !== undefined ? {eligibleMenuAmountMinor:cart.eligibleMenuAmountMinor} : {}),
     cartPublicId: cart.publicId,
     generation: cart.generation,
     version: cart.version,

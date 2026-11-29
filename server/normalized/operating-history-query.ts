@@ -12,13 +12,15 @@ export interface OperatingHistoryFilter { businessDate: string; endDate?: string
   workKind?:'prepared'|'delivered'; workEmployeeId?:string; workStations?:string[];
   sharedDeliveryScope?:{employeeId:string;canViewAllTables:boolean};
   search?:string; paymentStatus?:string; area?:string;
-  earliestBusinessDate?:string|null; allowFinancialSummary?:boolean; includeStockReturnWork?:boolean }
+  earliestBusinessDate?:string|null; allowFinancialSummary?:boolean; includeCallContact?:boolean; includeStockReturnWork?:boolean }
 
 export async function readOperatingHistory(tx: ScopedTransaction, input: OperatingHistoryFilter): Promise<OperatingHistory> {
-  const orders=await tx.query<{id:string;business_date:string;public_id:string;table_code:string;employee_name:string|null;
+  const orders=await tx.query<{id:string;business_date:string;has_call_contact?:boolean;public_id:string;table_code:string;employee_name:string|null;
     submitted_at:string;status:string;payment_status:string;total_amount_minor:string;effective_amount_minor?:string;table_session_id:string;session_public_id:string;area_name:string}>(`
     WITH ${orderCollectionBalancesCtesSql}, table_filters AS (SELECT ${historyTableIdSql('$4','$15')} AS table_id,${historyTableIdSql('$9','$16')} AS search_table_id)
     SELECT ordering.id,ordering.business_date::text,ordering.public_id,venue.code AS table_code,employee.display_name AS employee_name,
+      ${input.includeCallContact ? `EXISTS(SELECT 1 FROM mbox.guest_order_call_contacts c
+        WHERE (c.tenant_id,c.store_id,c.order_id)=(ordering.tenant_id,ordering.store_id,ordering.id)) AS has_call_contact,` : ''}
       COALESCE(ordering.submitted_at,ordering.created_at)::text AS submitted_at,
       ordering.status,ordering.payment_status,ordering.total_amount_minor::text,ordering.effective_minor::text AS effective_amount_minor,ordering.table_session_id,session.public_id AS session_public_id,area.name AS area_name
     FROM collection_balances ordering CROSS JOIN table_filters
@@ -168,7 +170,7 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
     financialSummaryVisible:input.allowFinancialSummary!==false,
     financialStartDate:input.earliestBusinessDate&&input.businessDate<input.earliestBusinessDate?input.earliestBusinessDate:input.businessDate,
     receipts:receipts.rows.map(row=>({provider:row.provider,receivedMinor:minor(row.received),refundedMinor:minor(row.refunded),netMinor:minor(row.net),historicalCollectionMinor:minor(row.historical_received??'0')})),
-    orders:page.map(row=>({id:row.id,businessDate:row.business_date,publicId:row.public_id,tableCode:row.table_code,employeeName:row.employee_name,
+    orders:page.map(row=>({...(row.has_call_contact ? {hasCallContact:true} : {}),id:row.id,businessDate:row.business_date,publicId:row.public_id,tableCode:row.table_code,employeeName:row.employee_name,
       tableSessionId:row.table_session_id,sessionPublicId:row.session_public_id,areaName:row.area_name,
       submittedAt:row.submitted_at,status:row.status,paymentStatus:row.payment_status,totalMinor:minor(row.total_amount_minor),effectiveAmountMinor:minor(row.effective_amount_minor??row.total_amount_minor),stoppedAmountMinor:Math.max(0,minor(row.total_amount_minor)-minor(row.effective_amount_minor??row.total_amount_minor)),...(minor(row.effective_amount_minor??row.total_amount_minor)>minor(row.total_amount_minor)?{receivableIncreaseMinor:minor(row.effective_amount_minor??row.total_amount_minor)-minor(row.total_amount_minor)}:{}),
       items:items.rows.filter(item=>item.order_id===row.id).map(item=>({id:item.id,name:item.name,quantity:item.quantity,...(item.fulfillment_closure_note?{fulfillmentClosureNote:item.fulfillment_closure_note}:{}),...(item.work_quantity==null?{}:{workQuantity:item.work_quantity}),productId:item.product_id,categoryLabel:item.category_label??null,unitLabel:item.unit_label??null,bundleParentId:item.parent_order_item_id,

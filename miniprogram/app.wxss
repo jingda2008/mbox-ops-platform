@@ -180,13 +180,6 @@ page .privacy-phone-replace { border-color: #9fb6a8; color: #315d46; }
 page .terms-head,
 page .terms-content,
 page .terms-status { background: linear-gradient(145deg, #fff, #f8f4ed); box-shadow: 0 12rpx 30rpx rgba(30, 54, 40, .055); }
-page .accept-button {
-  background:
-    linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0) 44%),
-    linear-gradient(145deg, #315d46, #214635);
-  box-shadow: 0 12rpx 30rpx rgba(35, 78, 58, .2);
-}
-page .accept-button--pending { background: #aeb8b0; box-shadow: none; }
 page .community-head {
   background:
     radial-gradient(circle at 86% 2%, rgba(218, 177, 112, .28), transparent 34%),
@@ -292,3 +285,66 @@ page .detail-dock > button.payment-button {
 
 /* The custom tab bar occupies document space formerly reserved by WeChat. */
 .page.home-page, .page.reservations-page, .page.community-page, .page.profile-page { padding-bottom: calc(98rpx + 50px + env(safe-area-inset-bottom)); }
+
+.membership-invite-heading {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10rpx;
+  padding: 0 36px;
+  font-size: 32rpx;
+}
+.membership-invite-mark {
+  width: 1.25em;
+  height: 1.25em;
+  flex: none;
+  border-radius: 50%;
+}
+
+.member-invite-kicker + .membership-invite-heading,
+.community-member-kicker + .membership-invite-heading,
+.detail-member-kicker + .membership-invite-heading { margin-top: 14rpx; }
+
+/* The scroll region ends at the actual top of the custom navigation. */
+.tab-sheet-scroll { width: 100%; height: 100%; }
+.tab-sheet-frame {
+  display: flex;
+  min-height: calc(100vh - var(--tab-clearance));
+  flex-direction: column;
+  justify-content: flex-end;
+  box-sizing: border-box;
+}
+.tab-sheet-frame > view { flex: none; box-sizing: border-box; }
+.tab-sheet-frame--editorial { padding: 44rpx 28rpx; }
+.tab-sheet-frame--question { padding: 28rpx 28rpx 0; }
+@media (max-width: 360px) {
+  .tab-sheet-frame--question { padding-right: 18rpx; padding-left: 18rpx; }
+}
+@media (min-width: 700px) {
+  .tab-sheet-frame { align-items: center; justify-content: center; padding: 32px; }
+}
+
+.membership-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 36fr) minmax(0, 64fr);
+  gap: 12rpx;
+  margin-top: 18rpx;
+}
+.membership-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 12rpx 8rpx;
+  border-radius: 48rpx;
+  font-size: 27rpx;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.membership-actions button::after { border: 0; }
+.membership-actions .membership-action-secondary { border: 1px solid #dcdcd2; background: #f3f2ec; color: #494b42; }
+.membership-actions .membership-action-primary { background: #315d46; color: #fff; }
+.membership-actions button[disabled] { background: #e6e6df; color: #65685f; }

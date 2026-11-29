@@ -348,8 +348,12 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
     return reply.send({ data: await options.service.loyalty(context) })
   }))
 
-  app.get('/public/mini/loyalty/ledger', async (request, reply) => handle(reply, async () => {
+  app.get<{Querystring: {view?: string}}>('/public/mini/loyalty/ledger', async (request, reply) => handle(reply, async () => {
     const context = await options.resolvePublicContext(request)
+    if (request.query.view === 'policy') {
+      const earningPolicy = await options.service.loyaltyEarningPolicy(context)
+      return reply.send({data: {earningPolicy, ruleDisplay: earningPolicy ? loyaltyRuleDisplay(earningPolicy) : null}})
+    }
     const loyalty = await options.service.loyalty(context)
     return reply.send({
       data: {
@@ -1971,6 +1975,10 @@ async function handle(reply: FastifyReply, action: () => Promise<unknown>) {
   try { return await action() } catch (error) {
     if(error instanceof NativeCommandNotCommittedError)return reply.code(409).send({error:{code:'NATIVE_BUSINESS_NOT_COMMITTED',message:error.original instanceof CustomerExperienceRequestError ? error.original.message : '观察记录尚未提交，请刷新后核对',commitDisposition:'not_committed'}})
     const mapped = errorResponse(error)
+    // This version check runs inside the enrollment transaction and rolls it back.
+    if (error instanceof CustomerExperienceRequestError && error.code === 'MEMBERSHIP_TERMS_STALE') {
+      return reply.code(error.statusCode).send({ error: { code: error.code, message: error.message, commitDisposition: 'not_committed' } })
+    }
     return reply.code(mapped.statusCode).send({ error: { code: mapped.code, message: mapped.message } })
   }
 }

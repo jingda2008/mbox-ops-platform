@@ -167,6 +167,22 @@ test('WeChat profile counts coupons claimed with a WeChat identity before member
   assert.equal(page.data.benefitCount, 1)
 })
 
+test('WeChat profile clears a previous coupon total when member benefits cannot be read', async () => {
+  let offline = false
+  const { page } = await harness('profile', async () => response(0), 'miniprogram', {
+    getCustomerBenefits: async () => {
+      if (offline) throw new Error('offline')
+      return [{ quantityAvailable: 3 }]
+    },
+  })
+  await page.load()
+  assert.equal(page.data.benefitCount, 3)
+  offline = true
+  await page.load()
+  assert.equal(page.data.benefitCount, null)
+  assert.ok(page.data.benefitError)
+})
+
 test('WeChat profile keeps a failed wallet count unknown and ignores late wallet reads', async () => {
   const pending = deferred()
   let attempt = 0

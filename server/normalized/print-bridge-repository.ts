@@ -1,3 +1,4 @@
+import {barCopyDispatchSql, barOriginalOrCopySql, retireUnsafeBarCopiesSql} from './bar-ticket-history.js'
 import { recordQueueObservations } from './print-queue-observation.js'
 import { productionPrintClaimSql } from './order-production-print-gate.js'
 import { PrintDiagnosticsRepository, type DiagnosticEvent } from './print-diagnostics.js'
@@ -337,7 +338,20 @@ export class PrintBridgeRepository {
       windows_queue_name: string; print_profile: PrintProfile; station_code: HardwareStation; copies: number
       print_snapshot: JsonObject; contains_priority_note: boolean; attempts: number
     }>(`
-      WITH candidates AS (
+      WITH ${retireUnsafeBarCopiesSql('bridge')}, expired_bar_jobs AS (
+        SELECT job.id FROM mbox.print_jobs job
+        WHERE job.tenant_id=$1 AND job.store_id=$2 AND job.print_bridge_id=$3
+          AND job.delivery_mode='bridge_pull' AND job.status='printing' AND (${barOriginalOrCopySql})
+          AND job.locked_at < clock_timestamp()-($6::int*interval '1 second')
+        ORDER BY job.locked_at,job.id LIMIT 50 FOR UPDATE SKIP LOCKED
+      ), expired AS (
+        UPDATE mbox.print_jobs job SET status='dead',dead_at=clock_timestamp(),locked_by=NULL,
+          locked_at=NULL,last_error_code='print_result_unknown'
+        FROM expired_bar_jobs WHERE job.id=expired_bar_jobs.id RETURNING job.id
+      ), expired_events AS (
+        INSERT INTO mbox.print_job_events(tenant_id,store_id,print_job_id,event_type,from_status,to_status,actor_type,failure_code)
+        SELECT $1,$2,id,'dead','printing','dead','system','print_result_unknown' FROM expired
+      ), candidates AS (
         SELECT job.id FROM mbox.print_jobs job
         JOIN mbox.devices candidate_device
           ON candidate_device.tenant_id=job.tenant_id AND candidate_device.store_id=job.store_id
@@ -346,12 +360,12 @@ export class PrintBridgeRepository {
           ON route.tenant_id=job.tenant_id AND route.store_id=job.store_id
          AND route.id=job.printer_route_id AND route.status='active'
         WHERE job.tenant_id=$1::uuid AND job.store_id=$2::uuid
-          AND (${productionPrintClaimSql})
+          AND (${productionPrintClaimSql}) AND (${barCopyDispatchSql})
           AND job.delivery_mode='bridge_pull' AND job.print_bridge_id=$3::uuid
           AND candidate_device.status='active' AND candidate_device.print_bridge_id=$3::uuid
           AND job.attempts<job.max_attempts AND (
             (job.status IN ('pending','failed') AND job.available_at<=clock_timestamp())
-            OR (job.status='printing' AND job.locked_at<clock_timestamp()-($6::int*interval '1 second'))
+            OR (job.status='printing' AND NOT (${barOriginalOrCopySql}) AND job.locked_at<clock_timestamp()-($6::int*interval '1 second'))
           )
         ORDER BY job.contains_priority_note DESC,job.available_at,job.created_at,job.id
         FOR UPDATE OF job SKIP LOCKED LIMIT $5

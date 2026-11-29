@@ -21,8 +21,8 @@ function shortOrder(value:string){return value.length>14?value.slice(-10):value}
 function clock(value:string){return new Date(value).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})}
 function ProductionNote({text}:{text:string}){return text?<span className="kitchen-production-note">{text}</span>:null}
 
-export function KitchenProductionBoard({api,employeeId,blocked,onChanged,onLegacy,onLoginRequired,stationCode='kitchen',headerActions}:{
-  api:StaffActionsApiPort;employeeId:string;stationCode?:ProductionStation;blocked:boolean;onChanged:()=>Promise<void>;onLegacy:(ids:string[])=>void;onLoginRequired?:()=>void;headerActions?:ReactNode
+export function KitchenProductionBoard({api,employeeId,blocked,onChanged,onLegacy,onLoginRequired,stationCode='kitchen',headerActions,barTicketAction}:{
+  api:StaffActionsApiPort;employeeId:string;stationCode?:ProductionStation;blocked:boolean;onChanged:()=>Promise<void>;onLegacy:(ids:string[])=>void;onLoginRequired?:()=>void;headerActions?:ReactNode;barTicketAction?:ReactNode
 }){
   const viewport=useScreenViewport()
   const stationLabel=stationCode==='bar'?'酒水':'后厨',pickupPlace=stationCode==='bar'?'酒水吧台':'后厨取餐口'
@@ -189,7 +189,7 @@ export function KitchenProductionBoard({api,employeeId,blocked,onChanged,onLegac
   }
   if(!expanded)return <button type="button" className="kitchen-open" onClick={()=>setExpanded(true)}>打开{stationLabel}制作屏{unresolved?' · 有待恢复操作':''}</button>
   return <section className="kitchen-board" style={viewport.style} data-short-viewport={viewport.short} aria-label={`${stationLabel}制作工作台`} onKeyDown={event=>{if(event.key==='Escape'&&!headerActions)setExpanded(false)}}>
-    <header className="kitchen-top">{headerActions}<div><strong>{stationLabel}制作</strong>{overdue>0&&<small className="kitchen-warning">{overdue} 批计时已到 · 请核对实物</small>}<span className="kitchen-pickup-summary">待取 {data?.pickupSummary.awaitingPickup??0} · <span title="当前营业日累计">已取走 {data?.pickupSummary.pickedUpThisShift??0}</span></span></div>
+    <header className="kitchen-top">{headerActions}{data?.canPrepare && stationCode==='bar' && barTicketAction}<div><strong>{stationLabel}制作</strong>{overdue>0&&<small className="kitchen-warning">{overdue} 批计时已到 · 请核对实物</small>}<span className="kitchen-pickup-summary">待取 {data?.pickupSummary.awaitingPickup??0} · <span title="当前营业日累计">已取走 {data?.pickupSummary.pickedUpThisShift??0}</span></span></div>
       <label><span className="kitchen-search-label">找桌 / 品名 / 订单</span><input value={query} onChange={event=>{setQuery(event.target.value);if(selectedBatch)focusBatch(selectedBatch,event.target.value)}} placeholder="桌号、品名或订单"/></label>
       <button type="button" onClick={()=>void refreshPage()} disabled={busy||!!unresolved} title={headerActions?'刷新队列；有新版时保留选择并更新页面':'重新读取队列'}>刷新</button>
       {headerActions?<ScreenFullscreenButton/>:<button type="button" onClick={()=>setExpanded(false)}>收起</button>}

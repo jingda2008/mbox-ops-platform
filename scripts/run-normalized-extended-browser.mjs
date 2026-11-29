@@ -11,6 +11,7 @@ const groups = [
   { name: 'member-remaining', count: 12, flags: { MEMBER_CARDS: 'true', REQUIREMENTS_V9: 'true' }, files: specs(['member-cards', 'member-card-benefits', 'coupon-refund-review', 'marketing', 'requirements-v9', 'upgrade-qualification']) },
   // Legacy kitchen batches and the three-screen dispatch policy need different fixtures.
   { name: 'kitchen-batches', count: 5, flags: { KITCHEN: 'true' }, files: specs(['kitchen-batch']) },
+  { name: 'bar-ticket-reprint', count: 1, flags: { THREE_SCREEN: 'true' }, files: specs(['bar-ticket-reprint']) },
   { name: 'three-screen-workflow', count: 1, flags: { KITCHEN: 'true', THREE_SCREEN: 'true' }, files: specs(['three-screen']) },
   { name: 'remake-handover', count: 1, flags: { REMAKE_HANDOVER: 'true' }, files: specs(['all-roles-business-day']), grep: '离店重做实物分份登记，最后一份丢回执仍可刷新恢复' },
 ]

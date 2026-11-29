@@ -1,3 +1,4 @@
+import {barCopyDispatchSql,retireUnsafeBarCopiesSql} from './bar-ticket-history.js'
 import { productionPrintClaimSql } from './order-production-print-gate.js'
 import type { JsonObject } from './command-executor.js'
 import { normalizeHardwareFailureCode, type ConnectivityStatus, type HardwareStation } from './hardware-repository.js'
@@ -94,7 +95,12 @@ export class PrintWorker {
       } catch (error) {
         // Once handed to an adapter, an unclassified exception does not prove
         // that no paper was produced (it may even be a lost DB acknowledgement).
-        const failureCode = error instanceof PrintAdapterError ? error.failureCode : 'print_result_unknown'
+        // A beverage adapter that was actually called can have spooled bytes before
+        // throwing. Only the local offline check proves it never received the ticket.
+        const barSubmission = job.station_code === 'bar' && job.connectivity_status === 'online'
+          && (job.print_snapshot.kind ?? 'bar_production') === 'bar_production' && job.print_snapshot.test !== true
+        const failureCode = error instanceof PrintAdapterError && !barSubmission
+          ? error.failureCode : 'print_result_unknown'
         const terminal = Number(job.attempts) >= Number(job.max_attempts)
           || failureCode === 'print_result_unknown' || failureCode.startsWith('ambiguous_')
         const changed = await this.transactions.run(scope, (transaction) => markFailed(
@@ -120,7 +126,7 @@ async function claimJobs(
   staleLockMs: number,
 ): Promise<ClaimedJob[]> {
   const result = await transaction.query<ClaimedJob>(`
-    WITH abandoned AS (
+    WITH ${retireUnsafeBarCopiesSql('cloud')}, abandoned AS (
       UPDATE mbox.print_jobs SET status='dead',dead_at=clock_timestamp(),
         locked_by=NULL,locked_at=NULL,last_error_code='print_result_unknown'
       WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND id IN (
@@ -140,7 +146,7 @@ async function claimJobs(
       JOIN mbox.printer_routes AS route ON route.tenant_id=job.tenant_id AND route.store_id=job.store_id
         AND route.id=job.printer_route_id AND route.status='active'
       WHERE job.tenant_id = $1::uuid AND job.store_id = $2::uuid
-        AND (${productionPrintClaimSql})
+        AND (${productionPrintClaimSql}) AND (${barCopyDispatchSql})
           AND job.delivery_mode = 'cloud_adapter'
         AND job.attempts < job.max_attempts
         AND job.status IN ('pending', 'failed') AND job.available_at <= clock_timestamp()

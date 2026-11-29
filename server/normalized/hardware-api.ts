@@ -1,3 +1,5 @@
+import {barTicketHistory} from './bar-ticket-history.js'
+import {resolveFulfillmentAllowedStations} from './fulfillment-query-service.js'
 import {purchaseReceiptLines} from './ticket-receipt-format.js'
 import { staffAuthorizedCommands } from './staff-authorized-command.js'
 import {authorizeHardwarePrintSource, stockReturnSourceAccess, authorizeStockReturnReplay, HardwareSourceAccessDeniedError} from './hardware-source-access.js'
@@ -516,6 +518,46 @@ export const hardwareApiPlugin: FastifyPluginAsync<HardwareApiOptions> = async (
     return reply.send({ data: execution.value, replayed: execution.replayed })
   }))
 
+  async function authorizeBar(tx: ScopedTransaction, employeeId: string) {
+    const actor = await new StaffAccessRepository(tx).resolve(employeeId)
+    if (!actor.permissions.includes('kds.prepare') || !resolveFulfillmentAllowedStations(actor.dataScopes).includes('bar')) {
+      throw new HardwareAccessDeniedError()
+    }
+  }
+  app.get('/hardware/bar-tickets', async (request, reply) => handle(reply, async () => {
+    const context = await options.resolveContext(request)
+    const query = readObject(request.query)
+    const day = query.day === undefined ? context.businessDate : readString(query.day,'营业日',10,10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) ||
+      new Date(day).toISOString().slice(0,10) !== day) throw new HardwareRequestError('营业日无效')
+    const table = optionalString(query.table,'桌号',64)
+    const tickets = await options.transactions.run(context.scope, async tx => {
+      await authorizeBar(tx,context.employeeId)
+      return table ? barTicketHistory(tx,{day,table}) : []
+    },{readOnly:true})
+    return reply.header('cache-control','private, no-store').send({data:{day,tickets}})
+  }))
+  app.post('/hardware/bar-tickets/:jobId/reprint', async (request, reply) => handle(reply, async () => {
+    const context = await options.resolveContext(request)
+    const id = readUuid(readObject(request.params).jobId,'原票')
+    const body = readObject(request.body)
+    if (body.confirmMissingPaper !== true) throw new HardwareRequestError('请先核实吧台未出纸')
+    const authorize = (tx:ScopedTransaction) => authorizeBar(tx,context.employeeId)
+    const reason = '吧台现场确认原票未出纸'
+    const execution = await options.commands.execute({
+      ...command(request,context,'bar.ticket.reprint',body,codec()),authorizeReplay:authorize,
+    },async tx => {
+      const store = repository(tx)
+      const job = await store.getById(id,true)
+      if (!job || job.stationCode !== 'bar' || job.sourceType !== 'kds' || job.printSnapshot.kind !== 'bar_production'
+        || job.printSnapshot.test === true || job.reprintOfJobId) throw new HardwareNotFoundError('未找到吧台原酒水制作单')
+      const copy = await store.reprintPrintJob(id,context.employeeId,reason,commandIdempotencyKey(request),true)
+      const result = {id:copy.id,originalId:id,status:copy.status,existing:copy.alreadyReprinted===true}
+      return copy.alreadyReprinted ? {result,auditEvents:[],outboxMessages:[]} :
+        outcome(context,'bar.ticket.reprinted.v1','print_job',copy.id,reason,result)
+    },authorize)
+    return reply.code(execution.replayed || execution.value.existing === true ? 200 : 202).send({data:execution.value,replayed:execution.replayed})
+  }))
   app.post('/hardware/print-jobs/:jobId/reprint', async (request, reply) => handle(reply, async () => {
     const context = await options.resolveContext(request)
     requireAny(context, ['print.reprint', 'printer.manage'])
@@ -529,7 +571,9 @@ export const hardwareApiPlugin: FastifyPluginAsync<HardwareApiOptions> = async (
         context.employeeId,
         reason,
         commandIdempotencyKey(request),
+        ...(body.confirmMissingPaper === true ? [true] as const : []),
       )
+      if (result.alreadyReprinted) return {result:{...result},auditEvents:[],outboxMessages:[]}
       return outcome(context, 'print.job.reprinted.v1', 'print_job', result.id, reason, result)
     }, tx => authorizePrintJob(tx, context, jobId, 'print.reprint'))
     return reply.send({ data: execution.value, replayed: execution.replayed })

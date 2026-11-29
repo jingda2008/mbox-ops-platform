@@ -30,9 +30,11 @@
             <text class="identity-name">访客</text>
           </view>
           <text class="identity-sub">加入会员，解锁积分、权益与超嗨活动</text>
+          <button class="identity-action" catchtap="focusJoinInvitation" hover-class="identity-action--pressed" aria-label="加入会员">
+            <view class="identity-action__label"><text>加入会员</text><text aria-hidden="true">→</text></view>
+          </button>
         </view>
       </view>
-      <button class="identity-action" bindtap="focusJoinInvitation">邀请加入</button>
     </view>
 
     <button wx:if="{{!membership}}" class="panel order-history-entry" bindtap="openOrderHistory"><view><text>我的已付订单</text><text>查看菜品与收款明细</text></view><text>›</text></button>

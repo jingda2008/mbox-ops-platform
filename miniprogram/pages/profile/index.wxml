@@ -44,7 +44,7 @@
       </button>
       <button class="metric-item" bindtap="openCoupons" hover-class="metric-item--hover">
         <text class="metric-icon">券</text>
-        <text class="metric-value">{{benefitError ? '—' : (benefitCount || 0)}}</text>
+        <text class="metric-value">{{benefitCount === null ? '—' : benefitCount}}</text>
         <view class="metric-label-row"><text class="metric-label">优惠券</text><text class="metric-chevron">›</text></view>
       </button>
       <button class="metric-item" bindtap="openPoints" hover-class="metric-item--hover">
@@ -56,8 +56,8 @@
 
     <view wx:if="{{membership && benefitCount}}" class="benefit-tip" bindtap="openCoupons">
       <view>
-        <text>你有可用权益</text>
-        <text>{{benefitCount}} 项可到店使用</text>
+        <text>你有待使用的优惠券</text>
+        <text>共 {{benefitCount}} 张，查看使用条件</text>
       </view>
       <text>去看看 ›</text>
     </view>

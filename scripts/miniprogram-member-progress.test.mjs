@@ -22,6 +22,7 @@ async function harness(name, bootstrap = async () => ({}), platform = 'miniprogr
   const api = new Proxy({
     getMiniBootstrap: bootstrap,
     getCustomerPreferenceFacts: async () => ({ facts: [], sources: [] }),
+    getChannelWalletPage: async () => ({ items: [], nextCursor: null }),
     getReservations: async () => ({ reservations: [] }),
     getRedemptionCatalog: async () => ({ items: [] }),
     ...overrides,
@@ -44,7 +45,7 @@ async function harness(name, bootstrap = async () => ({}), platform = 'miniprogr
       : path.endsWith('/api') ? api : path.endsWith('/platform') ? runtime : fallback),
   })
   page.setData = patch => Object.assign(page.data, patch)
-  return { view, page, navigation }
+  return { view, page, navigation, runtime }
 }
 
 for (const platform of ['miniprogram', 'alipay-miniprogram']) {
@@ -128,6 +129,84 @@ test('member center retry recovers missing progress to real zero; network error 
   assert.equal(page.data.membership.cardProgressAvailable, true)
   assert.equal(page.data.membership.cardProgressPercent, 0)
   assert.equal(page.data.membership.cardProgressRetry, undefined)
+})
+
+test('WeChat profile adds each pending channel coupon once across pages and refreshes on return', async () => {
+  const requests = []
+  let benefits = [], claimed = true
+  const { page } = await harness('profile', async () => response(0), 'miniprogram', {
+    getCustomerBenefits: async () => benefits,
+    getChannelWalletPage: async ({ status, cursor }) => {
+      assert.equal(status, 'available')
+      requests.push(cursor)
+      if (!claimed) return { items: [], nextCursor: null }
+      if (!cursor) return { items: [{ id: 'first', offer: { quantity: 5 } }], nextCursor: 'after-first' }
+      return { items: [{ id: 'first' }, { id: 'second' }], nextCursor: null }
+    },
+  })
+  await page.load()
+  assert.deepEqual(requests, [null, 'after-first'])
+  assert.equal(page.data.benefitCount, 2)
+  benefits = [{ quantityAvailable: 3 }]
+  await page.load()
+  assert.equal(page.data.benefitCount, 5)
+  claimed = false
+  await page.load()
+  assert.equal(page.data.benefitCount, 3)
+  benefits = []
+  await page.load()
+  assert.equal(page.data.benefitCount, 0)
+})
+
+test('WeChat profile counts coupons claimed with a WeChat identity before membership enrollment', async () => {
+  const { page, runtime } = await harness('profile', async () => ({ membership: null }), 'miniprogram', {
+    getChannelWalletPage: async () => ({ items: [{ id: 'claimed' }], nextCursor: null }),
+  })
+  runtime.getStorageSync = key => key === 'mbox.wechat.identity.principal.v1' ? { principalId: 'owner' } : ''
+  await page.load()
+  assert.equal(page.data.benefitCount, 1)
+})
+
+test('WeChat profile clears a previous coupon total when member benefits cannot be read', async () => {
+  let offline = false
+  const { page } = await harness('profile', async () => response(0), 'miniprogram', {
+    getCustomerBenefits: async () => {
+      if (offline) throw new Error('offline')
+      return [{ quantityAvailable: 3 }]
+    },
+  })
+  await page.load()
+  assert.equal(page.data.benefitCount, 3)
+  offline = true
+  await page.load()
+  assert.equal(page.data.benefitCount, null)
+  assert.ok(page.data.benefitError)
+})
+
+test('WeChat profile keeps a failed wallet count unknown and ignores late wallet reads', async () => {
+  const pending = deferred()
+  let attempt = 0
+  const { page } = await harness('profile', async () => response(0), 'miniprogram', {
+    getChannelWalletPage: async () => {
+      if (++attempt === 1) throw new Error('offline')
+      if (attempt === 2) return pending.promise
+      return { items: [{ id: 'current' }], nextCursor: null }
+    },
+  })
+  await page.load()
+  assert.equal(page.data.benefitCount, null)
+  assert.ok(page.data.membership)
+  const stale = page.load()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(attempt, 2)
+  page.onHide()
+  page._pageHidden = false
+  await page.load()
+  pending.resolve({ items: [], nextCursor: null })
+  await stale
+  assert.equal(page.data.benefitCount, 1)
+  const template = await read('miniprogram/pages/profile/index.wxml')
+  assert.match(template, /benefitCount === null \? '—' : benefitCount/)
 })
 
 function deferred() {

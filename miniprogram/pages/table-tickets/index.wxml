@@ -94,13 +94,13 @@
   </view>
   <view wx:if="{{identityError && !selected}}" class="error-banner">{{identityError}}</view>
   <view wx:if="{{catalogError && (!historyFirst || proposals.length)}}" class="error-banner">{{catalogError}}</view>
-  <view id="ticket-history" class="sheet history"><view class="sheet-title">我的门票</view>
+  <view id="ticket-history" class="sheet history"><view class="sheet-title">入场凭证</view>
     <view wx:if="{{historyLoading}}" class="empty-note">正在读取购票记录…</view>
     <view wx:elif="{{historyError}}" class="error-banner">{{historyError}}<button wx:if="{{originalOrder || !selected}}" size="mini" bindtap="retryRead" disabled="{{busy}}">重新核对</button></view>
     <view wx:elif="{{historyFirst && !member && (!identityError || loginRequired)}}" class="empty-note">
-      <button class="primary-button ticket-login" bindtap="loginForTickets">登录并查看我的门票</button>
+      <button class="primary-button ticket-login" bindtap="loginForTickets">登录并查看入场凭证</button>
     </view>
-    <view class="empty-note" wx:elif="{{member && !mine.length && !admissions.length && !admissionLoading && !admissionError && !originalOrder}}">暂无门票记录</view>
+    <view class="empty-note" wx:elif="{{member && !mine.length && !admissions.length && !admissionLoading && !admissionError && !originalOrder}}">暂无入场凭证</view>
     <navigator wx:for="{{admissions}}" wx:key="publicId" class="admission-ticket" url="/pages/profile-activities/index?id={{item.publicId}}">
       <text class="admission-type">含入场套餐 · {{item.statusText}}</text><text class="order-title">{{item.activityTitle}}</text>
       <text wx:if="{{item.activityPackage.name}}">{{item.activityPackage.name}}</text><text class="admission-type">票号</text><text class="admission-serial">{{item.ticketNo}}</text>

@@ -208,7 +208,7 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
     const fields=new FormData(form);setSaving(true)
     try{await api.postEndpoint('/api/staff/activity-operations/table-ticket-offers/'+area.id+'/assist',{
       phone:fields.get('phone'),quantity:Number(fields.get('quantity'))},{idempotencyKey:'ticket-assist-'+crypto.randomUUID()})
-      form.reset();setNotice('已为该手机号留存选票信息。请客人打开小程序「我的门票」，授权本人手机号后确认付款。')
+      form.reset();setNotice('已为该手机号留存选票信息。请客人在小程序「我的」页登录会员，点击「我的凭证」，用选票时的手机号授权后确认付款。')
     }catch(e){setNotice(e instanceof Error?e.message:'代售办理失败')}finally{setSaving(false)}
   }
   return <details open={open} className="ticket-offer-editor" onToggle={event=>{

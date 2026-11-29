@@ -1,3 +1,4 @@
+import {barTicketHistory} from './bar-ticket-history.js'
 import { createHash } from 'node:crypto'
 import type { JsonObject } from './command-executor.js'
 import type { ScopedTransaction } from './transaction-runner.js'
@@ -680,18 +681,35 @@ export class HardwareRepository {
     employeeId: string,
     reason: string,
     idempotencyKey: string,
-  ): Promise<PrintJob> {
+    confirmMissingBarTicket = false,
+  ): Promise<PrintJob & {alreadyReprinted?:true}> {
     assertUuid(jobId, 'jobId')
     assertUuid(employeeId, 'employeeId')
     const normalizedReason = requireText(reason, 'reason', 3, 1000)
     const normalizedKey = requireText(idempotencyKey, 'idempotencyKey', 8, 128)
     const original = await this.getById(jobId, true)
     if (!original) throw new HardwareNotFoundError('打印任务不存在')
+    const isBarTicket = original.stationCode === 'bar' && original.sourceType === 'kds'
+      && original.printSnapshot.test !== true && (original.printSnapshot.kind ?? 'bar_production') === 'bar_production'
+    if (isBarTicket) {
+      if (original.reprintOfJobId) throw new HardwareConflictError('补打副本不能再次补打')
+      if (!confirmMissingBarTicket) throw new HardwareConflictError('请先核实吧台未出纸')
+      const [ticket] = await barTicketHistory(this.transaction, {id: original.id})
+      if (!ticket) throw new HardwareConflictError('无法核对原酒水制作单')
+      if (ticket.copies.length) {
+        const existing = await this.getById(ticket.copies[0]!.id)
+        if (!existing) throw new HardwareConflictError('补打任务状态已变化，请重新查询')
+        return {...existing,alreadyReprinted:true}
+      }
+      if (ticket.blockReason) throw new HardwareConflictError(ticket.blockReason)
+    }
     if (!['printed','failed','dead'].includes(original.status)) {
       throw new HardwareConflictError('只有已完成或已停止的失败小票可以核对后补打；在途任务不能重复发送')
     }
-    const businessKey = reprintBusinessKey(original.id, normalizedKey)
-    const snapshot = reprintSnapshot(original.printSnapshot, normalizedReason, original.sourceReference)
+    const businessKey = isBarTicket ? `bar-reprint:${original.id}` : reprintBusinessKey(original.id, normalizedKey)
+    const snapshot = isBarTicket
+      ? {...original.printSnapshot, title: '【补打】酒水单', subtitle: '仅核对原单 · 勿重复制作或取送' + (original.printSnapshot.subtitle ? ' · ' + String(original.printSnapshot.subtitle).slice(-62) : '')}
+      : reprintSnapshot(original.printSnapshot, normalizedReason, original.sourceReference)
     // A failed task may still be due for automatic retry. Retire that attempt
     // under the same row lock before creating the replacement, or both the old
     // attempt and the new copy could print after the printer reconnects.
@@ -713,7 +731,7 @@ export class HardwareRepository {
       SELECT tenant_id,store_id,$4,source_outbox_message_id,
         printer_route_id,printer_device_id,station_code,product_category_code,
         source_type,source_reference,$5::jsonb,contains_priority_note,
-        copies,max_attempts,delivery_mode,print_bridge_id,id,$6
+        CASE WHEN $7::boolean THEN 1 ELSE copies END,max_attempts,delivery_mode,print_bridge_id,id,$6
       FROM mbox.print_jobs
       WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND id=$3::uuid
       ON CONFLICT (tenant_id,store_id,business_key) DO NOTHING
@@ -725,6 +743,7 @@ export class HardwareRepository {
       businessKey,
       JSON.stringify(snapshot),
       normalizedReason,
+      isBarTicket,
     ])
     const reprint = await this.getByBusinessKey(businessKey, true)
     if (!reprint) throw new HardwareConflictError('补打任务创建后无法读取')

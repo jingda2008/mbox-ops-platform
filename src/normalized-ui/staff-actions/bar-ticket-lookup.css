@@ -1,0 +1,9 @@
+.bar-ticket-dialog { box-sizing:border-box; width:min(38rem,calc(100% - 16px)); max-height:90dvh; overflow:auto; padding:16px; border:1px solid #a6b2aa; border-radius:12px; color:#21382d; background:#fff; overflow-wrap:anywhere }
+.bar-ticket-dialog::backdrop {background:#111b}
+.bar-ticket-dialog header,.bar-ticket-dialog form {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.bar-ticket-dialog h2 {margin:0;font-size:1.15rem}
+.bar-ticket-dialog form {margin:12px 0;align-items:end}
+.bar-ticket-dialog label {display:grid;gap:4px;flex:1 1 8rem;min-width:0}
+.bar-ticket-dialog input,.bar-ticket-dialog button {box-sizing:border-box;min-width:0;min-height:44px;padding:7px;border:1px solid #798980;border-radius:6px;background:#fff;color:inherit;font:inherit}
+.bar-ticket-dialog article {padding:12px 0;border-top:1px solid #bcc7bf}
+.bar-ticket-dialog p,.bar-ticket-dialog ul {margin:6px 0}

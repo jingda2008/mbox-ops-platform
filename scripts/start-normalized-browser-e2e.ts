@@ -273,6 +273,7 @@ try {
   await mkdir(dirname(fixturePath), { recursive: true })
   await writeFile(fixturePath, `${JSON.stringify({
     schemaVersion: 1,
+    databaseName,
     ticketEvent,
     kitchenBatchFixture,
     crossDayDebtFixture,

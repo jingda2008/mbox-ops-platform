@@ -2011,12 +2011,18 @@ integration('channel distribution real PostgreSQL authority', () => {
     const blocker=await admin.connect();let move:ReturnType<typeof app.inject>|undefined,history:ReturnType<typeof app.inject>|undefined
     try{
       await blocker.query('BEGIN');const pid=(await blocker.query('SELECT pg_backend_pid() AS pid')).rows[0].pid
-      await blocker.query("SELECT pg_advisory_xact_lock(hashtextextended('table-customer-movement:'||$1::text||':'||$2::text,0))",args)
+      // A shared position lock blocks the writer; the later reader can only
+      // be blocked by that queued writer, not by this test transaction.
+      await blocker.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('table-position-change:'||$1::text||':'||$2::text,0))",args)
+      const waitingOn=async (blockingPid:number,mode:'ExclusiveLock'|'ShareLock')=>(await admin.query<{pid:number}>(
+        `SELECT pid FROM pg_locks WHERE locktype='advisory' AND NOT granted
+           AND mode=$2 AND $1::int=ANY(pg_blocking_pids(pid))`,[blockingPid,mode])).rows
       move=app.inject(request);const moving=Promise.resolve(move)
-      const waiting=async()=>Number((await admin.query('SELECT count(*) AS n FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))',[pid])).rows[0].n)
-      await vi.waitFor(async()=>expect(await waiting()).toBeGreaterThanOrEqual(1))
+      const writer=await vi.waitFor(async()=>{
+        const rows=await waitingOn(pid,'ExclusiveLock');expect(rows).toHaveLength(1);return rows[0]!
+      })
       history=app.inject({method:'GET',url:'/table-management/participant-movements/history'});const reading=Promise.resolve(history)
-      await vi.waitFor(async()=>expect(await waiting()).toBeGreaterThanOrEqual(2))
+      await vi.waitFor(async()=>expect(await waitingOn(writer.pid,'ShareLock')).toHaveLength(1))
       await blocker.query('COMMIT')
       const result=await moving;expect(result.statusCode,result.body).toBe(200)
       const records=await reading;expect(records.statusCode,records.body).toBe(200)

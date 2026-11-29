@@ -1,4 +1,5 @@
 const { beijingDate, parseInstant, dateTime, money } = require('../../utils/format')
+const { commandIdentityScope } = require('../../utils/recoverable-command')
 const { beginMemberPage } = require('../../utils/member-pagination')
 const { beginMemberAction, invalidateMemberActions } = require('../../utils/member-page-action')
 const { memberCardProgress: buildMemberCardProgress, progressNumber } = require('../../utils/member-card-progress')
@@ -243,185 +244,195 @@ function clearMemberLocalCache() {
   wx.removeStorageSync('mbox.member.displayName')
 }
 
+function profileReservations(data) {
+  return (data.reservations || []).filter((item) => {
+    if (!['pending', 'confirmed'].includes(item.status)) return false
+    const arrivalMs = parseInstant(item.arrivalAt)
+    if (Number.isFinite(arrivalMs) && arrivalMs < Date.now() - 12 * 60 * 60 * 1000) return false
+    return true
+  }).map((item) => ({
+    publicId: item.publicId, title: `${dateTime(item.arrivalAt)} · ${item.guestCount}人`, statusText: ({ pending: '等待确认', confirmed: '预约已确认' })[item.status] || '状态待确认',
+  })).slice(0, 3)
+}
+
+function profileRedemptionItems(catalog) {
+  return ((catalog && catalog.items) || []).map((item) => {
+    const display = item.display || {}
+    const inventoryText = item.remainingDailyInventory === null
+      ? (item.remainingInventory === null ? '数量以页面确认结果为准' : `剩余 ${item.remainingInventory} 份`)
+      : `今日剩余 ${item.remainingDailyInventory} 份`
+    return Object.assign({}, item, {
+      description: display.description || display.subtitle || '积分兑换指定商品或权益；结账抵扣以门店已发布规则为准',
+      inventoryText,
+      availableUntilText: item.availableUntil ? beijingDate(item.availableUntil) : '',
+      actionText: item.eligible ? `${item.pointsRequired}积分兑换` : (item.ineligibleReason || '暂不可兑换'),
+    })
+  })
+}
+
+// Reset secondary views when confirming a fresh identity. Unknown coupon counts stay blank.
+const emptyProfileSections = {
+  benefits: [], benefitCount: null, reservations: [], redemptionItems: [], redemptions: [],
+  showRedemptions: false, productRestrictions: [], expiryNotificationOption: null,
+  benefitError: '', redemptionError: '', preferenceError: '',
+  wechatNotificationAuthorizations: [], wechatSubscriptionPresentationOptions: [],
+  wechatMemberCardPresentationOptions: [], ...customerPreferenceView(null),
+}
+
 Page({
   data: {
-    loading: true, busy: false, logoutBusy: false, recoveryBusy: false, recoveryMessage: '', benefitBusyId: '', redemptionBusyId: '',
-    error: '', benefitError: '', redemptionError: '', preferenceError: '',
-    membership: null, points: [], benefits: [], reservations: [], contentCards: [],
-    membershipTerms: null, supportContact: null,
-    agreedToPolicies: false,
-    redemptionItems: [], redemptions: [], showRedemptions: false,
-    productRestrictions: [], restrictionBusyId: '', expiryNotificationOption: null,
-    preferenceFacts: [], preferenceSources: [], preferenceSourceCount: 0, preferenceActiveCount: 0,
-    preferenceBusyId: '', showPreferenceEvidence: false, showPreferenceEditor: false,
-    preferenceTypeOptions: PREFERENCE_TYPE_OPTIONS,
-    ...preferenceEditorState(0),
-    benefitCount: 0, hasTableContext: false,
-    avatarUrl: '', displayName: '',
-    loginSheetVisible: false,
-    wechatNotificationAuthorizations: [],
-    wechatNotificationPromptOptions: [],
-    wechatSubscriptionPresentationOptions: [],
-    wechatMemberCardPresentationOptions: [],
+    loading: true, identityUnavailable: false, busy: false, logoutBusy: false, recoveryBusy: false, recoveryMessage: '', benefitBusyId: '', redemptionBusyId: '',
+    ...emptyProfileSections,
+    error: '', membership: null, points: [], contentCards: [],
+    membershipTerms: null, supportContact: null, agreedToPolicies: false,
+    restrictionBusyId: '', preferenceBusyId: '', showPreferenceEvidence: false, showPreferenceEditor: false,
+    preferenceTypeOptions: PREFERENCE_TYPE_OPTIONS, ...preferenceEditorState(0),
+    hasTableContext: false, avatarUrl: '', displayName: '', loginSheetVisible: false,
   },
 
-  onShow() { if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/profile/index') }
+  onShow() {
     this._pageHidden = false
-    const shouldOpenLogin = consumeMembershipLoginRedirect()
-    this.setData({
-      avatarUrl: wx.getStorageSync('mbox.member.avatarUrl') || '',
-    })
-    const loading = this.load()
-    const generation = this._memberLoadGeneration
-    loading.then(() => {
-      if (!this._pageHidden && generation === this._memberLoadGeneration && shouldOpenLogin) {
-        if (!this.data.membership) this.openLoginSheet()
-        else this.continuePendingMembershipAction()
-      }
-    })
+    this.openLoginAfterRead = consumeMembershipLoginRedirect()
+    if (typeof this.getTabBar === 'function') {
+      const bar = this.getTabBar()
+      if (bar && bar.refresh) bar.refresh('/pages/profile/index')
+    }
+    return this.load({ identityOnly: true })
   },
 
+  onHide() {
+    this._pageHidden = true
+    this.invalidateMemberLoad()
+    invalidateMemberActions(this)
+    this.pendingMembershipAction = ''
+    this.pendingServiceEntry = ''
+    this.openLoginAfterRead = false
+    this.setData({ busy: false, recoveryBusy: false, logoutBusy: false, preferenceBusyId: '',
+      restrictionBusyId: '', benefitBusyId: '', redemptionBusyId: '' })
+  },
 
+  onUnload() { this.onHide() },
 
-  onHide() { this._pageHidden = true; this.invalidateMemberLoad(); invalidateMemberActions(this); this.pendingMembershipAction = ''; this.setData({ busy: false, recoveryBusy: false, logoutBusy: false, preferenceBusyId: '', restrictionBusyId: '', benefitBusyId: '', redemptionBusyId: '' }) },
+  invalidateMemberLoad() {
+    this._memberLoadGeneration = (this._memberLoadGeneration || 0) + 1
+    this.couponPromptRead = null
+  },
 
-  onUnload() { this._pageHidden = true; this.invalidateMemberLoad(); invalidateMemberActions(this); this.pendingMembershipAction = ''; this.setData({ busy: false, recoveryBusy: false, logoutBusy: false, preferenceBusyId: '', restrictionBusyId: '', benefitBusyId: '', redemptionBusyId: '' }) },
+  readCouponPrompt() {
+    const owner = commandIdentityScope()
+    if (this.couponPromptRead && this.couponPromptRead.owner === owner) return this.couponPromptRead.promise
+    const entry = { owner }
+    entry.promise = getWechatNotificationPrompt('coupon_open').finally(() => {
+      if (this.couponPromptRead === entry) this.couponPromptRead = null
+    })
+    this.couponPromptRead = entry
+    return entry.promise
+  },
 
-  invalidateMemberLoad() { this._memberLoadGeneration = (this._memberLoadGeneration || 0) + 1 },
-
-  async load() {
-    if (this._pageHidden) return
+  async load({ identityOnly = false } = {}) {
+    if (this._pageHidden) return false
     this.invalidateMemberLoad()
     const generation = this._memberLoadGeneration
     const isCurrent = () => !this._pageHidden && generation === this._memberLoadGeneration
+    this.setData({ loading: true, identityUnavailable: false, benefitCount: null, error: '' })
 
-    if (isCurrent()) this.setData({ loading: true, error: '', benefitError: '', redemptionError: '', preferenceError: '' })
+    let membership
     try {
-      const soft = (error) => {
-        const message = String((error && error.message) || '')
-        if (/预约会话已失效|重新进入预约|登录状态已失效|登录或桌边会话已过期/.test(message)) return ''
-        return customerErrorMessage(error, '会员信息暂时无法读取')
-      }
-      const results = await Promise.all([
-        getMiniBootstrap(),
-        getCustomerBenefits().catch((error) => {
-          if (isCurrent()) this.setData({ benefitError: soft(error) || '权益暂时不可读取，请重新登录或稍后刷新' })
-          return null
-        }),
-        getReservations().catch(() => ({ reservations: [] })),
-        getRedemptionCatalog().catch((error) => { if (isCurrent()) this.setData({ redemptionError: soft(error) || '' }); return { items: [] } }),
-        getRedemptions().catch(() => []),
-        getProductRestrictions().catch(() => []),
-        getWechatNotificationAuthorizations().catch(() => ({ authorizations: [] })),
-        getWechatNotificationPrompt('coupon_open').catch(() => ({ authorizations: [] })),
-        getWechatNotificationPrompt('member_card').catch(() => ({ authorizations: [] })),
-        getCustomerPreferenceFacts().catch((error) => {
-          if (isCurrent()) this.setData({ preferenceError: soft(error) || '' })
-          return { facts: [], sources: [] }
-        }),
-      ])
-      if (!isCurrent()) return
-      const data = results[0]
-      const benefitsAvailable = Array.isArray(results[1])
-      const benefits = (results[1] || []).map(benefitView)
-      const memberBenefitCount = benefitsAvailable
-        ? benefits.reduce((sum, item) => sum + item.quantityAvailable, 0)
-        : null
-      const reservations = (results[2].reservations || []).filter((item) => {
-        if (!['pending', 'confirmed'].includes(item.status)) return false
-        const arrivalMs = parseInstant(item.arrivalAt)
-        if (Number.isFinite(arrivalMs) && arrivalMs < Date.now() - 12 * 60 * 60 * 1000) return false
-        return true
-      }).map((item) => ({
-        publicId: item.publicId, title: `${dateTime(item.arrivalAt)} · ${item.guestCount}人`, statusText: ({ pending: '等待确认', confirmed: '预约已确认' })[item.status] || '状态待确认',
-      })).slice(0, 3)
-      const membership = data.membership ? membershipView(data.membership) : null
-      const hasWalletIdentity = Boolean(membership || wx.getStorageSync('mbox.wechat.identity.principal.v1'))
-      const productRestrictions = (results[5] || []).map((item) => Object.assign({}, item, {
-        restrictionText: item.restrictionType === 'allergy_or_cannot_consume'
-          ? '过敏或不能饮用' : '不喜欢',
-      }))
-      const tableConnection = getTableConnection()
-      const expiryNotificationOption = membership && membership.expiryText
-        ? ((results[6] && results[6].authorizations) || []).find((item) => (
-          item.notificationType === 'loyalty_points_expiring'
-          && item.usesRemaining <= 0 && item.platformResult !== 'ban'
-        )) || null
-        : null
-      const redemptionItems = ((results[3] && results[3].items) || []).map((item) => {
-        const display = item.display || {}
-        const inventoryText = item.remainingDailyInventory === null
-          ? (item.remainingInventory === null ? '数量以页面确认结果为准' : `剩余 ${item.remainingInventory} 份`)
-          : `今日剩余 ${item.remainingDailyInventory} 份`
-        return Object.assign({}, item, {
-          description: display.description || display.subtitle || '积分兑换指定商品或权益；结账抵扣以门店已发布规则为准',
-          inventoryText,
-          availableUntilText: item.availableUntil ? beijingDate(item.availableUntil) : '',
-          actionText: item.eligible ? `${item.pointsRequired}积分兑换` : (item.ineligibleReason || '暂不可兑换'),
-        })
-      })
-      const redemptions = (results[4] || []).map((item) => Object.assign({}, item, {
-        statusText: REDEMPTION_STATUS_NAMES[item.status] || '状态待确认',
-        canCancel: item.status === 'awaiting_fulfillment',
-      })).slice(0, 5)
-      const preferenceView = customerPreferenceView(results[9])
-      const contentCards = (data.content || [])
-        .map(memberContentCardView)
-        .sort((left, right) => left.priority - right.priority)
-        .slice(0, 3)
-      if (isCurrent()) this.setData({
-        loading: false,
-        membership,
+      const data = await getMiniBootstrap()
+      if (!isCurrent()) return false
+      membership = data.membership ? membershipView(data.membership) : null
+      this.setData({
+        ...emptyProfileSections,
+        loading: false, membership,
         membershipTerms: data.membershipTerms || null,
         supportContact: data.supportContact || null,
         points: (data.points || []).slice(0, 8),
-        benefits,
-        benefitCount: hasWalletIdentity ? null : memberBenefitCount,
-        reservations,
-        redemptionItems,
-        redemptions,
-        productRestrictions,
-        contentCards,
-        expiryNotificationOption,
-        wechatNotificationAuthorizations: (results[6] && results[6].authorizations) || [],
-        wechatNotificationPromptOptions: mergeWechatNotificationPromptOptions(
-          results[7] && results[7].authorizations,
-          results[8] && results[8].authorizations,
-        ),
-        wechatSubscriptionPresentationOptions: extractPromptPresentation(results[7]),
-        wechatMemberCardPresentationOptions: extractPromptPresentation(results[8]),
-        showRedemptions: Boolean(membership && (redemptionItems.length || redemptions.length)),
-        hasTableContext: ['active', 'already_active'].includes(tableConnection.status),
+        contentCards: (data.content || []).map(memberContentCardView)
+          .sort((left, right) => left.priority - right.priority).slice(0, 3),
+        hasTableContext: ['active', 'already_active'].includes(getTableConnection().status),
         displayName: wx.getStorageSync('mbox.member.displayName') || '',
         avatarUrl: wx.getStorageSync('mbox.member.avatarUrl') || '',
-        ...preferenceView,
       })
-      if (isCurrent() && typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/profile/index') }
-      if (isCurrent()) rememberPresentationOptions('coupon_open', extractPromptPresentation(results[7]))
-      if (isCurrent()) rememberPresentationOptions('member_card', extractPromptPresentation(results[8]))
-      if (hasWalletIdentity && memberBenefitCount !== null && isCurrent()) {
-        await this.loadCouponCount(memberBenefitCount, isCurrent)
-      }
     } catch (error) {
-      if (!isCurrent()) return
-      const message = String((error && error.message) || '')
-      const soft = /预约会话已失效|重新进入预约|登录状态已失效|登录或桌边会话已过期/.test(message)
-        ? ''
-        : customerErrorMessage(error, '会员信息暂时无法读取')
-      let membershipTerms = null
-      try {
-        membershipTerms = await getMembershipTerms()
-      } catch (_termsError) {
-        membershipTerms = null
-      }
-      if (isCurrent()) this.setData({
-        loading: false,error:soft,
-        membership:null,membershipTerms,supportContact:null,points:[],benefits:[],benefitCount:null,
-        reservations:[],redemptionItems:[],redemptions:[],productRestrictions:[],contentCards:[],
-        expiryNotificationOption:null,wechatNotificationAuthorizations:[],wechatNotificationPromptOptions:[],showRedemptions:false,
-        preferenceFacts:[],preferenceSources:[],preferenceSourceCount:0,preferenceActiveCount:0,
+      if (!isCurrent()) return false
+      this.setData({
+        ...emptyProfileSections, loading: false, identityUnavailable: true,
+        error: customerErrorMessage(error, '会员信息暂时无法读取') || '会员信息暂时无法读取',
+        membership: null, membershipTerms: null, supportContact: null, points: [], contentCards: [],
       })
+      try {
+        const membershipTerms = await getMembershipTerms()
+        if (isCurrent()) this.setData({ membershipTerms })
+      } catch (_) { /* The identity error already offers a retry. */ }
+      return false
     }
+
+    const owner = commandIdentityScope()
+    const sameProfile = () => isCurrent() && commandIdentityScope() === owner
+    const extras = this.loadProfileSections(membership, sameProfile)
+    if (typeof this.getTabBar === 'function') {
+      const bar = this.getTabBar()
+      if (bar && bar.refresh) bar.refresh('/pages/profile/index')
+    }
+    if (this.pendingServiceEntry || this.openLoginAfterRead) {
+      this.openLoginAfterRead = false
+      if (this.pendingServiceEntry) this.pendingMembershipAction = this.pendingServiceEntry
+      this.pendingServiceEntry = ''
+      if (membership) this.continuePendingMembershipAction()
+      else this.openLoginSheet()
+    }
+    if (!identityOnly) await extras
+    return true
+  },
+
+  async loadProfileSections(membership, isCurrent) {
+    const read = async (request, apply, onError) => {
+      try {
+        const value = await request
+        if (isCurrent()) await apply(value)
+      } catch (error) {
+        if (isCurrent() && onError) onError(error)
+      }
+    }
+    const updateRedemptions = (redemptionItems, redemptions) => this.setData({
+      redemptionItems, redemptions,
+      showRedemptions: Boolean(membership && (redemptionItems.length || redemptions.length)),
+    })
+    const prompt = (context, field, request) => read(request, result => {
+      const options = extractPromptPresentation(result)
+      this.setData({ [field]: options })
+      rememberPresentationOptions(context, options)
+    })
+    await Promise.all([
+      read(getCustomerBenefits(), async rows => {
+        const benefits = rows.map(benefitView)
+        const count = benefits.reduce((sum, item) => sum + item.quantityAvailable, 0)
+        const hasWalletIdentity = Boolean(membership || wx.getStorageSync('mbox.wechat.identity.principal.v1'))
+        this.setData({ benefits, benefitCount: hasWalletIdentity ? null : count })
+        if (hasWalletIdentity) await this.loadCouponCount(count, isCurrent)
+      }, error => this.setData({ benefitError: customerErrorMessage(error, '权益暂时不可读取') })),
+      read(getReservations(), data => this.setData({ reservations: profileReservations(data) })),
+      read(getRedemptionCatalog(), data => updateRedemptions(profileRedemptionItems(data), this.data.redemptions),
+        error => this.setData({ redemptionError: customerErrorMessage(error, '兑换项目暂时不可读取') })),
+      read(getRedemptions(), rows => updateRedemptions(this.data.redemptionItems, rows.slice(0, 5).map(item => ({
+        ...item, statusText: REDEMPTION_STATUS_NAMES[item.status] || '状态待确认',
+        canCancel: item.status === 'awaiting_fulfillment',
+      })))),
+      read(getProductRestrictions(), rows => this.setData({ productRestrictions: rows.map(item => ({
+        ...item, restrictionText: item.restrictionType === 'allergy_or_cannot_consume' ? '过敏或不能饮用' : '不喜欢',
+      })) })),
+      read(getWechatNotificationAuthorizations(), result => {
+        const authorizations = result.authorizations || []
+        const expiryNotificationOption = membership && membership.expiryText
+          ? authorizations.find(item => item.notificationType === 'loyalty_points_expiring'
+            && item.usesRemaining <= 0 && item.platformResult !== 'ban') || null : null
+        this.setData({ wechatNotificationAuthorizations: authorizations, expiryNotificationOption })
+      }),
+      prompt('coupon_open', 'wechatSubscriptionPresentationOptions', this.readCouponPrompt()),
+      prompt('member_card', 'wechatMemberCardPresentationOptions', getWechatNotificationPrompt('member_card')),
+      read(getCustomerPreferenceFacts(), data => this.setData(customerPreferenceView(data)),
+        error => this.setData({ preferenceError: customerErrorMessage(error, '偏好暂时不可读取') })),
+    ])
   },
 
   async loadCouponCount(memberBenefitCount, isCurrent) {
@@ -476,6 +487,11 @@ Page({
   noop() {},
 
   requireMembership(pendingAction) {
+    if ((this.data.loading && this._memberLoadGeneration) || this.data.identityUnavailable) {
+      this.pendingServiceEntry = typeof pendingAction === 'string' ? pendingAction : ''
+      if (this.data.identityUnavailable) void this.load({ identityOnly: true })
+      return false
+    }
     if (this.data.membership) return true
     this.pendingMembershipAction = typeof pendingAction === 'string' ? pendingAction : ''
     this.openLoginSheet()
@@ -617,7 +633,7 @@ Page({
           contentCards: [],
         })
         wx.showToast({ title: '已退出登录', icon: 'success', duration: 1200 })
-        await this.load()
+        await this.load({ identityOnly: true })
       } finally {
         if (action.owned()) this.setData({ logoutBusy: false })
       }
@@ -665,7 +681,7 @@ Page({
         this.setData({ loginSheetVisible: false, error: '', membership })
         wx.showToast({ title: '登录成功', icon: 'success', duration: 1200 })
         try {
-          await this.load()
+          await this.load({ identityOnly: true })
         } catch (_error) {
           // 入会已成功；刷新失败不能把登录打回失败态。
         }
@@ -775,7 +791,7 @@ Page({
           })
           wx.showToast({ title: '会员已找回', icon: 'success' })
           try {
-            await this.load()
+            await this.load({ identityOnly: true })
           } catch (_error) {
             // 找回已成功；刷新失败不能把登录打回失败态。
           }
@@ -967,7 +983,7 @@ Page({
         await reserveCustomerBenefit(id, 1)
         if (!action.current()) return
         wx.showModal({ title: '已经申请使用', content: '权益已经为本桌暂留，需由服务人员完成实际交付和核销。', showCancel: false })
-        await this.load()
+        await this.load({ identityOnly: true })
       } catch (error) { if (!action.current()) return; this.setData({ benefitError: customerErrorMessage(error, '权益暂时无法申请使用') }) }
       finally { if (action.owned()) this.setData({ benefitBusyId: '' }) }
     } finally { action.finish() }
@@ -996,7 +1012,7 @@ Page({
         await createRedemption(id)
         if (!action.current()) return
         wx.showModal({ title: '兑换已确认', content: '积分已扣减并生成交付记录；需要制作的商品现已进入对应出品工位。', showCancel: false })
-        await this.load()
+        await this.load({ identityOnly: true })
       } catch (error) { if (!action.current()) return; this.setData({ redemptionError: customerErrorMessage(error, '兑换没有完成') }) }
       finally { if (action.owned()) this.setData({ redemptionBusyId: '' }) }
     } finally { action.finish() }
@@ -1017,7 +1033,7 @@ Page({
       }))
       if (!confirmed || !action.current()) return
       this.setData({ redemptionBusyId: id, redemptionError: '' })
-      try { await cancelRedemptionRequest(id, '顾客在交付前取消兑换'); if (!action.current()) return; await this.load() }
+      try { await cancelRedemptionRequest(id, '顾客在交付前取消兑换'); if (!action.current()) return; await this.load({ identityOnly: true }) }
       catch (error) { if (!action.current()) return; this.setData({ redemptionError: customerErrorMessage(error, '兑换暂时不能取消') }) }
       finally { if (action.owned()) this.setData({ redemptionBusyId: '' }) }
     } finally { action.finish() }
@@ -1064,16 +1080,10 @@ Page({
       if (!this.requireMembership('coupons')) return
       let options = this.data.wechatSubscriptionPresentationOptions || []
       try {
-        const prompt = await getWechatNotificationPrompt('coupon_open')
+        const prompt = await this.readCouponPrompt()
         if (!action.current()) return
         options = extractPromptPresentation(prompt) || options
-        this.setData({
-          wechatSubscriptionPresentationOptions: options,
-          wechatNotificationPromptOptions: mergeWechatNotificationPromptOptions(
-            prompt && prompt.authorizations,
-            this.data.wechatMemberCardPresentationOptions,
-          ),
-        })
+        this.setData({ wechatSubscriptionPresentationOptions: options })
         rememberPresentationOptions('coupon_open', options)
       } catch (_error) {
         // Fall back to the options already loaded with the profile page.

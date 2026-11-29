@@ -75,6 +75,7 @@
       <text wx:if="{{membership.pendingRecoveryPoints > 0}}" class="progress-warn">当前有 {{membership.pendingRecoveryPoints}} 积分欠额；新到账积分会优先冲抵</text>
     </view>
 
+  </block>
     <view class="module-card service-module">
       <text class="module-eyebrow">服务</text>
       <text class="module-title">我的服务</text>
@@ -82,7 +83,7 @@
         <view class="service-chip" bindtap="openOrders" hover-class="service-chip--hover" role="button">
           <view class="service-chip__face"><image class="service-chip__icon" src="/assets/tabbar/order-active.png" mode="aspectFit" /><view class="service-chip__copy"><text>我的订单</text><text>查看本人点单记录</text></view><text class="service-chip__arrow">›</text></view>
         </view>
-        <navigator wx:if="{{membership}}" class="service-chip" url="/pages/table-tickets/index?view=mine" hover-class="service-chip--hover">
+        <navigator wx:if="{{!loading && !identityUnavailable && membership}}" class="service-chip" url="/pages/table-tickets/index?view=mine" hover-class="service-chip--hover">
           <view class="service-chip__face"><image class="service-chip__icon" src="/assets/tabbar/community-active.png" mode="aspectFit" /><view class="service-chip__copy"><text>我的凭证</text><text>票号与桌位安排</text></view><text class="service-chip__arrow">›</text></view>
         </navigator>
         <view class="service-chip" bindtap="openReservations" hover-class="service-chip--hover" role="button">
@@ -100,12 +101,13 @@
         <view class="service-chip" bindtap="openContact" hover-class="service-chip--hover" role="button">
           <view class="service-chip__face"><image class="service-chip__icon service-chip__icon--badge" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" /><view class="service-chip__copy"><text>联系我们</text><text>门店客服</text></view><text class="service-chip__arrow">›</text></view>
         </view>
-        <view wx:if="{{membershipTerms}}" class="service-chip" bindtap="openMembershipBenefits" hover-class="service-chip--hover" role="button">
+        <view wx:if="{{!loading && !identityUnavailable && membershipTerms}}" class="service-chip" bindtap="openMembershipBenefits" hover-class="service-chip--hover" role="button">
           <view class="service-chip__face"><image class="service-chip__icon service-chip__icon--badge" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" /><view class="service-chip__copy"><text>会员权益</text><text>等级与规则</text></view><text class="service-chip__arrow">›</text></view>
         </view>
       </view>
     </view>
 
+  <block wx:if="{{!loading && !error && !identityUnavailable}}">
     <view wx:if="{{membership}}" class="account-footer">
       <button class="logout-button" loading="{{logoutBusy}}" bindtap="logoutMember">退出登录</button>
     </view>

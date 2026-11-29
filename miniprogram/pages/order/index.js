@@ -259,6 +259,7 @@ function menuAvailability(item) {
 }
 
 function menuProducts(items) {
+  const {apiBaseUrl} = getRuntimeConfig()
   return (items || []).sort((left, right) => {
     if (left.productKind !== right.productKind) return left.productKind === 'bundle' ? -1 : 1
     return (left.sortOrder || 0) - (right.sortOrder || 0)
@@ -275,8 +276,8 @@ function menuProducts(items) {
         ? '需要选款：' + item.bundleChoiceGroups.map(group => `${group.name || '可选内容'}选${group.selectionCount}款`).join(' · ')
         : '',
       includedText: (item.bundleComponents || []).map((line) => `${line.name || '组合内容'}×${line.quantity || 1}`).join(' · '),
-      imageUrl: publicImageUrl(item.imageUrl),
-      listImageUrl: publicImageUrl(item.imageUrl, 'menu'),
+      imageUrl: publicImageUrl(item.imageUrl, undefined, apiBaseUrl),
+      listImageUrl: publicImageUrl(item.imageUrl, 'menu', apiBaseUrl),
       salesTimeText: salesTimeText(item),
       scheduledDisplay: !item.available && item.availabilityStatus === 'scheduled' && !!salesTimeText(item),
       availabilityText: availability.text,
@@ -721,7 +722,7 @@ Page({
 
   onLoad() { this.ensureTableRequestGuard() },
   async readStaffPoints(event){
-    void this.readTabPoints(event)
+    if (event) void this.readTabPoints(event)
     if (this.data.connectionState!=='active')return
     const guard=this.currentTableRequest()
     try{
@@ -781,8 +782,13 @@ Page({
     this.applyFilters()
   },
   async readTabPoints(event){
-    try{const rows=await getTabPoints();this.setData({tabPoints:Array.isArray(rows)?rows:[],tabPointsError:''})}
-    catch(e){this.setData({tabPoints:[],tabPointsError:event?'暂时无法读取，请重试':''})}
+    const read = this.tabPointsRead = {}
+    try {
+      const rows = await getTabPoints()
+      if (this.tabPointsRead === read) this.setData({ tabPoints: Array.isArray(rows) ? rows : [], tabPointsError: '' })
+    } catch {
+      if (this.tabPointsRead === read) this.setData({ tabPoints: [], tabPointsError: event ? '暂时无法读取，请重试' : '' })
+    }
   },
   async confirmOldTab(event){
     if(this.data.busy)return
@@ -808,12 +814,12 @@ Page({
   async onShow() {
     if (this.stopTransferObserver) this.stopTransferObserver()
     this.stopTransferObserver = observeTransfers(message => this.showTableTransfer(message))
+    const preparing = this.preparePage()
     void this.readTabPoints()
-
     void this.loadTableTicketOffers()
     if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/order/index') }
     enablePublicShareMenu()
-    await this.preparePage()
+    await preparing
     if (this.data.connectionState === 'transferred') return
     void this.readStaffPoints()
     this.restoreIssuedCouponAttempt()
@@ -842,6 +848,8 @@ Page({
     })
   },
   onHide() {
+    this.tabPointsRead = null
+    this.setData({ tabPoints: [], tabPointsError: '' })
     if (this.stopTransferObserver) this.stopTransferObserver()
     this.ticketReadGeneration = (this.ticketReadGeneration || 0) + 1
     this.selectionNotificationPending = null
@@ -851,6 +859,7 @@ Page({
     this.stopMenuWindowRefresh(); this.stopWaitingPoll(); this.stopSharedCartPolling(); this.stopServicePolling(); this.stopShakeRecommendation()
   },
   onUnload() {
+    this.tabPointsRead = null
     if (this.stopTransferObserver) this.stopTransferObserver()
     this.ticketReadGeneration = (this.ticketReadGeneration || 0) + 1
     this.invalidateCheckoutCoupons(true, false)
@@ -947,8 +956,20 @@ Page({
     }, delay)
   },
 
+  async timeOrderRead(stage, request, read) {
+    const startedAt = Date.now()
+    let success = false
+    try {
+      const result = await read()
+      success = true
+      return result
+    } finally {
+      // A verified scan changes the stored table scope before preparePage rebases it.
+      if (request === this.currentTableRequest()) this.recordOrderTiming(stage, startedAt, success)
+    }
+  },
   recordOrderTiming(stage, startedAt, success) {
-    if (!['menu', 'ready', 'add', 'submit', 'first_screen_image'].includes(stage)) return
+    if (!['table_session', 'menu_read', 'cart_read', 'menu', 'ready', 'add', 'submit', 'first_screen_image'].includes(stage)) return
     if (!Number.isFinite(startedAt)) return
     if (!this.orderPerformance) this.orderPerformance = {}
     const rows = this.orderPerformance[stage] || (this.orderPerformance[stage] = [])
@@ -1087,7 +1108,7 @@ Page({
     }
     let tableConfirmed = false
     try {
-      const result = await getGuestSession()
+      const result = await this.timeOrderRead('table_session', request, getGuestSession)
       // A fixed QR is resolved to cartScope only by the verified session
       // response. Rebase this live request, but never revive an older scan.
       if (!this.rebaseTableRequest(request)) return
@@ -1215,22 +1236,16 @@ Page({
     // Selection requires the verified menu/cart. Read the bill in parallel,
     // but keep payment confirmation as a separate prerequisite for checkout.
     const tableOrdersPromise = getTableOrders().catch(() => null)
-    const results = await Promise.all([
-      getMenu({}).then(menu => { this.showMenuBeforeCart(menu, request); return menu }).catch(error => {
+    const [, sharedCart] = await Promise.all([
+      this.timeOrderRead('menu_read', request, () => getMenu({})).then(menu => this.showMenuBeforeCart(menu, request)).catch(error => {
         if (!request || this.isCurrentTableRequest(request)) this.recordOrderTiming('menu', this.orderLoadStartedAt, false)
         throw error
       }),
-      getSharedCart(),
+      this.timeOrderRead('cart_read', request, getSharedCart),
     ])
     if (request && !this.isCurrentTableRequest(request)) return false
-    const products = menuProducts(results[0])
-    const categoryState = menuCategoryState(
-      products,
-        this.data.selectedCategory,
-        this.data.selectedSubcategory,
-        true, this.ticketMenuRows, this.data,
-    )
-    const sharedCart = results[1]
+    // The menu is already visible. Keep image fallbacks and any category selected while the cart was loading.
+    const products = this.data.products
     const cart = sharedCartView(sharedCart, products)
     const recommendations = menuRecommendations(this.data.recommendations, products)
     const recommendationAttribution = this.data.recommendationAttribution
@@ -1240,19 +1255,11 @@ Page({
     // Restore local checkout locks before enabling cart actions, without
     // treating an unavailable bill as an empty, verified payment history.
     this.applyOrderPaymentState(null)
-    this.setData({
-      loading: false,
-      orderReady: true,
-      browseOnly: false,
-      menuUpdatePending: false, menuUpdatedAt: dateTime(new Date().toISOString()),
-      products,
-      ...categoryState,
-      recommendations,
-      recommendationAttribution,
-    })
+    this.setData({ recommendations, recommendationAttribution })
     this.updateCart(cart, sharedCart)
-    this.applyFilters()
-    this.recordOrderTiming('ready', this.orderLoadStartedAt, true)
+    this.setData({ orderReady: true }, () => {
+      if (!request || this.isCurrentTableRequest(request)) this.recordOrderTiming('ready', this.orderLoadStartedAt, true)
+    })
     this.loadOrderExtras(request)
     this.startMenuWindowRefresh(request)
     this.startSharedCartPolling(request)
@@ -1487,9 +1494,17 @@ Page({
     const id=event.currentTarget.dataset.id
     if(!id)return
     if (event.currentTarget.dataset.imageIndex !== undefined) {
-      const fallback = item => item.productId !== id ? item : Object.assign({}, item,
-        item.listImageUrl && item.listImageUrl !== item.imageUrl ? {listImageUrl:item.imageUrl} : {imageFailed:true})
-      this.setData({ products: this.data.products.map(fallback), visibleProducts: this.data.visibleProducts.map(fallback) })
+      const index = this.data.products.findIndex(item => item.productId === id)
+      if (index < 0) return
+      const product = this.data.products[index]
+      if (product.imageFailed) return
+      const retryOriginal = product.listImageUrl && product.listImageUrl !== product.imageUrl
+      const field = retryOriginal ? 'listImageUrl' : 'imageFailed'
+      const value = retryOriginal ? product.imageUrl : true
+      const patch = { [`products[${index}].${field}`]: value }
+      const visibleIndex = this.data.visibleProducts.findIndex(item => item.productId === id)
+      if (visibleIndex >= 0) patch[`visibleProducts[${visibleIndex}].${field}`] = value
+      this.setData(patch)
     } else if(this.data.detailProduct && this.data.detailProduct.productId===id) {
       this.setData({detailProduct:Object.assign({},this.data.detailProduct,{imageFailed:true})})
     }
@@ -1518,8 +1533,9 @@ Page({
         || category.topCode === this.data.selectedCategory
       const subcategoryMatches = this.data.selectedSubcategory === 'all'
         || category.childCode === this.data.selectedSubcategory
-      const searchable = [item.name, item.description, item.includedText].concat(item.aliases || [], item.tasteLabels || []).join(' ').toLowerCase()
-      return topCategoryMatches && subcategoryMatches && (!search || searchable.includes(search))
+      if (!topCategoryMatches || !subcategoryMatches) return false
+      if (!search) return true
+      return [item.name, item.description, item.includedText].concat(item.aliases || [], item.tasteLabels || []).join(' ').toLowerCase().includes(search)
     })
     const visibleTickets = (this.ticketMenuRows || []).filter(ticket => {
       const inTicketCategory = this.data.selectedCategory === this.data.ticketCategoryCode

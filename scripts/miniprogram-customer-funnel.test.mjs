@@ -190,8 +190,8 @@ test('home offers menu browsing and an explicit opt-in membership invitation', a
   assert.match(homeView, /bindtap="openMembershipInvite"/)
   assert.match(homeView, /可先浏览首页和菜单，参与超嗨活动时再加入/)
   assert.match(homeView, /暂不加入/)
-  assert.match(homeView, />同意入会<\/button>/)
-  assert.match(homeView, /wx:if="\{\{membershipInviteAgreed\}\}"[^>]*class="member-invite-agree wx-phone-button"[^>]*open-type="getPhoneNumber"/)
+  assert.match(homeView, />授权手机号并加入<\/button>/)
+  assert.match(homeView, /wx:if="\{\{membershipInviteAgreed\}\}"[^>]*class="membership-action-primary wx-phone-button"[^>]*open-type="getPhoneNumber"/)
   assert.doesNotMatch(homeView, /checked="\{\{true\}\}"/)
   assert.match(homeLogic, /membershipInviteAgreed: false/)
   assert.match(homeLogic, /onMembershipInviteAgreementChange/)
@@ -224,7 +224,7 @@ test('membership consent stays unchecked and phone authorization appears only af
 
   assert.match(termsLogic, /agreedToPolicies: false/)
   assert.match(termsView, /checked="\{\{agreedToPolicies\}\}"/)
-  assert.match(termsView, /wx:if="\{\{agreedToPolicies && enrollmentReady\}\}"[^>]*class="accept-button wx-phone-button"[^>]*open-type="getPhoneNumber"/)
+  assert.match(termsView, /wx:if="\{\{agreedToPolicies && enrollmentReady\}\}"[^>]*class="membership-action-primary wx-phone-button"[^>]*open-type="getPhoneNumber"/)
 })
 
 test('customer pages avoid duplicate status labels and backstage implementation copy', async () => {
@@ -670,7 +670,7 @@ test('Superhigh activity access invites non-members to join with native WeChat p
   assert.match(detailLogic, /if \(!this\.data\.membership\)/)
   assert.match(detailLogic, /enrollMembership\(terms\.version, 'mini_community', authorization\.code\)/)
   assert.match(detailView, /加入会员，解锁超嗨活动/)
-  assert.match(detailView, /加入会员后即可查看活动详情并报名。/)
+  assert.match(detailView, /入会后即可继续查看本场活动的报名选项。/)
   assert.match(detailView, /open-type="getPhoneNumber"/)
   assert.match(termsLogic, /'mini_community'/)
   assert.match(repository, /ACTIVITY_MEMBERSHIP_REQUIRED/)
@@ -689,8 +689,8 @@ test('profile membership invitation enrolls after one explicit checkbox and one 
   assert.match(profileView, /loginSheetVisible/)
   assert.match(profileView, /checked="\{\{agreedToPolicies\}\}"/)
   assert.match(profileView, /catchtap="showMembershipTerms"/)
-  assert.match(profileView, /确定加入并授权手机号/)
-  assert.match(profileView, /wx:if="\{\{agreedToPolicies\}\}"[^>]*class="login-action-link[^"]*wx-phone-button"[^>]*bindgetphonenumber="quickLoginAndEnroll"/)
+  assert.match(profileView, /授权手机号并加入/)
+  assert.match(profileView, /wx:if="\{\{agreedToPolicies\}\}"[^>]*class="membership-action-primary wx-phone-button"[^>]*bindgetphonenumber="quickLoginAndEnroll"/)
   assert.doesNotMatch(profileView, /阅读入会条款/)
   assert.match(profileLogic, /enrollMembership\(terms\.version, 'mini_profile', authorization\.code\)/)
 })
@@ -735,27 +735,26 @@ test('native tab bar uses a consistent icon system with a restrained green selec
 })
 
 test('official M-BOX artwork replaces temporary letter marks with restrained circular badges', async () => {
-  const [homeView, profileView, orderView, appStyle, homeStyle, profileStyle, orderStyle, fullLogo, badgeLogo] = await Promise.all([
+  const [homeView, profileView, orderView, appStyle, profileStyle, orderStyle, fullLogo, badgeLogo] = await Promise.all([
     read('miniprogram/pages/home/index.wxml'),
     read('miniprogram/pages/profile/index.wxml'),
     read('miniprogram/pages/order/index.wxml'),
     read('miniprogram/app.wxss'),
-    read('miniprogram/pages/home/index.wxss'),
     read('miniprogram/pages/profile/index.wxss'),
     read('miniprogram/pages/order/index.wxss'),
     readFile(new URL('../miniprogram/assets/brand/mbox-logo-full.png', import.meta.url)),
     readFile(new URL('../miniprogram/assets/brand/mbox-logo-badge.png', import.meta.url)),
   ])
   assert.match(homeView, /class="brand-logo"[^>]*mbox-logo-badge\.png/)
-  assert.match(homeView, /class="member-invite-logo"[^>]*mbox-logo-badge\.png/)
+  assert.match(homeView, /class="membership-invite-mark"[^>]*mbox-logo-badge\.png/)
   assert.match(profileView, /class="identity-avatar"[^>]*mbox-logo-badge\.png/)
   assert.match(orderView, /class="browse-intro browse-intro--compact"/)
   assert.doesNotMatch(orderView, /class="gate-logo"/)
   assert.doesNotMatch(homeView, /class="brand-mark">M</)
   assert.doesNotMatch(homeView, /class="member-invite-art"/)
   assert.match(appStyle, /\.brand-logo\s*\{[^}]*width:\s*60rpx[^}]*border-radius:\s*50%/)
-  assert.match(homeStyle, /\.member-invite-logo\s*\{[^}]*width:\s*126rpx[^}]*border-radius:\s*50%/)
-  assert.match(profileStyle, /\.identity-avatar\s*\{[^}]*width:\s*96rpx[^}]*border-radius:\s*50%/)
+  assert.match(appStyle, /\.membership-invite-mark\s*\{[^}]*width:\s*1\.25em[^}]*border-radius:\s*50%/)
+  assert.match(profileStyle, /\.identity-avatar\s*\{[^}]*width:\s*56rpx[^}]*border-radius:\s*50%/)
   assert.match(orderStyle, /\.gate-logo\s*\{[^}]*width:\s*84rpx[^}]*border-radius:\s*50%/)
   for (const [image, size] of [[fullLogo, 360], [badgeLogo, 140]]) {
     assert.deepEqual([...image.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
@@ -928,13 +927,17 @@ async function imagePaths(directory) {
 }
 
 test('customer-facing primary controls keep a comfortable touch target and checkout uses M-BOX brand green', async () => {
-  const [homeStyle, orderStyle] = await Promise.all([
-    read('miniprogram/pages/home/index.wxss'),
+  const [sharedStyle, orderStyle] = await Promise.all([
+    read('miniprogram/app.wxss'),
     read('miniprogram/pages/order/index.wxss'),
   ])
 
-  assert.match(homeStyle, /\.member-invite-refuse,[\s\S]*?\.member-invite-agree\s*\{[\s\S]*?min-height:\s*88rpx/)
-  assert.match(homeStyle, /\.member-invite-agree\s*\{[\s\S]*?background:\s*#315d46/)
+  assert.match(sharedStyle, /\.membership-actions button\s*\{[^}]*min-height:\s*44px/)
+  assert.match(sharedStyle, /\.membership-actions \.membership-action-primary\s*\{[^}]*background:\s*#315d46/)
+  for (const page of ['home','profile','community','community-detail','order','membership-terms']) {
+    const template = await read(`miniprogram/pages/${page}/index.wxml`)
+    assert.match(template, /class="membership-actions">\s*<button class="membership-action-secondary"[^>]*>[^<]+<\/button>\s*<button[^>]*class="membership-action-primary/, page)
+  }
   assert.match(orderStyle, /\.checkout-button[\s\S]*?min-height:\s*92rpx/)
   assert.match(orderStyle, /\.checkout-button[\s\S]*?linear-gradient\(145deg,\s*#315d46,\s*#214635\)/)
   assert.match(orderStyle, /@media\s*\(max-width:\s*390px\)/)
@@ -1072,7 +1075,7 @@ test('customer-only reservations stay executable, performances use the public sc
   assert.doesNotMatch(reservationLogic, /enablePerformanceNotification[\s\S]{0,700}?tmplIds: \[option\.templateId\]/)
   assert.doesNotMatch(reservationView, /membership-gate|请先登录会员/)
   assert.doesNotMatch(profileView, /class="login-dock"/)
-  assert.match(profileView, /确定加入并授权手机号/)
+  assert.match(profileView, /授权手机号并加入/)
   assert.match(profileLogic, /quickLoginAndEnroll/)
   assert.match(profileView, /退出登录/)
   assert.match(profileLogic, /logoutMember/)

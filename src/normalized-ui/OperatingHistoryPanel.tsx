@@ -1,5 +1,6 @@
 import {OrderStockReturnPending} from './OrderStockReturnPending'
 import {useEffect,useRef,useState} from 'react'
+import {OrderCallContact} from './OrderCallContact'
 import type {NormalizedApiClient} from '../normalized-api'
 import type {OperatingHistory} from '../shared/operating-history'
 import {groupOrdersBySession,historyItemPriceLabel} from '../shared/order-history-presentation'
@@ -120,6 +121,9 @@ export function OperatingHistoryPanel({api,businessDate,standalone=false,initial
         {(order.receivableIncreaseMinor??0)>0&&<p>原应付 ¥{money(order.totalMinor)} · 套餐按单点价补差 ¥{money(order.receivableIncreaseMinor!)} · 当前应付 ¥{money(order.effectiveAmountMinor!)}</p>}
         {(order.stoppedAmountMinor??0)>0&&<p>原应付 ¥{money(order.totalMinor)} · 退菜减额 ¥{money(order.stoppedAmountMinor!)} · 当前应付 ¥{money(order.effectiveAmountMinor!)}</p>}
         <p>{order.publicId} · {order.employeeName??'顾客自助'} · {status(order.status)}</p>
+        {order.hasCallContact && <OrderCallContact key={order.id}
+          load={() => api.postEndpoint<{contact:string}>(`/api/commerce/orders/${encodeURIComponent(order.publicId)}/after-sales-call-contact`,{})}
+          end={() => api.postEndpoint(`/api/commerce/orders/${encodeURIComponent(order.publicId)}/after-sales-call-contact`,{action:'end'})} />}
         {standalone&&printEmployeeId&&<OrderBillPrintButton api={api} orderId={order.id} employeeId={printEmployeeId}/>}
         {standalone&&inventoryEmployeeId&&(['refunded','partially_refunded'].includes(order.paymentStatus)||order.items.some(item=>item.stockReturn?.canReturnUnmade||item.stockReturn?.canReturnUnopened))&&order.items.map(item=><section key={`return-${item.id}`}><strong>{item.name} ×{item.quantity} · 库存已恢复 {item.returnedQuantity??0} 份</strong>{!item.quantities&&<OrderStockReturnForm api={api} itemId={item.id} quantity={item.stockReturn?.remainingQuantity??item.quantity-(item.returnedQuantity??0)} capability={item.stockReturn} label={`${order.tableCode} · ${item.name}`} employeeId={inventoryEmployeeId} onChanged={()=>read(data.page,{date,endDate},true)}/>}<p>{item.stockReturn?.reason}</p></section>)}
         {order.items.map(item=><article key={item.id}><strong>{item.name} ×{item.quantity}</strong><span>{historyItemPriceLabel(item)} · {(item.fulfillmentClosureNote??status(item.status))}</span>{item.quantities&&<p>暂停 {item.quantities.held} · 停止 {item.quantities.stopped} · 已备齐 {item.quantities.ready} · 已送达 {item.quantities.delivered} · 库存恢复 {item.returnedQuantity??0} · 已消耗不回库 {item.quantities.usedLoss} 份</p>}{item.note&&<p>商品备注：{item.note}</p>}{item.preparedAt&&<p>制作完成：{item.preparedBy??'员工信息未留存'} · {time(item.preparedAt)}</p>}{item.status==='delivered'&&<p>{item.deliveredAt?`送达：${item.deliveredBy??'员工信息未留存'} · ${time(item.deliveredAt)}`:'已送达，历史送达凭据未留存'}</p>}</article>)}

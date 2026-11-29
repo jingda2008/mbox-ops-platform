@@ -161,20 +161,17 @@
 .detail-member-mask { position: fixed; z-index: 100; inset: 0; display: flex; padding: 0; align-items: flex-end; background: rgba(9, 19, 13, .66); backdrop-filter: blur(8rpx); }
 .detail-member-sheet { position: relative; width: 100%; max-height: calc(100vh - env(safe-area-inset-bottom)); padding: 46rpx 42rpx calc(34rpx + env(safe-area-inset-bottom)); overflow-y: auto; border-radius: 32rpx 32rpx 0 0; background: #fffefb; box-shadow: 0 -18rpx 56rpx rgba(0, 0, 0, .22); box-sizing: border-box; text-align: center; }
 .detail-member-close { position: absolute; z-index: 1; top: 0; right: 0; color: #79716a; }
-.detail-member-close::after, .detail-member-authorize::after { border: 0; }
+.detail-member-close::after { border: 0; }
 .detail-member-kicker, .detail-member-title, .detail-member-copy, .detail-member-note { display: block; }
 .detail-member-kicker { color: #5a806a; font-size: 17rpx; font-weight: 700; letter-spacing: 3.5rpx; }
-.detail-member-title { margin-top: 14rpx; color: #1e3829; font-family: "Songti SC", "STSong", serif; font-size: 42rpx; font-weight: 600; }
-.detail-member-copy { margin-top: 14rpx; color: #706860; font-size: 22rpx; line-height: 1.6; }
-.detail-member-logo { display: block; width: 108rpx; height: 108rpx; margin: 26rpx auto 20rpx; border: 1rpx solid rgba(49, 93, 70, .2); border-radius: 50%; background: #000; }
+.detail-member-title { color: #1e3829; font-family: "Songti SC", "STSong", serif; font-size: 42rpx; font-weight: 600; }
+.detail-member-copy { margin: 14rpx 0 22rpx; color: #706860; font-size: 22rpx; line-height: 1.6; }
 .detail-member-agreement { display: flex; min-height: 62rpx; align-items: flex-start; color: #675f57; font-size: 21rpx; line-height: 1.55; text-align: left; gap: 10rpx; }
 .detail-member-agreement checkbox { flex: 0 0 auto; margin-top: 1rpx; transform: scale(.86); }
 .detail-member-agreement .wx-checkbox-input { width: 34rpx; height: 34rpx; border: 1rpx solid #bdb5ac; border-radius: 50%; }
 .detail-member-agreement .wx-checkbox-input.wx-checkbox-input-checked { border-color: #315d46; background: #315d46; }
 .detail-member-agreement view { flex: 1; min-width: 0; }
 .detail-member-terms { display: block; color: #315d46; }
-.detail-member-authorize.detail-member-authorize { width: 100%; min-height: 88rpx; margin: 24rpx 0 0; border: 1rpx solid #315d46; border-radius: 44rpx; background: #315d46; color: #fff; font-size: 24rpx; font-weight: 700; line-height: 88rpx; }
-.detail-member-authorize--disabled { border-color: #c5c1ba; background: #c5c1ba; }
 .detail-member-note { margin-top: 16rpx; color: #90877e; font-size: 18rpx; line-height: 1.55; }
 
 @media (max-width: 390px) {

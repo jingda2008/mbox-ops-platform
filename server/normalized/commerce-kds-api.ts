@@ -1,3 +1,5 @@
+import { appendAuditEvent } from './command-executor.js'
+import type { ActivityContactProtectionKeyring } from './personal-contact-protection.js'
 import {DiningTicketRequiredError} from './ticket-dining-session.js'
 import {offerTabPoints} from './existing-tab-points.js'
 import {CheckoutCartPricingError} from './checkout-cart-pricing.js'
@@ -85,6 +87,7 @@ import {
   StaffNotFoundError,
 } from './staff-access-repository.js'
 import {
+  assertEmployeeTableSessionAccess,
   assertEmployeeTableSessionReadAccess,
   EmployeeTableAccessDeniedError,
 } from './employee-table-access.js'
@@ -111,6 +114,7 @@ type KdsRepositoryPort = Pick<KdsRepository, 'accept' | 'startPreparing' | 'mark
 type OrderRepositoryPort = Pick<OrderRepository, 'markDelivered'>
 
 export interface CommerceKdsApiOptions {
+  orderContactProtection?: ActivityContactProtectionKeyring
   threeScreenWorkflowEnabled?:boolean
   quantityActionsEnabled?:boolean
   commerce: CommerceCommandPort
@@ -265,6 +269,7 @@ export type StaffTableOrderItemFulfillmentStatus =
   | 'attention'
 
 export interface StaffTableOrderDetailView {
+  hasCallContact?:boolean
   originalMinor?:number
   receipts?: OriginalReceiptSummary[]
   productionMessage?: string
@@ -355,7 +360,10 @@ export async function listTableOrderDetailsForSession(
           AND o.outstanding_amount_minor>0 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(o.receipts) receipt WHERE (receipt->>'refundMinor')::bigint>0) THEN '员工挂桌账，未收齐，可制作'
         END AS production_message FROM production o
     )
-    SELECT order_header.production_paused,order_header.receipts,order_header.collection_settled,order_header.outstanding_amount_minor,order_header.production_message,order_header.id AS order_id,order_header.public_id AS order_public_id,
+    SELECT order_header.status IN ('submitted','confirmed','fulfilling') AND order_header.payment_status<>'refunded'
+      AND EXISTS (SELECT 1 FROM mbox.guest_order_call_contacts c
+        WHERE (c.tenant_id,c.store_id,c.order_id)=(order_header.tenant_id,order_header.store_id,order_header.id)) AS has_call_contact,
+      order_header.production_paused,order_header.receipts,order_header.collection_settled,order_header.outstanding_amount_minor,order_header.production_message,order_header.id AS order_id,order_header.public_id AS order_public_id,
       order_header.status AS order_status,order_header.fulfillment_state AS order_fulfillment_state,
       order_header.payment_status AS order_payment_status,
       order_header.total_amount_minor AS order_total_amount_minor,
@@ -413,6 +421,7 @@ export async function listTableOrderDetailsForSession(
   for (const row of result.rows) {
     const order = orders.get(row.order_id) ?? {
       publicId: row.order_public_id,
+      ...(row.has_call_contact === true ? {hasCallContact:true} : {}),
       originalMinor:row.original_minor==null?undefined:Number(row.original_minor),
       ...(row.replacement_source?{replacementSource:row.replacement_source}:{}),
       ...(typeof row.collection_settled === 'boolean' ? {collectionSettled:row.collection_settled,outstandingAmountMinor:Number(row.outstanding_amount_minor)} : {}),
@@ -647,6 +656,40 @@ export const commerceKdsApiPlugin: FastifyPluginAsync<CommerceKdsApiOptions> = a
       return listTableOrderDetailsForSession(transaction, tableSessionId)
     }, { readOnly: true })
     return reply.send({ data })
+  }))
+
+  app.post<{Params:{tableSessionId:string;orderId:string}}>('/commerce/table-sessions/:tableSessionId/orders/:orderId/call-contact', async (request,reply) => handleCommerceRoute(reply,async () => {
+    reply.header('cache-control','no-store')
+    const context = await resolveContext(options,request)
+    const tableSessionId = readUuid(request.params.tableSessionId,'tableSessionId')
+    await requireAnyPermission(options,context,['service.execute','order.view'])
+    const contact = await options.staffAccessTransactions.run(context.scope,async tx => {
+      await assertEmployeeTableSessionAccess(tx,{employeeId:context.employeeId,tableSessionId})
+      return revealOrderCallContact(tx,context,options,request.params.orderId,tableSessionId)
+    })
+    return reply.send({data:{contact}})
+  }))
+
+  app.post<{Params:{orderId:string}}>('/commerce/orders/:orderId/after-sales-call-contact', async (request,reply) => handleCommerceRoute(reply,async () => {
+    reply.header('cache-control','no-store')
+    const context = await resolveContext(options,request)
+    const data = await options.staffAccessTransactions.run(context.scope,async tx => {
+      const access = await new StaffAccessRepository(tx).assertPermission(context.employeeId,'order.history.all')
+      if (!access.permissions.includes('refund.request')) throw new CommerceKdsCapabilityError('refund.request')
+      if (readObject(request.body,'请求正文').action === 'end') {
+        const deleted = await tx.query<{order_id:string}>(`
+          DELETE FROM mbox.guest_order_call_contacts c USING mbox.orders o
+          WHERE (c.tenant_id,c.store_id,c.order_id)=(o.tenant_id,o.store_id,o.id)
+            AND (o.tenant_id,o.store_id,o.public_id)=($1,$2,$3) RETURNING c.order_id
+        `,[tx.scope.tenantId,tx.scope.storeId,request.params.orderId])
+        if (deleted.rows[0]) await appendAuditEvent(tx,{actor:{type:'employee',employeeId:context.employeeId},
+          action:'order.call_contact.ended',objectType:'order',objectId:deleted.rows[0].order_id,
+          businessDate:context.businessDate,reason:'本单电话联系需求已结束'})
+        return {ended:true}
+      }
+      return {contact:await revealOrderCallContact(tx,context,options,request.params.orderId,null)}
+    })
+    return reply.send({data})
   }))
 
   app.post('/commerce/assisted-order-contexts', async (request, reply) => handleCommerceRoute(reply, async () => {
@@ -1484,6 +1527,23 @@ async function requirePermission(
 ): Promise<void> {
   const access = await resolveStaffAccess(options, context)
   if (!access.permissions.includes(permission)) throw new CommerceKdsCapabilityError(permission)
+}
+
+async function revealOrderCallContact(tx:ScopedTransaction, context:CommerceKdsRequestContext,
+  options:CommerceKdsApiOptions, orderPublicId:string, tableSessionId:string|null) {
+  const row = (await tx.query<{id:string;encrypted:Buffer;hash:string;key:string}>(`
+    SELECT o.id,c.encrypted_contact AS encrypted,c.contact_hash AS hash,c.encryption_key_id AS key
+    FROM mbox.guest_order_call_contacts c JOIN mbox.orders o
+      ON (o.tenant_id,o.store_id,o.id)=(c.tenant_id,c.store_id,c.order_id)
+    WHERE (o.tenant_id,o.store_id,o.public_id)=($1,$2,$4)
+      AND ($3::uuid IS NULL OR (o.table_session_id=$3
+      AND o.status IN ('submitted','confirmed','fulfilling') AND o.payment_status<>'refunded'))
+    FOR SHARE OF o
+  `,[context.scope.tenantId,context.scope.storeId,tableSessionId,orderPublicId])).rows[0]
+  if (!row || !options.orderContactProtection) throw new CommerceKdsRequestError('ORDER_CONTACT_UNAVAILABLE','本单联系电话已不可用',404)
+  const value = options.orderContactProtection.reveal({encryptedContact:row.encrypted,contactHash:row.hash,encryptionKeyId:row.key})
+  await appendAuditEvent(tx,{actor:{type:'employee',employeeId:context.employeeId},action:'order.call_contact.viewed',objectType:'order',objectId:row.id,businessDate:context.businessDate,reason:tableSessionId ? '联系顾客处理本单出品' : '联系顾客处理原单售后'})
+  return value
 }
 
 async function requireAnyPermission(

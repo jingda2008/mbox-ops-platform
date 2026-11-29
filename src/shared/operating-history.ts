@@ -13,7 +13,7 @@ export interface OperatingHistory {
   receipts: Array<{ provider: string; receivedMinor: number; refundedMinor: number; netMinor: number; historicalCollectionMinor?:number }>
   sharedDeliveries?:SharedDeliveryHistory[]
   orders: Array<{
-    id: string; businessDate?: string; publicId: string; tableCode: string; employeeName: string | null
+    hasCallContact?:boolean; id: string; businessDate?: string; publicId: string; tableCode: string; employeeName: string | null
     tableSessionId?:string;sessionPublicId?:string;areaName?:string
     submittedAt: string; status: string; paymentStatus: string; totalMinor: number; effectiveAmountMinor?:number; receivableIncreaseMinor?:number; stoppedAmountMinor?:number
     items: Array<{ fulfillmentClosureNote?:string; productId?:string; categoryLabel?:string|null; unitLabel?:string|null; bundleParentId?:string|null; id: string; name: string; quantity: number; workQuantity?:number; returnedQuantity?:number; stockReturn?:StockReturnCapability; quantities?:{total:number;held:number;stopped:number;ready:number;delivered:number;usedLoss:number}; unitPriceMinor: number; totalMinor: number; includedInBundle?:boolean; status: string; note: string | null; deliveredAt?:string|null; deliveredBy?:string|null; preparedAt?:string|null;preparedBy?:string|null }>

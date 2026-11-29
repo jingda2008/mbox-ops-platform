@@ -65,22 +65,31 @@
     <state-panel wx:if="{{!activities.length && !ticketShows.length}}" type="empty" title="下一场正在准备" message="新活动会第一时间出现在这里" />
   </block>
 
-  <view wx:if="{{membershipInviteVisible}}" class="community-member-mask">
-    <scroll-view scroll-y="true" class="community-member-sheet">
-      <button class="community-member-close compact-icon-action" aria-label="关闭会员邀请" bindtap="dismissMembershipInvite">×</button>
-      <text class="community-member-kicker">M-BOX 会员</text>
-      <text class="community-member-title">加入会员，解锁超嗨活动</text>
-      <text class="community-member-copy">加入会员后即可查看活动详情并报名。</text>
-      <image class="community-member-logo" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" aria-label="M-BOX 标志" />
-      <checkbox-group bindchange="onMembershipInviteAgreementChange">
-        <label class="community-member-agreement">
-          <checkbox value="agree" checked="{{membershipInviteAgreed}}" color="#315d46" />
-          <view><text>我已阅读并同意</text><text class="community-member-terms" catchtap="showMembershipTerms">《{{membershipTerms.title}}》</text></view>
-        </label>
-      </checkbox-group>
-      <button wx:if="{{membershipInviteAgreed}}" class="community-member-authorize wx-phone-button" open-type="getPhoneNumber" bindgetphonenumber="acceptMembershipInvite" loading="{{membershipInviteBusy}}">授权手机号并加入</button>
-      <button wx:else class="community-member-authorize community-member-authorize--disabled" bindtap="remindMembershipInviteAgreement">授权手机号并加入</button>
-      <text class="community-member-note">授权仅用于建立会员身份和活动服务联系。</text>
+  <view wx:if="{{membershipInviteVisible}}" class="community-member-mask" style="--tab-clearance: {{(customTabBarHeight || 50) + 1}}px; bottom: var(--tab-clearance)">
+    <scroll-view scroll-y class="tab-sheet-scroll">
+      <view class="tab-sheet-frame">
+        <view class="community-member-sheet">
+          <button class="community-member-close compact-icon-action" aria-label="关闭会员邀请" bindtap="dismissMembershipInvite">×</button>
+          <text class="community-member-kicker">M-BOX 会员</text>
+          <view class="membership-invite-heading">
+            <image class="membership-invite-mark" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" aria-hidden="true" />
+            <text class="community-member-title">加入会员，解锁超嗨活动</text>
+          </view>
+          <text class="community-member-copy">加入会员后即可查看活动详情并报名。</text>
+          <checkbox-group bindchange="onMembershipInviteAgreementChange">
+            <label class="community-member-agreement">
+              <checkbox value="agree" checked="{{membershipInviteAgreed}}" color="#315d46" />
+              <view><text>我已阅读并同意</text><text class="community-member-terms" catchtap="showMembershipTerms">《{{membershipTerms.title}}》</text></view>
+            </label>
+          </checkbox-group>
+          <text class="community-member-note">授权仅用于建立会员身份和活动服务联系。</text>
+          <view class="membership-actions">
+            <button class="membership-action-secondary" bindtap="dismissMembershipInvite">暂不加入</button>
+            <button wx:if="{{membershipInviteAgreed}}" class="membership-action-primary wx-phone-button" open-type="getPhoneNumber" bindgetphonenumber="acceptMembershipInvite" loading="{{membershipInviteBusy}}" hover-class="none">授权手机号并加入</button>
+            <button wx:else class="membership-action-primary" bindtap="remindMembershipInviteAgreement">授权手机号并加入</button>
+          </view>
+        </view>
+      </view>
     </scroll-view>
   </view>
 </view>

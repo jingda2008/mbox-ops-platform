@@ -124,20 +124,17 @@
 .community-member-mask { position: fixed; z-index: 100; inset: 0; display: flex; padding: 30rpx; align-items: flex-end; background: rgba(9, 19, 13, .66); backdrop-filter: blur(8rpx); }
 .community-member-sheet { position: relative; width: 100%; padding: 46rpx 42rpx 34rpx; border-radius: 32rpx 32rpx 0 0; background: #fffefb; box-shadow: 0 -18rpx 56rpx rgba(0, 0, 0, .22); text-align: center; }
 .community-member-close { position: absolute; top: 20rpx; right: 24rpx; width: 58rpx; height: 58rpx; margin: 0; padding: 0; border: 0; border-radius: 50%; background: rgba(43, 39, 34, .06); color: #79716a; font-size: 34rpx; line-height: 56rpx; }
-.community-member-close::after, .community-member-authorize::after { border: 0; }
+.community-member-close::after { border: 0; }
 .community-member-kicker, .community-member-title, .community-member-copy, .community-member-note { display: block; }
 .community-member-kicker { color: #5a806a; font-size: 17rpx; font-weight: 700; letter-spacing: 3.5rpx; }
-.community-member-title { margin-top: 14rpx; color: #1e3829; font-family: "Songti SC", "STSong", serif; font-size: 42rpx; font-weight: 600; }
-.community-member-copy { margin-top: 14rpx; color: #706860; font-size: 22rpx; line-height: 1.6; }
-.community-member-logo { display: block; width: 108rpx; height: 108rpx; margin: 26rpx auto 20rpx; border: 1rpx solid rgba(49, 93, 70, .2); border-radius: 50%; background: #000; }
+.community-member-title { color: #1e3829; font-family: "Songti SC", "STSong", serif; font-size: 42rpx; font-weight: 600; }
+.community-member-copy { margin: 14rpx 0 22rpx; color: #706860; font-size: 22rpx; line-height: 1.6; }
 .community-member-agreement { display: flex; min-height: 62rpx; align-items: flex-start; color: #675f57; font-size: 21rpx; line-height: 1.55; text-align: left; gap: 10rpx; }
 .community-member-agreement checkbox { flex: 0 0 auto; margin-top: 1rpx; transform: scale(.86); }
 .community-member-agreement .wx-checkbox-input { width: 34rpx; height: 34rpx; border: 1rpx solid #bdb5ac; border-radius: 50%; }
 .community-member-agreement .wx-checkbox-input.wx-checkbox-input-checked { border-color: #315d46; background: #315d46; }
 .community-member-agreement view { flex: 1; min-width: 0; }
 .community-member-terms { display: block; color: #315d46; }
-.community-member-authorize { width: 100%; min-height: 88rpx; margin: 24rpx 0 0; border: 1rpx solid #315d46; border-radius: 44rpx; background: #315d46; color: #fff; font-size: 24rpx; font-weight: 700; line-height: 88rpx; }
-.community-member-authorize--disabled { border-color: #c5c1ba; background: #c5c1ba; }
 .community-member-note { margin-top: 16rpx; color: #90877e; font-size: 18rpx; line-height: 1.55; }
 
 .activity-art {
@@ -306,17 +303,10 @@
 
 /* Every membership sheet must remain dismissible and usable on the narrow outer screen. */
 .community-member-mask { padding: 0; }
-.community-member-sheet { max-height: calc(100vh - 8px); box-sizing: border-box; }
+.community-member-sheet { box-sizing: border-box; }
 .community-member-close { top: 0; right: 0; }
 @media (max-width: 390px) { .community-member-sheet { padding-right: 22rpx; padding-left: 22rpx; } }
 @media (max-width: 360px) { .community-member-sheet { padding-right: 18rpx; padding-left: 18rpx; } }
-
-/* The native tab bar owns the device safe area on this page. */
-.community-member-sheet {
-  max-height: calc(100vh - 8px);
-  overflow-y: auto;
-  padding-bottom: 34rpx;
-}
 
 .ticket-show { margin: 0 0 12rpx; border: 1rpx solid #d3dfd4; border-radius: 18rpx; overflow: hidden; background: #fff; }
 .page.page .ticket-show-head, .ticket-tier { box-sizing: border-box; display: flex; min-height: 48px; width: 100%; margin: 0; padding: 15rpx 20rpx; align-items: center; justify-content: space-between; gap: 14rpx; text-align: left; line-height: 1.45; }
@@ -326,3 +316,6 @@
 .show-time { display: block; font-size: 23rpx; color: #56685c; }
 .show-link, .tier-price { flex: none; font-size: 24rpx; color: #27543d; }
 .ticket-tier { border-top: 1rpx solid #e2e7df; }
+
+.page .community-member-mask { padding: 0; }
+.tab-sheet-frame .community-member-sheet { max-height: none; }

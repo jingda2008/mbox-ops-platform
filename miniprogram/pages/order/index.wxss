@@ -1772,7 +1772,8 @@
   border:1rpx solid #d5dfd4;border-radius:24px;
   background:#f1f4ed;color:#365743;box-shadow:none;
 }
-.page.page .recommend-question__options button {
+.page.page .recommend-question__options .recommend-question__option {
+  box-sizing: border-box; width: 100%; min-width: 0;
   border-color:#d5dfd4;border-radius:18px;box-shadow:none;
 }
 .page.page .product-detail-choice {
@@ -1792,12 +1793,18 @@
 }
 
 .page.order-page { height: calc(100vh - 50px - env(safe-area-inset-bottom)); }
+.page.order-page .menu-member-entry { width: 100%; display: flex; align-items: center; gap: 12rpx; min-height: 44px; padding: 12rpx 22rpx; margin-bottom: 12rpx; background: #edf3ed; color: #254c3e; border-radius: 16rpx; font-size: 26rpx; }
+.menu-member-entry-link { margin-left: auto; font-size: 24rpx; }
 .checkout-member-mask { z-index: 70; }
-.checkout-member-sheet { width: 100%; box-sizing: border-box; max-height: 85vh; overflow-y: auto; padding: 32rpx 28rpx calc(28rpx + env(safe-area-inset-bottom)); border-radius: 28rpx 28rpx 0 0; background: #f8f3e9; }
+.checkout-member-sheet { width: 100%; box-sizing: border-box; max-height: 85vh; overflow-y: auto; padding: 32rpx 28rpx 28rpx; border-radius: 28rpx 28rpx 0 0; background: #f8f3e9; }
+.checkout-member-heading { display: flex; align-items: center; gap: 12rpx; }
+.checkout-member-terms { display: flex; align-items: center; flex-wrap: wrap; gap: 2rpx; margin-top: 14rpx; color: #716d66; font-size: 23rpx; }
+.checkout-member-link { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; color: #315d46; }
+.checkout-member-feedback { display: block; color: #7c4b36; font-size: 24rpx; }
 .checkout-member-title { display: block; font-size: 34rpx; font-weight: 600; line-height: 1.5; }
+.earned-points-value { display: block; margin-top: 6rpx; font-size: 25rpx; line-height: 1.5; color: #315d46; }
+.checkout-member-earning-note { display: block; margin-top: 6rpx; color: #6f675f; font-size: 24rpx; }
 .checkout-member-copy { display: block; margin-top: 12rpx; font-size: 26rpx; line-height: 1.6; color: #6f675f; }
-.checkout-member-actions { display: flex; gap: 16rpx; margin-top: 26rpx; }
-.checkout-member-actions button { flex: 1; min-width: 0; min-height: 44px; margin: 0; padding: 0 12rpx; font-size: 26rpx; line-height: 44px; }
 
 /* Points are an explicit choice next to the fixed payable total. */
 .checkout-points-entry { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12rpx; border-bottom: 1rpx solid #e4e0d6; }
@@ -1962,3 +1969,6 @@
 .coupon-picker-head { display: flex; align-items: center; justify-content: space-between; }
 .coupon-picker-head > text { font-weight: 600; }
 .checkout-confirm__lines button.line-note-toggle { display: inline-flex; align-items: center; min-height: 32px; line-height: 1.4; font-size: 13px; padding: 0; }
+
+.page .recommend-question, .page .payment-result { padding: 0; }
+.tab-sheet-frame .recommend-question__sheet, .tab-sheet-frame .payment-result__sheet { max-height: none; }

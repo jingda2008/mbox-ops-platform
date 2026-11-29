@@ -1,0 +1,12 @@
+.receipt { color: #365445; text-align: center; }
+.receipt button { box-sizing: border-box; margin: 0; }
+.receipt button::after { border: 0; }
+.receipt .receipt__link { display: inline-flex; align-items: center; justify-content: center; width: auto; min-height: 44px; padding: 0 12rpx; background: transparent; color: #486351; font-size: 24rpx; font-weight: 500; text-decoration: underline; }
+.contact { padding: 20rpx 22rpx 4rpx; background: #f1f4ed; border-radius: 16rpx; font-size: 25rpx; line-height: 1.5; text-align: left; }
+.contact text { display: block; }
+.contact .receipt__link { padding: 0; }
+.contact__note { padding-bottom: 14rpx; font-size: 24rpx; }
+.receipt__actions { display: flex; gap: 12rpx; margin-top: 18rpx; }
+.receipt__actions button { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 44px; padding: 12rpx; border-radius: 48rpx; font-size: 27rpx; line-height: 1.35; font-weight: 600; }
+.receipt__actions .receipt__finish { width: 36%; background: #f3f2ec; color: #494b42; border: 1px solid #dcdcd2; }
+.receipt__actions .receipt__authorize, .receipt__actions .receipt__finish--only { flex: 1; background: #315d46; color: #fff; }

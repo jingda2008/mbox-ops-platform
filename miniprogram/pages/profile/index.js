@@ -287,7 +287,7 @@ Page({
     membershipTerms: null, supportContact: null, agreedToPolicies: false,
     restrictionBusyId: '', preferenceBusyId: '', showPreferenceEvidence: false, showPreferenceEditor: false,
     preferenceTypeOptions: PREFERENCE_TYPE_OPTIONS, ...preferenceEditorState(0),
-    hasTableContext: false, avatarUrl: '', displayName: '', loginSheetVisible: false,
+    hasTableContext: false, avatarUrl: '', displayName: '', loginSheetVisible: false, loginError: '',
   },
 
   onShow() {
@@ -461,11 +461,6 @@ Page({
     this.openLoginSheet()
   },
 
-  onIdentityTap() {
-    if (this.data.membership) return
-    this.openLoginSheet()
-  },
-
   async becomeMember() {
     if (this.data.busy) return
     if (this.data.membership) {
@@ -500,14 +495,14 @@ Page({
 
   openLoginSheet() {
     if (this.data.membership) return
-    this.setData({ loginSheetVisible: true, agreedToPolicies: false, recoveryMessage: '', error: '' })
+    this.setData({ loginSheetVisible: true, agreedToPolicies: false, recoveryMessage: '', loginError: '', error: '' })
   },
 
   closeLoginSheet() {
     const destination = typeof consumeMembershipLoginDestination === 'function' && consumeMembershipLoginDestination()
     if (destination === '/pages/table-tickets/index?view=mine') wx.navigateTo({url: destination})
     this.pendingMembershipAction = ''
-    this.setData({ loginSheetVisible: false, recoveryMessage: '' })
+    this.setData({ loginSheetVisible: false, recoveryMessage: '', loginError: '' })
   },
 
   continuePendingMembershipAction() {
@@ -665,12 +660,12 @@ Page({
       }
       const authorization = readWechatPhoneAuthorization(event)
       if (!authorization.code) {
-        this.setData({ error: authorization.message })
+        this.setData({ loginError: authorization.message, recoveryMessage: '' })
         wx.showToast({ title: authorization.message, icon: 'none' })
         return
       }
       this.invalidateMemberLoad()
-      this.setData({ busy: true, error: '' })
+      this.setData({ busy: true, loginError: '', recoveryMessage: '' })
       try {
         const result = await enrollMembership(terms.version, 'mini_profile', authorization.code)
         if (!action.current()) return
@@ -692,7 +687,7 @@ Page({
         if (!action.current()) return
         this.pendingMembershipAction = ''
         const friendly = customerErrorMessage(error, '登录暂时没有完成')
-        this.setData({ error: friendly, loginSheetVisible: true })
+        this.setData({ loginError: friendly, loginSheetVisible: true })
         wx.showToast({ title: friendly, icon: 'none', duration: 2800 })
       } finally {
         if (action.owned()) this.setData({ busy: false })
@@ -767,12 +762,12 @@ Page({
       }
       const authorization = readWechatPhoneAuthorization(event)
       if (!authorization.code) {
-        this.setData({ recoveryMessage: authorization.message })
+        this.setData({ recoveryMessage: authorization.message, loginError: '' })
         wx.showToast({ title: authorization.message, icon: 'none' })
         return
       }
       this.invalidateMemberLoad()
-      this.setData({ recoveryBusy: true, recoveryMessage: '', error: '' })
+      this.setData({ recoveryBusy: true, recoveryMessage: '', loginError: '' })
       try {
         const challenge = await startMembershipRecovery()
         if (!action.current()) return

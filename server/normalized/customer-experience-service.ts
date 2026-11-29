@@ -99,6 +99,12 @@ export class CustomerExperienceService {
     ), { readOnly: true })
   }
 
+  loyaltyEarningPolicy(context: PublicCustomerExperienceContext) {
+    return this.transactions.run(context.scope, transaction => (
+      new CustomerExperienceRepository(transaction).publicEarningPolicy()
+    ), { readOnly: true })
+  }
+
   loyalty(context: PublicCustomerExperienceContext) {
     return this.transactions.run(context.scope, (transaction) => (
       new CustomerExperienceRepository(transaction).publicLoyalty(context.customerId)

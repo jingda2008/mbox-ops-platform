@@ -28,6 +28,7 @@ export interface GuestSharedCart {
   prepayment?: Awaited<ReturnType<TablePrepaymentRepository['snapshot']>>
   ticketRequired?:boolean
   minimumSpend?: TableMinimumSpend
+  eligibleMenuAmountMinor?: number
   issuedCouponPortionId?: string
 
   id: string
@@ -59,6 +60,7 @@ interface LineRow extends Record<string, unknown> {
   portion_ids?: string[]
   quantity: number | string
   product_name: string | null
+  loyalty_eligible?: boolean
   standard_amount_minor?: number | string | null
   unit_price_minor: number | string | null
   currency: string | null
@@ -602,7 +604,7 @@ export class GuestSharedCartRepository {
 
   private async snapshot(cart: Omit<GuestSharedCart, 'lines' | 'totalAmountMinor' | 'currency'>): Promise<GuestSharedCart> {
     const lines = await this.transaction.query<LineRow>(`
-      SELECT line.product_id,line.quantity,line.bundle_selections,product.name AS product_name,
+      SELECT line.product_id,line.quantity,line.bundle_selections,product.name AS product_name,product.loyalty_eligible,
         ARRAY(SELECT portion.id::text FROM mbox.guest_shared_cart_portions portion WHERE portion.tenant_id=line.tenant_id AND portion.store_id=line.store_id AND portion.line_id=line.id AND portion.removed_at IS NULL ORDER BY portion.ordinal) AS portion_ids,
         LEAST(price.amount_minor,mbox.customer_card_price(product.tenant_id,product.store_id,product.id,$4::uuid)) AS unit_price_minor,price.amount_minor AS standard_amount_minor,price.currency,
         CASE
@@ -959,6 +961,11 @@ export class GuestSharedCartRepository {
     const reserved=prepayment?Number((await this.transaction.query<{amount:string}>(`SELECT COALESCE(sum(amount_minor),0)::text amount FROM mbox.active_guest_credit_holds WHERE tenant_id=$1 AND store_id=$2 AND cart_id=$3 AND cart_version=$4`,[this.transaction.scope.tenantId,this.transaction.scope.storeId,cart.id,cart.version])).rows[0]?.amount??0):0
     return {
       ...cart,
+      ...(allPriced && currencies.size === 1 && currencies.has('CNY') && !prepayment && !tableState?.ticketRequired && minimumSpend.shortfallMinor === 0
+        && lines.rows.every(line => typeof line.loyalty_eligible === 'boolean') ? {
+        eligibleMenuAmountMinor: mappedLines.reduce((sum,line,i) =>
+          sum + (lines.rows[i]?.loyalty_eligible ? line.subtotalAmountMinor! : 0), 0),
+      } : {}),
       minimumSpend,
       tableLocation:tableState ? {tableCode:tableState.tableCode,tableDisplayName:tableState.tableDisplayName,locationVersion:tableState.locationVersion} : undefined,
       ...(tableState?.ticketRequired ? {ticketRequired:true} : {}),

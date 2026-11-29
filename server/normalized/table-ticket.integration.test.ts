@@ -829,7 +829,10 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     await admin.query("INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station,guest_visible,status,cost_amount_minor) VALUES($3,$1,$2,'DISH','菜品','food','none',true,'active',1000)",[...args,product])
     await admin.query("INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,amount_minor,valid_from) VALUES($1,$2,$3,26000,'2020-01-01')",[...args,product])
     const publicLedger = await run(tx => new CustomerExperienceRepository(tx).publicLoyalty(customer))
-    expect(publicLedger.earningPolicy).toEqual({pointsNumerator: 1, pointsDenominatorMinor: 2000, pointsRoundingScope: 'order', cashRedemptionEnabled: true})
+    expect(publicLedger.earningPolicy).toEqual({
+      pointsNumerator: 1, pointsDenominatorMinor: 2000, pointsRoundingScope: 'order',
+      cashRedemptionEnabled: true, accrualPaused: false, redemptionPaused: false,
+    })
     expect(await run(tx => new CheckoutPointsRepository(tx).available(customer))).toMatchObject({earnMinorPerPoint: 2000, minorPerPoint: 100})
     const quote=await run(tx=>staffPointsProposal(tx,employee,session,'MBX-SERVICE-TEST',[{productId:product,quantity:1}],null))
     expect(quote.maximumPoints).toBe(260)

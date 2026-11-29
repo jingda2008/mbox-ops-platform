@@ -380,6 +380,7 @@ export interface StaffActionsApiPort {
   actOnReservation(reservationId: string, action: 'confirm' | 'arrive' | 'complete'): Promise<void>
   loadAssistedOrderAccess(signal?: AbortSignal): Promise<AssistedOrderAccess>
   loadFulfillmentHistory?(input: {kind:'prepared'|'delivered';date:string;table:string;page:number}, signal?: AbortSignal):Promise<OperatingHistory>
+  revealOrderCallContact?(tableSessionId: string, orderPublicId: string): Promise<{contact:string}>
   loadTableOrderDetails?(tableSessionId: string, signal?: AbortSignal): Promise<StaffTableOrderDetail[]>
   loadTablePendingReview?(tableSessionId: string, signal?: AbortSignal): Promise<StaffTablePendingReview>
   loadTablePaymentOrders?(tableSessionId: string, signal?: AbortSignal): Promise<StaffTablePaymentOrder[]>
@@ -1017,6 +1018,10 @@ export class StaffActionsApi implements StaffActionsApiPort {
     const params=new URLSearchParams({workKind:input.kind,table:input.table,page:String(input.page)})
     if(input.date)params.set('businessDate',input.date)
     return this.getData<OperatingHistory>(`/api/operations/history?${params}`, signal)
+  }
+
+  async revealOrderCallContact(tableSessionId: string, orderPublicId: string): Promise<{contact:string}> {
+    return this.postData(`/api/commerce/table-sessions/${encodeURIComponent(tableSessionId)}/orders/${encodeURIComponent(orderPublicId)}/call-contact`, {}, 'idempotency-key')
   }
 
   async loadTableOrderDetails(tableSessionId: string, signal?: AbortSignal): Promise<StaffTableOrderDetail[]> {
@@ -1659,6 +1664,7 @@ function tableOrderDetail(value: unknown): StaffTableOrderDetail {
     }
   })
   return { publicId: value.publicId,
+    ...(value.hasCallContact === true ? {hasCallContact:true} : {}),
     ...(Array.isArray(value.receipts) && value.receipts.every(r=>isObject(r) && typeof r.publicId==='string' && typeof r.provider==='string'
       && Number.isSafeInteger(r.amountMinor) && Number.isSafeInteger(r.refundMinor) && typeof r.shared==='boolean')
       ? {receipts:value.receipts as StaffTableOrderDetail['receipts']} : {}),

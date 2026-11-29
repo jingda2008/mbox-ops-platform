@@ -144,6 +144,8 @@ export interface PublicLoyaltyProcessingItem {
 }
 
 type PublicEarningPolicy = {
+  redemptionPaused?: boolean
+  accrualPaused?: boolean
   pointsNumerator: number
   pointsDenominatorMinor: number
   pointsRoundingScope: 'order' | 'cumulative'
@@ -1201,18 +1203,26 @@ export class CustomerExperienceRepository {
     }
   }
 
-  async publicLoyalty(customerId: string): Promise<PublicLoyaltySnapshot> {
-    const membership = await this.findMembership(customerId)
+  async publicEarningPolicy(): Promise<PublicEarningPolicy | null> {
     const { tenantId, storeId } = this.transaction.scope
     const policy = await this.transaction.query<PublicEarningPolicy>(`
-      SELECT points_numerator AS "pointsNumerator", points_denominator_minor AS "pointsDenominatorMinor",
+      SELECT EXISTS (SELECT 1 FROM mbox.loyalty_operational_control_states control
+        WHERE control.tenant_id=$1 AND control.store_id=$2 AND control.capability='points_accrual' AND control.state='paused') AS "accrualPaused",
+        EXISTS (SELECT 1 FROM mbox.loyalty_operational_control_states control
+          WHERE control.tenant_id=$1 AND control.store_id=$2 AND control.capability='points_redemption' AND control.state='paused') AS "redemptionPaused",
+        points_numerator AS "pointsNumerator", points_denominator_minor AS "pointsDenominatorMinor",
         points_rounding_scope AS "pointsRoundingScope", cash_redemption_enabled AS "cashRedemptionEnabled"
       FROM mbox.loyalty_policy_versions
       WHERE tenant_id=$1 AND store_id=$2 AND policy_code='BASE' AND status='published'
         AND effective_from<=statement_timestamp() AND (effective_until IS NULL OR effective_until>statement_timestamp())
       ORDER BY version DESC,id DESC LIMIT 1
     `, [tenantId, storeId])
-    const earningPolicy = policy.rows[0] ?? null
+    return policy.rows[0] ?? null
+  }
+
+  async publicLoyalty(customerId: string): Promise<PublicLoyaltySnapshot> {
+    const membership = await this.findMembership(customerId)
+    const earningPolicy = await this.publicEarningPolicy()
     if (membership === null) return { earningPolicy, membership: null, points: [], growth: [], processing: [] }
     const points = await this.listPointLedger(membership.id)
     const growth = await this.listGrowthLedger(membership.id)

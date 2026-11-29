@@ -87,23 +87,6 @@
   line-height: 1.4;
   text-decoration: underline;
 }
-.accept-button {
-  min-height: 92rpx;
-  margin: 0;
-  border-radius: 46rpx;
-  background: #2d2925;
-  color: #fff;
-  font-size: 24rpx;
-  line-height: 92rpx;
-  box-shadow: 0 12rpx 30rpx rgba(45, 41, 37, 0.16);
-}
-.accept-button--pending {
-  background: #9a938a;
-  box-shadow: none;
-}
-.accept-button.wx-phone-button {
-  transform: none;
-}
 .terms-note {
   display: block;
   margin: 14rpx 8rpx 0;
@@ -132,7 +115,6 @@
   .terms-head, .terms-content { padding: 22rpx; }
   .terms-title { font-size: 32rpx; }
   .terms-dock { padding-right: 18rpx; padding-left: 18rpx; }
-  .accept-button { min-height: 44px; line-height: 44px; }
 }
 
 /* The agreement action occupies its own row so it cannot cover the terms. */

@@ -152,6 +152,7 @@ async function getMembershipTerms() {
 }
 async function getMiniLoyalty() { return (await publicRequest('/api/public/mini/loyalty')).data }
 async function getMiniLoyaltyLedger() { return (await publicRequest('/api/public/mini/loyalty/ledger')).data }
+async function getMiniLoyaltyPolicy() { return (await publicRequest('/api/public/mini/loyalty/ledger?view=policy')).data }
 async function recordBirthdayBenefitConsent(birthdayMonthDay) {
   await ensureBoundCustomerSession()
   return (await recoverableGuestCommand('birthday-benefit-consent', { birthdayMonthDay }, key => publicRequest('/api/public/mini/annual-benefits/birthday-consent', {
@@ -322,7 +323,7 @@ async function enrollMembership(termsVersion, acknowledgementSource, phoneAuthor
   const token = await obtainWechatIdentityForMembership()
   const result = await recoverableMemberWrite('membership-enroll', '/api/public/mini/membership/enroll-with-phone', 'POST',
     { termsVersion: Number(termsVersion), acknowledgementSource, phoneAuthorizationCode, phoneAuthorizationProvider: 'wechat' },
-    ['mbox.membership.enroll.attempt.v1'], { headers: token ? { 'x-mbox-wechat-identity': token } : {} })
+    ['mbox.membership.enroll.attempt.v1'], { clearOnNotCommitted: true, headers: token ? { 'x-mbox-wechat-identity': token } : {} })
   clearMembershipLoggedOut()
   return result
 }
@@ -794,6 +795,9 @@ async function checkoutSharedCart(input, idempotencyKey) {
   })
 }
 async function getTableOrders() { return (await request('/api/guest/orders/table')).data }
+async function revokeOrderCallContact(id) {
+  await publicRequest('/api/public/mini/customer/orders/' + encodeURIComponent(id) + '/call-contact', {method:'DELETE'})
+}
 async function getCustomerOrderHistory(before) { return (await publicRequest('/api/public/mini/customer/orders' + (before ? '?before=' + encodeURIComponent(before) : ''))).data }
 async function payTableOrders(orderPublicIds,idempotencyKey) {
   return (await request('/api/guest/orders/payment-batch',{method:'POST',headers:{'idempotency-key':idempotencyKey},data:{orderPublicIds}})).data
@@ -952,8 +956,9 @@ module.exports = {
   getAssistedPointsProposal, adoptAssistedPointsProposal, getTableTicketOffers, getMyTableTickets, getTicketConsumption, getTicketReservations, getTicketProposals, buyTableTickets, refundTableTicket, withdrawTicketRefund, confirmTicketDining, getTabPoints, confirmTabPoints, confirmTicketUse, decideTicketMove,
   getCustomerBottles, getCustomerBottle, getCustomerBottlePhoto,
   getCustomerOrderHistory,
+  revokeOrderCallContact,
   getMemberCards, submitMemberCardAction, getMemberGiftJobs, getMarketingPreferences, updateMarketingPreferences,
-  getGuestSession, getMiniBootstrap, getPrivacyPolicy, getMembershipTerms, getMiniLoyalty, getMiniLoyaltyLedger,
+  getGuestSession, getMiniBootstrap, getPrivacyPolicy, getMembershipTerms, getMiniLoyalty, getMiniLoyaltyLedger, getMiniLoyaltyPolicy,
   recordBirthdayBenefitConsent, withdrawBirthdayBenefitConsent,
   getNotificationConsent, recordNotificationConsent,
   getOfficialPointsNotifications, setOfficialPointsNotifications,

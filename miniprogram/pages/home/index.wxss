@@ -697,27 +697,17 @@
   letter-spacing: 3.5rpx;
 }
 .member-invite-title {
-  margin-top: 14rpx;
   font-family: "Songti SC", "STSong", serif;
   font-size: 48rpx;
   font-weight: 600;
   letter-spacing: 1rpx;
 }
 .member-invite-copy {
+  margin-bottom: 22rpx;
   margin-top: 14rpx;
   color: #706860;
   font-size: 22rpx;
   line-height: 1.6;
-}
-.member-invite-logo {
-  display: block;
-  width: 126rpx;
-  height: 126rpx;
-  margin: 28rpx auto 22rpx;
-  border: 1rpx solid rgba(117, 91, 62, 0.22);
-  border-radius: 50%;
-  background: #000;
-  box-shadow: 0 10rpx 24rpx rgba(27, 22, 18, 0.14);
 }
 .member-invite-agreement {
   display: flex;
@@ -745,40 +735,6 @@
   color: #8a6036;
   font-size: 20rpx;
   gap: 0 10rpx;
-}
-.member-invite-actions {
-  display: grid;
-  margin-top: 24rpx;
-  grid-template-columns: 1fr 1fr;
-  gap: 16rpx;
-}
-.member-invite-refuse,
-.member-invite-agree {
-  width: 100%;
-  min-height: 88rpx;
-  margin: 0;
-  border: 1rpx solid #315d46;
-  border-radius: 44rpx;
-  font-size: 24rpx;
-  font-weight: 700;
-  line-height: 88rpx;
-}
-.member-invite-refuse {
-  background: #fffdfa;
-  color: #315d46;
-}
-.member-invite-agree {
-  background: #315d46;
-  color: #fff;
-}
-.member-invite-agree--pending {
-  border-color: #c5c1ba;
-  background: #c5c1ba;
-  color: #fff;
-}
-.member-invite-refuse::after,
-.member-invite-agree::after {
-  border: 0;
 }
 .member-invite-note {
   margin-top: 16rpx;
@@ -888,15 +844,12 @@
 
 /* Keep the membership invitation operable on a narrow foldable outer screen. */
 .member-invite-mask { padding: 0; }
-.member-invite-sheet { max-height: calc(100vh - 8px); box-sizing: border-box; }
+.member-invite-sheet { box-sizing: border-box; }
 .member-invite-close { top: 0; right: 0; }
 @media (max-width: 390px) { .member-invite-sheet { padding-right: 22rpx; padding-left: 22rpx; } }
 @media (max-width: 360px) { .member-invite-sheet { padding-right: 18rpx; padding-left: 18rpx; } }
 
-/* These sheets live above the native tab bar; do not add the phone inset twice. */
-.performance-panel { padding-bottom: 34rpx; }
-.member-invite-sheet {
-  max-height: calc(100vh - 8px);
-  overflow-y: auto;
-  padding-bottom: 34rpx;
-}
+
+.page .performance-panel-mask, .page .editorial-panel-mask, .page .member-invite-mask { padding: 0; }
+.tab-sheet-frame .performance-panel, .tab-sheet-frame .editorial-panel, .tab-sheet-frame .member-invite-sheet { max-height: none; }
+.tab-sheet-frame .editorial-panel__body { max-height: none; overflow: visible; }

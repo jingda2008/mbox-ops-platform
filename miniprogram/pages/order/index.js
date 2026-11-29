@@ -722,7 +722,7 @@ Page({
 
   onLoad() { this.ensureTableRequestGuard() },
   async readStaffPoints(event){
-    void this.readTabPoints(event)
+    if (event) void this.readTabPoints(event)
     if (this.data.connectionState!=='active')return
     const guard=this.currentTableRequest()
     try{
@@ -782,8 +782,13 @@ Page({
     this.applyFilters()
   },
   async readTabPoints(event){
-    try{const rows=await getTabPoints();this.setData({tabPoints:Array.isArray(rows)?rows:[],tabPointsError:''})}
-    catch(e){this.setData({tabPoints:[],tabPointsError:event?'暂时无法读取，请重试':''})}
+    const read = this.tabPointsRead = {}
+    try {
+      const rows = await getTabPoints()
+      if (this.tabPointsRead === read) this.setData({ tabPoints: Array.isArray(rows) ? rows : [], tabPointsError: '' })
+    } catch {
+      if (this.tabPointsRead === read) this.setData({ tabPoints: [], tabPointsError: event ? '暂时无法读取，请重试' : '' })
+    }
   },
   async confirmOldTab(event){
     if(this.data.busy)return
@@ -810,14 +815,12 @@ Page({
     if (this.stopTransferObserver) this.stopTransferObserver()
     this.stopTransferObserver = observeTransfers(message => this.showTableTransfer(message))
     const preparing = this.preparePage()
+    void this.readTabPoints()
     void this.loadTableTicketOffers()
     if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/order/index') }
     enablePublicShareMenu()
     await preparing
-    if (this.data.connectionState === 'transferred') {
-      void this.readTabPoints()
-      return
-    }
+    if (this.data.connectionState === 'transferred') return
     void this.readStaffPoints()
     this.restoreIssuedCouponAttempt()
     if (wx.getStorageSync('mbox.issued-coupon-entry-request.v1')) {
@@ -845,6 +848,8 @@ Page({
     })
   },
   onHide() {
+    this.tabPointsRead = null
+    this.setData({ tabPoints: [], tabPointsError: '' })
     if (this.stopTransferObserver) this.stopTransferObserver()
     this.ticketReadGeneration = (this.ticketReadGeneration || 0) + 1
     this.selectionNotificationPending = null
@@ -854,6 +859,7 @@ Page({
     this.stopMenuWindowRefresh(); this.stopWaitingPoll(); this.stopSharedCartPolling(); this.stopServicePolling(); this.stopShakeRecommendation()
   },
   onUnload() {
+    this.tabPointsRead = null
     if (this.stopTransferObserver) this.stopTransferObserver()
     this.ticketReadGeneration = (this.ticketReadGeneration || 0) + 1
     this.invalidateCheckoutCoupons(true, false)

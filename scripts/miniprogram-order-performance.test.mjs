@@ -293,7 +293,7 @@ test('WeChat scans keep the rendered menu when the shared cart arrives', async (
   let pointsReads = 0
   const h = createOrderPage({overrides: {
     getSharedCart: () => cart.promise,
-    getTabPoints: async () => { pointsReads++; return [] },
+    getTabPoints: async () => { pointsReads++; return [{id:'my-pending-tab'}] },
     getTableTicketOffers: async () => [],
   }})
   const setData = h.page.setData
@@ -307,7 +307,8 @@ test('WeChat scans keep the rendered menu when the shared cart arrives', async (
     const load = h.page.onShow()
     await visible.promise
     assert.equal(h.page.data.orderReady, false)
-    assert.equal(pointsReads, 0)
+    assert.equal(pointsReads, 1)
+    assert.equal(h.page.data.tabPoints[0].id, 'my-pending-tab')
     assert.ok(h.state.configReads < 10, 'image URL construction must not read runtime settings for each menu item')
     h.page.onSearchInput({detail: {value: '最后一款'}})
     const product = h.page.data.visibleProducts[0]
@@ -329,5 +330,32 @@ test('WeChat scans keep the rendered menu when the shared cart arrives', async (
     }
     await h.page.addProduct({currentTarget: {dataset: {id: product.productId}}})
     assert.equal(h.page.data.cartCount, 1)
+  } finally { h.dispose() }
+})
+
+test('WeChat slow old-tab points do not block adding and a late read cannot replace a refreshed or hidden list', async () => {
+  const pending = [deferred(), deferred(), deferred()]
+  let reads = 0
+  const h = createOrderPage({overrides: {
+    getTabPoints: () => pending[reads++].promise,
+    getTableTicketOffers: async () => [],
+    getAssistedPointsProposal: async () => null,
+  }})
+  try {
+    await h.page.onShow()
+    await addFirstProduct(h)
+    assert.equal(h.page.data.cartCount, 1)
+    assert.equal(reads, 1)
+    const refresh = h.page.readTabPoints({})
+    pending[1].resolve([{id:'current'}])
+    await refresh
+    pending[0].resolve([{id:'old'}])
+    await sleep(0)
+    assert.equal(h.page.data.tabPoints[0].id, 'current')
+    const late = h.page.readTabPoints({})
+    h.page.onHide()
+    pending[2].resolve([{id:'late'}])
+    await late
+    assert.equal(h.page.data.tabPoints.length, 0)
   } finally { h.dispose() }
 })

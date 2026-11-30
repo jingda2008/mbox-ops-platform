@@ -85,7 +85,27 @@
   "__usePrivacyCheck__": true,
   "subPackages": [
     {
-      "root": "languages",
+      "root": "languages/en",
+      "pages": []
+    },
+    {
+      "root": "languages/ja",
+      "pages": []
+    },
+    {
+      "root": "languages/ko",
+      "pages": []
+    },
+    {
+      "root": "languages/fr",
+      "pages": []
+    },
+    {
+      "root": "languages/de",
+      "pages": []
+    },
+    {
+      "root": "languages/ru",
       "pages": []
     }
   ]

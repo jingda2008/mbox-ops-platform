@@ -97,4 +97,4 @@
   </view>
 </view>
 
-<launch-popup ui-labels="{{uiLabels}}" ui-products="{{uiProducts}}" ui-names="{{uiNames}}" />
+<launch-popup ui-language="{{uiLanguage}}" />

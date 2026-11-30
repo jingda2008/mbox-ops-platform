@@ -1,6 +1,13 @@
 function t(labels, text) {
   return labels && typeof text === 'string' && typeof labels[text] === 'string' ? labels[text] : text
 }
+function label(translated, original) {
+  return typeof original === 'string' && typeof translated === 'string' ? translated : original
+}
+function menuName(source, id, entry, byName, translatedLabel) {
+  if (entry && entry[0] === source) return entry[1]
+  return id ? source : (byName || label(translatedLabel, source))
+}
 function product(catalog, names, labels, row) {
   if (!row) return ''
   var id = row.productId || row.id
@@ -24,4 +31,4 @@ function choices(names, text) {
   for (var j = 0; j < items.length; j++) items[j] = names[items[j]] || items[j]
   return items.join(' · ')
 }
-module.exports = {t: t, product: product, parts: parts, choices: choices}
+module.exports = {label: label, menuName: menuName, t: t, product: product, parts: parts, choices: choices}

@@ -43,9 +43,22 @@ function presentChannel(item) {
     validityBoundaries: item.status === 'available' ? [item.useFrom, item.useUntil].filter(Boolean) : [],
   }
 }
+function recoverWalletRows(error, checkOwner, rows) {
+  if (!checkOwner || !(error.code === 'NETWORK_ERROR' || error.statusCode >= 500)) return []
+  try {
+    checkOwner(null)
+    return rows
+  } catch (_) {
+    return []
+  }
+}
+
 Page({
   data: { channelCoupons: [], channelLoading: true, channelLoadingMore: false, channelError: '', channelNextCursor: null, loading: true, loadingMore: false, error: '', moreError: '', coupons: [], nextCursor: null },
   onShow() { this.visible = true; return this.load() },
+  async onPullDownRefresh() {
+    try { await this.load() } finally { wx.stopPullDownRefresh() }
+  },
   clearValidityRefresh() { clearTimeout(this.validityTimer); this.validityTimer = null },
   scheduleValidityRefresh() {
     this.clearValidityRefresh()
@@ -58,27 +71,33 @@ Page({
     if (boundaries.length) this.validityTimer = setTimeout(() => this.load(), Math.min(2147483647, Math.min(...boundaries) - now + 1))
   },
   usePriceCoupon() {
+    if (this.data.benefitsStale || this.data.loading) return
     wx.setStorageSync('mbox.issued-coupon-entry-request.v1', true)
     wx.switchTab({ url: '/pages/order/index' })
   },
   onHide() { this.visible = false; this.clearValidityRefresh(); this.loadGeneration = (this.loadGeneration || 0) + 1; this.channelGeneration = (this.channelGeneration || 0) + 1 },
   onUnload() { this.onHide() },
   async load() {
+    await Promise.all([this.loadChannelCoupons(), this.reloadBenefits()])
+  },
+  async reloadBenefits() {
     this.clearValidityRefresh()
-    const channelRead = this.loadChannelCoupons()
     const generation = this.loadGeneration = (this.loadGeneration || 0) + 1
-    this.setData({ loading: true, loadingMore: false, error: '', moreError: '', coupons: [], nextCursor: null })
+    const previous = this.data.coupons
+    this.setData({ benefitsStale: false, loading: true, loadingMore: false, error: '', moreError: '', coupons: [], nextCursor: null })
     try {
       const acceptPage = beginMemberPage(this, 'coupons', null)
       const result = await getCustomerBenefitWallet()
       if (generation !== this.loadGeneration) return
       acceptPage(result.nextCursor)
+      this.acceptBenefitOwner = acceptPage
       this.setData({ loading: false, coupons: result.items.map(present), nextCursor: result.nextCursor })
       this.scheduleValidityRefresh()
     } catch (error) {
       if (generation !== this.loadGeneration) return
-      this.setData({ loading: false, error: customerErrorMessage(error, '优惠券暂时无法读取') })
-    } finally { await channelRead }
+      const coupons = recoverWalletRows(error, this.acceptBenefitOwner, previous)
+      this.setData({ loading: false, coupons, benefitsStale: coupons.length > 0, error: customerErrorMessage(error, '优惠券暂时无法读取') })
+    }
   },
   async loadMore() {
     if (this.data.loading || this.data.loadingMore || !this.data.nextCursor) return
@@ -108,7 +127,8 @@ Page({
     if (more && (this.data.channelLoading || this.data.channelLoadingMore || !this.data.channelNextCursor)) return
     const cursor = more ? this.data.channelNextCursor : null
     const generation = more ? this.channelGeneration : (this.channelGeneration = (this.channelGeneration || 0) + 1)
-    this.setData(more ? {channelLoadingMore:true, channelError:''} : {channelLoading:true, channelLoadingMore:false, channelCoupons:[], channelNextCursor:null, channelError:''})
+    const lastRead = this.data.channelCoupons
+    this.setData(more ? {channelLoadingMore:true, channelError:''} : {channelStale:false, channelLoading:true, channelLoadingMore:false, channelCoupons:[], channelNextCursor:null, channelError:''})
     try {
       const acceptPage = beginMemberPage(this, 'channel-coupons', cursor)
       const result = await getChannelWalletPage({cursor, status:'all'})
@@ -120,6 +140,10 @@ Page({
       this.setData({channelCoupons:previous.concat(additions), channelNextCursor:result.nextCursor})
     } catch (error) {
       if (generation !== this.channelGeneration) return
+      if (!more) {
+        const channelCoupons = recoverWalletRows(error, this.acceptChannelOwner, lastRead)
+        this.setData({channelCoupons, channelStale: channelCoupons.length > 0})
+      }
       if (error.memberPageOwnerChanged) this.setData({channelCoupons:[], channelNextCursor:null, coupons:[], nextCursor:null})
       this.setData({channelError:customerErrorMessage(error, '推广优惠暂时无法读取，请重试')})
     } finally {
@@ -129,7 +153,7 @@ Page({
   loadMoreChannelCoupons() { return this.loadChannelCoupons(null, true) },
   openChannelCoupon(event) {
     const item = this.data.channelCoupons.find(c => c.id === event.currentTarget.dataset.id)
-    if (!item || this.visible === false) return
+    if (!item || this.data.channelStale || this.visible === false) return
     try {
       if (!this.acceptChannelOwner) return
       this.acceptChannelOwner(null)

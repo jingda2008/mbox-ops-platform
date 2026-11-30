@@ -1,6 +1,6 @@
 const { beijingDate, parseInstant, dateTime, money } = require('../../utils/format')
 const { commandIdentityScope } = require('../../utils/recoverable-command')
-const { beginMemberPage } = require('../../utils/member-pagination')
+const { availableCouponCount } = require('../../utils/member-pagination')
 const { beginMemberAction, invalidateMemberActions } = require('../../utils/member-page-action')
 const { memberCardProgress: buildMemberCardProgress, progressNumber } = require('../../utils/member-card-progress')
 const {
@@ -338,7 +338,7 @@ Page({
 
     let membership
     try {
-      const data = await getMiniBootstrap()
+      const data = await getMiniBootstrap('profile')
       if (!isCurrent()) return false
       membership = data.membership ? membershipView(data.membership) : null
       this.setData({
@@ -436,18 +436,9 @@ Page({
   },
 
   async loadCouponCount(memberBenefitCount, isCurrent) {
-    const claimIds = new Set()
-    let cursor = null
     try {
-      do {
-        const acceptPage = beginMemberPage(this, 'profile-channel-count', cursor)
-        const page = await getChannelWalletPage({ status: 'available', cursor })
-        if (!isCurrent()) return
-        acceptPage(page.nextCursor)
-        for (const claim of page.items) claimIds.add(claim.id)
-        cursor = page.nextCursor
-      } while (cursor)
-      this.setData({ benefitCount: memberBenefitCount + claimIds.size })
+      const count = await availableCouponCount(this, memberBenefitCount, getChannelWalletPage, isCurrent)
+      if (isCurrent()) this.setData({ benefitCount: count })
     } catch (_error) {
       if (isCurrent()) this.setData({ benefitCount: null })
     }

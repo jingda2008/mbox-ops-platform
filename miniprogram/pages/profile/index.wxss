@@ -79,7 +79,7 @@
   width: 100%;
   margin: 0;
   max-width: none;
-  padding: 24rpx 28rpx;
+  padding: 18rpx 24rpx;
   overflow: hidden;
   border: 0;
   border-radius: 22rpx;
@@ -103,6 +103,7 @@
 }
 .identity-card--pressed { filter: brightness(0.94); }
 .identity-main { flex: 1; min-width: 0; }
+.identity-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12rpx; }
 .identity-account {
   display: block;
   color: #e0e8dc;
@@ -1123,3 +1124,8 @@
 }
 
 .login-sheet .login-recover-link { display: flex; width: auto; min-height: 44px; align-items: center; justify-content: center; margin: 0 auto; padding: 0 12rpx; font-size: 24rpx; color: #53685b; text-decoration: none; }
+
+.page.profile-page { padding-top: 24rpx; }
+.service-module .module-title { margin-top: 0; color: #243e30; }
+.profile-page .benefit-tip { min-height: 44px; padding: 12rpx 22rpx; background: #e9efe4; color: #284a34; border-radius: 16rpx; }
+.profile-page .benefit-tip > text:first-child { flex: 1; font-size: 26rpx; }

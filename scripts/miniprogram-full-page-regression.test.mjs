@@ -47,6 +47,21 @@ test('reservation: cards distinguish a show crossing midnight from one starting 
   assert.equal(page.data.performances[0].timeText, '11-22 23:45–次日 00:30')
   assert.equal(page.data.performances[1].shortTimeText, '11-23 00:45–01:30')
 })
+test('reservation: retry clears the schedule error independently of other booking messages', async () => {
+  let offline = true
+  const {page} = pageFixture('reservations', {getReservationPerformances: async () => {
+    if (offline) throw Error('offline')
+    return {schedules: []}
+  }})
+  page.setData({reservationDate: '2030-11-22', error: '请核对预约信息'})
+  await page.loadPerformances()
+  assert.ok(page.data.showsError)
+  offline = false
+  await page.loadPerformances()
+  assert.equal(page.data.showsError, '')
+  assert.equal(page.data.performances.length, 0)
+  assert.equal(page.data.error, '请核对预约信息')
+})
 test('songs: repeated tap creates one request and changing table isolates completion',async()=>{
   const d=deferred();let writes=0;const {page,state}=pageFixture('songs',{getTodayPerformances:async()=>({schedules:[]}),submitSongRequest:()=>{writes++;return d.promise}})
   page.onLoad();page.data.loading=false;page.data.schedules=[{id:'show-one'}];page.data.songTitle='第一桌点歌';const first=page.submitIntent();await tick();const second=page.submitIntent();assert.equal(writes,1)

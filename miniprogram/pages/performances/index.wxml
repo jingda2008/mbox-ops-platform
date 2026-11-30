@@ -1,15 +1,12 @@
 <view class="page performances-page">
-  <view class="performance-hero">
-    <text class="performance-hero__eyebrow">M-BOX · 演出日历</text>
-    <text class="performance-hero__title">{{title}}演出</text>
-    <text class="performance-hero__description">点选日期查看当晚的歌手、乐队与场次。</text>
-  </view>
-  <view class="date-picker-card">
-    <text class="date-picker-card__label">切换月份</text>
-    <picker mode="date" fields="month" value="{{monthValue}}" start="{{minimumMonth}}" bindchange="onDateChange">
-      <view class="date-picker-card__value"><text class="date-picker-card__month">{{title}}</text><text class="date-picker-card__action">选择 ›</text></view>
-    </picker>
-  </view>
+  <picker mode="date" fields="month" value="{{monthValue}}" start="{{minimumMonth}}" bindchange="onDateChange">
+    <view class="date-picker-card">
+      <view class="date-picker-card__value">
+        <text class="date-picker-card__month">{{title}}</text>
+        <text class="date-picker-card__action">切换月份 ›</text>
+      </view>
+    </view>
+  </picker>
   <view class="day-pager" aria-label="未来五日演出日期">
     <button class="day-pager__nav {{canShowPrevious ? '' : 'is-disabled'}}" disabled="{{!canShowPrevious}}" data-direction="-1" bindtap="changeDayPage" aria-label="查看前五天"><text class="day-pager__nav-label">‹</text></button>
     <view class="day-window" bindtouchstart="onCalendarTouchStart" bindtouchend="onCalendarTouchEnd">
@@ -35,7 +32,7 @@
         </view>
       </view>
     </view>
-    <state-panel wx:else type="empty" title="这天暂未安排演出" message="可以继续看看其他日期。" />
+    <state-panel wx:else type="empty" title="这天暂未安排演出" />
   </block>
-  <text class="schedule-note">演出安排可能调整，以当晚现场为准。</text>
+  <text wx:if="{{schedules.length}}" class="schedule-note">演出安排可能调整，以当晚现场为准。</text>
 </view>

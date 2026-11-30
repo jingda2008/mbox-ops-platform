@@ -58,13 +58,6 @@
   margin: 0 0 8rpx;
   background: transparent;
 }
-.community-hero__kicker {
-  display: block;
-  margin-top: 18rpx;
-  color: #c8a675;
-  font-size: 21rpx;
-  letter-spacing: 4rpx;
-}
 .community-hero__title {
   display: block;
   margin-top: 14rpx;
@@ -73,16 +66,6 @@
   font-weight: 600;
   letter-spacing: 2rpx;
 }
-.community-hero__copy {
-  display: block;
-  margin-top: 14rpx;
-  max-width: 520rpx;
-  color: #d2cec8;
-  font-size: 24rpx;
-  line-height: 1.55;
-}
-
-
 .activity-section-head {
   display: flex;
   margin: 0 2rpx 18rpx;
@@ -319,3 +302,29 @@
 
 .page .community-member-mask { padding: 0; }
 .tab-sheet-frame .community-member-sheet { max-height: none; }
+
+.community-quiet {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12rpx;
+  margin: 24rpx 0;
+  padding: 28rpx 32rpx;
+  border-radius: 22rpx;
+  background: radial-gradient(ellipse at 92% 20%, #535338, transparent 57%), linear-gradient(115deg, #13271f, #294438);
+  color: #f2ecdb;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+.community-quiet__mark {
+  position: absolute;
+  right: -8rpx;
+  top: -18rpx;
+  width: 180rpx;
+  height: 180rpx;
+  opacity: .22;
+}
+.community-quiet__wordmark { width: 214rpx; height: 62rpx; }

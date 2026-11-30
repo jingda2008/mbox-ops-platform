@@ -74,7 +74,7 @@ Page({
       const [rawActivities, rawRegistrations, bootstrap, offers] = await Promise.all([
         getActivities(),
         getActivityRegistrations().catch(() => []),
-        getMiniBootstrap(),
+        getMiniBootstrap('enrollment'),
         getTableTicketOffers('community').catch(() => []),
       ])
       if (generation !== this.readGeneration) return

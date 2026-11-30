@@ -11,7 +11,7 @@ Page({
   async load() {
     this.setData({ loading: true, error: '' })
     try {
-      const bootstrap = await getMiniBootstrap()
+      const bootstrap = await getMiniBootstrap('contact')
       const remote = bootstrap.supportContact || null
       this.setData({
         loading: false,

@@ -45,9 +45,9 @@ Page({
     loading: true,
     error: '',
     ruleDisplay: null, membership: null,
-    tab: 'points',
-    points: [],
-    growth: [],
+    tab: 'points', rulesExpanded: false,
+    points: [], hasPoints: false,
+    growth: [], hasGrowth: false,
     processing: [],
   },
 
@@ -56,14 +56,14 @@ Page({
   onUnload() { this.clearMemberRead() },
   clearMemberRead() {
     this.readGeneration = (this.readGeneration || 0) + 1
-    this.setData({ ruleDisplay: null, membership: null, points: [], growth: [], processing: [], loading: false, error: '' })
+    this.setData({ rulesExpanded: false, ruleDisplay: null, membership: null, points: [], hasPoints: false, growth: [], hasGrowth: false, processing: [], loading: false, error: '' })
   },
 
   async load() {
     const generation = this.readGeneration = (this.readGeneration || 0) + 1
-    this.setData({ loading: true, error: '', ruleDisplay: null, membership: null, points: [], growth: [], processing: [] })
+    this.setData({ loading: true, error: '', ruleDisplay: null, membership: null, points: [], hasPoints: false, growth: [], hasGrowth: false, processing: [] })
     try {
-      const [bootstrap, ledger] = await Promise.all([getMiniBootstrap(), getMiniLoyaltyLedger()])
+      const [bootstrap, ledger] = await Promise.all([getMiniBootstrap('points'), getMiniLoyaltyLedger()])
       if (generation !== this.readGeneration) return
       const membership = bootstrap.membership || null
       this.setData({
@@ -74,11 +74,13 @@ Page({
           growthValue: membership.growthValue,
           expiryText: membership.pointsExpiry && membership.pointsExpiry.expiringWithin30Days > 0
             ? `近30天有 ${membership.pointsExpiry.expiringWithin30Days} 积分将到期，最近到期日 ${beijingDate(membership.pointsExpiry.nextExpiryAt)}`
-            : '近30天没有积分到期',
+            : '',
           debtText: Number(membership.pendingRecoveryPoints || 0) > 0
             ? `当前有 ${membership.pendingRecoveryPoints} 积分欠额；新到账积分会优先冲抵，期间暂不可兑换。`
             : '',
         },
+        hasPoints: (ledger.points || []).length > 0,
+        hasGrowth: (ledger.growth || []).length > 0,
         points: (ledger.points || []).map((item) => ({
           id: item.id,
           title: POINT_TYPE_NAMES[item.entryType] || '积分变动',
@@ -115,6 +117,8 @@ Page({
       this.setData({ loading: false, error: customerErrorMessage(error, '积分明细暂时无法读取') })
     }
   },
+
+  toggleRules() { this.setData({ rulesExpanded: !this.data.rulesExpanded }) },
 
   switchTab(event) {
     const tab = event.currentTarget.dataset.tab

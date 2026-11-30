@@ -2,11 +2,15 @@
   <view class="home-hero">
     <view class="brand-row">
       <view class="brand"><image class="brand-logo" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" aria-label="M-BOX 标志" /><text>M-BOX</text></view>
+      <text class="hero-kicker">现场音乐 · 城市夜晚</text>
     </view>
     <view class="hero-content">
-      <text class="hero-kicker">现场音乐 · 城市夜晚</text>
-      <text class="hero-title">{{visitState === 'active' ? table.displayName : visitState === 'waiting' ? table.displayName : '今晚，刚刚好'}}</text>
-      <text class="hero-copy">{{visitState === 'active' ? '今晚的菜单与服务，都在这里。' : visitState === 'waiting' ? '桌码已识别，开台后菜单会自动出现' : '现场音乐、精心酒水与刚好的相遇'}}</text>
+      <view class="home-arrival">
+        <text class="hero-title">{{visitState === 'active' || visitState === 'waiting' ? table.displayName : '今晚，刚刚好'}}</text>
+        <view wx:if="{{!loading && (visitState === 'prearrival' || visitState === 'waiting')}}" class="home-browse-menu" role="button" hover-class="button-hover" data-url="/pages/order/index" bindtap="openTab">浏览菜单 ›</view>
+      </view>
+      <text wx:if="{{visitState === 'active'}}" class="hero-copy">{{guestCountText}} · {{serviceOwner}}</text>
+      <text wx:elif="{{visitState !== 'waiting'}}" class="hero-copy">现场音乐、精心酒水与刚好的相遇</text>
     </view>
   </view>
 
@@ -17,48 +21,14 @@
 
     <view wx:if="{{visitState === 'waiting'}}" class="state-card state-card--waiting">
       <view class="state-card__icon">···</view>
-      <view class="state-card__body"><text class="state-card__eyebrow">等待开台</text><text class="state-card__title">{{table.displayName}}</text><text class="state-card__copy">{{connectionMessage}}</text></view>
+      <view class="state-card__body"><text class="state-card__title">等待开台</text><text class="state-card__copy">{{connectionMessage}}</text></view>
       <button class="state-card__action" bindtap="retryTable">刷新</button>
     </view>
 
     <block wx:elif="{{visitState === 'active'}}">
-      <view class="onsite-summary">
-        <view><text class="summary-value">{{table.displayName}}</text><text class="summary-label">本桌</text></view>
-        <view><text class="summary-value">{{guestCountText}}</text><text class="summary-label">本桌人数</text></view>
-        <view><text class="summary-value">{{serviceOwner}}</text><text class="summary-label">本桌服务</text></view>
-      </view>
-
       <view class="primary-experience" data-url="/pages/order/index" bindtap="openTab" hover-class="button-hover" role="button" aria-role="button" aria-label="打开今晚菜单与点单">
-        <view class="primary-experience__body"><text class="primary-experience__kicker">今晚从这里开始</text><text class="primary-experience__title">今晚菜单与点单</text><text class="primary-experience__copy">清晰价格，轻松选择</text></view>
+        <view class="primary-experience__body"><text class="primary-experience__title">今晚菜单与点单</text><text class="primary-experience__copy">选菜品、酒水与套餐</text></view>
         <view class="primary-experience__arrow" aria-hidden="true">→</view>
-      </view>
-
-      <view class="section live-section">
-        <view class="section-title"><text>今晚现场</text></view>
-        <view class="performance-compact {{performance && performance.stateText === '正在演出' ? 'is-live' : ''}}" bindtap="openTonightSchedule" hover-class="button-hover" role="button" aria-role="button">
-          <image wx:if="{{performance && performance.imageUrl}}" src="{{performance.imageUrl}}" mode="aspectFill" />
-          <view class="performance-compact__shade"></view>
-          <view class="performance-compact__content">
-            <text class="performance-compact__state">{{performance ? performance.summary : '今晚'}}</text>
-            <text class="performance-compact__name">{{performance && performance.hasSchedule ? performance.performer : '今晚演出安排'}}</text>
-            <view class="performance-compact__footer">
-              <text class="performance-compact__time">{{performance && performance.hasSchedule ? performance.timeText : '当晚暂无演出安排'}}</text>
-              <text class="performance-compact__action">整晚安排 →</text>
-            </view>
-          </view>
-        </view>
-        <view class="performance-shortcuts">
-          <view class="performance-shortcut" bindtap="openPerformerProfile" hover-class="button-hover" role="button" aria-role="button">
-            <text class="performance-shortcut__kicker">艺人</text>
-            <text class="performance-shortcut__title">{{performance && performance.hasSchedule ? performance.performer : '乐队与歌手'}}</text>
-            <text class="performance-shortcut__copy">{{performance && performance.tags ? performance.tags : '认识今晚舞台阵容'}}</text>
-          </view>
-          <view class="performance-shortcut" bindtap="openMonthlyPerformance" hover-class="button-hover" role="button" aria-role="button">
-            <text class="performance-shortcut__kicker">月度</text>
-            <text class="performance-shortcut__title">{{monthlyPerformanceCard.title || '当月演出'}}</text>
-            <text class="performance-shortcut__copy">{{monthlyPerformanceCard.summary || '按日期查看演出场次'}}</text>
-          </view>
-        </view>
       </view>
 
       <view class="section compact-section">
@@ -70,36 +40,12 @@
           <button class="action-grid__button" data-url="/pages/account/index" bindtap="openPage"><text class="action-icon">账</text><text>订单桌账</text></button>
         </view>
       </view>
+
+      <template is="homeLive" data="{{performance, monthlyPerformanceCard}}" />
     </block>
 
     <block wx:else>
-      <view class="section live-section">
-        <view class="section-title"><text>今晚现场</text></view>
-        <view class="performance-compact {{performance && performance.stateText === '正在演出' ? 'is-live' : ''}}" bindtap="openTonightSchedule" hover-class="button-hover" role="button" aria-role="button">
-          <image wx:if="{{performance && performance.imageUrl}}" src="{{performance.imageUrl}}" mode="aspectFill" />
-          <view class="performance-compact__shade"></view>
-          <view class="performance-compact__content">
-            <text class="performance-compact__state">{{performance ? performance.summary : '今晚'}}</text>
-            <text class="performance-compact__name">{{performance && performance.hasSchedule ? performance.performer : '今晚演出安排'}}</text>
-            <view class="performance-compact__footer">
-              <text class="performance-compact__time">{{performance && performance.hasSchedule ? performance.timeText : '当晚暂无演出安排'}}</text>
-              <text class="performance-compact__action">整晚安排 →</text>
-            </view>
-          </view>
-        </view>
-        <view class="performance-shortcuts">
-          <view class="performance-shortcut" bindtap="openPerformerProfile" hover-class="button-hover" role="button" aria-role="button">
-            <text class="performance-shortcut__kicker">艺人</text>
-            <text class="performance-shortcut__title">{{performance && performance.hasSchedule ? performance.performer : '乐队与歌手'}}</text>
-            <text class="performance-shortcut__copy">{{performance && performance.tags ? performance.tags : '认识今晚舞台阵容'}}</text>
-          </view>
-          <view class="performance-shortcut" bindtap="openMonthlyPerformance" hover-class="button-hover" role="button" aria-role="button">
-            <text class="performance-shortcut__kicker">月度</text>
-            <text class="performance-shortcut__title">{{monthlyPerformanceCard.title || '当月演出'}}</text>
-            <text class="performance-shortcut__copy">{{monthlyPerformanceCard.summary || '按日期查看演出场次'}}</text>
-          </view>
-        </view>
-      </view>
+      <template is="homeLive" data="{{performance, monthlyPerformanceCard}}" />
 
       <view wx:if="{{upcomingReservation}}" class="state-card reservation-state">
         <view class="state-card__body"><text class="state-card__eyebrow">我的预约</text><text class="state-card__title">{{upcomingReservation.title}}</text><text class="state-card__copy">{{upcomingReservation.statusText}}</text></view>
@@ -218,3 +164,36 @@
 </view>
 
 <launch-popup />
+
+<template name="homeLive">
+  <view wx:if="{{!performance || (!performance.hasSchedule && !performance.schedules.length)}}" bindtap="openMonthlyPerformance" role="button" hover-class="button-hover" class="home-calendar-link">
+    <text>{{performance ? '今晚暂无演出安排' : '今晚演出日历'}}</text><text>查看排期 ›</text>
+  </view>
+  <view wx:else class="section live-section">
+    <view class="section-title"><text>今晚现场</text></view>
+    <view class="performance-compact {{performance && performance.stateText === '正在演出' ? 'is-live' : ''}}" bindtap="openTonightSchedule" hover-class="button-hover" role="button" aria-role="button">
+      <image wx:if="{{performance && performance.imageUrl}}" src="{{performance.imageUrl}}" mode="aspectFill" />
+      <view class="performance-compact__shade"></view>
+      <view class="performance-compact__content">
+        <text class="performance-compact__state">{{performance ? performance.summary : '今晚'}}</text>
+        <text class="performance-compact__name">{{performance && performance.hasSchedule ? performance.performer : '今晚演出安排'}}</text>
+        <view class="performance-compact__footer">
+          <text class="performance-compact__time">{{performance && performance.hasSchedule ? performance.timeText : '当晚暂无演出安排'}}</text>
+          <text class="performance-compact__action">整晚安排 →</text>
+        </view>
+      </view>
+    </view>
+    <view class="performance-shortcuts">
+      <view class="performance-shortcut" bindtap="openPerformerProfile" hover-class="button-hover" role="button" aria-role="button">
+        <text class="performance-shortcut__kicker">艺人</text>
+        <text class="performance-shortcut__title">{{performance && performance.hasSchedule ? performance.performer : '乐队与歌手'}}</text>
+        <text class="performance-shortcut__copy">{{performance && performance.tags ? performance.tags : '认识今晚舞台阵容'}}</text>
+      </view>
+      <view class="performance-shortcut" bindtap="openMonthlyPerformance" hover-class="button-hover" role="button" aria-role="button">
+        <text class="performance-shortcut__kicker">月度</text>
+        <text class="performance-shortcut__title">{{monthlyPerformanceCard.title || '当月演出'}}</text>
+        <text class="performance-shortcut__copy">{{monthlyPerformanceCard.summary || '按日期查看演出场次'}}</text>
+      </view>
+    </view>
+  </view>
+</template>

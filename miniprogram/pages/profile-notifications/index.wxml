@@ -1,5 +1,5 @@
 <view class="page notifications-page">
-  <view class="notifications-hero"><text>M-BOX · 消息提醒</text><text>消息提醒</text><text>由你决定是否接收；关闭后不影响点单与预约。</text></view>
+  <text class="notification-note">提醒可随时关闭，点单和预约照常使用。</text>
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取提醒设置" />
   <block wx:else>
     <view wx:if="{{error}}" class="error-banner">{{error}}<button class="secondary-button" bindtap="load">重新读取提醒设置</button></view>
@@ -22,6 +22,6 @@
         </view>
       </view>
     </view>
-    <state-panel wx:elif="{{!error}}" type="empty" title="暂无可订阅的提醒" message="有新的提醒可订阅时，微信会询问你是否接收。" />
+    <state-panel wx:elif="{{!error}}" type="empty" title="暂无可订阅的提醒" />
   </block>
 </view>

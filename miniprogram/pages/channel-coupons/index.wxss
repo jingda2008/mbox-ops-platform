@@ -16,3 +16,6 @@
 .page.page.channel-page .claim-primary[disabled] { background:#d8dfda; color:#53665a; box-shadow:none; }
 .claim-primary::after { border:0; }
 .page.page.channel-page .wallet-link { min-height:44px; width:100%; margin:0; background:#edf3ee; color:#28513d; font-size:28rpx; }
+
+.channel-page .coupon-entry { border: 1rpx solid #d6dfce; background: linear-gradient(120deg, #edf3e6, #fffdf6 74%); }
+.coupon-entry .title { color: #294735; font-family: "Songti SC", "STSong", serif; }

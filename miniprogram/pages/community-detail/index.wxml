@@ -169,7 +169,10 @@
       <button wx:else disabled>{{registration.statusText}}</button>
     </view>
   </block>
-  <state-panel wx:else type="error" title="活动不可用" message="{{error}}" />
+  <view wx:else>
+    <state-panel type="error" title="活动不可用" message="{{error}}" />
+    <button class="primary-button activity-list-action" bindtap="openActivityList">查看其他活动</button>
+  </view>
 
   <view wx:if="{{membershipInviteVisible}}" class="detail-member-mask">
     <scroll-view scroll-y class="detail-member-sheet">

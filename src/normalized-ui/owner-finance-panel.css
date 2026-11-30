@@ -46,7 +46,7 @@
 }
 .owner-finance-panel > nav {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: 6px;
   min-width: 0;
 }
@@ -62,14 +62,14 @@
   border-radius: 7px;
   background: #fff;
   color: #59615b;
-  font-size: 11px;
-  font-weight: 750;
+  font-size: 14px;
+  font-weight: 650;
   white-space: nowrap;
 }
-.owner-finance-panel > nav button[data-active="true"] {
+.owner-finance-panel > nav button[aria-pressed="true"] {
   border-color: #176f4c;
-  background: #edf7f2;
-  color: #176f4c;
+  background: #315c43;
+  color: #fff;
 }
 .owner-finance-form {
   display: grid;
@@ -100,8 +100,8 @@
   display: grid;
   gap: 5px;
   color: #535b54;
-  font-size: 11px;
-  font-weight: 750;
+  font-size: 14px;
+  font-weight: 650;
 }
 .owner-finance-form input,
 .owner-finance-form select,
@@ -172,8 +172,8 @@
   border-radius: 6px;
   background: #eef7f2;
   color: #185d43;
-  font-size: 11px;
-  font-weight: 750;
+  font-size: 14px;
+  font-weight: 650;
 }
 .owner-finance-list {
   display: grid;
@@ -270,7 +270,7 @@
 }
 @media (max-width: 700px) {
   .owner-finance-panel > nav {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
   }
   .owner-finance-form {
     grid-template-columns: 1fr;

@@ -281,9 +281,12 @@ test('shared refund todo is counted once, opens its original record and preserve
   const payment = { id: 'ui-payment', publicId: 'UI-PAYMENT', provider: 'cash', method: 'cash', providerTransactionId: null, providerActionState: null, retryReleasedAt: null, retryReleaseReason: null, amountMinor: 100, currency: 'CNY', status: 'succeeded', succeededAt: new Date().toISOString(), createdAt: new Date().toISOString(), reservedRefundAmountMinor: 100, remainingRefundableMinor: 0, refundableItems: [], refunds: [refund] }
   const order = { id: 'ui-order', publicId: 'UI-ORDER', tableCode: 'W1', channel: 'staff_assisted', status: 'confirmed', paymentStatus: 'paid', totalAmountMinor: 100, outstandingAmountMinor: 0, overCollectedAmountMinor: 0, currency: 'CNY', submittedAt: new Date().toISOString(), createdAt: new Date().toISOString(), items: [], kdsTasks: [], payments: [payment] }
   let fail = 0
+  let refundTotal = 1
+  let detailReads = 0
+  await page.route('**/api/payments/workbench/todo-summary', route => route.fulfill({json:{data:{refunds:{total:refundTotal,action:refundTotal,waiting:0},activities:{pendingPayment:0,requestedRefund:0,processingRefund:0},asOf:new Date().toISOString()}}}))
   let writes = 0
   page.on('request', request => { if (/\/api\/(refunds|payments)\//.test(request.url()) && request.method() !== 'GET') writes++ })
-  await page.route('**/api/payments/workbench?*', route => fail ? route.fulfill({ status: fail, json: { error: { code: 'UNAVAILABLE' } } }) : route.fulfill({ json: { data: { ...baseline.data, orders: [order, { ...order, id: 'ui-order-two' }], activityRegistrations: [] } } }))
+  await page.route('**/api/payments/workbench?*', route => { detailReads++; return fail ? route.fulfill({ status: fail, json: { error: { code: 'UNAVAILABLE' } } }) : route.fulfill({ json: { data: { ...baseline.data, orders: [order, { ...order, id: 'ui-order-two' }], activityRegistrations: [] } } }) })
   const todos = page.getByRole('region', { name: '待办事项', exact: true })
   await todos.getByRole('button', { name: '刷新待办', exact: true }).click()
   await todos.getByLabel('待办业务', { exact: true }).selectOption('refund')
@@ -302,6 +305,13 @@ test('shared refund todo is counted once, opens its original record and preserve
   await todos.getByRole('button', { name: '刷新待办', exact: true }).click()
   await expect(todos.getByRole('alert')).toContainText('当前权限已变更')
   await expect(todos.locator('[data-todo-id="refund:ui-refund"]')).toHaveCount(0)
+  refundTotal = 0
+  const previousReads = detailReads
+  const refreshed = page.waitForResponse(response => response.url().includes('/payments/workbench/todo-summary'))
+  await todos.getByRole('button', { name: '刷新待办', exact: true }).click()
+  await refreshed
+  await expect(todos.getByRole('button', {name:'刷新待办',exact:true})).toBeEnabled()
+  expect(detailReads).toBe(previousReads)
   expect(writes).toBe(0)
 })
 
@@ -337,6 +347,7 @@ test('return-state memory is cleared when another employee signs in', async ({ p
   const fixture = await login(page)
   await page.getByRole('button', { name: '现场', exact: true }).first().click()
   await page.getByLabel('搜索桌号或区域').fill('W1')
+  await page.getByLabel('更多工作台操作').click()
   await page.getByRole('button', { name: /切换账号/ }).click()
   const dialog = page.getByRole('dialog', { name: '切换员工', exact: true })
   await dialog.getByLabel('下一位员工账号').fill('tom')
@@ -514,4 +525,23 @@ test('mobile floor keeps paid tables compact and pending amounts actionable', as
   await page.getByRole('button', { name: '关闭本桌收款' }).click()
   await page.setViewportSize({ width: 1024, height: 768 })
   await expect(tile('A6').getByLabel('本桌次收退款')).toBeVisible()
+})
+
+test('会员号可在其他模块未加载时输入，刷新辅助状态保留焦点与输入', async ({ page }) => {
+  await login(page, 'chenfangyu')
+  const unrelated: string[] = []
+  await page.route(/\/assets\/(StaffModulePanel|CustomerExperienceManagementPanel)-[^/]+\.js$/, route => {
+    unrelated.push(route.request().url())
+    return route.abort()
+  })
+  await page.goto('/staff/member-accounts')
+  const number = page.getByPlaceholder('请输入完整会员号')
+  await number.fill('MBOX88')
+  const heartbeat = page.waitForResponse(response => response.url().includes('/api/auth/heartbeat'))
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await heartbeat
+  await expect(number).toBeFocused()
+  await expect(number).toHaveValue('MBOX88')
+  await expect(page.getByRole('button', {name: '查询账户'})).toBeEnabled()
+  expect(unrelated).toEqual([])
 })

@@ -199,18 +199,40 @@ const QUICK_SERVICE_REQUESTS = {
 }
 
 function performanceView(view) {
-  const schedule = view && (view.current || view.next)
-  if (!schedule) return null
+  const rows = (view && view.schedules || []).filter(item => item.status !== 'cancelled')
+  const current = view && view.current
+  const next = view && view.next
+  const schedule = current || next || rows[rows.length - 1]
+  if (!schedule) return { state: '暂无演出安排', lineup: [] }
+  function present(item) {
+    const start = dateTime(item.startsAt)
+    const end = dateTime(item.endsAt)
+    const startDate = beijingDate(item.startsAt)
+    const nextDayStart = view.localDate && startDate > view.localDate
+    const crossesMidnight = startDate !== beijingDate(item.endsAt)
+    return {
+      id: item.id,
+      name: item.performerStageName,
+      time: (nextDayStart ? '次日 ' : '') + start.slice(6) + '–' + (crossesMidnight ? '次日 ' : '') + end.slice(6),
+    }
+  }
   return {
-    name: schedule.performerStageName,
-    state: view.current ? '正在演出' : '下一场',
-    time: `${dateTime(schedule.startsAt)}–${dateTime(schedule.endsAt).slice(6)}`,
+    ...present(schedule),
+    state: current ? '正在演出' : next ? '下一场' : '本晚已结束',
+    lineupCount: rows.length,
+    hasMultipleShows: rows.length > 1,
+    lineup: rows.map(present),
   }
 }
 
 async function loadPerformanceView() {
   try {
-    return { performance: performanceView(await getTodayPerformances()), error: '' }
+    const view = await getTodayPerformances({ atTable: true })
+    return {
+      performance: performanceView(view),
+      refreshIn: view && (view.current ? view.remainingSeconds : view.startsInSeconds),
+      error: '',
+    }
   } catch (error) {
     return {
       performance: null,
@@ -455,7 +477,6 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
   if (tickets.length || previousTicketCode) roots.set(ticketCategoryCode, {code: ticketCategoryCode, name: '门票', sortOrder: -1})
   // Keep the full catalogue independent from the connected-only recommendation tab.
   const leadingCategories = [{ code: 'all', name: '全部', sortOrder: -2 }]
-  // Recommendations have a separate helper entry, not a catalogue category.
   const categories = leadingCategories.concat(
     Array.from(roots.values()).sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'zh-CN')),
   )
@@ -686,7 +707,8 @@ Page({
     detailEditVersion: null,
     categories: [{ code: 'all', name: '全部' }],
     selectedCategory: 'all',
-    subcategoriesExpanded: false,
+    tableToolsExpanded: false,
+    lineupExpanded: false,
     menuScrollTarget: '',
     selectedSubcategoryName: '全部',
     subcategories: [],
@@ -911,7 +933,11 @@ Page({
   },
   currentTableRequest() { return this.ensureTableRequestGuard().current() },
   isCurrentTableRequest(request) { return this.ensureTableRequestGuard().isCurrent(request) },
-  invalidateTableRequests() { this.finishQuantityReview(false); this.ensureTableRequestGuard().invalidate() },
+  invalidateTableRequests() {
+    clearTimeout(this.performanceTimer)
+    this.finishQuantityReview(false)
+    this.ensureTableRequestGuard().invalidate()
+  },
 
   stopWaitingPoll() {
     if (this.waitingTimer) clearTimeout(this.waitingTimer)
@@ -1113,7 +1139,7 @@ Page({
         cartTotal: '¥0.00', cartTotalCompact: '¥0', cartCount: 0, cartExpanded: false, checkoutConfirmVisible: false, couponEntryOpen: false, issuedCouponPending: null, cartWritesFrozen: false,
         detailProduct: null,
         detailEditUnitIndex: -1,
-        recommendations: [], recommendationPublicId: '', recommendationAttribution: null, recommendationEmpty: false, recommendationError: '', performance: null, performanceError: '',
+        recommendations: [], recommendationPublicId: '', recommendationAttribution: null, recommendationEmpty: false, recommendationError: '', performance: null, performanceError: '', tableToolsExpanded: false, lineupExpanded: false,
         recommendationConfiguration: EMPTY_RECOMMENDATION_CONFIGURATION, recommendationQuestionVisible: false, recommendationQuestionIndex: 0, recommendationQuestion: null, recommendationAnswers: {},
       })
     }
@@ -1234,7 +1260,6 @@ Page({
       this.applyFilters()
       this.recordOrderTiming('menu', this.orderLoadStartedAt, true)
       this.startMenuWindowRefresh(request)
-      void this.loadOrderExtra('performance', request)
       return true
     } catch (error) {
       if (request && !this.isCurrentTableRequest(request)) return false
@@ -1259,6 +1284,7 @@ Page({
   async loadActiveData(request) {
     // Selection requires the verified menu/cart. Read the bill in parallel,
     // but keep payment confirmation as a separate prerequisite for checkout.
+    const performanceRead = this.readTablePerformance(request)
     const tableOrdersPromise = getTableOrders().catch(() => null)
     const [, sharedCart] = await Promise.all([
       this.timeOrderRead('menu_read', request, () => getMenu({})).then(menu => this.showMenuBeforeCart(menu, request)).catch(error => {
@@ -1284,7 +1310,7 @@ Page({
     this.setData({ orderReady: true }, () => {
       if (!request || this.isCurrentTableRequest(request)) this.recordOrderTiming('ready', this.orderLoadStartedAt, true)
     })
-    this.loadOrderExtras(request)
+    this.loadOrderExtras(request, performanceRead)
     this.startMenuWindowRefresh(request)
     this.startSharedCartPolling(request)
     this.startServicePolling(request)
@@ -1412,18 +1438,17 @@ Page({
 
   },
 
-  loadOrderExtras(request) {
-    this.orderExtrasPending = Promise.all(['performance', 'benefits', 'membership', 'order_checkout', 'order_selection', 'service', 'recommendation']
-      .map(name => this.loadOrderExtra(name, request)))
+  loadOrderExtras(request, performanceRead) {
+    const extras = ['benefits', 'membership', 'order_checkout', 'order_selection', 'service', 'recommendation']
+    this.orderExtrasPending = Promise.all([performanceRead, ...extras.map(name => this.loadOrderExtra(name, request))])
   },
   async loadOrderExtra(name, request) {
     const current = () => !request || this.isCurrentTableRequest(request)
     if (!current()) return
     const loaders = {
-      performance: async () => { const result = await loadPerformanceView(); return { performance: result.performance, performanceError: result.error } },
       benefits: async () => ({ benefitCount: (await getCustomerBenefits() || []).reduce((sum,item) => sum + Number(item.quantityAvailable || 0),0) }),
       membership: async () => {
-        const result = await getMiniBootstrap()
+        const result = await getMiniBootstrap('enrollment')
         return {
           membershipTerms: result && result.membershipTerms || null,
           // Only an explicit server null proves this customer is not a member.
@@ -1485,32 +1510,40 @@ Page({
   retryOrderLoad() {
     if (this.data.orderReady === false && !this.data.loading) return this.preparePage()
   },
-  async retryPerformance() {
-    const request = this.currentTableRequest()
+  async retryPerformance() { return this.readTablePerformance(this.currentTableRequest()) },
+  async readTablePerformance(request) {
+    if (this.data.connectionState !== 'active') return
+    const sequence = this.performanceReadSequence = (this.performanceReadSequence || 0) + 1
+    clearTimeout(this.performanceTimer)
     const result = await loadPerformanceView()
-    if (request && !this.isCurrentTableRequest(request)) return
+    if (sequence !== this.performanceReadSequence || (request && !this.isCurrentTableRequest(request))) return
     this.setData({ performance: result.performance, performanceError: result.error })
+    if (Number.isFinite(result.refreshIn) && result.refreshIn >= 0) {
+      this.performanceTimer = setTimeout(() => {
+        if (request && this.isCurrentTableRequest(request)) void this.readTablePerformance(request)
+      }, (result.refreshIn + 1) * 1000)
+    }
   },
+  toggleTableTools() { this.setData({ tableToolsExpanded: !this.data.tableToolsExpanded }) },
+  toggleLineup() { this.setData({ lineupExpanded: !this.data.lineupExpanded }) },
   onSearchInput(event) { this.setData({ searchText: event.detail.value }, () => this.applyFilters()) },
+  scrollToTableMenu() {
+    this.setData({ menuScrollTarget: '' }, () => this.setData({ menuScrollTarget: 'connected-menu-anchor' }))
+  },
   selectCategory(event) {
     const selectedCategory = event.currentTarget.dataset.code
     const categoryState = menuCategoryState(this.data.products, selectedCategory, 'all', !this.data.browseOnly, this.ticketMenuRows, this.data)
-    this.setData(Object.assign(categoryState, {subcategoriesExpanded:false,menuScrollTarget:''}), () => {
+    this.setData(Object.assign(categoryState, {menuScrollTarget:''}), () => {
       this.applyFilters()
       this.setData({menuScrollTarget:this.data.browseOnly?'browse-menu-anchor':'connected-menu-anchor'})
     })
   },
-  openAllBundles() {
-    this.setData({ searchText: '' }, () =>
-      this.selectCategory({ currentTarget: { dataset: { code: 'bundles' } } }))
-  },
-  toggleSubcategories() { this.setData({subcategoriesExpanded:!this.data.subcategoriesExpanded}) },
   clearMenuSearch() { this.setData({searchText:''}, () => this.applyFilters()) },
   selectSubcategory(event) {
     const code = event.currentTarget.dataset.code
     const item = this.data.subcategories.find((value) => value.code === code)
     if (!item) return
-    this.setData({selectedSubcategory:code,selectedSubcategoryName:item.name,subcategoriesExpanded:false,menuScrollTarget:''}, () => {
+    this.setData({selectedSubcategory:code,selectedSubcategoryName:item.name,menuScrollTarget:''}, () => {
       this.applyFilters()
       this.setData({menuScrollTarget:this.data.browseOnly?'browse-menu-anchor':'connected-menu-anchor'})
     })

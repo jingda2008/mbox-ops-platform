@@ -20,7 +20,7 @@ test('initial after-sales access failure remains visible and retry reads the ori
   await page.goto('/staff/payments')
   const pending=page.getByRole('region',{name:'商品售后待办'})
   await expect(pending.getByRole('alert')).toContainText('读取失败，请刷新重试')
-  await expect(pending.getByText('没有待处理商品。',{exact:true})).toHaveCount(0)
+  await expect(pending.getByText('暂无待办',{exact:true})).toHaveCount(0)
   unavailable=false
   await pending.getByRole('button',{name:'重新读取商品待办'}).click()
   await expect(pending.getByRole('button',{name:'刷新商品待办'})).toBeVisible()

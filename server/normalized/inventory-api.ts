@@ -229,7 +229,7 @@ export const inventoryApiPlugin: FastifyPluginAsync<
   const createPublicId =
     options.createPublicId ?? ((kind) => `${kind}-${randomUUID()}`);
 
-  app.get("/inventory", async (request, reply) =>
+  app.get("/inventory", { compress: options.nativeProtocol ? false : { threshold: 2048, encodings: ['gzip'] } }, async (request, reply) =>
     handleRoute(reply, async () => {
       const context = await options.resolveContext(request);
       const observedAt = options.nativeProtocol ? await options.transactions.run(context.scope,async tx => {

@@ -1,3 +1,4 @@
+import compress from '@fastify/compress'
 import { DuplicateMembershipReviews } from './duplicate-membership-review.js'
 import {TablePrepaymentRepository} from './table-prepayment-repository.js'
 import { memberReportApiPlugin } from './member-report-api.js'
@@ -342,6 +343,7 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
     requestIdHeader: false,
     genReqId: () => randomUUID(),
   })
+  await app.register(compress, { globalCompression: false, globalDecompression: false })
   // wx.request may send DELETE/PATCH with content-type application/json and no body.
   // Accept an empty body instead of failing the whole public reservation flow.
   app.removeContentTypeParser('application/json')
@@ -553,6 +555,11 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
         root: resolve(options.config.staticDir),
         prefix: '/',
         wildcard: true,
+        setHeaders(response, file) {
+          if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(file)) {
+            response.header('Cache-Control', 'public, max-age=31536000, immutable')
+          }
+        },
         index: ['index.html'],
       })
       registerSinglePageApplicationFallback(app)

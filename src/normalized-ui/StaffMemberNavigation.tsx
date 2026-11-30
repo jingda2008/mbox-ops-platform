@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import type { StaffBootstrapView } from '../shared/normalized-contracts'
 
 const groups = [
-  { label: '查询与办理', codes: ['member-report', 'member-accounts', 'member-fulfillment', 'member-exceptions', 'member-management'] },
+  { label: '查询与办理', codes: ['member-report', 'member-fulfillment', 'member-exceptions'] },
   { label: '权益与规则', codes: ['member-overview', 'member-rule-drafts', 'member-rule-approvals', 'member-rule-publish'] },
 ]
 const labels: Record<string, string> = {
@@ -13,14 +14,17 @@ const labels: Record<string, string> = {
 export function StaffMemberNavigation({ entries, activeRoute, onNavigate }: {
   entries: StaffBootstrapView['navigation']; activeRoute: string; onNavigate(route: string): void
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const button = (entry: StaffBootstrapView['navigation'][number]) => <button type="button" key={entry.code}
+    aria-current={entry.route === activeRoute ? 'page' : undefined} onClick={() => onNavigate(entry.route)}>{labels[entry.code]}</button>
+  const primary = ['member-accounts', 'member-management'].flatMap(code => entries.filter(entry => entry.code === code))
+  const availableGroups = groups.map(group => ({ label: group.label, entries: group.codes.flatMap(code => entries.filter(entry => entry.code === code)) }))
+    .filter(group => group.entries.length > 0)
   return <nav className="staff-member-workspace" aria-label="会员工作台">
-    <strong>会员服务与管理</strong>
-    {groups.map(group => {
-      const available = group.codes.flatMap(code => entries.filter(entry => entry.code === code))
-      return available.length > 0 && <div key={group.label} role="group" aria-label={group.label}>
-        <small>{group.label}</small>
-        {available.map(entry => <button type="button" key={entry.code} aria-current={entry.route === activeRoute ? 'page' : undefined} onClick={() => onNavigate(entry.route)}>{labels[entry.code]}</button>)}
-      </div>
-    })}
+    {primary.map(button)}
+    {availableGroups.length > 0 && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>更多会员功能</button>}
+    {expanded && availableGroups.map(group => <div key={group.label} role="group" aria-label={group.label}>
+      <small>{group.label}</small>{group.entries.map(button)}
+    </div>)}
   </nav>
 }

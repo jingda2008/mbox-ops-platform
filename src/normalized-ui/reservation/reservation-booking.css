@@ -162,6 +162,21 @@
   box-shadow: 0 3px 10px rgba(24, 32, 26, .04);
 }
 
+.reservation-performance--empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-left: 3px solid #b4c6b8;
+  border-radius: 3px;
+  background: #f1f5ef;
+  box-shadow: none;
+  color: #465b4c;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .reservation-performance > header {
   min-height: 52px;
   display: grid;

@@ -1,5 +1,6 @@
+import { operatingReportMethodology } from '../../src/shared/operating-dashboard.js'
 import type { OperatingDashboardProjection, OperatingDashboardSourceQuery } from '../../src/shared/operating-dashboard.js'
-import { readOperatingDashboard } from './operating-dashboard-query.js'
+import { readOperatingDashboard, readOperatingSourcePage } from './operating-dashboard-query.js'
 import type { ScopedTransaction, StoreScope, ScopedPostgresTransactionRunner } from './transaction-runner.js'
 
 export type ProfitPeriod = 'day' | 'week' | 'month' | 'quarter' | 'year'
@@ -211,20 +212,19 @@ export class ProfitQueryService {
       { isolation: 'repeatable-read', readOnly: true })
   }
 
+  async getSourcePage(scope: Readonly<StoreScope>, period: ProfitPeriod, anchorDate: string, filter: OperatingDashboardSourceQuery) {
+    return this.transactions.run(scope, async tx => {
+      const {range, requestedRange, currentBusinessDate, currency, asOf} = await reportPeriod(tx,period,anchorDate)
+      const sources = await readOperatingSourcePage(tx,{...range,requestedEndDate:requestedRange.endDate,currentBusinessDate},currency,filter)
+      return {sources, asOf}
+    }, {isolation: 'repeatable-read', readOnly: true})
+  }
+
   /** Printing reuses this reader inside its authorized command transaction. */
   async getProfitReportInTransaction(transaction: ScopedTransaction, period: ProfitPeriod, anchorDate: string,
     sourceQuery: OperatingDashboardSourceQuery = {}): Promise<OperatingProfitReport> {
+      const { currency, currentBusinessDate, range, requestedRange, asOf } = await reportPeriod(transaction, period, anchorDate)
       const scope = transaction.scope
-      const requestedRange = profitPeriodRange(period, anchorDate)
-      const store = await transaction.query<{ currency: string; current_business_date: string; as_of: string }>(`
-        SELECT currency,mbox.current_operating_business_date(tenant_id,id)::text current_business_date, transaction_timestamp()::text as_of FROM mbox.stores
-        WHERE tenant_id = $1::uuid AND id = $2::uuid
-      `, [scope.tenantId, scope.storeId])
-      const currency = store.rows[0]?.currency
-      if (!currency) throw new Error('Store currency was not found')
-      const currentBusinessDate = required(store.rows[0]).current_business_date
-      if (requestedRange.startDate > currentBusinessDate) throw new TypeError('不提供未来实际经营期间，请选择已发生的营业日')
-      const range = { startDate: requestedRange.startDate, endDate: requestedRange.endDate > currentBusinessDate ? currentBusinessDate : requestedRange.endDate }
       const dashboard = await readOperatingDashboard(transaction, period, { ...range, requestedEndDate: requestedRange.endDate, currentBusinessDate }, currency, sourceQuery)
 
       const cashRevenue = await transaction.query<RevenueRow>(`
@@ -246,6 +246,8 @@ export class ProfitQueryService {
           FROM mbox.operating_cost_entries AS cost
           WHERE cost.tenant_id = $1::uuid AND cost.store_id = $2::uuid
             AND cost.currency = $5
+            AND (cost.cash_paid_on BETWEEN $3::date AND $4::date
+              OR (cost.service_start_date <= $4::date AND cost.service_end_date >= $3::date))
             AND NOT EXISTS (
               SELECT 1 FROM mbox.operating_cost_entries AS correction
               WHERE correction.tenant_id = cost.tenant_id AND correction.store_id = cost.store_id
@@ -262,16 +264,13 @@ export class ProfitQueryService {
                 AS allocated_tax_minor
           FROM active_costs AS cost
           CROSS JOIN LATERAL (
-            SELECT generated.day, generated.day_number,
+            SELECT day, (day::date - cost.service_start_date + 1)::bigint AS day_number,
               (cost.service_end_date - cost.service_start_date + 1)::bigint AS day_count
-            FROM (
-              SELECT day, row_number() OVER (ORDER BY day)::bigint AS day_number
-              FROM generate_series(
-                cost.service_start_date::timestamp,
-                cost.service_end_date::timestamp,
-                interval '1 day'
-              ) AS day
-            ) AS generated
+            FROM generate_series(
+              GREATEST(cost.service_start_date,$3::date)::timestamp,
+              LEAST(cost.service_end_date,$4::date)::timestamp,
+              interval '1 day'
+            ) AS day
           ) AS allocation
         )
         SELECT
@@ -395,7 +394,7 @@ export class ProfitQueryService {
       }
       const hasKnownGap = dashboard.knownMissingCostCount > 0 || dashboard.unassignedIncomeCount > 0 || Object.values(reportGaps).some((value) => typeof value === 'number' && value !== 0)
       return {
-        ...dashboard, period, range, currency, asOf: required(store.rows[0]).as_of,
+        ...dashboard, period, range, currency, asOf,
         status: hasKnownGap ? 'provisional' : 'complete',
         revenue: {
           cash: { paymentReceiptsMinor, refundsMinor, adjustmentsMinor, providerFeesMinor, netReceiptsMinor },
@@ -422,11 +421,7 @@ export class ProfitQueryService {
             ['costsMissingCashDateMinor', '费用缺付款日期，相关现金口径待核对'],
           ] as const).filter(([key]) => reportGaps[key] !== 0)
             .map(([key, reason]) => `${reason}：${currency} ${(reportGaps[key] / 100).toFixed(2)}。`),
-          '经营收入按原订单和活动购买营业日归属；成功退款回原购买期间，实际净收按收退款发生日。',
-          '主屏经营收入与手续费成本分列；实际净收不扣手续费和其他调整，未分类调整需核对。',
-          '现金结余按对账营业日和成本付款日计算；它不是会计利润。',
-          '经营利润按订单冻结商品成本、单独损耗成本和费用服务期分摊计算；库存采购付款不会与商品成本重复扣除。',
-          '尚未录入系统的未知成本无法被量化，报告不能替代月末财务关账。',
+          ...operatingReportMethodology,
         ],
       }
   }
@@ -617,4 +612,19 @@ function nullableMinor(value: string | number | null): number | null {
 function required<Value>(value: Value | undefined): Value {
   if (value === undefined) throw new Error('Expected database aggregate row')
   return value
+}
+
+async function reportPeriod(transaction: ScopedTransaction, period: ProfitPeriod, anchorDate: string) {
+  const scope = transaction.scope
+  const requestedRange = profitPeriodRange(period, anchorDate)
+  const store = await transaction.query<{ currency: string; current_business_date: string; as_of: string }>(`
+    SELECT currency,mbox.current_operating_business_date(tenant_id,id)::text current_business_date, transaction_timestamp()::text as_of FROM mbox.stores
+    WHERE tenant_id = $1::uuid AND id = $2::uuid
+  `, [scope.tenantId, scope.storeId])
+  const currency = store.rows[0]?.currency
+  if (!currency) throw new Error('Store currency was not found')
+  const currentBusinessDate = required(store.rows[0]).current_business_date
+  if (requestedRange.startDate > currentBusinessDate) throw new TypeError('不提供未来实际经营期间，请选择已发生的营业日')
+  const range = { startDate: requestedRange.startDate, endDate: requestedRange.endDate > currentBusinessDate ? currentBusinessDate : requestedRange.endDate }
+  return { currency, currentBusinessDate, range, requestedRange, asOf: required(store.rows[0]).as_of }
 }

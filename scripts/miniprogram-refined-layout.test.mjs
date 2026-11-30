@@ -102,8 +102,11 @@ test('order action hierarchy preserves readable states and press geometry on bot
         const primary = await action.evaluate(n=>getComputedStyle(n).backgroundImage)
         assert.notEqual(primary,'none')
         assert.equal(await page.locator('.secondary-button').evaluate(n=>getComputedStyle(n).backgroundImage),'none')
-        const backgrounds = await page.locator('.category-chip').evaluateAll(ns=>ns.map(n=>getComputedStyle(n).backgroundColor))
-        assert.notEqual(backgrounds[0],backgrounds[1],'selection stays identifiable')
+        const appearance = await page.locator('.category-chip').evaluateAll(ns=>ns.map(n=>{
+          const style=getComputedStyle(n)
+          return [style.backgroundColor,style.color,style.fontWeight]
+        }))
+        assert.notDeepEqual(appearance[0],appearance[1],'selection stays identifiable')
         await action.evaluate(n=>n.classList.add('button-hover'))
         await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.button-hover')).opacity)<1)
         assert.deepEqual(await action.boundingBox(),initial,'press must not shift content')
@@ -115,23 +118,9 @@ test('order action hierarchy preserves readable states and press geometry on bot
   } finally { await browser.close() }
 })
 
-test('menu decision helper uses compact reachable actions without overflow', async () => {
-  const browser = await chromium.launch({headless:true})
-  try {
-    const page = await browser.newPage()
-    const template = await readFile(resolve(root,'miniprogram/pages/order/index.wxml'),'utf8')
-    const helper = template.match(/<view class="menu-filter-line" aria-label="选购帮助">[\s\S]*?<\/button>\s*<\/view>/)[0]
-    const styles = await css(resolve(root,'miniprogram/app.wxss')) + await css(resolve(root,'miniprogram/pages/order/index.wxss'))
-    for (const width of widths) {
-      await page.setViewportSize({width,height:740})
-      await page.setContent(`<style>${reset}${scale(styles,width)}</style><page><view class="page order-page">${helper}</view></page>`)
-      inside(await geometry(page,'button'),width,'decision helper/'+width)
-      assert.equal(await page.locator('button').count(),2)
-      const bounds = await page.locator('.menu-filter-line').boundingBox()
-      assert.ok(bounds.height <= 60,'helper must not become another large hero')
-      for (const box of await geometry(page,'button')) assert.ok(box.height>=44,'keep comfortable tap targets')
-    }
-  } finally { await browser.close() }
+test('WeChat scanned catalogue omits the separate decision buttons', async () => {
+  const template = await readFile(resolve(root,'miniprogram/pages/order/index.wxml'),'utf8')
+  assert.doesNotMatch(template, /aria-label="选购帮助"|data-code="recommendation"|bindtap="openAllBundles"/)
 })
 
 test('category grid stays inside the screen and remains pinned while the menu scrolls', async () => {
@@ -141,27 +130,26 @@ test('category grid stays inside the screen and remains pinned while the menu sc
     const styles = await css(resolve(root,'miniprogram/app.wxss')) + await css(resolve(root,'miniprogram/pages/order/index.wxss'))
     for(const width of widths) for(const browse of [true,false]) {
       await page.setViewportSize({width,height:740})
-      const labels=['全部','门票','套餐组合','11月限定鸡尾酒','鸡尾酒','威士忌','其他烈酒','鲜果与冷食','啤酒','软饮']
-      await page.setContent(`<style>${reset}${scale(styles,width)} .order-scroll{overflow-y:auto}</style><page><view class="page order-page"><scroll-view class="order-scroll"><view class="order-scroll__content"><view style="height:180px">扫码提示或桌台信息</view><view class="menu-tools ${browse?'menu-tools--browse':''}"><view class="category-grid">${labels.map((x,i)=>'<button class="category-chip '+(!i?'is-active':'')+'">'+x+'</button>').join('')}</view><view class="menu-filter-line"><button class="subcategory-trigger"><view class="menu-filter-surface">细分类 ⌄</view></button><view class="search-box"><view class="menu-search-icon"></view><input placeholder="搜索菜品、门票或场次"><button class="menu-search-clear">清除</button></view></view></view><view style="height:1800px">菜品列表</view></view></scroll-view></view></page>`)
+      const labels=['全部','门票','套餐组合','11月限定鸡尾酒','经典鸡尾酒','威士忌','其他烈酒','鲜果与冷食','啤酒','软饮']
+      const benefits = browse ? '' : '<button class="product-benefits">12项权益可用 ›</button>'
+      await page.setContent(`<style>${reset}${scale(styles,width)} .order-scroll{overflow-y:auto}</style><page><view class="page order-page"><scroll-view class="order-scroll"><view class="order-scroll__content"><view style="height:180px">扫码提示或桌台信息</view><view class="menu-tools ${browse?'menu-tools--browse':''}"><view class="category-grid">${labels.map((x,i)=>'<button class="category-chip '+(!i?'is-active':'')+'">'+x+'</button>').join('')}</view><view class="menu-filter-line"><text class="menu-result-count">3 款</text><view class="search-box"><view class="menu-search-icon"></view><input placeholder="搜索菜品、门票或场次"><button class="menu-search-clear">清除</button></view>${benefits}</view></view><view class="category-options"><button class="subcategory-option is-active">全部</button><button class="subcategory-option">气泡类</button></view><view style="height:1800px">菜品列表</view></view></scroll-view></view></page>`)
       inside(await geometry(page,'button'),width,'category/'+width)
-      {
-        const selector = '.subcategory-trigger'
-        const style = await page.locator(selector + ' .menu-filter-surface').evaluate(n=>{
-          const s=getComputedStyle(n);return {font:parseFloat(s.fontSize),border:parseFloat(s.borderTopWidth),background:s.backgroundColor}
-        })
-        assert.ok(style.font>=14, 'filter actions must remain readable')
-        assert.ok(style.border>0, 'filter actions must look like buttons')
-        assert.notEqual(style.background,'rgba(0, 0, 0, 0)')
-        const surface = await page.locator(selector + ' .menu-filter-surface').boundingBox()
-        assert.ok(surface.height <= 32, 'visible filter buttons remain small while hit area stays 44px')
-      }
       const grid = await page.locator('.category-grid').boundingBox()
-      const detailButton = await page.locator('.subcategory-trigger').boundingBox()
+      const columns = await page.locator('.category-grid').evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(' ').length)
+      assert.equal(columns, 4, 'match the uploaded four-column category layout')
+      for(const chip of await geometry(page,'.category-chip')) assert.ok(chip.height >= 44, 'category touch targets remain accessible')
+      const detailButton = await page.getByRole('button',{name:'气泡类'}).boundingBox()
       const searchBox = await page.locator('.search-box').boundingBox()
-      assert.ok(detailButton.width < width * 0.5, 'short subcategory button must not stretch across the row')
+      assert.ok(detailButton.height >= 44 && detailButton.y >= searchBox.y + searchBox.height, 'subcategory choices are directly available below search')
+      assert.ok(detailButton.width < width / 2, 'short choices fit side by side')
       assert.equal(searchBox.height, 34)
       assert.ok((await page.locator('.search-box input').boundingBox()).height >= 44)
-      assert.ok(searchBox.width > width / 2 && Math.abs(searchBox.y + searchBox.height / 2 - detailButton.y - detailButton.height / 2) < 2, 'search input shares the row with the category filter')
+      assert.ok(searchBox.width > width / 2)
+      if (!browse) {
+        const link = await page.locator('.product-benefits').boundingBox()
+        assert.ok(link.height >= 44 && link.x >= searchBox.x + searchBox.width)
+        assert.equal((await page.locator('.menu-filter-line').boundingBox()).height, searchBox.height)
+      }
       const lastCategory = await page.getByRole('button', {name:'软饮', exact:true}).boundingBox()
       assert.ok(lastCategory.y > grid.y && lastCategory.y + lastCategory.height <= grid.y + grid.height + 1, 'last row fits inside the expanded category grid')
       assert.ok(searchBox.y >= lastCategory.y + lastCategory.height - 1, 'search sits below every category')
@@ -279,8 +267,23 @@ test('checkout actions and long monetary values fit without losing precision', a
   } finally { await browser.close() }
 })
 
-test('isolated loading, error and empty components share the same platform styles', async () => {
-  assert.equal(await readFile(resolve(root,'miniprogram/components/state-panel/index.wxss'),'utf8'),await readFile(resolve(root,'alipay-miniprogram/components/state-panel/index.acss'),'utf8'))
+test('passive WeChat empty rows are compact while retry and loading states keep platform sizing', async () => {
+  const wx = await css(resolve(root,'miniprogram/components/state-panel/index.wxss'))
+  const ali = await css(resolve(root,'alipay-miniprogram/components/state-panel/index.acss'))
+  const browser = await chromium.launch({headless:true})
+  try {
+    const page = await browser.newPage()
+    for (const width of widths) {
+      await page.setViewportSize({width,height:740})
+      const measure = async (style,kind) => {
+        const passive = kind === 'quiet'
+        await page.setContent(`<style>${reset}${scale(style,width)}</style><view class="state state--${kind}">${passive ? '' : '<view class="state__mark">!</view>'}<text class="state__title">暂无记录</text>${kind === 'error' ? '<button class="state__action">重试</button>' : ''}</view>`)
+        return (await page.locator('.state').boundingBox()).height
+      }
+      assert.ok(await measure(wx,'quiet') < 44)
+      for (const kind of ['error','loading']) assert.equal(await measure(wx,kind), await measure(ali,kind))
+    }
+  } finally { await browser.close() }
 })
 
 test('capture before/after component fixtures with explicit non-native evidence labels', async () => {
@@ -326,7 +329,7 @@ test('promotion claim and wallet ordering actions remain prominent and reachable
   const browser=await chromium.launch({headless:true})
   const offer={title:'餐后再坐一会儿',offerText:'圣培露气泡水 1 份',claimedCount:0,unavailable:null,sourceLabel:'周边合作商户',minimumText:'¥0.00',productText:'全部商品参与',claimTimeText:'2026-11-26 10:00 至 2026-11-30 23:59',timeText:'2026-11-26 10:00 至 2026-11-30 23:59',perCustomerClaims:1,perVisitUses:1}
   const item={id:'demo',title:offer.title,offerText:offer.offerText,stateText:'待使用',sourceLabel:offer.sourceLabel,productText:offer.productText,validText:offer.timeText,canUse:true}
-  const context={offer,item,channelCoupons:[item],busy:false,loading:false,pendingClaim:false,notice:'',selectedClaimId:''}
+  const context={offer,item,channelCoupons:[item],channelStale:false,busy:false,loading:false,pendingClaim:false,notice:'',selectedClaimId:''}
   const evaluate=expression=>Function(...Object.keys(context),'return ('+expression+')')(...Object.values(context))
   const render=source=>source.replace(/<template\b[^>]*\/>/g,'').replace(/<(button|text) wx:if="{{(.*?)}}"([\s\S]*?)<\/\1>/g,(all,tag,condition)=>evaluate(condition)?all:'').replace(/{{(.*?)}}/g,(_,expression)=>String(evaluate(expression)??'')).replace(/\s(?:wx:[\w-]+|disabled|loading)="[^"]*"/g,'')
   try {
@@ -334,7 +337,7 @@ test('promotion claim and wallet ordering actions remain prominent and reachable
     for(const route of ['channel-coupons','profile-coupons']){
       const wxml=await readFile(resolve(root,'miniprogram/pages',route,'index.wxml'),'utf8')
       const start=wxml.indexOf(route==='channel-coupons'?'<view wx:if="{{offer && !selectedClaimId}}"':'<view wx:for="{{channelCoupons}}"')
-      const end=route==='channel-coupons'?wxml.indexOf('</view>',start)+7:wxml.indexOf('    <view wx:if="{{channelError}}"',start)
+      const end=route==='channel-coupons'?wxml.indexOf('</view>',start)+7:wxml.indexOf('    <view wx:if="{{channelError',start)
       assert.ok(start>=0 && end>start)
       const styles=await css(resolve(root,'miniprogram/app.wxss'))+await css(resolve(root,'miniprogram/pages',route,'index.wxss'))
       for(const width of [320,390,430]){

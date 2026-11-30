@@ -91,7 +91,7 @@ function impactView(impact) {
 
 Page({
   data: {
-    loading: true, checking: false, submitting: false, loadingShows: false,
+    loading: true, checking: false, submitting: false, loadingShows: false, showsError: '',
     error: '', success: '', isDevelopment: false,
     reservations: [], showForm: true, step: 1, cancelBusyId: '',
     reservationRecoveryReady: false, pendingReservation: null,
@@ -119,7 +119,7 @@ Page({
     this.performanceGeneration = (this.performanceGeneration || 0) + 1
     this.presentationGeneration = (this.presentationGeneration || 0) + 1
     this.setData({ reservations: [], pendingReservation: null, reservationRecoveryReady: false,
-      availability: null, performances: [], loading: false, submitting: false, checking: false, loadingShows: false,
+      availability: null, performances: [], loading: false, submitting: false, checking: false, loadingShows: false, showsError: '',
       cancelBusyId: '', impactBusyId: '', notificationBusyId: '' })
   },
 
@@ -332,7 +332,7 @@ Page({
     const generation = this.performanceGeneration = (this.performanceGeneration || 0) + 1
     const date = this.data.reservationDate
     const current = () => generation === this.performanceGeneration && date === this.data.reservationDate
-    this.setData({ loadingShows: true })
+    this.setData({ loadingShows: true, showsError: '' })
     try {
       const view = await getReservationPerformances(date)
       if (!current()) return
@@ -343,7 +343,7 @@ Page({
         selectedPerformanceId,
         selectedPerformance: performances.find((item) => item.id === selectedPerformanceId) || null,
       })
-    } catch (error) { if (current()) this.setData({ performances: [], selectedPerformanceId: '', selectedPerformance: null, error: customerErrorMessage(error, '演出场次暂时无法读取，请重试') }) }
+    } catch (error) { if (current()) this.setData({ performances: [], selectedPerformanceId: '', selectedPerformance: null, showsError: customerErrorMessage(error, '演出场次暂时无法读取，请重试') }) }
     finally { if (current()) this.setData({ loadingShows: false }) }
   },
 

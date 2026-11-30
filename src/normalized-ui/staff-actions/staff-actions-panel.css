@@ -808,3 +808,19 @@
 .staff-day-rules summary { cursor: pointer; font-weight: 700; }
 .staff-day-rules fieldset { margin: 8px 0; padding: 0; border: 0; display: flex; gap: 16px; }
 .staff-day-rules label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+
+.staff-actions-panel > [aria-label="预收款财务待办"] > button:first-child {
+  min-height: 44px; padding: 0 10px; border: 1px solid #d4ddd5; border-radius: 8px;
+  color: #31523e; background: #fff; font: inherit; font-size: 14px;
+}
+
+.staff-action-list > .staff-actions-empty {
+  min-height: 44px;
+  margin: 0;
+  justify-content: flex-start;
+  padding-inline: 12px;
+  font-size: 14px;
+}
+.staff-member-benefit-tasks > header { min-height: 28px; }
+
+.staff-reservations > p.staff-reservation-empty { min-height:44px; justify-content:flex-start; padding-inline:12px; }

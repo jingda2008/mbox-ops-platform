@@ -4,7 +4,6 @@ import {OrderFinancialRecoveryPanel} from './OrderFinancialRecoveryPanel'
 import {openMembershipConfiguration} from './membership-workflow'
 import { LoyaltyRefundReviewPanel } from './LoyaltyRefundReviewPanel'
 import {BusinessRatioFields} from './membership-business-inputs'
-import { useStaffViewState } from './staff-view-state'
 import { TaskSections } from './TaskSections'
 import {SocialBroadcastPanel} from './SocialBroadcastPanel'
 import { LaunchPopupPanel } from './LaunchPopupPanel'
@@ -207,7 +206,7 @@ export interface CustomerExperienceDashboard {
 
 export type CustomerExperiencePanelMode = 'experience' | 'member-fulfillment' | 'member-exceptions'
   | 'member-overview' | 'member-rule-drafts' | 'member-rule-approvals' | 'member-rule-publish'
-  | 'member-accounts' | 'member-management'
+  | 'member-management'
 
 export function CustomerExperienceManagementPanel({ api, auth, dashboard, mode = 'experience' }: {
   api: NormalizedApiClient
@@ -242,16 +241,18 @@ export function CustomerExperienceManagementPanel({ api, auth, dashboard, mode =
         ? ['待审批会员规则', '复核他人起草且影响预览仍有效的会员规则；审批人与起草人必须不同。']
         : ['会员规则发布', '为已独立审批的规则安排生效时间；发布人与起草、审批人员必须不同。']
     return <div className="staff-module-body customer-experience-management">
-      <section className="customer-experience-publishing-intro"><strong>{presentation[0]}</strong><small>{presentation[1]}</small></section>
-      {mode==='member-rule-drafts'&&auth.permissions.includes('loyalty.configuration.view')&&<p><a href="/staff/member-management#work=member-rules">优惠叠加、券日历与会员赠礼规则</a></p>}
-      <MembershipConfigurationCenterPanel api={api} auth={auth} mode={mode==='member-rule-drafts'?'drafts':mode==='member-rule-approvals'?'approvals':'publish'} />
-      {mode==='member-rule-drafts'&&<><LoyaltyPolicyPanel viewMode="drafts" api={api} auth={auth}/><LoyaltyTierAndRedemptionPanel viewMode="drafts" api={api} auth={auth}/><TierBenefitPolicyPanel viewMode="drafts" api={api} auth={auth}/><MembershipTermsManagementPanel api={api} auth={auth}/><PromotionalLoyaltyPanel api={api} auth={auth}/></>}
+      {mode === 'member-rule-drafts' && <section className="customer-experience-publishing-intro"><strong>{presentation[0]}</strong><small>{presentation[1]}</small></section>}
+      {mode==='member-rule-drafts'&&auth.permissions.includes('loyalty.configuration.view')&&<p className="membership-rule-link"><a href="/staff/member-management#work=member-rules">优惠叠加、券日历与会员赠礼规则</a></p>}
+      {mode === 'member-rule-drafts' ? <TaskSections label="选择规则类型" sections={[
+        { id: 'configuration', label: '会员配置', visible: auth.permissions.includes('loyalty.configuration.view'), content: <MembershipConfigurationCenterPanel api={api} auth={auth} mode="drafts" /> },
+        { id: 'points', label: '积分与成长值', visible: auth.permissions.some(p => ['loyalty.policy.view', 'loyalty.policy.manage'].includes(p)), content: <LoyaltyPolicyPanel viewMode="drafts" api={api} auth={auth} /> },
+        { id: 'tiers', label: '等级与兑换', visible: auth.permissions.some(p => ['loyalty.policy.view', 'loyalty.policy.manage', 'loyalty.redemption.catalog.manage'].includes(p)), content: <LoyaltyTierAndRedemptionPanel viewMode="drafts" api={api} auth={auth} /> },
+        { id: 'benefits', label: '等级权益', visible: auth.permissions.some(p => ['loyalty.policy.view', 'loyalty.policy.manage'].includes(p)), content: <TierBenefitPolicyPanel viewMode="drafts" api={api} auth={auth} /> },
+        { id: 'terms', label: '入会条款', visible: auth.permissions.some(p => ['membership.terms.view', 'membership.terms.manage', 'membership.terms.approve', 'membership.terms.publish'].includes(p)), content: <MembershipTermsManagementPanel api={api} auth={auth} /> },
+        { id: 'promotion', label: '推广积分', visible: auth.permissions.includes('loyalty.promotion.view'), content: <PromotionalLoyaltyPanel api={api} auth={auth} /> },
+      ]} /> : <MembershipConfigurationCenterPanel api={api} auth={auth} mode={mode === 'member-rule-approvals' ? 'approvals' : 'publish'} />}
     </div>
   }
-  if (mode === 'member-accounts') return <div className="staff-module-body customer-experience-management">
-    <section className="customer-experience-publishing-intro"><strong>会员账户查询</strong><small>按会员号读取积分、成长值和流水；不显示手机号、微信身份或其他无关个人资料。</small></section>
-    <MemberAccountLookupPanel api={api} auth={auth} />
-  </div>
   if (mode === 'member-management') return <div className="staff-module-body customer-experience-management"><TaskSections label="会员办理与管理" sections={[
     {id:'channel-partners',label:'周边店合作',visible:auth.permissions.includes('channel.view'),content:<ChannelManagementPanel key={auth.session.id} api={api} auth={auth}/>},
     {id:'custody',label:'存酒办理',visible:auth.permissions.some(p=>p.startsWith('bottle.')),content:<BottleCustodyPanel key={auth.employee.id} api={api} auth={auth} />},
@@ -278,64 +279,6 @@ export function CustomerExperienceManagementPanel({ api, auth, dashboard, mode =
       {id:'contact-rules',label:'联系方式管理',visible:auth.permissions.some(p=>p.startsWith('privacy.contact.')),content:<PersonalContactGovernancePanel api={api} auth={auth} />},
     ]}/>
   </div>
-}
-
-interface StaffMemberAccountView {
-  memberNo: string
-  membershipStatus: string
-  tier: 'member' | 'silver' | 'gold'
-  availablePoints: number
-  pendingRecoveryPoints: number
-  lifetimeGrowth: number
-  qualificationGrowth: number
-  tierQualificationGrowth: number | null
-  tierPeriodEndsAt: string | null
-  updatedAt: string
-  pointEntries: Array<{ entryType: string; delta: number; balanceAfter: number; reason: string; occurredAt: string }>
-  growthEntries: Array<{ entryType: string; delta: number; balanceAfter: number; reason: string; occurredAt: string }>
-}
-
-function MemberAccountLookupPanel({ api, auth }: { api: NormalizedApiClient; auth: StaffAuthView }) {
-  const canView = auth.permissions.includes('loyalty.account.view')
-  const [memberNo, setMemberNo] = useStaffViewState('member:lookup', '')
-  const [account, setAccount] = useState<StaffMemberAccountView | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
-  if (!canView) return null
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    if (memberNo.trim().length < 1 || busy) return
-    setBusy(true); setNotice(''); setAccount(null)
-    try {
-      const response = await api.getEndpoint<{ data: StaffMemberAccountView }>(`/api/staff/loyalty/accounts?memberNo=${encodeURIComponent(memberNo.trim())}`)
-      setAccount(response.data)
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : '会员账户暂时无法读取')
-    } finally { setBusy(false) }
-  }
-
-  return <section className="staff-module-summary member-account-panel"><div>
-    <strong>会员账户查询</strong><small>按完整会员号查询积分、三种成长值口径和最近流水；本入口不显示手机号或微信身份。</small>
-    <form className="staff-module-form" onSubmit={(event) => void submit(event)}>
-      <label>会员号<input minLength={3} maxLength={64} value={memberNo} placeholder="请输入完整会员号" onChange={(event) => setMemberNo(event.target.value)} /></label>
-      <button type="submit" disabled={busy || memberNo.trim().length < 1}>{busy ? '正在查询' : '查询账户'}</button>
-    </form>
-    {notice && <p className="staff-module-notice" role="status">{notice}</p>}
-    {account !== null && <>
-      <div className="staff-metric-grid">
-        <article><small>当前等级</small><strong>{({ member: '普卡', silver: '银卡', gold: '金卡' } as const)[account.tier]}</strong></article>
-        <article><small>可用积分</small><strong>{account.availablePoints}</strong></article>
-        <article><small>资格成长值</small><strong>{account.qualificationGrowth}</strong></article>
-        <article><small>累计成长值</small><strong>{account.lifetimeGrowth}</strong></article>
-        <article><small>本等级周期评定时的成长值</small><strong>{account.tierQualificationGrowth ?? '暂无'}</strong></article>
-        <article><small>待追回积分</small><strong>{account.pendingRecoveryPoints}</strong></article>
-      </div>
-      <p className="staff-module-footnote">会员号 {account.memberNo} · {({active:'有效会员',suspended:'会员已暂停',expired:'会员已过期',cancelled:'会员已注销',inactive:'会员未启用'} as Record<string,string>)[account.membershipStatus] ?? '会员状态待确认'} · 数据更新 {new Date(account.updatedAt).toLocaleString('zh-CN')}</p>
-      <div className="activity-admin-list"><header><strong>最近积分流水</strong><small>最多20条</small></header>{account.pointEntries.length === 0 ? <p>暂无积分流水。</p> : account.pointEntries.map((entry, index) => <article key={`point-${entry.occurredAt}-${index}`}><div><strong>{entry.delta > 0 ? '+' : ''}{entry.delta}积分 · 余额{entry.balanceAfter}</strong><small>{entry.reason} · {new Date(entry.occurredAt).toLocaleString('zh-CN')}</small></div></article>)}</div>
-      <div className="activity-admin-list"><header><strong>最近成长值流水</strong><small>最多20条</small></header>{account.growthEntries.length === 0 ? <p>暂无成长值流水。</p> : account.growthEntries.map((entry, index) => <article key={`growth-${entry.occurredAt}-${index}`}><div><strong>{entry.delta > 0 ? '+' : ''}{entry.delta}成长值 · 累计{entry.balanceAfter}</strong><small>{entry.reason} · {new Date(entry.occurredAt).toLocaleString('zh-CN')}</small></div></article>)}</div>
-    </>}
-  </div></section>
 }
 
 function TierBenefitPolicyPanel({ api, auth, viewMode='all' }: { api: NormalizedApiClient; auth: StaffAuthView; viewMode?:'all'|'overview'|'drafts' }) {
@@ -695,7 +638,7 @@ function LoyaltyTierAndRedemptionPanel({ api, auth, viewMode='all' }: { api: Nor
   const canReadPending = canFulfill || canHandleException
   const [tiers, setTiers] = useState<LoyaltyTierPolicyView[]>([])
   const [config, setConfig] = useState<RedemptionConfigurationView | null>(null)
-  const [pending, setPending] = useState<PendingRedemptionView[]>([])
+  const [pending, setPending] = useState<PendingRedemptionView[] | null>(null)
   const [products, setProducts] = useState<RedemptionProductOption[]>([])
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
@@ -730,8 +673,8 @@ function LoyaltyTierAndRedemptionPanel({ api, auth, viewMode='all' }: { api: Nor
       setTiers(Array.isArray(tierResponse.data) ? tierResponse.data : [])
       setConfig(configurationResponse.data)
       setProducts(redemptionProducts(productResponse.data))
-      setPending(Array.isArray(pendingResponse.data) ? pendingResponse.data : [])
-    } catch (error) { setNotice(error instanceof Error ? error.message : '等级与兑换配置读取失败') }
+      setPending(Array.isArray(pendingResponse.data) ? pendingResponse.data : null)
+    } catch (error) { setPending(previous => previous?.length ? previous : null); setNotice(error instanceof Error ? error.message : '等级与兑换配置读取失败') }
   }, [api, canManageCatalog, canReadConfiguration, canReadPending, canView])
 
   useEffect(() => { void load() }, [load])
@@ -927,6 +870,10 @@ function LoyaltyTierAndRedemptionPanel({ api, auth, viewMode='all' }: { api: Nor
     finally { setBusy('') }
   }
 
+  if ((viewMode === 'fulfillment' || viewMode === 'exceptions') && pending?.length === 0 && !notice) {
+    return <p className="staff-module-empty">{viewMode === 'exceptions' ? '暂无待处理的兑换异常' : '暂无待交付兑换'}</p>
+  }
+
   return <section className="staff-module-summary loyalty-policy-panel"><div>
     <strong>{viewMode==='fulfillment'?'积分兑换待交付':viewMode==='exceptions'?'积分兑换异常处理':'等级与积分兑换'}</strong>
     <small>{viewMode==='fulfillment'?'核对兑换内容和现场交付情况后，登记交付结果。':viewMode==='exceptions'?'核对未交付原因；确认尚未履约后，按原积分批次返还。':viewMode==='overview'?'查看已发布规则与生效时间，未来版本生效前仍按原规则执行。':'由不同人员完成起草、审批和发布；未来版本生效前仍按原规则执行。兑换开关和实际交付另行办理。'}</small>
@@ -963,7 +910,7 @@ function LoyaltyTierAndRedemptionPanel({ api, auth, viewMode='all' }: { api: Nor
       {config?.versions.filter(version=>viewMode!=='overview'||version.status==='published').map((version) => <article key={version.id}><div><strong>目录版本 {version.version} · {releaseStatusLabel(version.status)}</strong><small>{version.itemCount}项 · {version.reason}</small></div><div className="staff-inline-actions">{version.status === 'draft' && canApproveCatalog && version.draftedByEmployeeId !== auth.employee.id && <button type="button" onClick={() => void approveCatalog(version)}>前往配置中心审批</button>}{version.status === 'approved' && canPublishCatalog && version.draftedByEmployeeId !== auth.employee.id && version.approvedByEmployeeId !== auth.employee.id && <button type="button" onClick={() => void publishCatalog(version)}>排期发布</button>}</div></article>)}
       {canControl && <div className="staff-module-actions"><button type="button" onClick={() => void setControl('pilot')}>试点开放</button><button type="button" onClick={() => void setControl('enabled')}>正式开放</button><button type="button" onClick={() => void setControl('paused')}>暂停</button><button type="button" onClick={() => void setControl('disabled')}>关闭</button></div>}
     </div>}
-    {(canFulfill || canHandleException) && <div className="activity-admin-list"><header><strong>{viewMode==='exceptions'?'兑换异常处理':'待实际交付'}</strong><small>商品需在制作与送达页面完成交付；确认尚未履约的门店失败才允许按原积分批次返还</small></header>{pending.length === 0 && <p>当前没有待交付兑换。</p>}{pending.map((item) => <article key={item.publicId} data-staff-todo-id={`redemption:${item.publicId}`}><div><strong>{item.memberNo} · {item.itemName}</strong><small>{item.pointsUsed}积分 · {({ product: '商品', benefit: '会员权益', activity: '活动名额', service: '现场服务' } as Record<string, string>)[item.fulfillmentKind] ?? '交付方式待确认'} · 截止{new Date(item.expiresAt).toLocaleString('zh-CN')}</small></div><div className="staff-inline-actions">{canFulfill && <button type="button" disabled={Boolean(busy)} onClick={() => void fulfill(item.publicId)}>确认已交付</button>}{canHandleException && <button type="button" className="is-danger" disabled={Boolean(busy)} onClick={() => void failRedemption(item)}>确认尚未交付，退回积分</button>}</div></article>)}</div>}
+    {(canFulfill || canHandleException) && (pending?.length === 0 ? <p className="staff-module-empty">{viewMode==='exceptions' ? '暂无待处理的兑换异常' : '暂无待交付兑换'}</p> : <div className="activity-admin-list"><header><strong>{viewMode==='exceptions'?'兑换异常处理':'待实际交付'}</strong><small>商品需在制作与送达页面完成交付；确认尚未履约的门店失败才允许按原积分批次返还</small></header>{pending?.map((item) => <article key={item.publicId} data-staff-todo-id={`redemption:${item.publicId}`}><div><strong>{item.memberNo} · {item.itemName}</strong><small>{item.pointsUsed}积分 · {({ product: '商品', benefit: '会员权益', activity: '活动名额', service: '现场服务' } as Record<string, string>)[item.fulfillmentKind] ?? '交付方式待确认'} · 截止{new Date(item.expiresAt).toLocaleString('zh-CN')}</small></div><div className="staff-inline-actions">{canFulfill && <button type="button" disabled={Boolean(busy)} onClick={() => void fulfill(item.publicId)}>确认已交付</button>}{canHandleException && <button type="button" className="is-danger" disabled={Boolean(busy)} onClick={() => void failRedemption(item)}>确认尚未交付，退回积分</button>}</div></article>)}</div>)}
   </div></section>
 }
 
@@ -1139,22 +1086,20 @@ function LoyaltyPolicyPanel({ api, auth, viewMode='all' }: { api: NormalizedApiC
           <div className="staff-inline-actions">{policy.status === 'draft' && canApprove && policy.draftedByEmployeeId !== auth.employee.id && <button type="button" disabled={Boolean(busy)} onClick={() => void approve(policy)}>前往配置中心审批</button>}{policy.status === 'approved' && canPublish && policy.draftedByEmployeeId !== auth.employee.id && policy.approvedByEmployeeId !== auth.employee.id && <button type="button" disabled={Boolean(busy)} onClick={() => void publish(policy)}>排期发布</button>}</div>
         </article>)}
       </div>
-      {canViewExceptions && <div className="activity-admin-list">
+      {canViewExceptions && (loaded && reconciliation.every(item => item.status === 'matched') ? <p className="staff-module-empty">积分对账：当前没有待补发差异</p> : <div className="activity-admin-list">
         <header><strong>自动积分对账</strong><small>只按已付款订单、冻结计分资格和原规则版本计算</small></header>
-        {loaded && reconciliation.filter((item) => item.status !== 'matched').length === 0 && <p>当前没有待补发差异。</p>}
         {reconciliation.filter((item) => item.status !== 'matched').map((item) => <article key={item.orderPublicId}>
           <div><strong>{item.memberNo} · {shortPublicReference(item.orderPublicId)}</strong><small>应发 {item.expectedPoints} 积分 / {item.expectedGrowth} 成长值；已发 {item.existingPoints} / {item.existingGrowth}</small>{item.status === 'refund_review_required' && <small>退款分摊待核，积分冲回未自动处理。请由会员与财务负责人在财务对账中核对订单 {item.orderPublicId}、退款 {(item.reviewRefundPublicIds ?? []).join('、')} 及原收款。<a href="/staff/member-exceptions#loyalty-refund-reviews">前往退款积分核对</a>，由财务按真实退货商品申请、另一人复核。</small>}</div>
           <div>{canRequestSupplement && item.status !== 'refund_review_required' && <button type="button" disabled={!loaded || Boolean(busy)} onClick={() => void requestSupplement(item)}>申请补发</button>}</div>
         </article>)}
-      </div>}
-      {canViewExceptions && <div className="activity-admin-list">
+      </div>)}
+      {canViewExceptions && (loaded && !supplements.length ? <p className="staff-module-empty">暂无积分补发申请</p> : <div className="activity-admin-list">
         <header><strong>补发审批</strong><small>申请人与复核人必须是不同员工</small></header>
-        {loaded && supplements.length === 0 && <p>还没有补发申请。</p>}
         {supplements.map((item) => <article key={item.publicId}>
           <div><strong>{item.memberNo} · {item.status === 'requested' ? '待复核' : item.status === 'executed' ? '已入账' : item.status === 'rejected' ? '已驳回' : item.status}</strong><small>{item.requestedByName}申请：{item.requestedPoints}积分 / {item.requestedGrowth}成长值</small><small>{item.reason}</small></div>
           <div>{item.status === 'requested' && canApproveSupplement && item.requestedByEmployeeId !== auth.employee.id && <><button type="button" disabled={!loaded || Boolean(busy)} onClick={() => void decideSupplement(item, 'approve')}>复核通过</button><button type="button" disabled={!loaded || Boolean(busy)} onClick={() => void decideSupplement(item, 'reject')}>驳回</button></>}</div>
         </article>)}
-      </div>}
+      </div>)}
     </div>
   </section>
 }

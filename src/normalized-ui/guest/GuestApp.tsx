@@ -915,7 +915,7 @@ function GuestPerformanceCard({
   if (performance === null || performance.schedules.length === 0) {
     return <section className="guest-performance-card is-empty" aria-label="今晚演出">
       <Music2 aria-hidden="true" />
-      <span><strong>今晚暂无演出排班</strong><small>门店更新后会显示在这里，点单不受影响</small></span>
+      <span>今晚暂无演出</span>
     </section>
   }
 

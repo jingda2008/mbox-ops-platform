@@ -402,10 +402,26 @@ test('mobile public reservation uses preferences without exposing exact table se
 
 test('member page never invents a development member when identity is missing', async ({ page }) => {
   await page.goto('/member')
-  await expect(page.getByText('登录后查看会员权益', { exact: true })).toBeVisible()
-  await expect(page.getByText(/当前不会展示测试会员或虚构权益/)).toBeVisible()
+  await expect(page.getByText('请重新扫描桌面二维码', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: '查看扫码指引' })).toHaveAttribute('href', '/guest')
   await expect(page.getByText('member-amy')).toHaveCount(0)
   await expectNoHorizontalOverflow(page)
+})
+
+test('a new tab with the table cookie prompts for a fresh scan before reading member benefits', async ({ page, context }) => {
+  const data = await fixture()
+  await page.goto(data.guestUrl)
+  await expect(page.getByTestId('normalized-guest-app')).toBeVisible()
+  await page.goto('/member')
+  await expect(page.getByRole('heading', { name: '我的权益' })).toBeVisible()
+  await page.close()
+  const reopened = await context.newPage()
+  const results = Promise.all(['profile', 'benefits'].map(resource =>
+    reopened.waitForResponse(response => new URL(response.url()).pathname === `/api/guest/customer/${resource}`)))
+  await reopened.goto('/member')
+  expect((await results).map(response => response.status())).toEqual([401, 401])
+  await reopened.getByRole('link', { name: '查看扫码指引' }).click()
+  await expect(reopened).toHaveURL(/\/guest$/)
 })
 
 test('authenticated member page stays focused on benefits and does not expose notification settings', async ({ page }) => {
@@ -891,7 +907,7 @@ test('mobile manager payment choices stay synchronized with two guests at the sa
   await expect(tableActions.getByRole('button', { name: '赠送商品' })).toBeVisible()
   const memberBenefitTasks = tableActions.getByRole('region', { name: 'W1会员权益' })
   await expect(memberBenefitTasks).toBeVisible()
-  await expect(memberBenefitTasks).toContainText('当前范围没有会员权益暂留。')
+  await expect(memberBenefitTasks).toContainText('当前范围暂无待办')
 
   await tableActions.getByRole('button', { name: '协助点单' }).click()
   const paidSheet = page.getByRole('dialog', { name: 'W1协助点单' })

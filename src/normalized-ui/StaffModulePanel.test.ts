@@ -29,7 +29,7 @@ describe('paymentPolicyPresentation', () => {
   })
 
   it('keeps the exact cross-day blocker fact visible after entering another module',()=>{
-    const source=readFileSync(new URL('./StaffModulePanel.tsx',import.meta.url),'utf8')
+    const source=readFileSync(new URL('./StaffModuleFrame.tsx',import.meta.url),'utf8')
     expect(source).toContain('data-blocker-fact-id={initialBlockerFact.id}')
     expect(source).toContain('上一营业日尚未完成的事项')
     expect(source).toContain('按本页任务直接办理；处理结果在对应记录中查看。')

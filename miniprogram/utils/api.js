@@ -142,7 +142,7 @@ async function recoverableMemberWrite(operation, path, method, data, legacyKeys,
   }).then(response => extra && extra.channelRecovery ? validateChannelReceipt(response) : response), { customerOnly: true, recoveryOnly: Boolean(extra && extra.recoveryOnly), legacyKeys: legacyKeys || [], initialKey: extra && extra.initialKey, clearOnNotCommitted: Boolean(extra && extra.clearOnNotCommitted) })).data
 }
 
-async function getMiniBootstrap() { return (await publicRequest('/api/public/mini/bootstrap')).data }
+async function getMiniBootstrap(view) { return (await publicRequest('/api/public/mini/bootstrap' + (view ? '?view=' + encodeURIComponent(view) : ''))).data }
 // Published agreements remain readable when customer login or renewal is unavailable.
 async function getPrivacyPolicy() {
   return (await request('/api/public/mini/privacy-policy', { requireTableSession: false, credentialDomain: 'none' })).data
@@ -836,6 +836,16 @@ async function getCustomerBenefitWallet(cursor) {
 }
 async function getChannelWalletPage(options) {
   const input=options||{}, query=['limit=30']
+  if (input.countOnly && input.status === 'available' && !input.cursor) {
+    try {
+      const result = await publicRequest('/api/public/mini/channel/wallet/count')
+      const count = result.data && result.data.availableCount
+      if (!Number.isSafeInteger(count) || count < 0) throw new Error('优惠数量暂未读到')
+      return {availableCount:count, nextCursor:null}
+    } catch (error) {
+      if (error.statusCode !== 404) throw error
+    }
+  }
   for(const key of ['cursor','status','code']) if(input[key])query.push(key+'='+encodeURIComponent(input[key]))
   const response=await publicRequest('/api/public/mini/channel/wallet?'+query.join('&'))
   if(!Array.isArray(response.data)||!response.meta||!Object.prototype.hasOwnProperty.call(response.meta,'nextCursor'))throw new Error('券包分页信息缺失，请刷新核对')
@@ -921,7 +931,8 @@ async function submitSongRequest(input) {
     method: 'POST', headers: { 'idempotency-key': idempotencyKey }, data: input,
   }))
 }
-async function getTodayPerformances() {
+async function getTodayPerformances({ atTable = false } = {}) {
+  if (atTable) return (await request('/api/guest/performances/today')).data
   return getReservationPerformances(shanghaiDate())
 }
 

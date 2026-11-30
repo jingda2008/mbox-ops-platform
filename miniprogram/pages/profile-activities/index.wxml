@@ -8,6 +8,8 @@
         <text class="title">{{selected.title}}</text><text wx:if="{{selected.ticketNo}}" class="admission-serial">票号 {{selected.ticketNo}}</text>
         <text class="time">{{selected.start}}{{selected.end ? ' 至 ' + selected.end : ''}}</text>
         <text wx:if="{{selected.location}}">{{selected.location}}</text>
+        <navigator wx:if="{{selected.ticket}}" class="action registration-entry" url="/pages/table-tickets/index?view=mine">查看入场凭证 ›</navigator>
+        <navigator wx:elif="{{selected.liveUrl}}" class="action registration-entry" url="{{selected.liveUrl}}">进入活动办理 ›</navigator>
         <text wx:if="{{selected.description}}" class="description">{{selected.description}}</text>
       </view>
       <view class="record">
@@ -28,8 +30,6 @@
         <text wx:if="{{selected.paid}}">已付金额　{{selected.paid}}</text>
         <text wx:if="{{selected.refund}}" class="description">报名时的退款约定　{{selected.refund}}</text>
       </view>
-      <navigator wx:if="{{selected.ticket}}" class="action" url="/pages/table-tickets/index?view=mine">查看入场凭证 ›</navigator>
-      <navigator wx:elif="{{selected.liveUrl}}" class="action" url="{{selected.liveUrl}}">进入活动办理 ›</navigator>
     </block>
     <block wx:elif="{{!id}}">
       <navigator wx:for="{{rows}}" wx:key="id" class="record entry" url="{{item.detailUrl}}">

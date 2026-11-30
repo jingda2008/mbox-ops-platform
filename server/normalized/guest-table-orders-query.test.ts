@@ -47,7 +47,7 @@ describe('loadGuestTableOrders', () => {
         id: 'item-one', unitPriceMinor: 3400, totalAmountMinor: 6800, components: [], note: '少冰',
       }],
     }])
-    expect(capturedValues).toEqual([tenantId, storeId, tableSessionId, customerId, null])
+    expect(capturedValues).toEqual([tenantId, storeId, tableSessionId, customerId])
     expect(capturedSql).toContain("COALESCE(ordering.created_by_customer_id IN (SELECT id FROM family), false)")
     expect(capturedSql).toContain("payment.status IN ('succeeded','partially_refunded','refunded')")
     expect(capturedSql).toContain("mbox.order_collection_due_amount_for_mode(ordering.tenant_id,ordering.store_id,ordering.id,true)")
@@ -196,6 +196,35 @@ integration('loadGuestTableOrders PostgreSQL privacy and turnover isolation', ()
     const foreign = await transactions.run({ ...scope, storeId: '74000000-0000-4000-8000-000000000099' },
       tx => loadGuestCustomerOrderHistory(tx, customerTwoId), { readOnly: true })
     expect(foreign).toEqual([])
+  })
+
+  it('pages merged customer histories in one stable order and rejects a foreign cursor', async () => {
+    const scope = {tenantId:integrationTenantId,storeId:integrationStoreId}
+    const current = randomUUID(), former = randomUUID()
+    const rollback = new Error('roll back merged history fixture')
+    await expect(transactions.run(scope, async tx => {
+      await tx.query(`INSERT INTO mbox.customers(id,tenant_id,store_id,public_id)
+        VALUES ($3,$1,$2,'test-current-owner'),($4,$1,$2,'test-former-owner')`,
+        [scope.tenantId,scope.storeId,current,former])
+      const seeded = await tx.query<{public_id:string}>(`
+        WITH orders AS (
+          INSERT INTO mbox.orders(tenant_id,store_id,table_session_id,public_id,channel,status,created_by_customer_id,created_at)
+          SELECT $1,$2,$3,'merged-page-'||n,'guest_qr','submitted',CASE WHEN n%2=0 THEN $4::uuid ELSE $5::uuid END,transaction_timestamp()
+          FROM generate_series(1,65)n RETURNING tenant_id,store_id,id,public_id
+        ), items AS (
+          INSERT INTO mbox.order_items(tenant_id,store_id,order_id,product_id,quantity,unit_price_minor,total_amount_minor,fulfillment_station,product_snapshot)
+          SELECT tenant_id,store_id,id,$6,1,0,0,'bar','{}'::jsonb FROM orders
+        ) SELECT public_id FROM orders ORDER BY id DESC
+      `,[scope.tenantId,scope.storeId,secondSessionId,current,former,productId])
+      await tx.query("UPDATE mbox.customers SET status='merged',merged_into_customer_id=$2 WHERE id=$1",[former,current])
+      const first = await loadGuestCustomerOrderHistory(tx,current)
+      const second = await loadGuestCustomerOrderHistory(tx,current,first[29]!.publicId)
+      const last = await loadGuestCustomerOrderHistory(tx,current,second[29]!.publicId)
+      expect([first.length,second.length,last.length]).toEqual([30,30,5])
+      expect([...first,...second,...last].map(o=>o.publicId)).toEqual(seeded.rows.map(o=>o.public_id))
+      expect(await loadGuestCustomerOrderHistory(tx,customerOneId,first[0]!.publicId)).toEqual([])
+      throw rollback
+    },{isolation:'repeatable-read'})).rejects.toBe(rollback)
   })
 
   it('keeps cancelled but financially settled orders in personal history, never in the live table list', async () => {

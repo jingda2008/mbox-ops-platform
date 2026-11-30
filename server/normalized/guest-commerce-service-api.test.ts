@@ -300,7 +300,7 @@ describe('guest commerce/service API trust boundaries', () => {
     }
     const sql=String(value.query.mock.calls[0]?.[0])
     expect(sql).toContain('AS bundle_configuration_ready')
-    expect(sql.slice(sql.indexOf("AND 'guest_qr'=ANY(product.allowed_channels)"))).not.toContain("component_product.status <> 'active'")
+    expect(sql.slice(sql.indexOf("WHERE product.tenant_id = $1::uuid"),sql.indexOf("LIMIT $7 OFFSET $8"))).not.toContain("component_product.status <> 'active'")
   })
 
   it('returns bundle savings from complete current component prices instead of asking the client to estimate', async () => {
@@ -329,7 +329,7 @@ describe('guest commerce/service API trust boundaries', () => {
     const catalogSql = value.query.mock.calls[0]?.[0]
     expect(catalogSql).toContain('bool_and(')
     expect(catalogSql).toContain('component_price.amount_minor IS NOT NULL')
-    expect(catalogSql).toContain('component_price.currency = price.currency')
+    expect(catalogSql).toContain('component_price.currency = product.standard_currency')
   })
 
   it('returns an authentication response when the public mini-program session has expired', async () => {
@@ -1693,7 +1693,7 @@ function fixture(
   const paymentMode = overrides.paymentMode ?? 'wechat_jsapi'
   const query = vi.fn(async (sql: string) => sql.includes('FROM mbox.idempotency_records') ? ({rows:[],rowCount:0}) : sql.includes('lock_active_table_guest_session_position') ? ({
     rows:[{ participation_id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }],rowCount:1,
-  }) : sql.includes('order_balances AS (') ? ({
+  }) : sql.includes('order_balances AS MATERIALIZED (') ? ({
     rows: [{
       public_id: 'shared-order-0001', round_number: 1, channel: 'guest_qr',
       order_status: 'submitted', visibility: 'shared', is_mine: false,

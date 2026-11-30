@@ -49,12 +49,15 @@ describe('mini-program home editorial content',()=>{
     expect(storyView).not.toContain('editorial-panel__close')
   })
 
-  it('keeps the customer journey primary, leaves menu access in the tab bar, and hides unpublished editorial content',()=>{
+  it('keeps menu and table actions above editorial content and preserves the ordering tab',()=>{
     const view=read('miniprogram/pages/home/index.wxml')
     const app=read('miniprogram/app.json')
-    expect(view.indexOf('今晚现场')).toBeLessThan(view.indexOf('发现 M-BOX'))
+    const liveSection = view.indexOf('<template is="homeLive"')
+    expect(liveSection).toBeGreaterThan(view.indexOf('本桌快捷服务'))
+    expect(view).toContain('本桌快捷服务')
+    expect(liveSection).toBeLessThan(view.indexOf('发现 M-BOX'))
     expect(view).not.toContain('当前状态')
-    expect(view).not.toContain('home-menu-entry')
+    expect(view).toMatch(/class="home-browse-menu"[^>]*data-url="\/pages\/order\/index"[^>]*bindtap="openTab"/)
     expect(app).toContain('"pagePath": "pages/order/index"')
     expect(app).toContain('"text": "点单"')
     expect(view).toContain('wx:if="{{brandStoryCard || upcomingActivity || editorialCards.length}}"')

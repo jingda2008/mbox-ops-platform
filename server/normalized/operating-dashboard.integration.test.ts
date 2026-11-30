@@ -124,6 +124,8 @@ const database=process.env.TEST_NORMALIZED_DATABASE_URL
     await admin.query("UPDATE mbox.community_activity_registrations SET payment_due_at=clock_timestamp()-interval '1 minute' WHERE id=$1",[expired])
     const a=await service.getProfitReport(scope,'day','2026-07-07',{kind:'outstanding'}),b=await service.getProfitReport(scope,'day','2026-07-07',{kind:'outstanding',page:2})
     expect(a.dashboard?.periodOutstandingMinor).toBe(107*5000);expect(a.sources).toMatchObject({total:107,hasMore:true});expect(a.sources?.rows).toHaveLength(50)
+    expect((await service.getSourcePage(scope,'day','2026-07-07',{kind:'outstanding',page:2})).sources).toEqual(b.sources)
+    expect((await service.getSourcePage(scope,'day','2026-07-07',{kind:'outstanding',page:3})).sources).toMatchObject({rows:[],total:107,hasMore:false})
     expect(b.sources?.rows).toHaveLength(7);expect(b.dashboard).toEqual(a.dashboard)
   })
   it('clips current period costs to the current business date and rejects future periods',async()=>{
@@ -150,6 +152,10 @@ const database=process.env.TEST_NORMALIZED_DATABASE_URL
       VALUES($1,$2,$3::uuid,'adjustment','simulation',$3::text||'-adjust',200,'CNY','2026-07-12',clock_timestamp())`,[scope.tenantId,scope.storeId,p])
     const report=await service.getProfitReport(scope,'day','2026-07-12')
     expect(report.dashboard).toMatchObject({incomeMinor:5000,actualNetReceiptsMinor:5000,totalCostMinor:30})
+    for (const filter of [{}, {kind:'income' as const}, {kind:'receipt' as const}, {kind:'cost' as const,includeCostDetails:true}]) {
+      const expected = await service.getProfitReport(scope,'day','2026-07-12',filter)
+      expect((await service.getSourcePage(scope,'day','2026-07-12',filter)).sources).toEqual(expected.sources)
+    }
     expect(report.unassignedIncomeCount).toBe(1);expect(report.status).toBe('provisional')
     expect(report.sources?.rows.some(row=>row.kind==='cost')).toBe(false)
     expect(report.sources?.rows.find(row=>row.category==='unassigned')).toMatchObject({amountMinor:null,originalAmountMinor:200})

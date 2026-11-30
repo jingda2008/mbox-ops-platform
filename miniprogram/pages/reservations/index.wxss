@@ -30,3 +30,11 @@
 .reservation-cancel::after { border: 0; }
 
 .reservation-recovery{display:grid;gap:20rpx}.reservation-recovery>text{display:block;line-height:1.6}.reservation-recovery .flow-title{margin:0}.reservation-recovery>button{width:100%;margin:0;white-space:normal}
+
+.page.reservations-page .step-head { padding: 16rpx 12rpx; margin-bottom: 12rpx; border: 1rpx solid #dbe1d4; border-radius: 18rpx; background: linear-gradient(110deg, #eef3e8, #faf7ee); }
+.page.reservations-page .step-progress > view:not(.step-line) > text:last-child { font-size: 22rpx; color: #5c6258; }
+.page.reservations-page .step-progress > view.is-active > text:last-child { color: #294a36; font-weight: 650; }
+
+.show-empty-note { display: block; padding: 10rpx 14rpx; border-left: 4rpx solid #b7c6b7; background: #f3f5ee; color: #516150; font-size: 24rpx; line-height: 1.45; }
+.show-read-error { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; color: #804c38; font-size: 24rpx; }
+.show-read-error button { width: auto; min-width: 44px; min-height: 44px; margin: 0; padding: 0 12rpx; flex: none; background: transparent; color: #315d46; font-size: 24rpx; }

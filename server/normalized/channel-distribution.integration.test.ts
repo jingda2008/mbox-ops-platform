@@ -1640,11 +1640,14 @@ integration('channel distribution real PostgreSQL authority', () => {
     do{const response=await app.inject({method:'GET',url:'/public/mini/channel/wallet?limit=30'+(cursor?'&cursor='+cursor:'')})
       expect(response.statusCode,response.body).toBe(200);ids.push(...response.json().data.map((item:{id:string})=>item.id));cursor=response.json().meta.nextCursor
     }while(cursor)
+    const walletCount = async () => (await app.inject({url:'/public/mini/channel/wallet/count'})).json().data.availableCount
+    expect(await walletCount()).toBe(101)
     expect(ids).toHaveLength(101);expect(new Set(ids).size).toBe(101);expect(ids).toContain(old.claimId)
     const filtered=await app.inject({method:'GET',url:`/public/mini/channel/wallet?code=${target.code}&status=available`})
     expect(filtered.json().data.map((item:{id:string})=>item.id)).toEqual([old.claimId])
     const before=(await admin.query('SELECT count(*)::int AS n FROM mbox.channel_claims WHERE customer_id=$1',[cid])).rows[0].n
     await activate(preview.json().data.existingCoupon.id,cid,await table([cid]))
+    expect(await walletCount()).toBe(100)
     expect((await admin.query('SELECT count(*)::int AS n FROM mbox.channel_claims WHERE customer_id=$1',[cid])).rows[0].n).toBe(before)
   })
   it('filters expired and revoked coupons after identity merge and rejects foreign cursors and forged filters',async()=>{
@@ -1657,6 +1660,8 @@ integration('channel distribution real PostgreSQL authority', () => {
     // Read-model fixture: a later fulfilled coupon must not hide the earlier usable one.
     await admin.query("UPDATE mbox.channel_claims SET status='fulfilled' WHERE id=$1",[fulfilled.claimId])
     await admin.query("UPDATE mbox.customers SET status='merged',merged_into_customer_id=$2 WHERE id=$1",[old,canonical]);selfCustomer=canonical
+    expect((await app.inject({url:'/public/mini/channel/wallet/count'})).json().data).toEqual({availableCount:1})
+    expect((await app.inject({url:'/public/mini/channel/wallet/count?customerId='+other})).statusCode).toBe(400)
     for(const [status,id] of [['available',valid.claimId],['expired',expired.claimId],['revoked',revoked.claimId],['fulfilled',fulfilled.claimId]]){
       const response=await app.inject({method:'GET',url:'/public/mini/channel/wallet?status='+status})
       expect(response.statusCode,response.body).toBe(200);expect(response.json().data.map((item:{id:string})=>item.id)).toEqual([id])

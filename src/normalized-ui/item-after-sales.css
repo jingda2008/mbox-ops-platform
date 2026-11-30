@@ -20,3 +20,12 @@
 .staff-item-after-sales>header h3{margin:0;min-width:0}
 .staff-item-after-sales>header button{flex:none;min-width:44px;min-height:44px;max-width:48%}
 .staff-item-after-sales-body{overflow:auto;overscroll-behavior:contain;min-height:0;padding:14px;scroll-padding-block:12px}
+
+.staff-product-todos { padding: 2px 12px; background: #fffefa; border-color: #d3dbd3; }
+.staff-product-todos > header { flex-wrap: nowrap; gap: 8px; min-height: 44px; }
+.staff-product-todos > header h3 { margin: 0; font-size: 16px; }
+.staff-product-todos > header span { margin-left: auto; font-size: 14px; color: #546358; }
+.staff-product-todos > header button { display: grid; place-items: center; width: 44px; padding: 0; background: transparent; border: 0; border-radius: 8px; color: #315d46; }
+.staff-product-task-action { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.staff-product-todos .staff-product-task-action > button { flex: none; background: #28543f; color: white; border: 0; border-radius: 8px; }
+.staff-product-todos summary { cursor: pointer; padding: 12px 0; color: #425a4c; }

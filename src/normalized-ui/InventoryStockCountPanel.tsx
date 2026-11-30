@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import type { NormalizedApiClient, StaffAuthView } from '../normalized-api'
 import type { StockCountReview, StockCountReviewPage } from '../shared/inventory-stock-count'
 import { inventoryEmployeeUnit, inventoryQuantityForEmployee, formatInventoryQuantityWithUnit } from './inventory-presentation'
@@ -96,8 +97,11 @@ export function InventoryStockCountPanel({ api, auth, refreshToken, onChanged, o
   }
 
   return <section className="inventory-stock-counts" aria-label="盘点复核">
-    <header><h2>盘点复核</h2><button type="button" disabled={loading || busy} onClick={() => setRevision(value => value + 1)}>刷新盘点</button></header>
-    <p>{data?.canApprove ? '核对实盘数量后，可勾选批量通过或退回；本人提交的盘点须由另一名有审批权限的同事复核。' : '这里显示本人提交的盘点。请由有盘点审批权限的同事在“库存 → 盘点复核”处理。'}</p>
+    <header>
+      <div><h2>盘点复核</h2>{!loading && data?.counts.length === 0 && <small>{status === 'submitted' ? '当前没有待复核盘点' : '当前没有已处理盘点'}</small>}</div>
+      <button type="button" aria-label="刷新盘点" title="刷新盘点" disabled={loading || busy} onClick={() => setRevision(value => value + 1)}><RefreshCw size={16} /></button>
+    </header>
+    {status === 'submitted' && data && data.counts.length > 0 && <p>{data.canApprove ? '核对实盘数量后，可勾选批量通过或退回；本人提交的盘点须由另一名有审批权限的同事复核。' : '这里显示本人提交的盘点。请由有盘点审批权限的同事在“库存 → 盘点复核”处理。'}</p>}
     <nav aria-label="盘点状态">
       <button type="button" disabled={busy} aria-pressed={status === 'submitted'} onClick={() => { setStatus('submitted'); setPage(0) }}>待复核</button>
       <button type="button" disabled={busy} aria-pressed={status === 'processed'} onClick={() => { setStatus('processed'); setPage(0) }}>已处理</button>
@@ -121,7 +125,6 @@ export function InventoryStockCountPanel({ api, auth, refreshToken, onChanged, o
         <button type="button" disabled={busy || loading || chosen.length === 0} onClick={() => void decideBatch('reject')}>批量退回</button>
       </div>
     </div>}
-    {!loading && data?.counts.length === 0 && <p>{status === 'submitted' ? '当前没有待复核盘点' : '当前没有已处理盘点'}</p>}
     {data?.counts.map(count => <article key={count.id} aria-label={`盘点 ${count.publicId}`}>
       <header><strong>{count.createdByName}的盘点</strong><span>{count.status === 'submitted' ? '待复核' : count.status === 'approved' ? '已通过' : '已退回'}</span></header>
       {count.status === 'submitted' && count.canReview && <label className="inventory-stock-count-select"><input type="checkbox" disabled={busy || loading}
@@ -144,7 +147,7 @@ export function InventoryStockCountPanel({ api, auth, refreshToken, onChanged, o
       </div>}
       {count.decidedAt && <p>{count.decidedByName} · {dateTime(count.decidedAt)} · {count.decisionReason}</p>}
     </article>)}
-    <nav aria-label="盘点分页"><button type="button" disabled={loading || busy || page === 0} onClick={() => setPage(value => value - 1)}>上一页</button><span>第{page + 1}页</span><button type="button" disabled={loading || busy || !data?.hasMore} onClick={() => setPage(value => value + 1)}>下一页</button></nav>
+    {(page > 0 || data?.hasMore) && <nav aria-label="盘点分页"><button type="button" disabled={loading || busy || page === 0} onClick={() => setPage(value => value - 1)}>上一页</button><span>第{page + 1}页</span><button type="button" disabled={loading || busy || !data?.hasMore} onClick={() => setPage(value => value + 1)}>下一页</button></nav>}
   </section>
 }
 

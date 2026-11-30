@@ -739,6 +739,11 @@ function ReservationPerformanceCard({
   error: string | null
   onRetry: () => void
 }) {
+  if (!loading && error === null && performance?.schedules.length === 0) {
+    return <p className="reservation-performance reservation-performance--empty" role="status">
+      <Music2 size={16} aria-hidden="true" /> 当日暂无演出，可正常预约
+    </p>
+  }
   return <section className="reservation-performance" aria-labelledby="reservation-performance-title">
     <header>
       <span><Music2 size={17} aria-hidden="true" /></span>

@@ -3,3 +3,110 @@
 .operating-trend svg{display:block;width:100%;height:auto;min-height:130px;color:#656c64;font-size:12px;overflow:visible}.operating-trend .trend-income{color:var(--mbox-green-deep,#0f5d3d)}.operating-trend .trend-cost{color:#87560e}.operating-dashboard summary{cursor:pointer;min-height:44px;padding:12px 0}
 
 .operating-dashboard [aria-label="经营汇总打印"] button{min-width:44px;min-height:44px;padding:8px 12px;border-radius:8px}
+
+@media (max-width: 600px) {
+  .operating-dashboard { padding: 12px; gap: 14px; }
+  .operating-period { gap: 8px; }
+  .operating-period label { min-width: 0; }
+  .operating-period label, .operating-period button { font-size: 14px; }
+  .operating-metrics { gap: 8px; }
+  .operating-metrics article { padding: 10px 12px; gap: 5px; background: #fff; align-content: space-between; }
+  .operating-metrics strong { text-align: right; }
+}
+
+.operating-period { gap: 8px; }
+.operating-period > [role="group"] {
+  display: inline-flex; padding: 2px; border-radius: 9px; background: #e8eee8;
+}
+.operating-period :is(button, input, select) {
+  box-sizing: border-box; border: 1px solid #c5d1c7; background: #fff;
+  color: #294335; font: inherit;
+}
+.operating-period > [role="group"] button { border: 0; padding-inline: 12px; background: transparent; }
+.operating-period > [role="group"] button[aria-pressed="true"] {
+  outline: none; background: #315d46; color: #fff; font-weight: 650;
+}
+.operating-period > [role="group"] button:focus-visible, .operating-period :is(button, input, select):focus-visible { outline: 2px solid #276545; outline-offset: 2px; }
+.operating-period > label { gap: 3px; color: #516057; font-size: 13px; }
+.operating-period > label :is(input, select) { font-size: 16px; }
+
+.operating-dashboard .operating-empty-category {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 7px 12px;
+  border-inline-start: 3px solid #c4d1c6;
+  background: #f4f6f1;
+}
+.operating-empty-category strong { color: #334e3e; }
+
+.operating-dashboard {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1160px;
+  margin-inline: auto;
+  padding: clamp(12px, 2vw, 28px);
+  gap: 16px;
+}
+.operating-report { display: grid; gap: 14px; }
+.operating-summary-card, .operating-detail-card, .operating-report > section {
+  min-width: 0;
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px solid #d7ded5;
+  border-radius: 14px;
+  background: #fffefa;
+}
+.operating-summary-card { border-top: 3px solid #365e49; }
+.operating-section-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; }
+.operating-section-head h2 { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: #234636; }
+.operating-section-head > small { color: #59675e; }
+.operating-section-head + p { margin: 5px 0 14px; }
+.operating-metrics article { background: #f6f7f2; border-color: #e1e5dc; }
+.operating-metrics article:first-child { background: #eaf2e9; border-color: #ccddce; }
+.operating-method { margin-top: 12px; border-top: 1px solid #dce3d9; }
+.operating-method summary, .operating-print-help summary { color: #345c46; font-weight: 600; }
+.operating-method summary { box-sizing: border-box; padding-block: 12px 6px; }
+.operating-warning { background: #fff3db; border-inline-start: 3px solid #b98431; padding: 8px 12px; }
+.operating-breakdowns { gap: 10px; }
+.operating-breakdowns > section, .operating-dashboard .operating-empty-category {
+  border: 1px solid #d5dfd4; border-radius: 10px; padding: 12px 16px; background: #eff4ee;
+}
+.operating-breakdowns > :nth-child(2) { background: #f7f3eb; border-color: #e4ddcf; }
+.operating-dashboard .operating-empty-category { justify-content: space-between; align-items: center; }
+.operating-breakdowns button, .operating-source-controls :is(select,button) {
+  color: #2f4e3b; border: 1px solid #bdcfc0; border-radius: 8px; background: #fff; font: inherit;
+}
+.operating-breakdowns button + button { margin-top: 4px; }
+.operating-source-controls label { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.operating-section-head + .operating-empty-line, .operating-detail-card .staff-module-empty {
+  min-height: 0; margin: 10px 0 0; padding: 10px 0 0; border: 0; border-top: 1px solid #e0e5dc;
+  border-radius: 0; background: transparent; color: #57645a; text-align: left; display: block;
+}
+.operating-dashboard thead { background: #f0f4ed; color: #35513f; }
+.operating-dashboard [aria-label="经营汇总打印"] { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 4px 12px; max-width: 100%; }
+.operating-dashboard [aria-label="经营汇总打印"] > button { display: inline-flex; gap: 6px; align-items: center; border: 1px solid #345c46; color: #fff; background: #345c46; font: inherit; }
+.operating-dashboard .operating-print-help summary { box-sizing: border-box; font-size: 13px; }
+.operating-print-help[open], .operating-dashboard [aria-label="经营汇总打印"] p { flex-basis: 100%; }
+.operating-dashboard :is(button, summary, select):focus-visible { outline: 2px solid #26704b; outline-offset: 2px; }
+@media (max-width: 600px) {
+  .operating-summary-card, .operating-detail-card, .operating-report > section { padding: 12px; }
+  .operating-breakdowns { gap: 6px; }
+  .operating-dashboard .operating-empty-category { padding: 8px 12px; }
+  .operating-section-head { align-items: center; }
+}
+
+.operating-todo-shortcut:empty { display: none; }
+.operating-todo-shortcut button { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; border: 1px solid #d6c399; border-radius: 9px; background: #fcf6e8; color: #624b23; font: inherit; }
+.operating-dashboard [aria-label="当前待处理"] { scroll-margin-top: 70px; }
+.operating-source-list details, .employee-sales-group { border-top: 1px solid #dfe5db; }
+.operating-source-list summary, .employee-sales-group summary { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 4px; cursor: pointer; }
+.operating-source-list summary::after, .employee-sales-group summary::after { content: '›'; color: #4d6b57; }
+.operating-source-list details[open] > summary::after, .employee-sales-group[open] > summary::after { transform: rotate(90deg); }
+.operating-source-list summary strong, .employee-sales-group summary strong { margin-inline-start: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.operating-source-list summary small, .employee-sales-group summary small { display: block; color: #5a675e; font-size: 13px; margin-top: 4px; }
+.operating-source-list em { color: #844d17; font-style: normal; }
+.operating-source-list dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0 0 10px; border-radius: 8px; background: #f2f5ef; padding: 10px; }
+.operating-source-list dd { margin: 0; overflow-wrap: anywhere; }
+.operating-source-list dt { color: #56635a; }

@@ -289,6 +289,19 @@ export class InventoryQueryService {
 
         const receipts = await transaction.query<ReceiptRow>(
           `
+        WITH receipt_page AS MATERIALIZED (
+          SELECT receipt.id FROM mbox.purchase_receipts AS receipt
+          WHERE receipt.tenant_id = $1::uuid AND receipt.store_id = $2::uuid
+            AND ($4::text='' OR receipt.status=$4)
+            AND ($5::text='' OR receipt.public_id ILIKE '%' || $5 || '%' OR EXISTS (
+              SELECT 1 FROM mbox.purchase_receipt_lines match_line JOIN mbox.inventory_items match_item
+                ON match_item.tenant_id=match_line.tenant_id AND match_item.store_id=match_line.store_id AND match_item.id=match_line.inventory_item_id
+              WHERE match_line.tenant_id=receipt.tenant_id AND match_line.store_id=receipt.store_id AND match_line.receipt_id=receipt.id AND (match_item.name ILIKE '%' || $5 || '%' OR match_item.sku ILIKE '%' || $5 || '%')))
+            AND ($6::date IS NULL OR receipt.created_at >= ($6::date::timestamp AT TIME ZONE 'Asia/Shanghai'))
+            AND ($7::date IS NULL OR receipt.created_at < (($7::date+1)::timestamp AT TIME ZONE 'Asia/Shanghai'))
+          ORDER BY CASE WHEN receipt.status = 'draft' THEN 0 ELSE 1 END,
+          receipt.created_at DESC, receipt.id DESC LIMIT $8 OFFSET $9
+        )
         SELECT receipt.id, receipt.public_id, receipt.status, receipt.currency,
           CASE WHEN $3::boolean THEN receipt.invoice_total_minor::text ELSE NULL END AS invoice_total_minor,
           CASE WHEN $3::boolean THEN receipt.supplier_ref ELSE NULL END AS supplier_ref,
@@ -313,24 +326,17 @@ export class InventoryQueryService {
             'totalCostMinor', CASE WHEN $3::boolean THEN line.total_cost_minor::text ELSE NULL END
           )) ORDER BY line.id) FILTER (WHERE line.id IS NOT NULL), '[]'::jsonb) AS lines,
           receipt.created_at::text, receipt.received_at::text
-        FROM mbox.purchase_receipts AS receipt
+        FROM receipt_page
+        JOIN mbox.purchase_receipts AS receipt ON receipt.id=receipt_page.id
         LEFT JOIN mbox.purchase_receipt_lines AS line
           ON line.tenant_id = receipt.tenant_id AND line.store_id = receipt.store_id
          AND line.receipt_id = receipt.id
         LEFT JOIN mbox.inventory_items AS item
           ON item.tenant_id = line.tenant_id AND item.store_id = line.store_id
          AND item.id = line.inventory_item_id
-        WHERE receipt.tenant_id = $1::uuid AND receipt.store_id = $2::uuid
-          AND ($4::text='' OR receipt.status=$4)
-          AND ($5::text='' OR receipt.public_id ILIKE '%' || $5 || '%' OR EXISTS (
-            SELECT 1 FROM mbox.purchase_receipt_lines match_line JOIN mbox.inventory_items match_item
-              ON match_item.tenant_id=match_line.tenant_id AND match_item.store_id=match_line.store_id AND match_item.id=match_line.inventory_item_id
-            WHERE match_line.tenant_id=receipt.tenant_id AND match_line.store_id=receipt.store_id AND match_line.receipt_id=receipt.id AND (match_item.name ILIKE '%' || $5 || '%' OR match_item.sku ILIKE '%' || $5 || '%')))
-          AND ($6::date IS NULL OR receipt.created_at >= ($6::date::timestamp AT TIME ZONE 'Asia/Shanghai'))
-          AND ($7::date IS NULL OR receipt.created_at < (($7::date+1)::timestamp AT TIME ZONE 'Asia/Shanghai'))
         GROUP BY receipt.id
         ORDER BY CASE WHEN receipt.status = 'draft' THEN 0 ELSE 1 END,
-          receipt.created_at DESC, receipt.id DESC LIMIT $8 OFFSET $9
+          receipt.created_at DESC, receipt.id DESC
       `,
           [scope.tenantId, scope.storeId, canViewCosts,receiptFilter?.status??'',receiptFilter?.search??'',receiptFilter?.from??null,receiptFilter?.to??null,receiptFilter?101:100,(receiptFilter?.page??0)*100],
         );

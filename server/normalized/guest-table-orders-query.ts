@@ -93,27 +93,33 @@ export async function loadGuestCustomerOrderHistory(transaction: ScopedTransacti
 }
 
 async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: string | null, customerId: string, beforePublicId?: string): Promise<GuestTableOrderView[]> {
+  // At most 30 orders from any one merged identity can appear in the customer's
+  // next 30. Seek each owner's timeline before merging them in global order.
+  const orderSource = tableSessionId === null ? `family owner
+    CROSS JOIN LATERAL (
+      SELECT own.* FROM mbox.orders own
+      WHERE own.tenant_id=$1 AND own.store_id=$2 AND own.created_by_customer_id=owner.id
+        AND own.status<>'draft'
+        AND ($5::text IS NULL OR (own.created_at,own.id)<(SELECT cursor_order.created_at,cursor_order.id
+          FROM mbox.orders cursor_order WHERE cursor_order.tenant_id=$1 AND cursor_order.store_id=$2
+            AND cursor_order.public_id=$5 AND cursor_order.created_by_customer_id IN (SELECT id FROM family)))
+      ORDER BY own.created_at DESC,own.id DESC LIMIT 30
+    ) ordering` : 'mbox.orders ordering'
   const result = await transaction.query<GuestTableOrderRow>(`
     WITH RECURSIVE family(id) AS (
       SELECT mbox.canonical_customer_id($1::uuid,$2::uuid,$4::uuid)
       UNION SELECT c.id FROM mbox.customers c JOIN family f ON c.merged_into_customer_id=f.id
       WHERE c.tenant_id=$1 AND c.store_id=$2
     ), selected_orders AS (
-      SELECT ordering.*,venue_table.code AS original_table_code FROM mbox.orders ordering
+      SELECT ordering.*,venue_table.code AS original_table_code FROM ${orderSource}
       JOIN mbox.table_sessions original_session ON original_session.tenant_id=ordering.tenant_id
         AND original_session.store_id=ordering.store_id AND original_session.id=ordering.table_session_id
       JOIN mbox.tables venue_table ON venue_table.tenant_id=original_session.tenant_id
         AND venue_table.store_id=original_session.store_id AND venue_table.id=original_session.table_id
       WHERE ordering.tenant_id=$1 AND ordering.store_id=$2
-        AND ordering.status <> 'draft'
-        AND (($3::uuid IS NOT NULL AND ordering.table_session_id=$3 AND ordering.status<>'cancelled')
-          OR ($3::uuid IS NULL AND ordering.created_by_customer_id IN (SELECT id FROM family)))
-        AND ($5::text IS NULL OR (ordering.created_at,ordering.id)<(SELECT cursor_order.created_at,cursor_order.id
-          FROM mbox.orders cursor_order WHERE cursor_order.tenant_id=$1 AND cursor_order.store_id=$2
-            AND cursor_order.public_id=$5 AND cursor_order.created_by_customer_id IN (SELECT id FROM family)))
-      ORDER BY ordering.created_at DESC,ordering.id DESC
-      LIMIT CASE WHEN $3::uuid IS NULL THEN 30 ELSE 2147483647 END
-    ), order_balances AS (
+        ${tableSessionId === null ? 'ORDER BY ordering.created_at DESC,ordering.id DESC LIMIT 30'
+          : "AND ordering.table_session_id=$3 AND ordering.status NOT IN ('draft','cancelled')"}
+    ), order_balances AS MATERIALIZED (
       SELECT ordering.id, ordering.tenant_id, ordering.store_id,
         ordering.public_id, ordering.original_table_code, ordering.business_date, ordering.channel, ordering.status,
         ordering.payment_status, ordering.created_by_customer_id,
@@ -167,21 +173,6 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
           ELSE 'available'
         END AS payment_access
       FROM order_balances AS ordering
-      LEFT JOIN LATERAL (
-        SELECT payment.id, payment.method
-        FROM mbox.order_payment_facts payment
-        WHERE payment.tenant_id = ordering.tenant_id
-          AND payment.store_id = ordering.store_id
-          AND payment.order_id = ordering.id
-          AND payment.status IN ('created', 'pending')
-          AND payment.retry_released_at IS NULL
-        ORDER BY payment.created_at DESC, payment.id DESC
-        LIMIT 1
-      ) AS active_payment ON true
-      LEFT JOIN mbox.payment_provider_actions AS provider_action
-        ON provider_action.tenant_id = ordering.tenant_id
-       AND provider_action.store_id = ordering.store_id
-       AND provider_action.payment_id = active_payment.id
       LEFT JOIN LATERAL (
         SELECT EXISTS(
           SELECT 1 FROM mbox.order_recollection_authorizations recollection_authorization
@@ -237,7 +228,7 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
      AND product.store_id = item.store_id
      AND product.id = item.product_id
     ORDER BY ordering.created_at, ordering.id, item.created_at, item.id
-  `, [transaction.scope.tenantId, transaction.scope.storeId, tableSessionId, customerId, beforePublicId ?? null])
+  `, [transaction.scope.tenantId, transaction.scope.storeId, tableSessionId, customerId, ...(tableSessionId === null ? [beforePublicId ?? null] : [])])
 
   const orders = new Map<string, GuestTableOrderView>()
   for (const row of result.rows) {

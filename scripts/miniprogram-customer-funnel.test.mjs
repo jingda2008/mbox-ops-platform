@@ -55,16 +55,21 @@ test('customer navigation promotes familiar choices without mutating custom or o
     assert.equal(tasted.find(p=>p.productId==='unrated').tasteLabels.length,0)
     assert.equal(tasted.find(p=>p.productId==='invalid').tasteLabels.length,0)
     assert.equal(views.recommend([{productId:'choice'}],presented)[0].selectionActionText,'选款并加入')
-    const methodStart = source.indexOf('  openAllBundles() {')
-    const methodEnd = source.indexOf('  },',methodStart) + '  },'.length
-    const page = vm.runInNewContext('({' + source.slice(methodStart,methodEnd) + '})')
-    const data = {searchText:'不匹配搜索',searchExpanded:true}
-    page.setData = (patch,done) => { Object.assign(data,patch); done() }
-    page.selectCategory = event => { data.selectedCategory=event.currentTarget.dataset.code }
-    page.openAllBundles()
-    assert.equal(data.searchText,'')
-    assert.equal(data.selectedCategory,'bundles')
+    assert.equal(state(products,'bundles','all',true).selectedCategory,'bundles')
   }
+})
+
+test('Alipay bundle shortcut clears the previous search', async () => {
+  const source = await read('alipay-miniprogram/pages/order/index.js')
+  const methodStart = source.indexOf('  openAllBundles() {')
+  const methodEnd = source.indexOf('  },',methodStart) + '  },'.length
+  const page = vm.runInNewContext('({' + source.slice(methodStart,methodEnd) + '})')
+  const data = {searchText:'不匹配搜索',searchExpanded:true}
+  page.setData = (patch,done) => { Object.assign(data,patch); done() }
+  page.selectCategory = event => { data.selectedCategory=event.currentTarget.dataset.code }
+  page.openAllBundles()
+  assert.equal(data.searchText,'')
+  assert.equal(data.selectedCategory,'bundles')
 })
 
 test('WeChat configured food parent and snack child share one category and filter without losing products', async () => {
@@ -569,7 +574,15 @@ test('tonight ordering keeps live service separate from recommendation and deleg
   assert.match(orderLogic, /function bundleValuePresentation\(item\)[\s\S]*?savingsAmountMinor === separateAmountMinor - amountMinor/)
   assert.match(orderLogic, /previewProductImage\(\)[\s\S]*?wx\.previewImage\(\{ current: imageUrl, urls: \[imageUrl\] \}\)/)
   assert.match(guestMenuApi, /component_list\.separate_amount_minor/)
-  assert.match(guestMenuApi, /component_price\.amount_minor IS NOT NULL[\s\S]*?component_price\.currency = price\.currency/)
+  const menuQuery = guestMenuApi.slice(guestMenuApi.indexOf('export async function searchGuestCatalog('), guestMenuApi.indexOf('export function publicCatalogProduct('))
+  const currencyGuard = menuQuery.match(/bool_and\(\s*component_price\.amount_minor IS NOT NULL\s+AND component_price\.currency = ([\w.]+)\s*\)\s*THEN sum\(component\.quantity \* component_price\.amount_minor\)::bigint::text\s+ELSE NULL\s+END AS separate_amount_minor/)
+  assert.ok(currencyGuard, 'sum bundle components only when each has a price in the menu currency')
+  if (menuQuery.includes('FROM menu_page AS product')) {
+    assert.match(menuQuery, /\bprice\.currency AS standard_currency\b/)
+    assert.equal(currencyGuard[1], 'product.standard_currency')
+  } else {
+    assert.equal(currencyGuard[1], 'price.currency')
+  }
   assert.match(guestMenuApi, /savingsAmountMinor/)
   assert.match(recommendationRepository, /component_price\.amount_minor IS NOT NULL[\s\S]*?component_price\.currency = price\.currency/)
   assert.doesNotMatch(orderView, /class="recommend-fit">更适合这一桌/)
@@ -664,7 +677,7 @@ test('Superhigh activity access invites non-members to join with native WeChat p
   assert.match(communityView, /加入会员，解锁超嗨活动/)
   assert.match(communityView, /加入会员后即可查看活动详情并报名。/)
   assert.match(communityView, /wx:if="\{\{membershipInviteAgreed\}\}"[^>]*open-type="getPhoneNumber"[^>]*bindgetphonenumber="acceptMembershipInvite"/)
-  assert.match(detailLogic, /const bootstrap = await getMiniBootstrap\(\)/)
+  assert.match(detailLogic, /const bootstrap = await getMiniBootstrap\('enrollment'\)/)
   assert.match(detailLogic, /getActivityPreview\(this\.data\.id\)/)
   assert.match(detailLogic, /if \(!membership\)\s*\{[\s\S]*?previewOnly: true/)
   assert.match(detailLogic, /if \(!this\.data\.membership\)/)
@@ -881,7 +894,7 @@ test('customer pages use Chinese release copy and the table cart is server-autho
     assert.doesNotMatch(view, /开发模式|上架候选版|正式发布提示|STEP\s*0[1-3]|LIVE ORDER|TONIGHT MENU|M-BOX MEMBERSHIP|MEMBER · PERSONAL|SERVICE STATUS|TONIGHT AT M-BOX|ARTIST PROFILE|>STATUS<|>SERVICES</)
   }
   assert.match(orderView, /本桌共享购物车/)
-  assert.match(orderView, /同桌每位顾客加入的商品都会在这里同步显示/)
+  assert.match(orderView, /本桌共享购物车暂无商品，同桌加菜自动同步/)
   assert.match(orderLogic, /serviceStaffName/)
   assert.match(orderView, /小计 \{\{item\.subtotalText\}\}/)
   assert.match(orderView, /item\.unavailableReason/)
@@ -1029,8 +1042,8 @@ test('customer-only reservations stay executable, performances use the public sc
   assert.match(reservationView, /bindchange="onOccasionChange"/)
   assert.match(reservationView, /maxlength="80"/)
   assert.match(homeLogic, /getReservationPerformances\(shanghaiDate\(\)\)/)
-  assert.match(miniApi, /async function getTodayPerformances\(\)\s*\{\s*return getReservationPerformances\(shanghaiDate\(\)\)\s*\}/)
-  assert.doesNotMatch(miniApi, /async function getTodayPerformances\(\)[\s\S]*?request\('\/api\/guest\/performances\/today'/)
+  assert.match(miniApi, /if \(atTable\) return \(await request\('\/api\/guest\/performances\/today'\)\)\.data/)
+  assert.match(miniApi, /return getReservationPerformances\(shanghaiDate\(\)\)/)
   assert.match(homeLogic, /pages\/performances\/index/)
   assert.match(homeLogic, /hasTarget/)
   assert.match(homeLogic, /softNetworkError/)
@@ -1264,7 +1277,7 @@ test('WeChat community loads actual activities without Intl or a performance dep
   const template=await read('miniprogram/pages/community/index.wxml')
   assert.doesNotMatch(template,/ops-section|openPerformances|openReservations|openOrder|今晚现场|今晚菜单与套餐/)
   assert.match(template,/wx:elif="\{\{error\}\}"[^>]*action-text="重新加载"[^>]*bindaction="load"/)
-  assert.match(template,/wx:if="\{\{!activities.length && !ticketShows.length\}\}"[^>]*type="empty"/)
+  assert.match(template,/wx:if="\{\{!loading && !error && !activities.length && !ticketShows.length\}\}"[^>]*class="community-quiet"/)
 })
 
 test('WeChat customer errors hide JavaScript reference failures while preserving business messages',async()=>{

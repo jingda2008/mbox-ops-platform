@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { NormalizedApiClient } from '../normalized-api'
 import { printAlertStations, type PrintAlert, type PrintAlertSnapshot } from '../shared/print-alerts'
 import { hasNewPrintAlert, validatePrintAlertSnapshot } from './print-alert-notice-model'
@@ -14,8 +15,8 @@ const productionLabels = {
 }
 const names = { bar: '吧台', kitchen: '后厨', cashier: '收银', generation: '票据生成', diagnostics: '打印终端故障' }
 
-export function StaffPrintAlertNotice({api, permissions, roleCodes = [], canOpenDevices, compact = false, onNavigate}: {
-  api: NormalizedApiClient; permissions: readonly string[]; roleCodes?: readonly string[]; canOpenDevices: boolean; compact?: boolean; onNavigate(route: string): void
+export function StaffPrintAlertNotice({api, permissions, roleCodes = [], canOpenDevices, compact = false, toolsHost, onNavigate}: {
+  api: NormalizedApiClient; permissions: readonly string[]; roleCodes?: readonly string[]; canOpenDevices: boolean; compact?: boolean; toolsHost?: HTMLElement | null; onNavigate(route: string): void
 }) {
   const enabled = printAlertStations(permissions).length > 0 || permissions.includes('kds.prepare') || permissions.includes('order.create')
     || roleCodes.some(role => ['SERVER','CASHIER','OWNER','MANAGER','DEPUT_MANAGER','OPS_LEAD'].includes(role))
@@ -34,6 +35,8 @@ export function StaffPrintAlertNotice({api, permissions, roleCodes = [], canOpen
   const notice = useRef<HTMLElement | null>(null)
   // Dedicated production/pickup screens keep their full normal-state workspace.
   const showing = enabled && !forbidden && (!compact || stale || Boolean(snapshot?.alerts.length || snapshot?.orders?.length))
+  const inTools = toolsHost !== undefined && !compact && !stale && !soundError && !snapshot?.alerts.length
+  const hasOrders = Boolean(snapshot?.orders?.length)
   useLayoutEffect(() => {
     const element = notice.current
     if (!element) return
@@ -47,7 +50,7 @@ export function StaffPrintAlertNotice({api, permissions, roleCodes = [], canOpen
     const observer = new ResizeObserver(() => publish(element.getBoundingClientRect().height))
     observer.observe(element); publish(element.getBoundingClientRect().height)
     return () => { observer.disconnect(); publish(0) }
-  }, [showing, compact])
+  }, [showing, compact, inTools, hasOrders])
 
   const tone = async () => {
     const context = audio.current
@@ -139,23 +142,29 @@ export function StaffPrintAlertNotice({api, permissions, roleCodes = [], canOpen
       </div>
       {mutedUntil > 0 && <small>声音已暂缓，新故障仍会提醒。</small>}
     </div>
-  return <aside ref={notice} className={`staff-print-alert-notice${(active || stale) && !folded ? ' needs-attention' : ''}${compactNotice ? ' is-compact' : ''}${compact ? ' is-dedicated' : ''}`} aria-label="打印故障主动提醒">
+  const orderNotices = first && <details className="order-production-notices"><summary>{first.tableCode} · {productionLabels[first.issue]}{first.dueMinor !== null && ` · 待收 ¥${(first.dueMinor/100).toFixed(2)}`}{first.checkPayment && ' · 先查原付款'}（{orders.length} 单）{stale && ' · 上次读取'}</summary>
+      {orders.map(order => <p key={order.orderNumber}><strong>{order.tableCode}</strong> · {order.orderNumber} ·
+        {productionLabels[order.issue]}
+        {order.dueMinor !== null && ` · 待收 ¥${(order.dueMinor / 100).toFixed(2)}`}
+        {order.stations.map(st => st === 'bar' ? ' · 吧台' : ' · 后厨').join('')}
+        {order.checkPayment && ' · 先查原付款结果，勿重复收款'}</p>)}</details>
+  const content = <aside ref={inTools ? undefined : notice} className={`staff-print-alert-notice${inTools ? ' is-tool' : ''}${(active || stale) && !folded ? ' needs-attention' : ''}${compactNotice ? ' is-compact' : ''}${compact ? ' is-dedicated' : ''}`} aria-label="打印故障主动提醒">
     {folded && active && !stale ? <button className="print-alert-reopen" type="button" onClick={()=>fold(false)}>查看打印异常（{alerts.length}）</button> : <div className="print-alert-heading">
       <span role={active || stale ? 'alert' : 'status'}>
         <strong>{stale ? '打印监测连接中断' : urgent ? '管理员请处理：打印异常持续未恢复' : active ? '打印异常，请核对出纸' : snapshot ? '打印监测中' : '正在连接打印监测'}</strong>
         {stale && !compactNotice && <small>当前状态无法确认；请现场核对打印机和电子出品单。</small>}
       </span>
-      <button type="button" aria-label={sound ? '关闭打印提醒声音' : '开启打印提醒声音'} aria-pressed={sound} onClick={() => void toggleSound()}>{compactNotice ? sound ? '声音已开' : '开启声音' : sound ? '关闭打印提醒声音' : '开启打印提醒声音'}</button>
+      <button type="button" aria-label={sound ? '关闭打印提醒声音' : '开启打印提醒声音'} aria-pressed={sound} onClick={() => void toggleSound()}>{compactNotice || inTools ? sound ? '声音已开' : '开启声音' : sound ? '关闭打印提醒声音' : '开启打印提醒声音'}</button>
       {active && !stale && <button type="button" onClick={()=>fold(true)}>收起提醒</button>}
       {(active || stale) && <details className="print-alert-compact"><summary aria-label="查看异常与处理方法">查看异常</summary>{details}</details>}
     </div>}
-    {first && <details className="order-production-notices"><summary>{first.tableCode} · {productionLabels[first.issue]}{first.dueMinor !== null && ` · 待收 ¥${(first.dueMinor/100).toFixed(2)}`}{first.checkPayment && ' · 先查原付款'}（{orders.length} 单）{stale && ' · 上次读取'}</summary>
-      {orders.map(order => <p key={order.orderNumber}><strong>{order.tableCode}</strong> · {order.orderNumber} ·
-        {productionLabels[order.issue]}
-        {order.dueMinor !== null && ` · 待收 ¥${(order.dueMinor / 100).toFixed(2)}`}
-        {order.stations.map(st => st === 'bar' ? ' · 吧台' : ' · 后厨').join('')}
-        {order.checkPayment && ' · 先查原付款结果，勿重复收款'}</p>)}</details>}
+    {!inTools && orderNotices}
     {soundError && <p role="status">{soundError}</p>}
     {sound && !compactNotice && <small>新异常会响铃，同一未恢复异常每分钟提醒。本页须保持可见；切换应用或锁屏可能暂停，请确认电脑未静音。</small>}
   </aside>
+  if (!inTools) return content
+  return <>
+    {toolsHost && createPortal(content, toolsHost)}
+    {hasOrders && <aside ref={notice} className="staff-print-alert-notice order-notice-strip" aria-label="订单出品提醒">{orderNotices}</aside>}
+  </>
 }

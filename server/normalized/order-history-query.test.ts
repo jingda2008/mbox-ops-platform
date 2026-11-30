@@ -69,6 +69,32 @@ integration('order history SQL scope and session identity',()=>{
   expect(result.orders).toHaveLength(2)
   expect(result.hasMore).toBe(false)
  })
+ it('matches the full history reader on a busy first page and retains earlier unsettled orders on page two',async()=>{
+  const rollback = new Error('roll back pagination fixture')
+  await expect(transactions.run(scope,async tx=>{
+   await tx.query(`
+    WITH open_session AS (
+      INSERT INTO mbox.table_sessions(tenant_id,store_id,table_id,public_id,business_date,guest_count)
+      SELECT tenant_id,store_id,table_id,'busy-history-session',business_date,2 FROM mbox.table_sessions
+      WHERE tenant_id=$1 AND store_id=$2 AND public_id='history-session-3'
+      RETURNING tenant_id,store_id,id
+    )
+    INSERT INTO mbox.orders(tenant_id,store_id,table_session_id,public_id,channel,status,payment_status,created_at)
+    SELECT s.tenant_id,s.store_id,s.id,'busy-history-'||n,'guest_qr','completed','paid',
+      transaction_timestamp()+interval '1 minute'+n*interval '1 second'
+    FROM open_session s CROSS JOIN generate_series(1,52)n
+   `,[scope.tenantId,scope.storeId])
+   const filter={businessDate:currentDate,table:'',employee:'',page:0,earliestBusinessDate:earliestDate,allowFinancialSummary:false}
+   const full=await readOperatingHistory(tx,{...filter,exportAll:true})
+   const first=await readOperatingHistory(tx,filter)
+   const second=await readOperatingHistory(tx,{...filter,page:1})
+   expect(first.hasMore).toBe(true)
+   expect(first.orders).toEqual(full.orders.slice(0,50))
+   expect(second.orders).toEqual(full.orders.slice(50))
+   expect(second.orders.map(order=>order.publicId)).toContain('history-order-2')
+   throw rollback
+  },{isolation:'repeatable-read'})).rejects.toBe(rollback)
+ })
  it('enforces fresh account permissions and ignores caller-supplied scope overrides',async()=>{
   const service=new OperationsQueryService(transactions)
   const filter={businessDate:oldDate,endDate:currentDate,table:'',employee:'',page:0,earliestBusinessDate:null,allowFinancialSummary:true}

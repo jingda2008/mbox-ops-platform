@@ -55,14 +55,17 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
     try { const response=await api.getEndpoint<{data:ConfigurationReference[]}>('/api/staff/loyalty/configuration-center/references');setReferences(response.data);setReferenceError('') }
     catch { setReferences(null);setReferenceError('商品、权益和活动选项暂未读到，请重新读取后再修改关联。') }
   },[api])
-  useEffect(()=>{if(expanded&&canView)void loadReferences()},[expanded,canView,loadReferences])
+  const needsReferences = Boolean(selected)
+  useEffect(()=>{if(expanded&&canView&&needsReferences)void loadReferences()},[expanded,canView,needsReferences,loadReferences])
 
   const load=useCallback(async()=>{if(!canView)return
     const generation=++listGeneration.current;setLoading(true)
-    try{const response=await api.getEndpoint<{data:Summary[]}>('/api/staff/loyalty/configuration-center');if(generation===listGeneration.current){setSummaries(response.data);setReadError('')}}
+    const scoped = (mode === 'approvals' || mode === 'publish') && !new URLSearchParams(window.location.search).has('configuration')
+    const url = '/api/staff/loyalty/configuration-center' + (scoped ? '?view=' + mode : '')
+    try{const response=await api.getEndpoint<{data:Summary[]}>(url);if(generation===listGeneration.current){setSummaries(response.data);setReadError('')}}
     catch(error){if(generation===listGeneration.current)setReadError(message(error,'配置列表暂时无法读取，请重新读取'))}
     finally{if(generation===listGeneration.current)setLoading(false)}
-  },[api,canView])
+  },[api,canView,mode])
   useEffect(()=>{if(expanded)void load()},[expanded,load])
   useEffect(()=>{
     const query=new URLSearchParams(window.location.search),id=query.get('configuration'),domain=query.get('domain')
@@ -71,6 +74,8 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
     if(match&&linkedTarget.current!==identity){linkedTarget.current=identity;setExpanded(true);void open(match)}
   },[summaries])
   const selectedSummary=useMemo(()=>summaries.find((item)=>item.configurationId===selected?.publicId)??null,[selected,summaries])
+  const reviewing = mode === 'approvals' || mode === 'publish'
+  const versions = summaries.filter(item => mode === 'publish' ? ['approved','published'].includes(item.status) : mode === 'approvals' ? item.status === 'draft' : true)
   if(!canView)return null
 
   async function open(item:Summary){
@@ -110,7 +115,7 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
 
   return <section id="membership-configuration-center" className="membership-configuration-center" aria-label="会员经营配置中心">
     <button className="membership-configuration-summary" type="button" aria-expanded={expanded} onClick={()=>setExpanded((value)=>!value)}>
-      <span><ShieldCheck size={18}/></span><div><strong>会员经营配置中心</strong><small>保存草稿、计算影响、独立审批；修改内容会在审核通过并发布后生效。</small></div><em>{summaries.filter((item)=>item.status==='draft').length} 个待处理</em><ChevronDown size={17}/>
+      <span><ShieldCheck size={18}/></span><div><strong>会员经营配置中心</strong>{!reviewing && <small>保存草稿、计算影响、独立审批；修改内容会在审核通过并发布后生效。</small>}</div><em>{readError ? '待核对' : loading ? '读取中' : mode === 'publish' ? `${versions.filter(item=>item.status==='approved').length} 个待发布` : `${summaries.filter(item=>item.status==='draft').length} 个待处理`}</em><ChevronDown size={17}/>
     </button>
     {expanded&&<div className="membership-configuration-body">
       {mode==='all'&&canPreview && <StackingPricePreviewPanel key={auth.employee.id} api={api} auth={auth} />}
@@ -118,12 +123,20 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
       {mode==='all'&&<MemberGiftCampaignPanel key={`gifts:${auth.employee.id}`} api={api} auth={auth} />}
       {notice&&<p role="status">{notice}</p>}{readError&&<p role="alert">{readError}<button type="button" disabled={loading} onClick={()=>void load()}>重新读取列表</button></p>}
       {canEdit&&<WechatNotificationCreator disabled={busy!==''} onCreate={(notificationType,createReason)=>void createNotification(notificationType,createReason)}/>}
-      <div className="membership-configuration-layout">
-        <nav aria-label="配置列表"><header><strong>配置版本</strong><button type="button" disabled={loading||busy!==''} onClick={()=>void load()} aria-label="刷新配置"><RefreshCw size={15}/></button></header>
-          {summaries.filter(item=>mode==='publish'?['approved','published'].includes(item.status):mode==='approvals'?item.status==='draft':true).map((item)=><button key={`${item.domain}-${item.configurationId}`} type="button" disabled={['save','approve','preview','publish'].includes(busy)} data-active={(openingTarget?.configurationId??selected?.publicId)===item.configurationId} onClick={()=>void open(item)}><span><strong>{domainLabels[item.domain]}</strong><small>{item.title} · 第{item.version}版</small></span><em>{statusLabels[item.status]??'状态待核对'}</em></button>)}
+      <div className={reviewing ? "membership-configuration-review" : "membership-configuration-layout"}>
+        {reviewing ? <div className="membership-version-picker">
+          <select aria-label="选择配置版本" disabled={loading || versions.length === 0 || ['save','approve','preview','publish'].includes(busy)}
+            value={openingTarget?.configurationId ?? selected?.publicId ?? ''}
+            onChange={event => { const item = versions.find(version => version.configurationId === event.target.value); if (item) void open(item) }}>
+            <option value="" disabled>{readError ? '列表暂未读到' : loading ? '正在读取版本…' : versions.length ? '选择配置版本' : '暂无相关版本'}</option>
+            {versions.map(item => <option key={item.configurationId} value={item.configurationId}>{domainLabels[item.domain]} · {item.title} · 第{item.version}版 · {statusLabels[item.status]}</option>)}
+          </select>
+          <button type="button" aria-label="刷新配置" disabled={loading || busy !== ''} onClick={()=>void load()}><RefreshCw size={16}/></button>
+        </div> : <nav aria-label="配置列表"><header><strong>配置版本</strong><button type="button" disabled={loading||busy!==''} onClick={()=>void load()} aria-label="刷新配置"><RefreshCw size={15}/></button></header>
+          {versions.map((item)=><button key={`${item.domain}-${item.configurationId}`} type="button" disabled={['save','approve','preview','publish'].includes(busy)} data-active={(openingTarget?.configurationId??selected?.publicId)===item.configurationId} onClick={()=>void open(item)}><span><strong>{domainLabels[item.domain]}</strong><small>{item.title} · 第{item.version}版</small></span><em>{statusLabels[item.status]??'状态待核对'}</em></button>)}
           {summaries.length===0&&<small>尚无可管理的配置版本。</small>}
-        </nav>
-        <div className="membership-configuration-workspace">
+        </nav>}
+        {(!reviewing || selected || openingTarget) && <div className="membership-configuration-workspace">
           {!selected||!editing?<div className="membership-configuration-empty"><FileCheck2 size={24}/><strong>{openingTarget?`${domainLabels[openingTarget.domain]} · ${openingTarget.title} · 第${openingTarget.version}版`:"选择一个配置版本"}</strong><small>{openingTarget?"详情读取完成后才能操作；其他版本的内容不会代替当前选择。":"已发布版本只读；待审批草稿可继续保存。"}</small>{openingTarget&&<button type="button" disabled={busy!==''} onClick={()=>void open(openingTarget)}>重新读取所选版本</button>}</div>:<>
             <header><div><strong>{domainLabels[selected.domain]}</strong><small>{selectedSummary?.title??'配置版本'} · 修订 {selected.revision}</small></div><em>{statusLabels[selected.status]??'状态待核对'}</em></header>
             {selectedSummary?.effectiveFrom&&<p>生效时间：{new Date(selectedSummary.effectiveFrom).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}（北京时间）{selectedSummary.effectiveUntil?`，结束 ${new Date(selectedSummary.effectiveUntil).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}`:''}</p>}{selected.status==='published'&&<p>需调整或回退时，请按目标内容<a href="/staff/member-rule-drafts">建立新草稿</a>，重新审批并安排生效；历史版本会保留。需要暂停积分、兑换或通知时，由授权管理者在<a href="/staff/member-management#work=member-rules">会员运行开关</a>处理。</p>}<p className="membership-configuration-separation">草稿由另一位管理者审核，再交给有发布权限的人员发布。修改后需要重新查看影响。</p>
@@ -139,7 +152,7 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
               <div><dt>现有会员</dt><dd>{preview.historicalMembership.activeMembers}</dd></div><div><dt>受影响会员</dt><dd>{preview.affectedExistingMembers}</dd></div><div><dt>预计积分</dt><dd>{preview.estimatedPointsIssued}</dd></div><div><dt>积分成本</dt><dd>¥{minor(preview.estimatedPointsCostAmountMinor)}</dd></div><div><dt>权益成本</dt><dd>¥{minor(preview.estimatedBenefitCostAmountMinor)}</dd></div><div><dt>兑换成本</dt><dd>¥{minor(preview.estimatedRedemptionCostAmountMinor)}</dd></div>
             </dl><p>以上为按当前会员与配置推算的影响，非已发生费用。预览数据时点：{preview.generatedAt?new Date(preview.generatedAt).toLocaleString('zh-CN'):'原预览未留存'}。</p>{preview.fulfillment?.length? <ul>{preview.fulfillment.map(fact=><li key={fact.referenceCode}>{fact.referenceCode}：预计需求 {fact.expectedDemand}，扣除暂留后可用 {fact.availableAfterReservations}，预计缺口 {fact.shortage}，当前未完成履约 {fact.openFulfillmentTasks}。人工承接能力未由此数字证明，需岗位负责人核对。</li>)}</ul>:<p>本预览没有商品履约明细；不能据此判定现场库存或人手足够。</p>}{preview.warnings.length>0&&<ul>{preview.warnings.map((warning)=><li key={warning}>{warningLabels[warning]??'有一项影响需要管理者进一步核对'}</li>)}</ul>}</article>}
           </>}
-        </div>
+        </div>}
       </div>
     </div>}
   </section>

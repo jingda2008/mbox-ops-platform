@@ -101,3 +101,10 @@
 .kitchen-board[data-short-viewport=true] .kitchen-pane.has-selection .kitchen-cards{display:none}
 .kitchen-board[data-short-viewport=true] .kitchen-handoff{overflow:auto}
 .kitchen-board[data-short-viewport=true] .kitchen-handoff-lines{flex:none;max-height:100px}
+
+.kitchen-group small.kitchen-card-tables { display: none; }
+@media (max-width: 600px) {
+  .kitchen-group small.kitchen-card-tables { display: block; }
+  .kitchen-board .kitchen-cards { grid-template-columns: minmax(0, 1fr); }
+  .kitchen-board .kitchen-group { width: 100%; }
+}

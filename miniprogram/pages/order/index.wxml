@@ -1,13 +1,10 @@
 <view class="page order-page" style="height: calc(100vh - {{customTabBarHeight || 50}}px)">
   <scroll-view scroll-y enhanced show-scrollbar="{{false}}" scroll-into-view="{{menuScrollTarget}}" class="order-scroll">
     <view class="order-scroll__content">
-  <view wx:if="{{connectionState === 'active'}}">
-    <button class="secondary-button" bindtap="readStaffPoints" disabled="{{busy}}">查看服务员代点单</button>
-    <view wx:if="{{assistedPointsProposal}}">
-      <text wx:for="{{assistedPointsProposal.lines}}" wx:key="productId">{{item.name}} × {{item.quantity}} {{item.note}}</text>
-      <text>菜款 ¥{{assistedPointsProposal.subtotal_minor / 100}}，使用 {{assistedPointsProposal.points}} 积分</text>
-      <button bindtap="adoptStaffPoints" disabled="{{busy}}">本人核对，进入结账</button>
-    </view>
+  <view wx:if="{{connectionState === 'active' && assistedPointsProposal}}">
+    <text wx:for="{{assistedPointsProposal.lines}}" wx:key="productId">{{item.name}} × {{item.quantity}} {{item.note}}</text>
+    <text>菜款 ¥{{assistedPointsProposal.subtotal_minor / 100}}，使用 {{assistedPointsProposal.points}} 积分</text>
+    <button bindtap="adoptStaffPoints" disabled="{{busy}}">本人核对，进入结账</button>
   </view>
   <view wx:for="{{tabPoints}}" wx:key="id"><view>原挂桌单 {{item.orderNo}}</view>
     <view wx:for="{{item.lines}}" wx:for-item="line" wx:key="id">{{line.name}} × {{line.quantity}} · ¥{{line.amount / 100}}</view>
@@ -16,7 +13,10 @@
   <text wx:if="{{tabPointsError}}">{{tabPointsError}}</text>
   <!-- Shared table prepayment -->
   <view wx:if="{{connectionState === 'active' && prepayment}}" class="table-prepayment-card">
-    <text>预收款供本桌分次点单，按优惠前商品金额累计；不足时补款，余额可继续消费或经结算退回原付款人。</text>
+    <view class="prepayment-head">
+      <text>预收款供本桌分次点单，按优惠前商品金额累计；不足时补款，余额可继续消费或经结算退回原付款人。</text>
+      <button wx:if="{{!loading && orderReady}}" class="prepayment-menu-link" bindtap="scrollToTableMenu">先看菜单 ↓</button>
+    </view>
     <input type="digit" disabled="{{prepaymentBusy || prepayment.myPendingReceipts.length > 0}}" placeholder="预收或补充金额（元）" value="{{prepaymentAmount}}" bindinput="onPrepaymentAmount" />
     <text wx:for="{{prepayment.myPendingReceipts}}" wx:key="id">原付款 ¥{{item.amountMinor / 100}} 待确认，将继续核对原付款。</text>
     <checkbox-group bindchange="onPrepaymentConsent"><label><checkbox value="shared" checked="{{prepaymentConsent}}" />我同意本桌已加入成员共享本次预收款</label></checkbox-group>
@@ -26,7 +26,6 @@
   <view wx:if="{{connectionState === 'active' && minimumSpendMessage}}" class="checkout-confirm__notice" role="status">{{minimumSpendMessage}}</view>
   <!-- End shared table prepayment -->
 
-  <button wx:if="{{connectionState === 'active'}}" class="secondary-button" bindtap="openIssuedCouponEntry" disabled="{{!orderReady || busy || cartSyncing || checkoutLocked || cartWritesFrozen}}">使用已有兑换券</button>
   <view wx:if="{{menuUpdatePending}}" class="error-banner"><text>菜单暂未更新，选择已保留。{{menuUpdatedAt ? '上次成功更新：' + menuUpdatedAt : ''}}</text><button class="secondary-button" bindtap="retryMenuWindow" loading="{{menuUpdateBusy}}" disabled="{{menuUpdateBusy}}">点此核对菜单</button></view>
   <state-panel wx:if="{{loading}}" type="loading" title="正在确认桌次与菜单" />
 
@@ -60,26 +59,28 @@
       <view class="browse-intro__copy"><text class="scan-strip-title">今晚菜单</text><text class="scan-strip-copy">可先浏览，扫码后下单</text></view>
       <button class="primary-button gate-button" bindtap="scanTable">到店扫码点单</button>
     </view>
-    <view wx:if="{{error}}" class="error-banner gate-error">{{error}}</view>
+    <view wx:if="{{error}}" class="error-banner gate-error">
+      <text>{{error}}</text>
+      <button wx:if="{{!browseCatalogLoaded}}" class="secondary-button" bindtap="retryOrderLoad" disabled="{{loading}}">重新加载菜单</button>
+    </view>
 
     <view class="browse-menu">
       <view id="browse-menu-anchor"></view>
 <view class="menu-tools menu-tools--browse">
       <view class="category-grid">
-        <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" bindtap="selectCategory"><view wx:if="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
+        <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedCategory === item.code}}" bindtap="selectCategory"><view wx:if="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
       </view>
       <view class="menu-filter-line">
-        <button wx:if="{{subcategories.length}}" class="subcategory-trigger {{subcategoriesExpanded ? 'is-active' : ''}}" hover-class="menu-filter-pressed" bindtap="toggleSubcategories"><view class="menu-filter-surface">{{selectedSubcategory === 'all' ? '细分类' : selectedSubcategoryName}} {{subcategoriesExpanded ? '⌃' : '⌄'}}</view></button>
-        <text wx:elif="{{selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading)}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
+        <text wx:if="{{browseCatalogLoaded && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
         <view class="search-box">
           <view class="menu-search-icon" aria-hidden="true"></view>
           <input value="{{searchText}}" aria-label="搜索菜品、门票或场次" placeholder="搜索菜品、门票或场次" confirm-type="search" bindinput="onSearchInput" />
           <button wx:if="{{searchText}}" class="menu-search-clear" bindtap="clearMenuSearch" aria-label="清除搜索">清除</button>
         </view>
       </view>
-      <scroll-view wx:if="{{subcategoriesExpanded}}" scroll-y class="category-options"><view class="category-grid">
-        <button wx:for="{{subcategories}}" wx:key="code" class="category-chip {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" bindtap="selectSubcategory">{{item.name}}</button>
-      </view></scroll-view>
+    </view>
+    <view wx:if="{{subcategories.length}}" class="category-options" aria-label="细分类">
+      <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" bindtap="selectSubcategory">{{item.name}}</button>
     </view>
       <view wx:if="{{selectedCategory === ticketCategoryCode && ticketReadError}}" class="ticket-menu-status">
         <text>门票暂时没加载出来。</text>
@@ -102,58 +103,64 @@
         </view>
         <block wx:for="{{visibleTickets}}" wx:key="id"><template is="menuTicketCard" wx:if="{{!leadTicket || item.id !== leadTicket.id}}" data="{{ticket: item}}" /></block>
       </view>
-      <state-panel wx:elif="{{selectedCategory === ticketCategoryCode && !ticketDays.length && !ticketReadError && !ticketReading}}" type="empty" title="暂无可售场次" />
-      <state-panel wx:elif="{{selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading)}}" type="empty" title="没有找到符合条件的商品" message="可清空搜索或切换分类" />
+      <state-panel wx:elif="{{browseCatalogLoaded && selectedCategory === ticketCategoryCode && !ticketDays.length && !ticketReadError && !ticketReading}}" type="empty" title="暂无可售场次" />
+      <state-panel wx:elif="{{browseCatalogLoaded && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" type="empty" title="没有找到符合条件的商品" message="可清空搜索或切换分类" />
     </view>
   </view>
 
   <block wx:else>
-    <view wx:if="{{error && !checkoutLocked}}" class="error-banner" bindtap="retryOrderLoad">{{error}}{{!orderReady ? '，点此重试' : ''}}</view>
+    <view wx:if="{{error && !checkoutLocked}}" class="error-banner"><text>{{error}}</text><button wx:if="{{!orderReady}}" class="secondary-button" bindtap="retryOrderLoad" disabled="{{loading}}">重新读取点单信息</button></view>
     <view wx:if="{{success}}" class="success-banner">{{success}}</view>
     <view wx:if="{{cartWritesFrozen}}" class="status-banner status-banner--waiting">本桌点单正在确认，当前选择已保留，稍后即可继续调整。</view>
 
-    <button wx:if="{{menuInviteAvailable && membershipStatus === 'nonmember' && orderReady && !cartWritesFrozen && !checkoutLocked}}" class="menu-member-entry" bindtap="openMenuMembershipInvite"><image class="membership-invite-mark" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" /><text>加入 M-BOX 会员</text><text class="menu-member-entry-link">查看权益 ›</text></button>
     <view class="table-strip">
-      <navigator class="table-strip__table" url="/pages/account/index" aria-label="查看本桌账单"><text class="table-strip__label">本桌账单 ›</text><text class="table-strip__value">{{table.displayName}}</text></navigator>
-      <view class="table-strip__content">
-        <view wx:if="{{performance}}" class="show-brief"><text>{{performance.state}}</text><text>{{performance.name}} · {{performance.time}}</text></view>
-        <button wx:elif="{{performanceError}}" class="show-brief show-brief--retry" bindtap="retryPerformance"><text>演出待更新</text><text>点此重试</text></button>
-        <view wx:else class="show-brief show-brief--quiet"><text>今晚现场</text><text>演出安排更新后显示</text></view>
+      <view class="table-heading">
+        <navigator class="table-heading__account" url="/pages/account/index" aria-label="{{table.displayName}}，查看本桌账单">
+          <text class="table-heading__number">{{table.displayName}}</text><text>本桌账单 ›</text>
+        </navigator>
         <button class="table-strip__service" bindtap="openStatus"><text class="table-strip__service-value">{{serviceSummary.label}}</text><text class="table-strip__service-link">查看进展 ›</text></button>
+        <button class="table-tools-toggle" aria-expanded="{{tableToolsExpanded}}" bindtap="toggleTableTools">{{tableToolsExpanded ? '收起' : '更多'}} {{tableToolsExpanded ? '⌃' : '⌄'}}</button>
+      </view>
+      <view class="tonight-live">
+        <view class="tonight-live__heading"><text>今晚现场</text><text wx:if="{{performance && performance.name}}" class="tonight-live__state">{{performance.state}}</text></view>
+        <block wx:if="{{performance && performance.name}}">
+          <view class="tonight-live__bill"><text>{{performance.name}}</text><text>{{performance.time}}</text></view>
+          <button wx:if="{{performance.hasMultipleShows}}" class="lineup-toggle" aria-expanded="{{lineupExpanded}}" bindtap="toggleLineup">{{lineupExpanded ? '收起场次' : '整晚场次'}} {{performance.lineupCount}} {{lineupExpanded ? '⌃' : '⌄'}}</button>
+        </block>
+        <button wx:elif="{{performanceError}}" class="show-brief--retry" bindtap="retryPerformance">排期读取失败 · 重试 ›</button>
+        <text wx:else class="tonight-live__note">{{performance ? performance.state : '正在读取排期…'}}</text>
+      </view>
+      <view wx:if="{{lineupExpanded && performance.hasMultipleShows}}" class="tonight-lineup">
+        <view wx:for="{{performance.lineup}}" wx:key="id"><text>{{item.name}}</text><text>{{item.time}}</text></view>
       </view>
     </view>
+    <template wx:if="{{tableToolsExpanded && connectionState === 'active'}}" is="orderUtilities" data="{{busy, orderReady, cartSyncing, checkoutLocked, cartWritesFrozen}}" />
     <view class="quick-service" aria-label="本桌快捷服务">
       <button data-code="call" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{quickServiceBusy === 'call' ? '正在通知' : '呼叫服务员'}}</text></view></button>
       <button data-code="celebration" aria-label="生日或个性化需求" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{quickServiceBusy === 'celebration' ? '正在安排' : '生日/需求'}}</text></view></button>
       <button data-code="complaint" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{quickServiceBusy === 'complaint' ? '正在通知' : '投诉/不满意'}}</text></view></button>
     </view>
 
-
-
-
+    <button wx:if="{{menuInviteAvailable && membershipStatus === 'nonmember' && orderReady && !cartWritesFrozen && !checkoutLocked}}" class="menu-member-entry" bindtap="openMenuMembershipInvite"><image class="membership-invite-mark" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" /><text>加入 M-BOX 会员</text><text class="menu-member-entry-link">查看权益 ›</text></button>
     <view id="connected-menu-anchor"></view>
 <view class="menu-tools">
       <view class="category-grid">
-        <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" bindtap="selectCategory"><view wx:if="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
+        <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedCategory === item.code}}" bindtap="selectCategory"><view wx:if="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
       </view>
       <view class="menu-filter-line">
-        <button wx:if="{{subcategories.length}}" class="subcategory-trigger {{subcategoriesExpanded ? 'is-active' : ''}}" hover-class="menu-filter-pressed" bindtap="toggleSubcategories"><view class="menu-filter-surface">{{selectedSubcategory === 'all' ? '细分类' : selectedSubcategoryName}} {{subcategoriesExpanded ? '⌃' : '⌄'}}</view></button>
-        <text wx:elif="{{selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading)}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
+        <text wx:if="{{orderReady && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
         <view class="search-box">
           <view class="menu-search-icon" aria-hidden="true"></view>
           <input value="{{searchText}}" aria-label="搜索菜品、门票或场次" placeholder="搜索菜品、门票或场次" confirm-type="search" bindinput="onSearchInput" />
           <button wx:if="{{searchText}}" class="menu-search-clear" bindtap="clearMenuSearch" aria-label="清除搜索">清除</button>
         </view>
+        <button wx:if="{{benefitCount && selectedCategory !== 'recommendation'}}" class="product-benefits" bindtap="openBenefits">{{benefitCount}}项权益可用 ›</button>
       </view>
-      <scroll-view wx:if="{{subcategoriesExpanded}}" scroll-y class="category-options"><view class="category-grid">
-        <button wx:for="{{subcategories}}" wx:key="code" class="category-chip {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" bindtap="selectSubcategory">{{item.name}}</button>
-      </view></scroll-view>
+    </view>
+    <view wx:if="{{subcategories.length}}" class="category-options" aria-label="细分类">
+      <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" bindtap="selectSubcategory">{{item.name}}</button>
     </view>
 
-    <view class="menu-filter-line" aria-label="选购帮助">
-      <button class="menu-search-trigger" data-code="recommendation" bindtap="selectCategory"><view class="menu-filter-surface">帮我选</view></button>
-      <button class="menu-search-trigger" bindtap="openAllBundles"><view class="menu-filter-surface">查看全部套餐</view></button>
-    </view>
     <view wx:if="{{selectedCategory === 'recommendation'}}" class="recommend-entry {{recommendationEmpty && !recommendations.length ? 'recommend-entry--compact' : ''}}">
       <view class="recommend-entry__head"><view><text>不知道怎么选？</text><text>这里是精选推荐，不是全部套餐</text></view></view>
       <scroll-view wx:if="{{recommendations.length}}" scroll-x enhanced show-scrollbar="{{false}}" class="recommend-scroll"><view class="recommend-row">
@@ -170,7 +177,6 @@
       </view>
     </view>
     <view wx:if="{{selectedCategory !== 'recommendation'}}" class="section product-section">
-      <view class="section-title"><text>菜单</text><text wx:if="{{benefitCount}}" class="section-link" bindtap="openBenefits">{{benefitCount}}项权益可用</text></view>
       <view wx:if="{{selectedCategory === ticketCategoryCode && ticketReadError}}" class="ticket-menu-status">
         <text>门票暂时没加载出来。</text>
         <button class="ticket-menu-retry" size="mini" loading="{{ticketReading}}" disabled="{{ticketReading}}" bindtap="loadTableTicketOffers">重新加载门票</button>
@@ -192,12 +198,10 @@
         </view>
         <block wx:for="{{visibleTickets}}" wx:key="id"><template is="menuTicketCard" wx:if="{{!leadTicket || item.id !== leadTicket.id}}" data="{{ticket: item}}" /></block>
       </view>
-      <state-panel wx:elif="{{selectedCategory === ticketCategoryCode && !ticketDays.length && !ticketReadError && !ticketReading}}" type="empty" title="暂无可售场次" />
-      <state-panel wx:elif="{{selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading)}}" type="empty" title="没有找到符合条件的商品" message="可清空搜索或切换分类" />
+      <state-panel wx:elif="{{orderReady && selectedCategory === ticketCategoryCode && !ticketDays.length && !ticketReadError && !ticketReading}}" type="empty" title="暂无可售场次" />
+      <state-panel wx:elif="{{orderReady && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" type="empty" title="没有找到符合条件的商品" message="可清空搜索或切换分类" />
     </view>
-    <view wx:if="{{!cart.length}}" class="shared-cart-empty">
-      <text>本桌共享购物车</text><text>还没有商品；同桌每位顾客加入的商品都会在这里同步显示。</text>
-    </view>
+    <view wx:if="{{orderReady && !cart.length && !cartSyncing && !cartWritesFrozen && !error}}" class="shared-cart-empty">本桌共享购物车暂无商品，同桌加菜自动同步</view>
   </block>
     </view>
   </scroll-view>
@@ -374,4 +378,11 @@
       <text wx:if="{{ticket.giftPoints}}" class="ticket-gift">赠 {{ticket.giftPoints}} 积分</text>
     </view>
   </navigator>
+</template>
+
+<template name="orderUtilities">
+  <view class="order-utilities">
+    <button bindtap="readStaffPoints" disabled="{{busy}}">查看服务员代点单</button>
+    <button bindtap="openIssuedCouponEntry" disabled="{{!orderReady || busy || cartSyncing || checkoutLocked || cartWritesFrozen}}">使用已有兑换券</button>
+  </view>
 </template>

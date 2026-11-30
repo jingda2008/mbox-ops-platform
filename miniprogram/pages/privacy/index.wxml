@@ -2,7 +2,7 @@
   <view class="top-band">
     <text class="eyebrow">M-BOX 客户桌码服务</text>
     <text class="privacy-title">隐私政策</text>
-    <text class="privacy-version">{{policy ? ('政策版本 · ' + policy.version) : '隐私政策'}}</text>
+    <text wx:if="{{policy}}" class="privacy-version">政策版本 · {{policy.version}}</text>
   </view>
   <view wx:if="{{policyLoading}}" class="privacy-section"><text>正在加载隐私政策…</text></view>
   <block wx:elif="{{policy}}">

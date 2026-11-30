@@ -71,7 +71,7 @@ type CommandExecutorPort = Pick<NormalizedCommandExecutor, 'execute'>
 type TransactionRunnerPort = Pick<ScopedPostgresTransactionRunner, 'run'>
 type ProfitQueryPort = Pick<
   ProfitQueryService,
-  'getProfitReport' | 'listEmployeeSales' | 'listCosts' | 'listVouchers'
+  'getProfitReport' | 'getSourcePage' | 'listEmployeeSales' | 'listCosts' | 'listVouchers'
 >
 
 export interface CommercialOpsApiOptions {
@@ -181,13 +181,18 @@ export const commercialOpsApiPlugin: FastifyPluginAsync<CommercialOpsApiOptions>
     const sourcePage = query.sourcePage === undefined ? 0 : Number(query.sourcePage)
     if (!Number.isSafeInteger(sourcePage) || sourcePage < 0) throw new TypeError('sourcePage无效')
     if (query.sourceCategory !== undefined && (typeof query.sourceCategory !== 'string' || query.sourceCategory.length > 80)) throw new TypeError('sourceCategory无效')
-    const report = await options.queryService.getProfitReport(context.scope, period, anchor, {
+    const filter = {
       kind: sourceKind as 'income'|'cost'|'receipt'|'refund'|'outstanding'|undefined,
       category: query.sourceCategory as string|undefined, page: sourcePage, includeCostDetails: sourceKind === 'cost',
-    })
+    }
+    const result = query.view === 'sources'
+      ? { details: await options.queryService.getSourcePage(context.scope,period,anchor,filter) }
+      : { report: await options.queryService.getProfitReport(context.scope,period,anchor,filter) }
     const access = await resolveLiveAccess(options.transactions, createAccess, context)
     if (!access.permissions.includes('commercial.profit.view')) throw new StaffAccessDeniedError('经营查询权限已变化，请重新核对')
     if (sourceKind === 'cost' && !access.permissions.includes('commercial.cost.view')) throw new StaffAccessDeniedError('费用明细权限已变化，请重新核对')
+    if (result.details) return reply.send({data: result.details})
+    const report = result.report
     const earliest = orderHistoryAccess(access.permissions, report.currentBusinessDate).earliestBusinessDate
     const reason = !access.permissions.includes('order.bill.print') ? '当前账号无经营报表打印权限'
       : earliest !== null && report.range.startDate < earliest ? '所选期间超出当前账号可打印的历史范围' : null

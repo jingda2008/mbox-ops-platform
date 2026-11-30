@@ -36,3 +36,5 @@
 }
 
 .order-production-notices{min-width:0;max-height:32vh;overflow:auto;overflow-wrap:anywhere}.order-production-notices summary{cursor:pointer;font-weight:600;min-height:44px;min-width:44px;box-sizing:border-box;align-content:center}.order-production-notices p{margin:.4rem 0}
+
+.staff-print-alert-notice.order-notice-strip { padding-block: 0; }

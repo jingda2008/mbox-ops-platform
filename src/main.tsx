@@ -57,7 +57,21 @@ async function startNormalizedApplication() {
     render(<MemberPortal />)
     return
   }
-  const { NormalizedStaffApp } = await import('./normalized-ui/NormalizedStaffApp')
+  const staffShell = import('./normalized-ui/NormalizedStaffApp')
+  if (path === '/staff/operations' || path === '/staff/inventory' || path === '/staff/member-accounts') {
+    // Start the normal session check alongside the route code on direct entry.
+    const apiModule = import('./normalized-api')
+    if (path === '/staff/inventory') void import('./normalized-ui/StaffModulePanel').catch(() => {})
+    else if (path === '/staff/member-accounts') void import('./normalized-ui/MemberAccountPage').catch(() => {})
+    else void import('./normalized-ui/OperatingDashboardPanel').catch(() => {})
+    const { NormalizedApiClient } = await apiModule
+    const api = new NormalizedApiClient()
+    const initialEntry = Promise.allSettled([api.getStaffEntry()]).then(([entry]) => entry)
+    const { NormalizedStaffApp } = await staffShell
+    render(<NormalizedStaffApp api={api} initialEntry={initialEntry} />)
+    return
+  }
+  const { NormalizedStaffApp } = await staffShell
   render(<NormalizedStaffApp />)
 }
 

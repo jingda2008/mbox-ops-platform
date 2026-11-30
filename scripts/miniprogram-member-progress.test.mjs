@@ -132,10 +132,10 @@ test('member center retry recovers missing progress to real zero; network error 
   assert.equal(page.data.membership.cardProgressRetry, undefined)
 })
 
-test('WeChat profile adds each pending channel coupon once across pages and refreshes on return', async () => {
+for (const view of ['profile', 'member-center']) test('WeChat '+view+' adds each pending channel coupon once across pages and refreshes on return', async () => {
   const requests = []
   let benefits = [], claimed = true
-  const { page } = await harness('profile', async () => response(0), 'miniprogram', {
+  const { page } = await harness(view, async () => response(0), 'miniprogram', {
     getCustomerBenefits: async () => benefits,
     getChannelWalletPage: async ({ status, cursor }) => {
       assert.equal(status, 'available')

@@ -39,7 +39,7 @@ export function ReservationReceptionPanel({api,employeeId,permissions,selected,o
   const arrival=arrivalDate&&arrivalTime?arrivalDate+'T'+arrivalTime:'',end=endDate&&endTime?endDate+'T'+endTime:''
   const optionsMatch=options!==null&&(()=>{try{return options.arrivalAt===localTime(arrival)&&options.expectedEndAt===localTime(end)}catch{return false}})()
   return <section className="staff-reception" aria-label="预约名额与实际接待">
-    <header><div><h2>预约名额与实际接待</h2><p>先登记人数、时间和偏好；到店后开台，再一次确认本组全部实际桌位。预约不预绑物理桌位。</p></div></header>
+    <header><div><h2>预约名额与实际接待</h2></div></header>
     {capError&&<p role="alert">{capError} <button type="button" disabled={busy} onClick={()=>void loadCaps()}>重新读取接待能力</button></p>}
     {caps===null&&!capError&&<p role="status">正在读取接待能力…</p>}
     {caps&&!caps.create&&<p role="status">新预约登记暂未开放，仍可处理原预约及核对原请求。</p>}
@@ -49,7 +49,7 @@ export function ReservationReceptionPanel({api,employeeId,permissions,selected,o
     {receipt&&canManage&&<div role="status" className="staff-reception-receipt"><strong>{receipt.operation==='create'?'预约已登记，尚未安排实际桌位':'本组实际入座已确认'}</strong><p>预约编号：{receipt.reservation.publicId}</p>{receipt.maskedContact&&<p>联系方式：{receipt.maskedContact}</p>}{receipt.seating&&<p>{receipt.seating.sessions.map(s=>s.tableCodeAtSeating).join('、')} · 实际 {receipt.seating.seatedGuestCount} 人</p>}</div>}
     {canManage&&caps?.create===true&&<button type="button" disabled={busy||pendingCreate} onClick={()=>setCreating(!creating)}>{creating?'收起代订表单':'登记电话或员工代订'}</button>}
     {creating&&canManage&&caps?.create===true&&<form onSubmit={event=>{event.preventDefault();void run(async()=>{if(!isCurrent(context)||!canManage||caps?.create!==true||!options||!optionsMatch||options.creationEnabled!==true)throw Error('请先按当前时间读取名额与规则');await completed(await api.create({customerName:name.trim(),contact:contact.trim(),guestCount:Number(count),arrivalAt:options.arrivalAt,expectedEndAt:options.expectedEndAt,source,initialStatus:initial,note:note.trim()||null,seatPreference:preference,reservationPolicyVersion:options.policy.version,preferredScheduleId:null}))})}}>
-      <fieldset disabled={busy||pendingCreate||!canManage||caps?.create!==true}><legend>登记接待名额</legend>
+      <fieldset disabled={busy||pendingCreate||!canManage||caps?.create!==true}><legend>登记接待名额</legend><p>预约不预绑桌位。到店开台后，一次确认本组全部实际桌位。</p>
         <label>顾客称呼<input value={name} maxLength={120} required autoComplete="off" onChange={e=>setName(e.target.value)}/></label>
         <label>手机号或微信<input value={contact} minLength={3} maxLength={256} required autoComplete="off" onChange={e=>setContact(e.target.value)}/><small>仅用于本次接待；不会按手机号自动绑定旧会员。</small></label>
         <label>预约人数<input type="number" min={1} max={200} step={1} value={count} required onChange={e=>setCount(e.target.value)}/></label>

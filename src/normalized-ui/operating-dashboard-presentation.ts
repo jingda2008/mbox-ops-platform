@@ -1,3 +1,4 @@
+import { formatVenueDateTime } from '../shared/venue-time'
 import type { OperatingDashboardProjection, OperatingDashboardSourceQuery } from '../shared/operating-dashboard'
 export type DashboardPeriod = 'day' | 'month' | 'year'
 export interface DashboardSelection { period: DashboardPeriod; anchor: string }
@@ -34,3 +35,8 @@ export function readDashboardReport(value: unknown): DashboardReport {
   return report
 }
 export function dashboardMoney(value: number | null) { return value === null ? '待补充' : `¥${(value / 100).toFixed(2)}` }
+
+export function beijingUpdatedAt(value: string) {
+  const date = new Date(value.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1').replace(/([+-]\d{2})$/, '$1:00'))
+  return Number.isFinite(date.getTime()) ? formatVenueDateTime(date) : '待核对'
+}

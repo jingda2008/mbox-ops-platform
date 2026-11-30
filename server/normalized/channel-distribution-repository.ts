@@ -195,6 +195,17 @@ export class ChannelDistributionRepository {
     if (row) await this.event(visitId, 'visit.arrival_confirmed', actorRef, { evidence: 'staff_present_customer_confirmation' })
   }
 
+  async availableWalletCount(customerId: string) {
+    const customer = await this.verifiedCustomer(customerId)
+    const result = await this.tx.query<{count:number}>(`
+      SELECT count(*)::integer AS count FROM mbox.channel_claims q
+      JOIN mbox.channel_batches b ON (b.tenant_id,b.store_id,b.id)=(q.tenant_id,q.store_id,q.batch_id)
+      WHERE q.tenant_id=$1 AND q.store_id=$2 AND q.customer_id=ANY($3::uuid[]) AND NOT q.voided
+        AND q.status='available' AND (COALESCE(q.use_until_override,(b.rule_snapshot->>'useUntil')::timestamptz)<=statement_timestamp()) IS NOT TRUE
+    `, [...this.args,customer.family])
+    return result.rows[0]!.count
+  }
+
   async wallet(customerId: string) { return (await this.walletPage(customerId, {limit:100})).items }
 
   async walletPage(customerId: string, options: ChannelWalletQuery = {}) {

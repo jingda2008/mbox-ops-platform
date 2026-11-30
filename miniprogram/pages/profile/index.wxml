@@ -25,8 +25,7 @@
     <button wx:else class="identity-card" bindtap="focusJoinInvitation" hover-class="identity-card--pressed" aria-label="访客，加入 M-BOX 会员，查看积分和优惠券">
       <image class="identity-avatar" src="{{avatarUrl || '/assets/brand/mbox-logo-badge.png'}}" mode="aspectFill" aria-hidden="true" />
       <view class="identity-main">
-        <text class="identity-account">访客</text>
-        <text class="identity-name">加入 M-BOX 会员</text>
+        <view class="identity-heading"><text class="identity-name">加入 M-BOX 会员</text><text class="identity-account">访客</text></view>
         <text class="identity-sub">查看积分、优惠券和会员活动</text>
       </view>
       <view class="identity-arrow" aria-hidden="true"><view></view></view>
@@ -51,20 +50,11 @@
       </button>
     </view>
 
-    <view wx:if="{{membership && benefitCount}}" class="benefit-tip" bindtap="openCoupons">
-      <view>
-        <text>你有待使用的优惠券</text>
-        <text>共 {{benefitCount}} 张，查看使用条件</text>
-      </view>
-      <text>去看看 ›</text>
+    <view wx:if="{{membership && benefitCount}}" class="benefit-tip" bindtap="openCoupons" hover-class="button-hover" role="button">
+      <text>有 {{benefitCount}} 张优惠券待使用</text><text>查看条件 ›</text>
     </view>
 
-    <view wx:if="{{membership && (membership.upgradeText || membership.retainText || membership.expiryText || membership.pendingRecoveryPoints > 0)}}" class="module-card">
-      <text class="module-eyebrow">会员</text>
-      <text class="module-title">会员进度</text>
-      <text wx:if="{{membership.upgradeText}}" class="progress-line">{{membership.upgradeText}}</text>
-      <text wx:if="{{membership.retainText}}" class="progress-line">{{membership.retainText}}</text>
-      <text wx:if="{{membership.periodText}}" class="progress-line">{{membership.periodText}}</text>
+    <view wx:if="{{membership && (membership.expiryText || membership.pendingRecoveryPoints > 0)}}" class="module-card">
       <view wx:if="{{membership.expiryText}}" class="expiry-row">
         <text>{{membership.expiryText}}</text>
         <button wx:if="{{expiryNotificationOption}}" bindtap="enableExpiryReminder">到期提醒</button>
@@ -74,7 +64,6 @@
 
   </block>
     <view class="module-card service-module">
-      <text class="module-eyebrow">服务</text>
       <text class="module-title">我的服务</text>
       <view class="service-grid">
         <view class="service-chip" bindtap="openOrders" hover-class="service-chip--hover" role="button">

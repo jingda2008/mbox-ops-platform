@@ -1,15 +1,35 @@
-import { useEffect, useRef, useState } from 'react'
+import { OperatingSources } from './OperatingSources'
+import { BarChart3, UsersRound } from 'lucide-react'
+import type { BusinessDayBlockerFact } from '../shared/business-day-closure-contracts'
+import { StaffModuleFrame, type StaffModuleToolbar } from './StaffModuleFrame'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { NormalizedApiError, type NormalizedApiClient, type StaffAuthView } from '../normalized-api'
 import type { StaffBootstrapView } from '../shared/normalized-contracts'
+import { operatingReportMethodology } from '../shared/operating-dashboard'
 import type { OperatingDashboardBreakdown, OperatingDashboardSourceQuery, OperatingDashboardTrend } from '../shared/operating-dashboard'
 import { EmployeeSalesSummary } from './EmployeeSalesSummary'
 import { employeeSales, type EmployeeSalesView } from './employee-sales-presentation'
-import { OwnerFinancePanel } from './OwnerFinancePanel'
 import { StaffTodoPanel } from './StaffTodoPanel'
 import { OperatingDashboardPrintButton } from './OperatingDashboardPrintButton'
 import { useStaffViewState } from './staff-view-state'
-import { dashboardMoney, dashboardRange, operatingDashboardPath, readDashboardReport, type DashboardReport, type DashboardSelection, type DashboardPeriod } from './operating-dashboard-presentation'
+import { beijingUpdatedAt, dashboardMoney, dashboardRange, operatingDashboardPath, readDashboardReport, type DashboardReport, type DashboardSelection, type DashboardPeriod } from './operating-dashboard-presentation'
 import './operating-dashboard-panel.css'
+
+const OwnerFinancePanel = lazy(() => import('./OwnerFinancePanel').then(module => ({ default: module.OwnerFinancePanel })))
+
+export function OperatingDashboardPage({ toolbar, initialBlockerFact, ...props }: {
+  api: NormalizedApiClient
+  auth: StaffAuthView
+  toolbar?: StaffModuleToolbar
+  initialBlockerFact: BusinessDayBlockerFact | null
+  onNavigate(route: string): void
+  onLoginRequired(): void
+}) {
+  const [revision, setRevision] = useState(0)
+  return <StaffModuleFrame toolbar={toolbar} title="经营数据" icon={BarChart3} initialBlockerFact={initialBlockerFact} onRefresh={() => setRevision(value => value + 1)}>
+    <OperatingDashboardPanel {...props} revision={revision} />
+  </StaffModuleFrame>
+}
 
 export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, onLoginRequired }: { api: NormalizedApiClient; auth: StaffAuthView; revision?: number; onNavigate?(route: string): void; onLoginRequired(): void }) {
   const [selection, setSelection] = useStaffViewState<DashboardSelection>('operations:period', { period: 'day', anchor: '' })
@@ -31,7 +51,10 @@ export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, o
   const canFinance = auth.permissions.some(p => ['commercial.cost.view', 'commercial.cost.manage', 'commercial.payroll.view', 'commercial.payroll.manage', 'commercial.payroll.post'].includes(p))
   const authKey = `${auth.session.id}:${auth.employee.id}:${auth.permissions.join(',')}`
   const bootstrap = bootstrapState?.authKey === authKey ? bootstrapState.value : null
-  const key = operatingDashboardPath(selection, source)
+  const sourceDenied = useCallback(() => { setReportState(null); setError('经营数据权限已变化，请重新读取') }, [])
+  const key = operatingDashboardPath(selection)
+  const [todoShortcut, setTodoShortcut] = useState<HTMLDivElement | null>(null)
+  const todoRegion = useRef<HTMLElement>(null)
   const report = canProfit && reportState?.key === key && reportState.authKey === authKey ? reportState.value : null
   const current = report?.currentBusinessDate ?? bootstrap?.businessDay.date ?? ''
   const range = dashboardRange(selection, current)
@@ -65,6 +88,11 @@ export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, o
       .catch(reason => { if (!controller.signal.aborted) { if (reason instanceof NormalizedApiError && reason.recovery === 'login') login.current(); setSalesError(reason instanceof Error ? reason.message : '销售归属暂未读取') } })
     return () => controller.abort()
   }, [api, authKey, canSales, rangeKey, range?.start, range?.end, revision, reload, salesReload])
+  const sourceFilter = useRef<HTMLSelectElement>(null)
+  function chooseCategory(kind: 'income' | 'cost', category: string) {
+    setSource({kind, category})
+    sourceFilter.current?.focus()
+  }
   function choose(next: DashboardSelection) { setSelection(next); setSource({}) }
   const anchor = selection.anchor || current
   const [yearInput, setYearInput] = useState(anchor.slice(0, 4))
@@ -80,36 +108,54 @@ export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, o
         if (value) choose({ period: selection.period, anchor: selection.period === 'year' ? `${value}-01-01` : selection.period === 'month' ? `${value}-01` : value })
       }} /></label>
       <button type="button" onClick={() => setReload(value => value + 1)} disabled={loading}>刷新经营数据</button>
-      {range && <p>所选营业日：{range.start} 至 {range.end}{range.end === current ? ' · 截至本次查询' : ''}。跨夜按门店营业日规则归属。</p>}
+      {range && !report && <p>所选营业日：{range.start} 至 {range.end}{range.end === current ? ' · 截至本次查询' : ''}。跨夜按门店营业日规则归属。</p>}
       {bootstrapError && <p role="alert">{bootstrapError}</p>}
     </section>
-    {canProfit ? <section aria-label="老板经营仪表盘">
-      {loading && <p role="status">正在读取所选期间…{report ? `当前仍是 ${report.asOf} 的结果。` : ''}</p>}
-      {error && <p role="alert">{error}。{report ? `保留 ${report.range.startDate} 至 ${report.effectiveEndDate}、${report.asOf} 的上次结果，尚未更新。` : '当前不能确认金额，不按零计算。'}<button type="button" onClick={() => setReload(value => value + 1)}>重新读取经营数据</button></p>}
+    {canProfit ? <section className="operating-report" aria-label="老板经营仪表盘">
+      {loading && <p role="status">正在读取所选期间…{report ? `当前仍是 ${beijingUpdatedAt(report.asOf)}（北京时间）的结果。` : ''}</p>}
+      {error && <p role="alert">{error}。{report ? `保留 ${report.range.startDate} 至 ${report.effectiveEndDate}、${beijingUpdatedAt(report.asOf)}（北京时间）的上次结果，尚未更新。` : '当前不能确认金额，不按零计算。'}<button type="button" onClick={() => setReload(value => value + 1)}>重新读取经营数据</button></p>}
+      {(report || (auth.permissions.includes('order.bill.print') && bootstrap?.store.id && anchor)) && <div className="operating-summary-card">
+        <div className="operating-section-head"><h2>经营概览</h2>
+          {auth.permissions.includes('order.bill.print') && bootstrap?.store.id && anchor && <OperatingDashboardPrintButton api={api} period={selection.period} anchor={anchor} reportAsOf={report?.asOf} employeeId={auth.employee.id} scopeKey={bootstrap.store.id} allowNew={!loading && !error && report?.printAccess?.allowed === true} blockedReason={loading || error || !report ? '所选期间尚未成功读取，暂不能生成新票据。' : report.printAccess?.reason ?? '打印权限尚未核对，请刷新经营数据。'}/>}
+        </div>
+        {report && <OperatingDashboardSummary report={report} />}
+      </div>}
       {report && <>
-        <OperatingDashboardSummary report={report} />
-        <section aria-label="收入与成本趋势"><h2>{selection.period === 'year' ? '每月' : '每日'}收入与成本</h2>{selection.period === 'day' ? <p>单日查看上方汇总和下方来源明细。</p> : <><OperatingTrend rows={report.trend}/><details><summary>查看各期间准确金额</summary><div className="operating-table-wrap"><table><thead><tr><th>期间</th><th>经营收入</th><th>经营成本</th><th>实际净收</th></tr></thead><tbody>{report.trend.map(row => <tr key={row.businessDate}><th>{row.label}{row.provisional ? ' · 暂估' : ''}</th><td>{dashboardMoney(row.incomeMinor)}</td><td>{dashboardMoney(row.costMinor)}</td><td>{dashboardMoney(row.actualNetReceiptsMinor)}</td></tr>)}</tbody></table></div></details></>}</section>
-        <div className="operating-breakdowns"><Breakdown title="收入分类" rows={report.incomeBreakdown} onChoose={category => setSource({ kind: 'income', category })}/><Breakdown title="成本分类" rows={report.costBreakdown} onChoose={canReadCost ? category => setSource({ kind: 'cost', category }) : undefined}/></div>
-        <section aria-label="经营来源明细"><h2>来源明细</h2><div className="operating-source-controls"><label>来源类型<select value={source.kind ?? ''} onChange={event => setSource(event.target.value ? { kind: event.target.value as NonNullable<OperatingDashboardSourceQuery['kind']> } : {})}><option value="">全部类型</option><option value="income">经营收入</option>{canReadCost && <option value="cost">经营成本</option>}<option value="receipt">实际收款</option><option value="refund">成功退款</option><option value="outstanding">本期待收</option></select></label>{source.category && <button type="button" onClick={() => setSource({ kind: source.kind })}>清除分类筛选</button>}</div>
-          <p>共 {report.sources.total} 条来源，当前第 {report.sources.page + 1} 页；汇总包含完整授权范围，不只计算本页。</p>
-          {report.sources.rows.length === 0 ? <p>所选来源范围暂无记录。</p> : <div className="operating-table-wrap"><table><thead><tr><th>来源</th><th>归属营业日</th><th>本期金额</th><th>原始金额 / 核对说明</th></tr></thead><tbody>{report.sources.rows.map(row => <tr key={`${row.kind}:${row.id}`}><td>{row.label}<small>{row.publicId}</small></td><td>{row.businessDate ?? '归属待核对'}</td><td>{dashboardMoney(row.amountMinor)}</td><td>{row.originalAmountMinor === undefined ? '—' : dashboardMoney(row.originalAmountMinor)}{row.missingCount > 0 ? ` · ${row.missingCount} 项待补充` : ''}</td></tr>)}</tbody></table></div>}
-          <div className="operating-source-controls"><button type="button" disabled={loading || report.sources.page === 0} onClick={() => setSource({ ...source, page: report.sources.page - 1 })}>上一页来源</button><button type="button" disabled={loading || !report.sources.hasMore} onClick={() => setSource({ ...source, page: report.sources.page + 1 })}>下一页来源</button></div>
-        </section>
+        <div ref={setTodoShortcut} className="operating-todo-shortcut" />
+        {selection.period !== 'day' && <section aria-label="收入与成本趋势"><h2>{selection.period === 'year' ? '每月' : '每日'}收入与成本</h2><OperatingTrend rows={report.trend}/><details><summary>查看各期间准确金额</summary><div className="operating-table-wrap"><table><thead><tr><th>期间</th><th>经营收入</th><th>经营成本</th><th>实际净收</th></tr></thead><tbody>{report.trend.map(row => <tr key={row.businessDate}><th>{row.label}{row.provisional ? ' · 暂估' : ''}</th><td>{dashboardMoney(row.incomeMinor)}</td><td>{dashboardMoney(row.costMinor)}</td><td>{dashboardMoney(row.actualNetReceiptsMinor)}</td></tr>)}</tbody></table></div></details></section>}
+        <div className="operating-breakdowns"><Breakdown title="收入分类" rows={report.incomeBreakdown} onChoose={category => chooseCategory('income', category)}/><Breakdown title="成本分类" rows={report.costBreakdown} onChoose={canReadCost ? category => chooseCategory('cost', category) : undefined}/></div>
+        <OperatingSources key={authKey + key} api={api} report={report} source={source} setSource={setSource}
+          canReadCost={canReadCost} filterRef={sourceFilter} onLoginRequired={login}
+          onDenied={sourceDenied} />
+
       </>}
-      {auth.permissions.includes('order.bill.print') && bootstrap?.store.id && anchor && <OperatingDashboardPrintButton api={api} period={selection.period} anchor={anchor} reportAsOf={report?.asOf ?? '当前尚未读取'} employeeId={auth.employee.id} scopeKey={bootstrap.store.id} allowNew={!loading && !error && report?.printAccess?.allowed === true} blockedReason={loading || error || !report ? '所选期间尚未成功读取，暂不能生成新票据。' : report.printAccess?.reason ?? '打印权限尚未核对，请刷新经营数据。'}/>}
+
     </section> : <p>当前账号没有全店经营利润查看权限；下方仅显示已授权的费用或销售内容。</p>}
-    {canSales && <section aria-label="员工销售归属"><h2>员工销售归属</h2><p>仅显示当前账号授权范围，期间与上方选择一致。</p>{salesError ? <p role="alert">{salesError}<button type="button" onClick={() => setSalesReload(value => value + 1)}>重新读取销售归属</button></p> : sales?.key === rangeKey ? <EmployeeSalesSummary sales={sales.rows}/> : <p role="status">正在读取所选期间销售归属…</p>}</section>}
-    {canFinance && range && <OwnerFinancePanel api={api} auth={auth} reportRange={range}/>}
-    <section aria-label="当前待处理"><h2>当前待处理 · 截至现在</h2><p>以下事项不受上方历史期间筛选。处理后返回保留原期间，重新核对最新结果。</p>{report && <p>目前全部有效未收款：<strong>{dashboardMoney(report.dashboard.currentAllOutstandingMinor)}</strong>，包含历史遗留；查询时间 {report.asOf}。</p>}{bootstrap && <StaffTodoPanel api={api} bootstrap={bootstrap} onNavigate={onNavigate} onLoginRequired={onLoginRequired}/>}</section>
+    {canSales && <section className="operating-detail-card" aria-label="员工销售归属"><div className="operating-section-head"><h2><UsersRound aria-hidden="true" size={19}/>员工销售归属</h2><small>所选期间 · 当前授权范围</small></div>{salesError ? <p role="alert">{salesError}<button type="button" onClick={() => setSalesReload(value => value + 1)}>重新读取销售归属</button></p> : sales?.key === rangeKey ? <EmployeeSalesSummary sales={sales.rows}/> : <p role="status">正在读取所选期间销售归属…</p>}</section>}
+    {canFinance && range && <Suspense fallback={<p role="status">正在读取费用与工资…</p>}><OwnerFinancePanel api={api} auth={auth} reportRange={range}/></Suspense>}
+    <section ref={todoRegion} tabIndex={-1} aria-label="当前待处理"><h2>当前待处理 · 截至现在</h2><p>以下事项不受上方历史期间筛选。处理后返回保留原期间，重新核对最新结果。</p>{report && <p>目前全部有效未收款：<strong>{dashboardMoney(report.dashboard.currentAllOutstandingMinor)}</strong>，包含历史遗留；查询时间 {beijingUpdatedAt(report.asOf)}（北京时间）。</p>}{bootstrap && <StaffTodoPanel key={authKey} shortcutHost={todoShortcut} onShortcut={() => { todoRegion.current?.focus(); todoRegion.current?.scrollIntoView({block:"start"}) }} api={api} bootstrap={bootstrap} onNavigate={onNavigate} onLoginRequired={onLoginRequired}/>}</section>
   </div>
 }
 export function OperatingDashboardSummary({ report }: { report: DashboardReport }) {
   const d = report.dashboard
   const provisional = report.status === 'provisional' || report.knownMissingCostCount > 0 || report.unassignedIncomeCount > 0
-  const metrics = [['经营收入（按订单归属）', d.incomeMinor], ['总经营成本', d.totalCostMinor], [d.operatingProfitMinor < 0 ? '经营亏损' : d.operatingProfitMinor > 0 ? '经营盈利' : '经营持平', d.operatingProfitMinor], ['实际净收', d.actualNetReceiptsMinor], ['成功退款', d.successfulRefundsMinor], ['本期待收款', d.periodOutstandingMinor]] as const
-  return <><p>{report.range.startDate} 至 {report.effectiveEndDate} · 更新于 {report.asOf} · {provisional ? '已知部分暂估' : '按已入账数据计算'}，不代表财务已关账。</p><p>覆盖：{report.coverage.join('、')}。</p>{(report.missingSaleMovementCostCount ?? 0) > 0 && <p>本期有 {report.missingSaleMovementCostCount} 条销售出库缺单位成本，实际出库成本待核对。</p>}{(report.knownMissingCostCount > 0 || report.unassignedIncomeCount > 0) && <p role="status">已识别 {report.knownMissingCostCount} 项成本缺失、{report.unassignedIncomeCount} 项收入归属待核对；相关汇总为已知部分，未知金额未当零。请由有权财务人员核查。</p>}<div className="operating-metrics">{metrics.map(([label, amount]) => <article key={label}><small>{label}{provisional && ['总经营成本', '经营亏损', '经营盈利', '经营持平'].includes(label) ? ' · 暂估' : ''}</small><strong className={amount < 0 ? 'is-negative' : ''}>{dashboardMoney(amount)}</strong></article>)}</div><p>本期实际收款 {dashboardMoney(d.actualReceiptsMinor)} − 成功退款 {dashboardMoney(d.successfulRefundsMinor)} ＝ 实际净收 {dashboardMoney(d.actualNetReceiptsMinor)}；不等于银行到账或余额。</p><p>有效订单 {d.validOrderCount} 笔 · 已支付订单 {d.paidOrderCount} 笔；按原购买去重。经营利润率：{d.incomeMinor > 0 ? `${(d.operatingProfitMinor / d.incomeMinor * 100).toFixed(2)}%${provisional ? '（暂估）' : ''}` : '—（收入为零或负数）'}。</p><p>本期待收为本期产生、截至本次查询仍未收回的有效应收；后续收款会改变这一数值。</p>{report.caveats?.map(note => <p key={note}>{note}</p>)}</>
+  const metrics = [['经营收入（按订单归属）', d.incomeMinor], ['实际净收', d.actualNetReceiptsMinor], ['本期待收款', d.periodOutstandingMinor], ['总经营成本', d.totalCostMinor], [d.operatingProfitMinor < 0 ? '经营亏损' : d.operatingProfitMinor > 0 ? '经营盈利' : '经营持平', d.operatingProfitMinor], ['成功退款', d.successfulRefundsMinor]] as const
+  return <>
+    <p>营业日 {report.range.startDate}{report.effectiveEndDate === report.range.startDate ? '' : ' 至 ' + report.effectiveEndDate} · 北京时间 {beijingUpdatedAt(report.asOf)} 更新</p>
+    <div className="operating-metrics">{metrics.map(([label, amount]) => <article key={label}><small>{label}{provisional && ['总经营成本', '经营亏损', '经营盈利', '经营持平'].includes(label) ? ' · 暂估' : ''}</small><strong className={amount < 0 ? 'is-negative' : ''}>{dashboardMoney(amount)}</strong></article>)}</div>
+    {provisional && <p role="status">已知部分暂估，请核对下方缺项。</p>}
+    {(report.missingSaleMovementCostCount ?? 0) > 0 && <p>本期有 {report.missingSaleMovementCostCount} 条销售出库缺单位成本，实际出库成本待核对。</p>}{(report.knownMissingCostCount > 0 || report.unassignedIncomeCount > 0) && <p role="status">已识别 {report.knownMissingCostCount} 项成本缺失、{report.unassignedIncomeCount} 项收入归属待核对；相关汇总为已知部分，未知金额未当零。请由有权财务人员核查。</p>}
+    {report.caveats?.filter(note => !operatingReportMethodology.includes(note)).map(note => <p role="status" className="operating-warning" key={note}>{note}</p>)}
+    <details className="operating-method"><summary>查看统计口径与明细说明</summary>
+      {report.caveats?.filter(note => operatingReportMethodology.includes(note)).map(note => <p key={note}>{note}</p>)}
+      <p>跨夜按门店营业日规则归属。统计覆盖{report.coverage.join('、')}。</p>
+      <p>金额按已入账数据计算，财务关账状态请另行核对。</p>
+      <p>本期实际收款 {dashboardMoney(d.actualReceiptsMinor)} − 成功退款 {dashboardMoney(d.successfulRefundsMinor)} ＝ 实际净收 {dashboardMoney(d.actualNetReceiptsMinor)}；不等于银行到账或余额。</p><p>有效订单 {d.validOrderCount} 笔 · 已支付订单 {d.paidOrderCount} 笔；按原购买去重。经营利润率：{d.incomeMinor > 0 ? `${(d.operatingProfitMinor / d.incomeMinor * 100).toFixed(2)}%${provisional ? '（暂估）' : ''}` : '—（收入为零或负数）'}。</p><p>本期待收为本期产生、截至本次查询仍未收回的有效应收；后续收款会改变这一数值。</p>
+    </details>
+  </>
 }
-function Breakdown({ title, rows, onChoose }: { title: string; rows: OperatingDashboardBreakdown[]; onChoose?(code: string): void }) { return <section aria-label={title}><h2>{title}</h2>{rows.length ? rows.map(row => <button type="button" key={row.code} disabled={!onChoose} onClick={() => onChoose?.(row.code)}><span>{row.label}{row.missingCount ? ` · ${row.missingCount} 项待补充` : ''}</span><strong>{dashboardMoney(row.amountMinor)}</strong><small>{onChoose ? `查看 ${row.count} 条来源` : '当前仅可查看汇总；费用明细需对应权限'}</small></button>) : <p>本期暂无此类已入账记录。</p>}</section> }
+function Breakdown({ title, rows, onChoose }: { title: string; rows: OperatingDashboardBreakdown[]; onChoose?(code: string): void }) { if (!rows.length) return <p className="operating-empty-category"><strong>{title}</strong><span>本期无入账</span></p>
+  return <section aria-label={title}><h2>{title}</h2>{rows.map(row => <button type="button" key={row.code} disabled={!onChoose} onClick={() => onChoose?.(row.code)}><span>{row.label}{row.missingCount ? ` · ${row.missingCount} 项待补充` : ''}</span><strong>{dashboardMoney(row.amountMinor)}</strong><small>{onChoose ? `查看 ${row.count} 条来源` : '当前仅可查看汇总；费用明细需对应权限'}</small></button>)}</section> }
 
 export function OperatingTrend({ rows }: { rows: OperatingDashboardTrend[] }) {
   if (rows.length === 0) return <p>所选期间暂无趋势记录。</p>

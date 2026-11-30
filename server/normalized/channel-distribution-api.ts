@@ -75,6 +75,13 @@ export const channelDistributionApiPlugin: FastifyPluginAsync<ChannelApiOptions>
     throw error
   })
 
+  app.get('/public/mini/channel/wallet/count', async (request,reply) => {
+    const ctx = await options.resolveSelfContext(request)
+    z.object({}).strict().parse(request.query)
+    const availableCount = await options.transactions.run(ctx.scope, tx => new ChannelDistributionRepository(tx).availableWalletCount(ctx.customerId), {readOnly:true})
+    return reply.header('cache-control','private, no-store').send({data:{availableCount}})
+  })
+
   app.get('/public/mini/channel/wallet', async request => {
     const ctx = await options.resolveSelfContext(request)
     const input=z.object({limit:z.coerce.number().int().min(1).max(100).optional(),cursor:uuid.optional(),

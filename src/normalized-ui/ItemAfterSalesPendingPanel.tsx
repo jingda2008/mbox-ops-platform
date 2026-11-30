@@ -1,3 +1,5 @@
+import {chinaBusinessDateKey} from '../shared/china-time'
+import {RefreshCw} from 'lucide-react'
 import {RemakePhysicalHandoverPanel} from './RemakePhysicalHandoverPanel'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {ItemAfterSalesApi} from './item-after-sales-api'
@@ -35,7 +37,7 @@ export function ItemAfterSalesPendingPanel({employeeId}:{employeeId:string}){
       if(!active||polling.current||document.visibilityState==='hidden'||current.current.busy||!current.current.data||current.current.selected||current.current.expanded)return
       polling.current=true
       const version=readVersion.current,session=generation.current
-      try{const value=await api.listPending();if(active&&session===generation.current&&version===readVersion.current&&!current.current.selected&&!current.current.expanded){setData(value);setRefreshDelayed(false)}}
+      try{const value=await api.listPending();if(active&&session===generation.current&&version===readVersion.current&&!current.current.selected&&!current.current.expanded){setData(value);setRefreshDelayed(false);setError('')}}
       catch{if(active&&session===generation.current&&version===readVersion.current)setRefreshDelayed(true)}
       finally{polling.current=false}
     }
@@ -47,18 +49,20 @@ export function ItemAfterSalesPendingPanel({employeeId}:{employeeId:string}){
     <p role="alert">{error}</p>
     <button type="button" onClick={()=>setAccessRetry(value=>value+1)}>重新读取商品待办</button>
   </section>:null
-  return <><RemakePhysicalHandoverPanel key={employeeId} employeeId={employeeId}/><section aria-label="商品售后待办" className="staff-item-after-sales-pending">
-    <header><h3>待处理商品</h3><button disabled={busy} onClick={()=>void load()}>刷新商品待办</button></header>
-    <p>含以前营业日未处理完的商品；拒绝或撤回后仍暂停的商品会保留在这里。</p>
+  return <><RemakePhysicalHandoverPanel key={employeeId} employeeId={employeeId}/><section aria-label="商品售后待办" className="staff-item-after-sales-pending staff-product-todos">
+    <header><h3>待处理商品</h3>
+      <span role="status">{error || refreshDelayed ? '待办未更新' : busy || !data ? '读取中…' : data.items.length === 0 ? '暂无待办' : ''}</span>
+      <button type="button" aria-label="刷新商品待办" title="刷新商品待办" disabled={busy || (!data && !error)} onClick={()=>void load()}><RefreshCw size={17} aria-hidden="true"/></button>
+    </header>
     {error&&<p role="alert">{error}</p>}
     {refreshDelayed&&<p role="status">待办更新暂时延迟，已有记录保留，可点刷新重试。</p>}
-    {data?.items.length===0&&<p>没有待处理商品。</p>}
     {data?.items.map(item=><article key={item.caseId} data-after-sales-case-id={item.caseId}>
-      <strong>{item.tableCode} · {item.productName} ×{item.selectedQuantity}</strong>
+      <div className="staff-product-task-action"><strong>{item.tableCode} · {item.productName} ×{item.selectedQuantity}</strong>
+        <button type="button" onClick={()=>setSelected(item.orderItemId)}>处理商品</button></div>
       {item.orderPublicId&&<p title={item.orderPublicId}>原单尾号 {item.orderPublicId.slice(-8)}{item.orderBusinessDate&&` · ${item.orderBusinessDate}`}{item.createdAt&&Number.isFinite(Date.parse(item.createdAt))&&` · 申请 ${new Date(item.createdAt).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit'})}`}</p>}
-      <p>{item.businessDate} · {item.requesterName}申请 · {item.physicalOnly?(item.heldQuantity>0?`实物待核对 ${item.heldQuantity} 份`:'岗位通知待知悉'):item.awaitingCashPayout?'待确认现金实退':item.refundFailed?'退款失败待处理':item.refundNeedsReview?'渠道待核对':item.heldQuantity>0?`暂停 ${item.heldQuantity} 份`:item.unconfirmedNoticeCount>0?'岗位通知待知悉':'资金待处理'}</p>
-      <p>资金：{item.status==='rejected'?'申请已拒绝，按原资金记录':item.status==='withdrawn'?'申请已撤回，按原资金记录':item.moneyComplete?(item.succeededMinor?`已退款 ¥${(item.succeededMinor/100).toFixed(2)}`:'已处理完成'):item.refundFailed?'退款失败待处理':item.refundNeedsReview?'结果待核对':item.awaitingCashPayout?'待确认现金实退':'待审核或处理'}；实物：{item.physicalComplete?'已处理':item.heldQuantity>0?`待处理 ${item.heldQuantity} 份`:'待核对'}；岗位通知：{item.unconfirmedNoticeCount>0?`待知悉 ${item.unconfirmedNoticeCount} 条`:'已知悉'}。</p>
-      <button onClick={()=>setSelected(item.orderItemId)}>处理商品</button>
+      <p>{item.businessDate < chinaBusinessDateKey() && '此前营业日 · '}{item.businessDate} · {item.requesterName}申请 · {item.heldQuantity > 0 && (item.status === 'rejected' ? '已拒绝，仍' : item.status === 'withdrawn' ? '已撤回，仍' : '')}{item.physicalOnly?(item.heldQuantity>0?`实物待核对 ${item.heldQuantity} 份`:'岗位通知待知悉'):item.awaitingCashPayout?'待确认现金实退':item.refundFailed?'退款失败待处理':item.refundNeedsReview?'渠道待核对':item.heldQuantity>0?`暂停 ${item.heldQuantity} 份`:item.unconfirmedNoticeCount>0?'岗位通知待知悉':'资金待处理'}</p>
+      <details><summary>资金、实物与通知明细</summary><p>资金：{item.status==='rejected'?'申请已拒绝，按原资金记录':item.status==='withdrawn'?'申请已撤回，按原资金记录':item.moneyComplete?(item.succeededMinor?`已退款 ¥${(item.succeededMinor/100).toFixed(2)}`:'已处理完成'):item.refundFailed?'退款失败待处理':item.refundNeedsReview?'结果待核对':item.awaitingCashPayout?'待确认现金实退':'待审核或处理'}；实物：{item.physicalComplete?'已处理':item.heldQuantity>0?`待处理 ${item.heldQuantity} 份`:'待核对'}；岗位通知：{item.unconfirmedNoticeCount>0?`待知悉 ${item.unconfirmedNoticeCount} 条`:'已知悉'}。</p>
+      </details>
     </article>)}
     {data?.nextCursor&&<button disabled={busy} onClick={()=>void load(true)}>继续查看待处理商品</button>}
     {selected&&<ItemAfterSalesPanel itemId={selected} employeeId={employeeId} onClose={()=>setSelected(null)} onChanged={()=>void load()}/>}

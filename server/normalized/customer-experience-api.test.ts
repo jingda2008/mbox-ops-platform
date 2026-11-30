@@ -110,6 +110,20 @@ describe('customer experience activity contact API', () => {
     expect(response.json()).toMatchObject({ data: { membership: {
       memberNo: 'MBX-35648', memberCodeQrDataUrl: expect.stringMatching(/^data:image\/png;base64,/),
     } } })
+    const contact = await app.inject({url:'/public/mini/bootstrap?view=contact'})
+    expect(contact.json()).toEqual({data:{supportContact:null}})
+    expect(contact.headers['cache-control']).toContain('no-store')
+    expect(portal).toHaveBeenLastCalledWith(expect.anything(), 'contact')
+    const center = await app.inject({url:'/public/mini/bootstrap?view=center'})
+    expect(center.json().data.membership.memberCodeQrDataUrl).toMatch(/^data:image\/png;base64,/)
+    const profile = await app.inject({url:'/public/mini/bootstrap?view=profile'})
+    expect(profile.json().data.membership).not.toHaveProperty('memberCodeQrDataUrl')
+    const calls = portal.mock.calls.length
+    for (const query of ['view=unknown', 'view=contact&view=profile']) {
+      expect((await app.inject({url:'/public/mini/bootstrap?'+query})).statusCode).toBe(400)
+    }
+    expect(portal).toHaveBeenCalledTimes(calls)
+
   })
 
   it('retires the legacy activity writer so the operations workbench is the only activity entry', async () => {

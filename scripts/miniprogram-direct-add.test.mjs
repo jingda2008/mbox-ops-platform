@@ -16,7 +16,8 @@ test('configurable bundle requires choices and only adds after explicit confirma
 })
 test('menu action area does not bubble into detail, and choice actions are visibly named',async()=>{
  const source=await readFile('miniprogram/pages/order/index.wxml','utf8')
- const start=source.indexOf('<view class="section-title"><text>菜单</text>')
+ const start=source.indexOf('class="section product-section"')
+ assert.notEqual(start,-1)
  const active=source.slice(start,source.indexOf('<view wx:if="{{recommendationQuestionVisible && recommendationQuestion}}"',start))
  const card=active.match(/<view wx:for="\{\{visibleProducts\}\}"[^>]+>/)?.[0]
  assert.ok(card);assert.doesNotMatch(card,/bindtap="openProductDetail"/)

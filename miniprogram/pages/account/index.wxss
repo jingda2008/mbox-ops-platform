@@ -1,3 +1,4 @@
+.history-refresh-hint { color: #d6ddd2; font-size: 22rpx; }
 .account-table { display: block; color: #fffdf8; font-size: 40rpx; font-weight: 700; letter-spacing: 1rpx; }
 .account-total { background: linear-gradient(145deg, #fffdf8, #f4eee4); border-color: #e5dac8; }
 .account-total__amount { display: block; margin: 8rpx 0 28rpx; color: #72522f; font-size: 60rpx; font-weight: 700; }

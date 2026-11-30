@@ -1,9 +1,4 @@
 <view class="page member-center-page">
-  <view class="member-center-head">
-    <text class="eyebrow">M-BOX 会员</text><text class="member-center-title">会员中心</text>
-    <text>等级、成长值与可用权益，都在这里查看。</text>
-  </view>
-
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取会员中心" />
   <view wx:elif="{{error}}" class="error-banner"><text>{{error}}</text><button bindtap="load">重新读取</button></view>
   <block wx:else>
@@ -28,31 +23,34 @@
       <text wx:else class="tier-benefits__hint">暂无可展示的等级权益，后续将在这里更新。</text>
     </view>
     <view class="member-code-panel panel">
-      <view><text>我的会员码</text><text>向服务人员出示此码，便于确认会员身份。</text><text wx:if="{{membership.memberCodeQrDataUrl}}">点击二维码放大</text></view>
+      <view><text>我的会员码</text><text>到店时出示</text><text wx:if="{{membership.memberCodeQrDataUrl}}">轻点放大 ›</text></view>
       <image wx:if="{{membership.memberCodeQrDataUrl}}" class="member-code-qr" bindtap="openMemberCodePreview" aria-role="button" aria-label="放大会员二维码" src="{{membership.memberCodeQrDataUrl}}" mode="aspectFit" show-menu-by-longpress="{{true}}" />
       <text wx:else class="member-code-unavailable">会员码暂时无法生成，请向服务人员出示会员号 {{membership.memberNo}}</text>
     </view>
-    <view class="member-status panel">
-      <view class="member-status__title"><text>成长进度</text><text>下一等级</text></view>
-      <text>{{membership.qualificationText}}</text><text>{{membership.periodText}}</text><text>{{membership.nextText}}</text>
+    <view class="member-actions">
+      <button class="member-action" bindtap="openPoints"><text>积分与成长值</text><view><text>{{membership.pointsBalance}} 积分</text><text aria-hidden="true">›</text></view></button>
+      <button class="member-action member-wallet-action" bindtap="openCoupons"><text>优惠券与权益</text><view><text>{{benefitCount === null ? '—' : benefitCount + ' 项可用'}}</text><text aria-hidden="true">›</text></view></button>
+    </view>
+    <button class="member-details-toggle" bindtap="toggleGrowthDetails" aria-expanded="{{growthDetailsVisible}}">等级明细 <text>{{growthDetailsVisible ? '收起' : '查看'}} ›</text></button>
+    <view wx:if="{{growthDetailsVisible}}" class="member-status panel">
+      <text>{{membership.qualificationText}}</text><text>{{membership.periodText}}</text>
       <text wx:if="{{membership.estimatedSpendText}}">{{membership.estimatedSpendText}}</text>
       <text wx:if="{{membership.lifetimeGrowth !== null}}">累计成长值 {{membership.lifetimeGrowth}}</text>
       <text>即将到来的礼遇 {{membership.annualBenefitCounts.preview}} 项 · 可使用 {{membership.annualBenefitCounts.available}} 项</text>
       <text wx:if="{{membership.updatedText}}">{{membership.updatedText}}</text>
-      <view wx:if="{{membership.qualificationProgressText}}" class="qualification-progress"><view><view style="width: {{membership.progressPercent}}%;"></view></view><text>{{membership.qualificationProgressText}}</text></view>
     </view>
-    <view class="member-actions"><button class="member-action" bindtap="openPoints"><text>积分与成长值</text><text>{{membership.pointsBalance}} 积分 ›</text></button><button class="member-action" bindtap="openCoupons"><text>优惠券与权益</text><text>{{benefits.length}} 项 ›</text></button></view>
-    <view class="rights-section">
+    <view wx:if="{{benefits.length || benefitReadFailed}}" class="rights-section">
       <view class="section-head"><text>我的权益</text><text>到店使用</text></view>
       <view wx:if="{{benefits.length}}" class="rights-list"><view wx:for="{{benefits}}" wx:key="id" class="right-row"><view><text>{{item.title}}</text><text>{{item.description}}</text></view><view><text>{{item.statusText}}</text><text wx:if="{{item.valueText}}">{{item.valueText}}</text><text>{{item.quantityText}} · {{item.validText}}</text></view></view></view>
-      <state-panel wx:else type="empty" title="暂时没有可使用的权益" message="有新的会员权益时，会显示在这里。" />
+      <button wx:if="{{benefitReadFailed}}" bindtap="openCoupons">查看券包并重试 ›</button>
     </view>
 
-    <view class="annual-section">
-      <view class="section-head"><view><text>年度礼遇</text><text>看看接下来可以期待什么</text></view><picker mode="selector" range="{{calendarFilters}}" range-key="name" value="{{calendarFilterIndex}}" bindchange="onCalendarFilter"><view class="calendar-filter">{{calendarFilters[calendarFilterIndex].name}}⌄</view></picker></view>
+    <view wx:if="{{!annualCalendar.length}}" class="annual-empty"><text>年度礼遇</text><text>暂无礼遇</text></view>
+    <view wx:else class="annual-section">
+      <view class="section-head"><view><text>年度礼遇</text></view><picker mode="selector" range="{{calendarFilters}}" range-key="name" value="{{calendarFilterIndex}}" bindchange="onCalendarFilter"><view class="calendar-filter">{{calendarFilters[calendarFilterIndex].name}}⌄</view></picker></view>
       <text class="annual-note">即将到来的礼遇仅作提醒，达到条件后才可使用。生日礼遇会在你保存月日并同意后显示。</text>
       <view wx:if="{{calendarItems.length}}" class="calendar-list"><view wx:for="{{calendarItems}}" wx:key="id" class="calendar-row"><view><text>{{item.title}}</text><text>{{item.periodText}}</text><text wx:if="{{item.ruleText}}">{{item.ruleText}}</text><text wx:if="{{item.giftText}}">{{item.giftText}}</text><text wx:if="{{item.substituteText}}">{{item.substituteText}}</text><text wx:if="{{item.conditionsText}}">{{item.conditionsText}}</text></view><view><text>{{item.statusText}}</text><text>{{item.quantityText}}</text><text wx:if="{{item.canApplyReason}}">{{item.canApplyReason}}</text><button wx:if="{{item.claimable}}" size="mini" loading="{{dailySnackBusy}}" bindtap="claimDailySnack">申请</button></view></view></view>
-      <state-panel wx:else type="empty" title="暂时没有年度礼遇" message="新的礼遇准备好后，会显示在这里。" />
+      <text wx:else class="annual-note">当前分类暂无礼遇</text>
     </view>
 
     <view wx:if="{{dailySnackClaim}}" class="daily-snack-code panel">

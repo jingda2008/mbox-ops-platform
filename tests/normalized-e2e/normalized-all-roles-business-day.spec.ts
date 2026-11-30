@@ -557,7 +557,7 @@ test('我的已制作多商品长单号在窄屏逐项显示，保留商品处�
   for (const top of [0, 200]) {
     await page.evaluate(top => window.scrollTo({top,behavior:'instant'}), top)
     await expect.poll(() => page.locator('.normalized-staff-action-shell > header').evaluate(node => {
-      const notice = document.querySelector('.staff-print-alert-notice')
+      const notice = document.querySelector('.staff-print-alert-notice:not(.is-tool)')
       return Math.abs(node.getBoundingClientRect().top - (notice?.getBoundingClientRect().bottom ?? 0))
     })).toBeLessThanOrEqual(1)
     const back = page.getByRole('button',{name:'工作台',exact:true})

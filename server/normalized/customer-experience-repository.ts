@@ -393,6 +393,16 @@ export interface PublicActivityRegistration {
   activityPackage: Pick<PublicActivityPackage, 'publicId' | 'name'> | null
 }
 
+export const portalPageFields = {
+  home: ['membership', 'membershipTerms', 'activities', 'content'],
+  enrollment: ['membership', 'membershipTerms'],
+  points: ['membership'],
+  contact: ['supportContact'],
+  profile: ['membership', 'membershipTerms', 'supportContact', 'content', 'points'],
+  center: ['membership', 'annualBenefitCalendar', 'points', 'growth', 'processing'],
+} as const satisfies Record<string, readonly (keyof PublicPortalSnapshot)[]>
+export type PortalPage = keyof typeof portalPageFields
+
 export interface PublicPortalSnapshot {
   features: PublicFeature[]
   membership: PublicMembership | null
@@ -971,22 +981,25 @@ export class CustomerExperienceRepository {
     private readonly activityPaymentProviderConfigured = false,
   ) {}
 
-  async publicPortal(customerId: string): Promise<PublicPortalSnapshot> {
+  async publicPortal(customerId: string, page?: PortalPage): Promise<PublicPortalSnapshot> {
     // ScopedTransaction owns one PostgreSQL client. Keep reads sequential so
     // one logical snapshot never relies on deprecated concurrent client.query queuing.
-    const features = await this.listFeatures()
-    const membership = await this.findMembership(customerId)
-    const preferences = await this.publicOwnedPreferences(customerId)
-    const cards = await this.listContentCards()
-    const activities = await this.listActivities(customerId)
-    const benefits = await this.listBenefits(customerId)
-    const membershipTerms = await this.currentMembershipTerms()
-    const supportContact = await this.publicSupportContact()
+    const fields: readonly string[] | undefined = page && portalPageFields[page]
+    const needs = (field: keyof PublicPortalSnapshot) => !fields || fields.includes(field)
+    const features = needs('features') ? await this.listFeatures() : []
+    const membership = needs('membership') ? await this.findMembership(customerId) : null
+    // Membership includes accurate annual entitlement counts, even on a compact response.
+    const preferences = membership || needs('preferences') ? await this.publicOwnedPreferences(customerId) : {}
+    const cards = needs('content') ? await this.listContentCards() : []
+    const activities = needs('activities') ? await this.listActivities(customerId) : []
+    const benefits = needs('benefits') ? await this.listBenefits(customerId) : []
+    const membershipTerms = needs('membershipTerms') ? await this.currentMembershipTerms() : null
+    const supportContact = needs('supportContact') ? await this.publicSupportContact() : null
     const annualBenefitCalendar = membership === null
       ? [] : await this.listAnnualBenefitCalendar(membership, preferences)
-    const points = membership === null ? [] : await this.listPointLedger(membership.id)
-    const growth = membership === null ? [] : await this.listGrowthLedger(membership.id)
-    const processing = membership === null ? [] : await this.listLoyaltyProcessing(customerId, membership.id)
+    const points = membership && needs('points') ? await this.listPointLedger(membership.id, page === 'profile' ? 8 : page === 'center' ? 5 : 20) : []
+    const growth = membership && needs('growth') ? await this.listGrowthLedger(membership.id, page === 'center' ? 5 : 20) : []
+    const processing = membership && needs('processing') ? await this.listLoyaltyProcessing(customerId, membership.id, page === 'center' ? 5 : 10) : []
     const publicMembership = membership === null ? null : membershipView(membership, annualBenefitCalendar)
     const snapshot = {
       features: features.map(featureView),
@@ -4058,7 +4071,7 @@ export class CustomerExperienceRepository {
     return result.rows[0]?.enabled === true
   }
 
-  private async listPointLedger(membershipId: string): Promise<PublicPointEntry[]> {
+  private async listPointLedger(membershipId: string, limit = 20): Promise<PublicPointEntry[]> {
     const result = await this.transaction.query<PointRow>(`
       SELECT ledger.id, ledger.entry_type, ledger.points_delta, ledger.balance_after,
         ledger.source_type,
@@ -4086,8 +4099,8 @@ export class CustomerExperienceRepository {
        AND policy.id=ledger.policy_version_id
       WHERE ledger.tenant_id = $1::uuid AND ledger.store_id = $2::uuid
         AND ledger.membership_id = $3::uuid
-      ORDER BY ledger.occurred_at DESC, ledger.id DESC LIMIT 20
-    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, membershipId])
+      ORDER BY ledger.occurred_at DESC, ledger.id DESC LIMIT $4
+    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, membershipId, limit])
     return result.rows.map((row) => ({
       id: row.id,
       entryType: row.entry_type,
@@ -4103,7 +4116,7 @@ export class CustomerExperienceRepository {
     }))
   }
 
-  private async listGrowthLedger(membershipId: string): Promise<PublicGrowthEntry[]> {
+  private async listGrowthLedger(membershipId: string, limit = 20): Promise<PublicGrowthEntry[]> {
     const result = await this.transaction.query<GrowthRow>(`
       SELECT ledger.id, ledger.entry_type, ledger.growth_delta, ledger.balance_after,
         CASE
@@ -4131,8 +4144,8 @@ export class CustomerExperienceRepository {
        AND policy.id=ledger.policy_version_id
       WHERE ledger.tenant_id = $1::uuid AND ledger.store_id = $2::uuid
         AND ledger.membership_id = $3::uuid
-      ORDER BY ledger.occurred_at DESC, ledger.id DESC LIMIT 20
-    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, membershipId])
+      ORDER BY ledger.occurred_at DESC, ledger.id DESC LIMIT $4
+    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, membershipId, limit])
     return result.rows.map((row) => ({
       id: row.id,
       entryType: row.entry_type,
@@ -4150,6 +4163,7 @@ export class CustomerExperienceRepository {
   private async listLoyaltyProcessing(
     customerId: string,
     membershipId: string,
+    limit = 10,
   ): Promise<PublicLoyaltyProcessingItem[]> {
     const result = await this.transaction.query<LoyaltyProcessingRow>(`
       WITH RECURSIVE ancestry AS (
@@ -4193,8 +4207,8 @@ export class CustomerExperienceRepository {
         WHEN status IN ('pending','processing','requested','approved','review_required') THEN 0
         ELSE 1
       END,updated_at DESC,kind,source_reference
-      LIMIT 10
-    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, customerId, membershipId])
+      LIMIT $5
+    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, customerId, membershipId, limit])
     return result.rows.map(publicLoyaltyProcessingItem)
   }
 

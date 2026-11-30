@@ -1,4 +1,4 @@
-import { GuestTableTransferredError } from './guest-session-repository.js'
+import { GuestSessionInvalidError, GuestTableSessionEndedError, GuestTableTransferredError } from './guest-session-repository.js'
 import { OrderProductUnavailableError, OrderProductCostUnavailableError } from './order-repository.js'
 import { InsufficientInventoryError, InventoryRecipeMissingError, InventoryBalanceMissingError } from './inventory-repository.js'
 import { giftBundleSelectionsSchema } from './gift-bundle-selections.js'
@@ -1054,6 +1054,7 @@ function mapError(error: unknown): { statusCode: number; body: ApiErrorBody } {
   if (error instanceof GuestTableTransferredError) return apiError(409, error.code, error.message)
   if (error instanceof NormalizedAuthenticationRequiredError || error instanceof StaffSessionNotFoundError
     || error instanceof GuestAuthenticationRequiredError || error instanceof GuestDeviceBindingError
+    || error instanceof GuestSessionInvalidError || error instanceof GuestTableSessionEndedError
     || error instanceof ReservationGuestSessionInvalidError) {
     return apiError(401, 'CUSTOMER_BENEFIT_AUTH_REQUIRED', '登录或桌边会话已过期，请重新验证')
   }

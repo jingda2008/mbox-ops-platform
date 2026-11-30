@@ -375,7 +375,8 @@ export class ProfitQueryService {
       const purchaseFeesMinor = dashboard.costBreakdown.find(row => row.code === 'provider_fee')?.amountMinor ?? 0
       const reconciledRevenueMinor = dashboard.dashboard.incomeMinor - purchaseFeesMinor
       const cashPaidMinor = minor(cost.cash_cost_minor)
-      const accrualAllocatedMinor = minor(cost.accrual_cost_minor)
+      const manualCostMinor = dashboard.costBreakdown.find(row => row.code === 'manual_cost')?.amountMinor ?? 0
+      const accrualAllocatedMinor = minor(cost.accrual_cost_minor) + manualCostMinor
       const goodsCostMinor = dashboard.costBreakdown.filter(row => ['goods','activity_goods'].includes(row.code)).reduce((sum,row) => sum+row.amountMinor,0)
       const inventoryLossMinor = dashboard.costBreakdown.filter(row => ['inventory_loss','activity_remake'].includes(row.code)).reduce((sum,row) => sum+row.amountMinor,0)
       const orderItemsMissingCostCount = minor(goodsCost.missing_cost_count)

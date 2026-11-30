@@ -132,7 +132,7 @@ export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, o
 
     </section> : <p>当前账号没有全店经营利润查看权限；下方仅显示已授权的费用或销售内容。</p>}
     {canSales && <section className="operating-detail-card" aria-label="员工销售归属"><div className="operating-section-head"><h2><UsersRound aria-hidden="true" size={19}/>员工销售归属</h2><small>所选期间 · 当前授权范围</small></div>{salesError ? <p role="alert">{salesError}<button type="button" onClick={() => setSalesReload(value => value + 1)}>重新读取销售归属</button></p> : sales?.key === rangeKey ? <EmployeeSalesSummary sales={sales.rows}/> : <p role="status">正在读取所选期间销售归属…</p>}</section>}
-    {canFinance && range && <Suspense fallback={<p role="status">正在读取费用与工资…</p>}><OwnerFinancePanel api={api} auth={auth} reportRange={range}/></Suspense>}
+    {canFinance && range && <Suspense fallback={<p role="status">正在读取费用与工资…</p>}><OwnerFinancePanel api={api} auth={auth} reportRange={range} onRecorded={()=>setReload(value=>value+1)}/></Suspense>}
     <section ref={todoRegion} tabIndex={-1} aria-label="当前待处理"><h2>当前待处理 · 截至现在</h2><p>以下事项不受上方历史期间筛选。处理后返回保留原期间，重新核对最新结果。</p>{report && <p>目前全部有效未收款：<strong>{dashboardMoney(report.dashboard.currentAllOutstandingMinor)}</strong>，包含历史遗留；查询时间 {beijingUpdatedAt(report.asOf)}（北京时间）。</p>}{bootstrap && <StaffTodoPanel key={authKey} shortcutHost={todoShortcut} onShortcut={() => { todoRegion.current?.focus(); todoRegion.current?.scrollIntoView({block:"start"}) }} api={api} bootstrap={bootstrap} onNavigate={onNavigate} onLoginRequired={onLoginRequired}/>}</section>
   </div>
 }

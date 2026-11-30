@@ -78,7 +78,7 @@ export async function readOperatingDashboard(tx: ScopedTransaction, period: stri
     sources:{rows:filtered.slice(page*pageSize,(page+1)*pageSize),page,pageSize,total:filtered.length,hasMore:(page+1)*pageSize<filtered.length},
   }
 }
-const labels:Record<string,string>={ordinary_order:'普通订单',admission_package:'活动报名套餐',meal_package:'活动加餐套餐',single_dish:'活动单点',legacy_activity:'旧活动报名',unassigned:'归属待核对',goods:'普通订单商品成本',activity_goods:'活动商品成本',provider_fee:'支付手续费',inventory_loss:'独立库存损耗',activity_remake:'活动补做成本',rent:'租金',personnel:'人工',operating_labor:'临时用工',utilities:'水电',marketing:'营销',miscellaneous:'其他费用',performer:'演出人员',band:'乐队'}
+const labels:Record<string,string>={manual_income:'财务补录收入',manual_cost:'财务补录成本',ordinary_order:'普通订单',admission_package:'活动报名套餐',meal_package:'活动加餐套餐',single_dish:'活动单点',legacy_activity:'旧活动报名',unassigned:'归属待核对',goods:'普通订单商品成本',activity_goods:'活动商品成本',provider_fee:'支付手续费',inventory_loss:'独立库存损耗',activity_remake:'活动补做成本',rent:'租金',personnel:'人工',operating_labor:'临时用工',utilities:'水电',marketing:'营销',miscellaneous:'其他费用',performer:'演出人员',band:'乐队'}
 function sourceRowsForDisplay(rows:OperatingDashboardSource[]):OperatingDashboardSource[] {
   const combined=new Map<string,OperatingDashboardSource>()
   for(const source of rows){
@@ -155,6 +155,12 @@ const sourceCtes = `
         CASE WHEN entry_type='refund' THEN '成功退款归原购买日' ELSE '已收款归原购买日' END label,
         purchase_date business_date,occurred_at,amount,original_amount,0 missing
         FROM money_sources WHERE entry_type IN('payment','refund') AND purchase_date BETWEEN $3::date AND $4::date
+      UNION ALL
+      SELECT e.id::text,p.kind,'manual_'||p.kind,'finance_manual',e.id::text,p.name,
+        e.business_date,e.created_at,e.amount_minor,e.amount_minor,0
+        FROM mbox.finance_manual_entries e JOIN mbox.finance_manual_projects p
+          ON (p.tenant_id,p.store_id,p.id)=(e.tenant_id,e.store_id,e.project_id)
+        WHERE e.tenant_id=$1 AND e.store_id=$2 AND $5='CNY' AND e.business_date BETWEEN $3::date AND $4::date
       UNION ALL
       SELECT id,'income','unassigned',source_type,public_id,'缺少原购买归属或调整分类',NULL,occurred_at,NULL,original_amount,1
         FROM money_sources WHERE (purchase_date IS NULL OR entry_type='adjustment')

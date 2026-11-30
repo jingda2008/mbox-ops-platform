@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page profile-page" style="padding-bottom: calc(98rpx + {{customTabBarHeight || 50}}px)">
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取会员与权益" />
   <view wx:elif="{{error}}" class="profile-load-error">
@@ -229,3 +233,6 @@
 </view>
 
 <launch-popup />
+
+<!-- End default language -->
+</block>

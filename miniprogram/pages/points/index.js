@@ -51,7 +51,9 @@ Page({
     processing: [],
   },
 
-  onShow() { this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.load() },
   onHide() { this.clearMemberRead() },
   onUnload() { this.clearMemberRead() },
   clearMemberRead() {

@@ -1,3 +1,8 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<import src="./localized.wxml"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page order-page" style="height: calc(100vh - {{customTabBarHeight || 50}}px)">
   <scroll-view scroll-y enhanced show-scrollbar="{{false}}" scroll-into-view="{{menuScrollTarget}}" class="order-scroll">
     <view class="order-scroll__content">
@@ -364,7 +369,9 @@
 
 <launch-popup />
 
-<template name="menuTicketCard">
+
+<!-- End default language -->
+</block><template name="menuTicketCard">
   <navigator class="product-row ticket-row" hover-class="product-row--pressed" url="/pages/table-tickets/index?id={{ticket.id}}" aria-label="{{ticket.name}}，{{ticket.price}}一桌，查看详情">
     <view class="product-media {{ticket.cover ? '' : 'ticket-cover-default'}}">
       <image wx:if="{{ticket.cover}}" src="{{ticket.cover}}" mode="aspectFill" lazy-load data-id="{{ticket.id}}" data-cover="{{ticket.cover}}" binderror="ticketCoverFailed" />

@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page service-page">
   <view class="service-head"><text class="eyebrow">{{tableCode}} · 桌台服务</text><text class="service-title">需要我们做什么？</text><text class="service-copy">常用需求一点即达；已经提交的相同需求无需重复发送。</text></view>
   <view wx:if="{{error}}" class="error-banner">{{error}}</view><view wx:if="{{success}}" class="success-banner">{{success}}</view>
@@ -15,3 +19,6 @@
   </view>
   <button class="secondary-button status-link" bindtap="openStatus">查看服务进展</button>
 </view>
+
+<!-- End default language -->
+</block>

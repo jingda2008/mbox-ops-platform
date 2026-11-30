@@ -45,6 +45,7 @@ function popupProducts(products) {
 }
 
 Component({
+  properties: { uiLabels: Object, uiProducts: Object, uiNames: Object, },
  data: { visible: false, popup: null, currentIndex: 0, posterWidth: 310, posterHeight: 232.5 },
  pageLifetimes: { show() { this.loadPopup() }, resize(event) { this.updatePosterSize(event.size.windowWidth) }, hide() { this.setData({ visible: false }); this.generation = (this.generation || 0) + 1 } },
  lifetimes: { detached() { this.generation = (this.generation || 0) + 1 } },

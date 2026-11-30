@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page complaint-page">
   <view class="complaint-route">{{tableCode ? tableCode + ' · ' : ''}}反馈由值班负责人跟进</view>
   <view wx:if="{{error}}" class="error-banner">{{error}}</view>
@@ -17,3 +21,6 @@
   </view>
   <view class="complaint-policy"><text>值班负责人会尽快到桌沟通；为保护每位员工隐私，本页不展示内部处理记录。</text></view>
 </view>
+
+<!-- End default language -->
+</block>

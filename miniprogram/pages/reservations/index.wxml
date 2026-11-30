@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page reservations-page" style="padding-bottom: calc(98rpx + {{customTabBarHeight || 50}}px)">
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取本人预约" />
   <block wx:else>
@@ -97,3 +101,6 @@
 </view>
 
 <launch-popup />
+
+<!-- End default language -->
+</block>

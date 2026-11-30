@@ -77,7 +77,9 @@ Page({
     })
     this.load()
   },
-  onShow() { enablePublicShareMenu() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     enablePublicShareMenu() },
 
   onShareAppMessage() {
     return publicSharePayload({

@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page">
   <view class="top-band">
     <view class="brand-row"><view><text class="eyebrow">{{historyMode ? '本人在各桌的订单' : '当前桌台'}}</text><text class="account-table">{{historyMode ? '我的订单' : tableCode + ' 桌账单'}}</text></view><text wx:if="{{historyMode && !loading && !readFailed}}" class="history-refresh-hint">下拉刷新</text></view>
@@ -64,3 +68,6 @@
     </view>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

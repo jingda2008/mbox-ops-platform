@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page points-page">
   <view class="points-head">
     <text class="eyebrow">M-BOX 会员</text>
@@ -54,3 +58,6 @@
     <view wx:if="{{membership && (tab === 'points' ? hasPoints : hasGrowth)}}" class="ledger-note"><text>记录说明</text><text>退款、到期、补发、调整和兑换返还会分别显示。如对积分有疑问，请联系门店协助核对。</text></view>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

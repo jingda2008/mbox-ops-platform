@@ -12,7 +12,9 @@ function view(data) {
 }
 Page({
   data: { loading: true, loaded: false, busy: false, error: '', message: '', revision: 'none', notices: [], channels: [], selectedNotice: null, selectedChannels: [], jointSelected: false, acknowledged: false, canSubmit: false },
-  onShow() { this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.load() },
   onHide() { this.generation = (this.generation || 0) + 1 },
   onUnload() { this.generation = (this.generation || 0) + 1 },
   async load() {

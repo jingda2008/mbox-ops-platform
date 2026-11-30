@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page contact-page">
   <text class="contact-title">联系偏好</text><text class="contact-copy">是否接收活动信息由你决定，不影响会员、卡券和正常点单。</text>
   <button class="contact-button stop" disabled="{{busy}}" bindtap="stopAll">停止全部营销联系</button>
@@ -22,3 +26,6 @@
     </view>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

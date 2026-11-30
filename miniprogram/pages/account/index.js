@@ -59,7 +59,9 @@ Page({
     this.setData({ tableCode: getTableSession().tableCode, isDevelopment: getRuntimeConfig().isDevelopment })
   },
 
-  onShow() { this.loadData() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.loadData() },
   onHide() {
     this.invalidateTableRequests()
   },
@@ -127,9 +129,9 @@ Page({
     try {
       await revokeOrderCallContact(id)
       this.setData({orders: this.data.orders.map(order => order.publicId === id ? Object.assign({}, order, {canRevokeCallContact:false}) : order)})
-      wx.showToast({title:'本单联系电话已删除',icon:'none'})
+      ;(this.dialogs || wx).showToast({title:'本单联系电话已删除',icon:'none'})
     } catch (error) {
-      wx.showToast({title:customerErrorMessage(error,'暂时无法撤回，请重试'),icon:'none'})
+      ;(this.dialogs || wx).showToast({title:customerErrorMessage(error,'暂时无法撤回，请重试'),icon:'none'})
     }
   },
   loadMoreHistory() {
@@ -212,6 +214,8 @@ Page({
           ? order.sourceText.trim() : '点单来源待确认',
         items: (order.items || []).map((item, index) => ({
           key: item.id || `${order.publicId}:${item.productId}:${index}`,
+          productId: item.productId,
+          components: item.components,
           name: item.name,
           quantity: item.quantity,
           pointsDiscount: order.points?.state === 'consumed' && item.pointsDiscountMinor > 0 ? money(item.pointsDiscountMinor) : '',

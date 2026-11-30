@@ -32,7 +32,9 @@ function detail(row, payment) {
 Page({
   data: { id: '', loading: true, loadingMore: false, error: '', rows: [], selected: null, nextCursor: null },
   onLoad(options) { this.setData({id: options.id || ''}) },
-  onShow() { return this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     return this.load() },
   onHide() {
     this.generation = (this.generation || 0) + 1
     this.setData({rows: [], selected: null, nextCursor: null, error: '', loading: true, loadingMore: false})

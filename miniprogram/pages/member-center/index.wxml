@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page member-center-page">
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取会员中心" />
   <view wx:elif="{{error}}" class="error-banner"><text>{{error}}</text><button bindtap="load">重新读取</button></view>
@@ -76,3 +80,6 @@
     </view>
   </view>
 </view>
+
+<!-- End default language -->
+</block>

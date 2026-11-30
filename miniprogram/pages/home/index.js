@@ -185,6 +185,7 @@ Page({
   },
 
   onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this)
     this.transferFundingPrompt = null; if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/home/index') } enablePublicShareMenu(); this.loadData() },
   onHide() { this.stopWaitingPoll(); this.invalidateTableRequests() },
   onUnload() { this.stopWaitingPoll(); this.invalidateTableRequests() },
@@ -320,7 +321,7 @@ Page({
         const promptKey = String(session.cartScope) + ':' + session.prepayment.locationVersion
         if (this.transferFundingPrompt !== promptKey) {
           this.transferFundingPrompt = promptKey
-          wx.showModal({ title: '转台补款提醒', content: '已转至 ' + (session.table && session.table.code || '') + '，还需补足 ¥' + (session.prepayment.initialFundingRequiredMinor / 100).toFixed(2) + '。补款继续作为本桌点单额度。', confirmText: '查看补款', success: result => { if (result.confirm && this.isCurrentTableRequest(tableRequest)) wx.switchTab({ url: '/pages/order/index' }) } })
+          ;(this.dialogs || wx).showModal({ title: '转台补款提醒', content: '已转至 ' + (session.table && session.table.code || '') + '，还需补足 ¥' + (session.prepayment.initialFundingRequiredMinor / 100).toFixed(2) + '。补款继续作为本桌点单额度。', confirmText: '查看补款', success: result => { if (result.confirm && this.isCurrentTableRequest(tableRequest)) wx.switchTab({ url: '/pages/order/index' }) } })
         }
       }
       if (waiting || active) this.scheduleWaitingPoll(tableRequest)
@@ -345,7 +346,7 @@ Page({
   openTonightSchedule() {
     const performance = this.data.performance
     if (!performance || !(performance.schedules && performance.schedules.length)) {
-      wx.showToast({ title: '今晚暂无演出安排', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '今晚暂无演出安排', icon: 'none' })
       return
     }
     this.setData({ performancePanel: 'tonight' })
@@ -383,7 +384,7 @@ Page({
     if (!activity || !activity.publicId) return
     if (!this.data.membership) {
       if (!this.data.membershipTerms) {
-        wx.showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
+        ;(this.dialogs || wx).showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
         return
       }
       this.setData({
@@ -441,7 +442,7 @@ Page({
   },
 
   remindMembershipInviteAgreement() {
-    wx.showToast({ title: '请先勾选同意协议', icon: 'none' })
+    ;(this.dialogs || wx).showToast({ title: '请先勾选同意协议', icon: 'none' })
   },
 
   showMembershipTerms() {
@@ -462,12 +463,12 @@ Page({
     }
     const terms = this.data.membershipTerms
     if (!terms) {
-      wx.showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
       return
     }
     const authorization = readWechatPhoneAuthorization(event)
     if (!authorization.code) {
-      wx.showToast({ title: authorization.message, icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: authorization.message, icon: 'none' })
       return
     }
     this.setData({ membershipInviteBusy: true, error: '' })
@@ -482,13 +483,13 @@ Page({
         membershipInviteAgreed: false,
         pendingActivityId: '',
       })
-      wx.showToast({ title: '入会成功', icon: 'success' })
+      ;(this.dialogs || wx).showToast({ title: '入会成功', icon: 'success' })
       if (pendingActivityId) {
         wx.navigateTo({ url: `/pages/community-detail/index?id=${encodeURIComponent(pendingActivityId)}` })
       }
     } catch (error) {
       this.setData({ error: customerErrorMessage(error, '入会暂时没有完成') })
-      wx.showToast({ title: customerErrorMessage(error, '入会未完成'), icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: customerErrorMessage(error, '入会未完成'), icon: 'none' })
     } finally {
       this.setData({ membershipInviteBusy: false })
     }

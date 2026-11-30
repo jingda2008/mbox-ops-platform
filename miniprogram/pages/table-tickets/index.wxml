@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page">
   <button wx:if="{{originalOrder && !selected && !historyFirst}}" class="primary-button" bindtap="viewOriginalOrder">查看原单</button>
   <view wx:if="{{!historyFirst && !catalogLoading && !catalogError && (offerMissing || !offers.length)}}" class="sheet ticket-unavailable">
@@ -179,3 +183,6 @@
   <navigator wx:if="{{historyFirst}}" class="sheet browse-link" url="/pages/table-tickets/index">查看可选场次 ›</navigator>
   <view wx:if="{{error && (!selected || mine.length)}}" class="error-banner" role="alert">{{error}}</view><button class="refresh" bindtap="retryRead" disabled="{{busy}}">刷新</button>
 </view>
+
+<!-- End default language -->
+</block>

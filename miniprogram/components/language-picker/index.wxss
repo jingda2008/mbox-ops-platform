@@ -1,0 +1,7 @@
+:host { display: block; flex: none; }
+.touch-target { display: flex; align-items: center; min-height: 44px; }
+.language-control { display: flex; align-items: center; gap: 10rpx; padding: 9rpx 16rpx; border: 1rpx solid rgba(238,223,189,.48); border-radius: 30rpx; color: #f7ebd0; font-size: 23rpx; line-height: 1.4; white-space: nowrap; }
+.globe { position: relative; width: 23rpx; height: 23rpx; border: 1px solid currentColor; border-radius: 50%; box-sizing: border-box; }
+.meridian { position: absolute; top: 0; bottom: 0; left: 21%; right: 21%; border-left: 1rpx solid currentColor; border-right: 1rpx solid currentColor; border-radius: 50%; }
+.equator { position: absolute; left: 0; right: 0; top: 47%; border-top: 1rpx solid currentColor; }
+.chevron { width: 8rpx; height: 8rpx; margin: -4rpx 1rpx 0 2rpx; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg); }

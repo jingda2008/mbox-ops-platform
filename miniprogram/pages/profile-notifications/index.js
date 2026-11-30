@@ -18,7 +18,9 @@ const TITLE_NAMES = {
 
 Page({
   data: { loading: true, error: '', options: [], official: null, saving: false },
-  onShow() { this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.load() },
   onHide() { this.loadGeneration = (this.loadGeneration || 0) + 1 },
   onUnload() { this.loadGeneration = (this.loadGeneration || 0) + 1 },
 

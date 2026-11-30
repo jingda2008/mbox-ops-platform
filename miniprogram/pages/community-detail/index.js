@@ -596,7 +596,9 @@ Page({
     // New reads and pre-submit continuations are invalidated independently.
     if (!this.data.busy) this.setData({ membership: null, registration: null, registrations: [], serviceCode: null, serviceError: '', loyaltyBenefits: [], membershipInviteBusy: false })
   },
-  onShow() { this.pageVisible = true; enablePublicShareMenu(); if (!this.data.busy) this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.pageVisible = true; enablePublicShareMenu(); if (!this.data.busy) this.load() },
 
   activitySharePayload() {
     const activity = this.data.activity
@@ -810,7 +812,7 @@ Page({
   async openMembershipInvite() {
     if (this.data.membership) return
     if (this.data.memberAccessRequested) {
-      if (!this.data.membershipTerms || !this.data.membershipTerms.title) wx.showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
+      if (!this.data.membershipTerms || !this.data.membershipTerms.title) (this.dialogs || wx).showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
       else this.setData({ membershipInviteVisible: true, membershipInviteAgreed: false, error: '' })
       return
     }
@@ -824,7 +826,7 @@ Page({
   },
 
   remindMembershipInviteAgreement() {
-    wx.showToast({ title: '请先勾选同意会员协议', icon: 'none' })
+    ;(this.dialogs || wx).showToast({ title: '请先勾选同意会员协议', icon: 'none' })
   },
 
   showMembershipTerms() {
@@ -838,12 +840,12 @@ Page({
     if (!this.data.membershipInviteAgreed) return this.remindMembershipInviteAgreement()
     const terms = this.data.membershipTerms
     if (!terms) {
-      wx.showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
       return
     }
     const authorization = readWechatPhoneAuthorization(event)
     if (!authorization.code) {
-      wx.showToast({ title: authorization.message, icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: authorization.message, icon: 'none' })
       return
     }
     const generation = this.pageGeneration || 0
@@ -858,12 +860,12 @@ Page({
         membershipInviteAgreed: false,
         membershipInviteBusy: false,
       })
-      wx.showToast({ title: '入会成功', icon: 'success' })
+      ;(this.dialogs || wx).showToast({ title: '入会成功', icon: 'success' })
       await this.load()
     } catch (error) {
       if (generation !== (this.pageGeneration || 0)) return
       this.setData({ membershipInviteBusy: false, error: customerErrorMessage(error, '入会暂时没有完成') })
-      wx.showToast({ title: customerErrorMessage(error, '入会未完成'), icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: customerErrorMessage(error, '入会未完成'), icon: 'none' })
     }
   },
 
@@ -908,7 +910,7 @@ Page({
     const currentScope = this.registrationOperation(registration).current
     this._refundConfirmPending = true
     const generation = this.pageGeneration || 0
-    const confirmed = await new Promise(resolve => wx.showModal({ title: registration.hasUnconfirmedRefundAttempt ? '核对原退订申请' : '申请整份退订', content: registration.hasUnconfirmedRefundAttempt ? '查看上次退订申请的进度。' : '将申请退订当前这一份订单。提交后由门店审核并原路退款；已使用权益或有关联加购时，请先联系门店处理。提交申请不代表退款已到账。', confirmText: registration.hasUnconfirmedRefundAttempt ? '核对原申请' : '提交申请', success: result => resolve(result.confirm), fail: () => resolve(false) }))
+    const confirmed = await new Promise(resolve => (this.dialogs || wx).showModal({ title: registration.hasUnconfirmedRefundAttempt ? '核对原退订申请' : '申请整份退订', content: registration.hasUnconfirmedRefundAttempt ? '查看上次退订申请的进度。' : '将申请退订当前这一份订单。提交后由门店审核并原路退款；已使用权益或有关联加购时，请先联系门店处理。提交申请不代表退款已到账。', confirmText: registration.hasUnconfirmedRefundAttempt ? '核对原申请' : '提交申请', success: result => resolve(result.confirm), fail: () => resolve(false) }))
     this._refundConfirmPending = false
     if (!confirmed || !currentScope() || generation !== (this.pageGeneration || 0) || this.data.busy || !this.data.registration || this.data.registration.publicId !== registration.publicId) return
     this.setData({ busy: true, error: '', success: '' })
@@ -1471,13 +1473,13 @@ Page({
     // server creates the registration; only show a chooser when there is a
     // genuine payment decision such as optional deposit versus no prepayment.
     if (options.length === 1) return options[0]
-    return new Promise((resolve) => wx.showActionSheet({
+    return new Promise((resolve) => (this.dialogs || wx).showActionSheet({
       itemList: options.map((option) => option.label), success: (result) => resolve(options[result.tapIndex] || null), fail: () => resolve(null),
     }))
   },
 
   confirmPayment(content) {
-    return new Promise((resolve) => wx.showModal({ title: '确认本次报名', content, confirmText: '继续', success: (result) => resolve(result.confirm), fail: () => resolve(false) }))
+    return new Promise((resolve) => (this.dialogs || wx).showModal({ title: '确认本次报名', content, confirmText: '继续', success: (result) => resolve(result.confirm), fail: () => resolve(false) }))
   },
 
   showRegistrationOutcome(registration) {
@@ -1492,7 +1494,7 @@ Page({
           ? '你已进入候补名单。我们会按报名时间依次安排；当前无需付款。'
           : registration.stateGuide || '报名状态已更新，可在“我的活动”中查看。'
     const title = status === 'confirmed' ? '报名成功' : status === 'waitlisted' ? '已加入候补' : '报名状态已更新'
-    return new Promise((resolve) => wx.showModal({
+    return new Promise((resolve) => (this.dialogs || wx).showModal({
       title,
       content,
       confirmText: '查看报名',
@@ -1728,7 +1730,7 @@ Page({
     if (!registration.canCancelDirectly) return this.showCancellationHelp()
     const currentScope = this.registrationOperation(registration).current
     this._cancelConfirmPending = true
-    const confirmed = await new Promise((resolve) => wx.showModal({ title: '取消报名', content: '仅未付款且仍可取消的报名会释放名额。确认取消吗？', confirmColor: '#873e30', success: (result) => resolve(result.confirm), fail: () => resolve(false) }))
+    const confirmed = await new Promise((resolve) => (this.dialogs || wx).showModal({ title: '取消报名', content: '仅未付款且仍可取消的报名会释放名额。确认取消吗？', confirmColor: '#873e30', success: (result) => resolve(result.confirm), fail: () => resolve(false) }))
     this._cancelConfirmPending = false
     if (!confirmed || !currentScope() || this.data.busy) return
     const reason = '顾客在小程序主动取消未付款报名'
@@ -1769,7 +1771,7 @@ Page({
 
   showCancellationHelp() {
     const contact = this.data.activity.contactInstructions || '请联系活动负责人核对。'
-    wx.showModal({ title: '取消与退款说明', content: `${this.data.registration && this.data.registration.refundGuidance || '请联系门店核对本份报名及退款安排。'}${contact}`, showCancel: false })
+    ;(this.dialogs || wx).showModal({ title: '取消与退款说明', content: `${this.data.registration && this.data.registration.refundGuidance || '请联系门店核对本份报名及退款安排。'}${contact}`, showCancel: false })
   },
 
   clearRegistrationAttempt(activityPublicId) {

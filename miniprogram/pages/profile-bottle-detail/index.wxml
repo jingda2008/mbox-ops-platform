@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page custody-page">
   <view wx:if="{{loading}}" class="custody-empty">正在读取存酒单…</view>
   <view wx:if="{{error}}" class="custody-error"><text>{{error}}</text><button class="custody-button" bindtap="load">重新读取</button><button class="custody-link" bindtap="openMembership">返回会员中心</button></view>
@@ -32,3 +36,6 @@
     <view class="custody-note">到店取酒请联系工作人员，并按门店流程完成核验。页面时间均为北京时间。</view>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

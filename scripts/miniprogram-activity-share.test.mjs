@@ -109,6 +109,7 @@ async function loadMiniProgramApp() {
   const context = {
     module: { exports: {} }, exports: {},
     require(specifier) { if (specifier === './format') return actualMiniFormat;
+      if (specifier === './utils/language') return { restore() {} }
       if (specifier === './config/index') return { getRuntimeConfig: () => ({ isDevelopment: false }) }
       if (specifier === './utils/session') return { applyLaunchSession: () => ({}) }
       if (specifier === './utils/auth') return {

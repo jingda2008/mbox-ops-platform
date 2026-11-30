@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page">
   <view class="top-band song-band">
     <view class="brand-row"><view><text class="eyebrow">{{tableCode}} · 今晚演出</text><text class="song-title">现场点歌</text></view></view>
@@ -23,3 +27,6 @@
     <view class="warning payment-boundary">提交点歌时无需付款。能否安排、是否收费和具体金额，请与现场工作人员确认。</view>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page notifications-page">
   <text class="notification-note">提醒可随时关闭，点单和预约照常使用。</text>
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取提醒设置" />
@@ -25,3 +29,6 @@
     <state-panel wx:elif="{{!error}}" type="empty" title="暂无可订阅的提醒" />
   </block>
 </view>
+
+<!-- End default language -->
+</block>

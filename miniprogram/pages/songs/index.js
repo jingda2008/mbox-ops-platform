@@ -26,7 +26,9 @@ Page({
     this.refreshTable()
   },
 
-  onShow() { this.refreshTable(); this.loadData() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.refreshTable(); this.loadData() },
   onHide() { this.invalidateRequests() },
   onUnload() { this.invalidateRequests() },
   ensureGuard() { if (!this.requestGuard) this.requestGuard = createTableRequestGuard(() => tableRequestScope(getTableSession())); return this.requestGuard },

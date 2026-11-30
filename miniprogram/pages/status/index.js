@@ -58,7 +58,9 @@ Page({
     this.ensureTableRequestGuard()
     this.setData({ tableCode: getTableSession().tableCode, isDevelopment: getRuntimeConfig().isDevelopment })
   },
-  onShow() { this.loadData(); this.startPolling() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.loadData(); this.startPolling() },
   onHide() { this.invalidateTableRequests(); this.stopPolling() },
   onUnload() { this.invalidateTableRequests(); this.stopPolling() },
   onPullDownRefresh() { this.loadData().finally(() => wx.stopPullDownRefresh()) },

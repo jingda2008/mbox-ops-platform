@@ -767,7 +767,7 @@ Page({
       const proposal=await getAssistedPointsProposal()
       if(!this.isCurrentTableRequest(guard))return
       this.setData({assistedPointsProposal:proposal})
-      if(event && !proposal)wx.showToast({title:'本桌暂无待确认代点单',icon:'none'})
+      if(event && !proposal)(this.dialogs || wx).showToast({title:'本桌暂无待确认代点单',icon:'none'})
     }catch(e){if(event && this.isCurrentTableRequest(guard))this.setData({error:customerErrorMessage(e,'暂时无法查看这笔代点单，请联系服务员')})}
   },
   async adoptStaffPoints(){
@@ -833,9 +833,9 @@ Page({
     const id=event.currentTarget.dataset.id,row=(this.data.tabPoints||[]).find(r=>r.id===id)
     if(!row)return
     this.setData({busy:true})
-    const answer=await new Promise(resolve=>wx.showModal({title:'确认原挂桌单用分',content:'使用 '+row.points+' 分结算原单，抵分后菜款 ¥'+((row.dueMinor-row.points*100)/100).toFixed(2)+'。已授权共享的本桌预收余额会优先结算剩余菜款。',success:resolve,fail:()=>resolve({confirm:false})}))
+    const answer=await new Promise(resolve=>(this.dialogs || wx).showModal({title:'确认原挂桌单用分',content:'使用 '+row.points+' 分结算原单，抵分后菜款 ¥'+((row.dueMinor-row.points*100)/100).toFixed(2)+'。已授权共享的本桌预收余额会优先结算剩余菜款。',success:resolve,fail:()=>resolve({confirm:false})}))
     if(!answer.confirm){this.setData({busy:false});return}
-    try{await confirmTabPoints(id);await this.readTabPoints();wx.showToast({title:'已记入原单'})}catch(e){this.setData({error:customerErrorMessage(e,'请联系服务员核对这笔餐单的积分抵扣结果')})}finally{this.setData({busy:false})}
+    try{await confirmTabPoints(id);await this.readTabPoints();(this.dialogs || wx).showToast({title:'已记入原单'})}catch(e){this.setData({error:customerErrorMessage(e,'请联系服务员核对这笔餐单的积分抵扣结果')})}finally{this.setData({busy:false})}
   },
   showTableTransfer(message) {
     this.invalidateTableRequests()
@@ -850,6 +850,7 @@ Page({
       recommendationQuestionVisible: false, menuUpdatePending: false, detailProduct: null, checkoutMemberInviteVisible: false, error: '', success: '' })
   },
   async onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this)
     if (this.stopTransferObserver) this.stopTransferObserver()
     this.stopTransferObserver = observeTransfers(message => this.showTableTransfer(message))
     const preparing = this.preparePage()
@@ -1620,7 +1621,9 @@ Page({
         || category.childCode === this.data.selectedSubcategory
       if (!topCategoryMatches || !subcategoryMatches) return false
       if (!search) return true
-      return [item.name, item.description, item.includedText].concat(item.aliases || [], item.tasteLabels || []).join(' ').toLowerCase().includes(search)
+      const entry = this.data.uiProducts && this.data.uiProducts[item.productId]
+      const translatedName = entry && entry[0] === item.name ? entry[1] : ''
+      return [item.name, translatedName, item.description, item.includedText].concat(item.aliases || [], item.tasteLabels || []).join(' ').toLowerCase().includes(search)
     })
     const visibleTickets = (this.ticketMenuRows || []).filter(ticket => {
       const inTicketCategory = this.data.selectedCategory === this.data.ticketCategoryCode
@@ -1722,7 +1725,7 @@ Page({
         }).catch(() => {})
       }
       if (!recommendations.length && recommendationIntent !== 'initial') {
-        wx.showToast({
+        ;(this.dialogs || wx).showToast({
           title: keepCurrentRecommendations ? '这桌合适的组合已看过' : '暂时没有合适的组合',
           icon: 'none',
         })
@@ -1824,7 +1827,7 @@ Page({
     const productId = event.currentTarget.dataset.id
     const product = this.data.products.find((item) => item.productId === productId)
     if (!product || !product.available) {
-      wx.showToast({ title: '这款商品当前暂不可点', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '这款商品当前暂不可点', icon: 'none' })
       return
     }
     if(product.productKind==='bundle'&&(product.bundleChoiceGroups||[]).length){
@@ -1967,7 +1970,7 @@ Page({
       { code: 'dislike', label: '不喜欢这个', persistent: true },
       { code: 'allergy_or_cannot_consume', label: '过敏或不能饮用', persistent: true },
     ]
-    const selectedIndex = await new Promise((resolve) => wx.showActionSheet({
+    const selectedIndex = await new Promise((resolve) => (this.dialogs || wx).showActionSheet({
       itemList: reasonOptions.map((item) => item.label),
       success: (result) => resolve(result.tapIndex),
       fail: () => resolve(-1),
@@ -1976,7 +1979,7 @@ Page({
     const selectedReason = reasonOptions[selectedIndex]
     if (!selectedReason) return
     if (selectedReason.persistent) {
-      const confirmed = await new Promise((resolve) => wx.showModal({
+      const confirmed = await new Promise((resolve) => (this.dialogs || wx).showModal({
         title: '保存为我的长期限制？',
         content: selectedReason.code === 'allergy_or_cannot_consume'
           ? `以后不会再向您推荐“${current.name}”。请注意：这不是医疗过敏档案，点单时仍需主动核对成分。`
@@ -2025,7 +2028,7 @@ Page({
     const delta = Number(event.currentTarget.dataset.delta)
     const product = this.data.products.find((item) => item.productId === productId)
     if (delta > 0 && (!product || !product.available)) {
-      wx.showToast({ title: '这款商品当前暂不可点', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '这款商品当前暂不可点', icon: 'none' })
       return
     }
     if(delta>0&&product&&product.productKind==='bundle'){
@@ -2104,7 +2107,7 @@ Page({
       this.setData({ table, tableCode: location.tableCode })
       if (credit && credit.locationVersion > 0 && credit.initialFundingRequiredMinor > 0 && this.transferFundingPrompt !== stored.cartScope + ':' + credit.locationVersion) {
         this.transferFundingPrompt = stored.cartScope + ':' + credit.locationVersion
-        wx.showModal({ title: '转台补款提醒', content: '当前桌位 ' + credit.tableCode + '，还需补足 ¥' + (credit.initialFundingRequiredMinor / 100).toFixed(2) + '。补款可继续抵扣商品。', confirmText: '核对补款', success: () => {} })
+        ;(this.dialogs || wx).showModal({ title: '转台补款提醒', content: '当前桌位 ' + credit.tableCode + '，还需补足 ¥' + (credit.initialFundingRequiredMinor / 100).toFixed(2) + '。补款可继续抵扣商品。', confirmText: '核对补款', success: () => {} })
       }
     }
     const serverTotal = sharedCart && Number(sharedCart.totalAmountMinor)
@@ -2220,7 +2223,7 @@ Page({
     const tableRequest = Object.assign({}, currentRequest)
     const expectedGeneration = this.data.cartGeneration
     const expectedVersion = this.data.cartVersion
-    const confirmed = await new Promise((resolve) => wx.showModal({
+    const confirmed = await new Promise((resolve) => (this.dialogs || wx).showModal({
       title: '清空本桌购物车？',
       content: '同桌顾客当前加入的商品都会被移除；已提交的订单不会受影响。',
       confirmText: '清空',
@@ -2244,7 +2247,7 @@ Page({
       )
       if (!writeGuard.isCurrentWrite(write)) return
       this.updateCart(sharedCartView(sharedCart, this.data.products), sharedCart)
-      wx.showToast({ title: '已清空本桌购物车', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '已清空本桌购物车', icon: 'none' })
     } catch (error) {
       if (!writeGuard.isCurrentWrite(write)) return
       if (error && error.code === 'WECHAT_IDENTITY_REQUIRED') {
@@ -2281,7 +2284,7 @@ Page({
       )
       if (!writeGuard.isCurrentWrite(write)) return
       this.updateCart(sharedCartView(sharedCart,this.data.products),sharedCart)
-      wx.showToast({ title:'已移除这件商品',icon:'none' })
+      ;(this.dialogs || wx).showToast({ title:'已移除这件商品',icon:'none' })
     } catch (error) {
       if (!writeGuard.isCurrentWrite(write)) return
       if (error&&error.code==='SHARED_CART_VERSION_CONFLICT') {
@@ -2409,7 +2412,7 @@ Page({
       if (!result || !result.membership) throw new Error('暂时无法确认会员状态，请重试')
       reportCheckoutChoice(this.membershipInviteScene,'joined')
       this.setData({membershipStatus:'member'})
-      wx.showToast({title:'已加入会员',icon:'success'})
+      ;(this.dialogs || wx).showToast({title:'已加入会员',icon:'success'})
       await this.resumeAfterMembershipInvite()
     } catch (error) {
       if (this.isCurrentTableRequest(request)) this.setData({
@@ -2619,7 +2622,7 @@ Page({
         const payable = this.data.couponQuote ? this.data.couponQuote.payableMinor : this.data.cart.reduce((sum, item) => sum + item.subtotalAmountMinor, 0)
         const required = Math.max(credit.initialFundingRequiredMinor || 0, payable + (credit.pendingOrderDueMinor || 0) - credit.availableMinor, 0)
         if (required > 0) {
-          const confirmed = await new Promise(resolve => wx.showModal({ title: '补足后完成点单', content: '本桌额度还差 ¥' + (required / 100).toFixed(2) + '。确认后补款供本桌共同点单抵扣，未消费余额按原付款处理。', confirmText: '确认补款', success: result => resolve(!!result.confirm), fail: () => resolve(false) }))
+          const confirmed = await new Promise(resolve => (this.dialogs || wx).showModal({ title: '补足后完成点单', content: '本桌额度还差 ¥' + (required / 100).toFixed(2) + '。确认后补款供本桌共同点单抵扣，未消费余额按原付款处理。', confirmText: '确认补款', success: result => resolve(!!result.confirm), fail: () => resolve(false) }))
           if (!this.isCurrentTableRequest(tableRequest) || !confirmed) return
           if (!this.checkoutDraftMatches(reviewedDraft)) { this.setData({ error: '桌位或购物车已变化，请重新核对。' }); return }
           this.setData({ prepaymentAmount: (required / 100).toFixed(2), prepaymentConsent: true })
@@ -2835,7 +2838,7 @@ Page({
       this.setData({ error: '同桌订单或购物车已经变化，请刷新核对后再结账。' })
       return
     }
-    const confirmed = await new Promise(resolve => wx.showModal({
+    const confirmed = await new Promise(resolve => (this.dialogs || wx).showModal({
       title: '确认继续加单？',
       content: `本桌刚提交过相同商品（订单尾号 ${conflictingOrderId.slice(-6)}）。请先核对桌账，确认这是继续加单，避免重复点单。`,
       confirmText: '继续加单', cancelText: '返回核对',

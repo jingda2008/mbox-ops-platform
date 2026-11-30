@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page history-page">
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取报名记录" />
   <block wx:else>
@@ -41,3 +45,6 @@
     </block>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

@@ -19,7 +19,9 @@ Page({
     })
   },
 
-  onShow() { this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.load() },
 
   onHide() { this.invalidatePage() },
   onUnload() { this.invalidatePage() },
@@ -71,7 +73,7 @@ Page({
   },
 
   remindAgreement() {
-    wx.showToast({ title: '请先勾选同意协议与隐私政策', icon: 'none' })
+    ;(this.dialogs || wx).showToast({ title: '请先勾选同意协议与隐私政策', icon: 'none' })
   },
 
   openPrivacy() {
@@ -92,11 +94,11 @@ Page({
       return
     }
     if (this.data.membership) {
-      wx.showToast({ title: '您已经是会员', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '您已经是会员', icon: 'none' })
       return
     }
     if (!terms) {
-      wx.showModal({
+      ;(this.dialogs || wx).showModal({
         title: '暂时无法加入',
         content: '当前入会条款尚未发布，暂不能新加入会员。点单和找回原会员不受影响。',
         showCancel: false,
@@ -107,7 +109,7 @@ Page({
     const authorization = readWechatPhoneAuthorization(event)
     if (!authorization.code) {
       this.setData({ error: authorization.message })
-      wx.showToast({ title: authorization.message, icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: authorization.message, icon: 'none' })
       return
     }
     const generation = this.pageGeneration || 0
@@ -115,7 +117,7 @@ Page({
     try {
       await enrollMembership(terms.version, this.data.acknowledgementSource, authorization.code)
       if (generation !== (this.pageGeneration || 0)) return
-      wx.showToast({ title: '入会成功', icon: 'success', duration: 1200 })
+      ;(this.dialogs || wx).showToast({ title: '入会成功', icon: 'success', duration: 1200 })
       this.enrollmentNavigationTimer = setTimeout(() => {
         if (generation !== (this.pageGeneration || 0)) return
         this.leaveEnrollment()
@@ -128,7 +130,7 @@ Page({
           ? '入会服务暂时不可用，请稍后重试或联系门店'
           : customerErrorMessage(error, '入会暂时没有完成'),
       })
-      wx.showToast({
+      ;(this.dialogs || wx).showToast({
         title: code === 'ROUTE_NOT_FOUND'
           ? '入会服务暂时不可用'
           : customerErrorMessage(error, '入会未完成'),

@@ -38,6 +38,7 @@ Page({
     this.loadComplaintOrders()
   },
   onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this)
     const scope = tableRequestScope(getTableSession())
     if (this.serviceScope !== scope) {
       this.serviceScope = scope

@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page status-page">
   <view class="status-head"><text class="eyebrow">{{tableCode}} · 桌台服务</text><text class="status-title">服务进展</text><text wx:if="{{!live && tasks.length}}" class="status-copy">上次服务记录</text></view>
   <state-panel wx:if="{{loading}}" type="loading" title="正在查看服务进展" />
@@ -14,3 +18,6 @@
     <button class="primary-button new-service" bindtap="openService">发起桌边服务</button>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

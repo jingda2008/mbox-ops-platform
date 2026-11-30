@@ -1,0 +1,27 @@
+function t(labels, text) {
+  return labels && typeof text === 'string' && typeof labels[text] === 'string' ? labels[text] : text
+}
+function product(catalog, names, labels, row) {
+  if (!row) return ''
+  var id = row.productId || row.id
+  var entry = catalog && catalog[id]
+  if (entry && entry[0] === row.name) return entry[1]
+  if (!id && names && names[row.name]) return names[row.name]
+  return id ? row.name : t(labels, row.name)
+}
+function parts(catalog, names, labels, rows, original) {
+  if (!catalog || !rows || !rows.length) return original
+  var values = []
+  for (var j = 0; j < rows.length; j++) {
+    var row = rows[j]
+    values.push(product(catalog, names, labels, row) + ' ×' + row.quantity + (row.progressText ? ' (' + t(labels, row.progressText) + ')' : ''))
+  }
+  return values.join(' · ')
+}
+function choices(names, text) {
+  if (!names || !text) return text
+  var items = text.split('、')
+  for (var j = 0; j < items.length; j++) items[j] = names[items[j]] || items[j]
+  return items.join(' · ')
+}
+module.exports = {t: t, product: product, parts: parts, choices: choices}

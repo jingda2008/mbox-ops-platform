@@ -4,7 +4,9 @@ const { presentDetail } = require('../../utils/custody')
 Page({
   data: { loading: false, loaded: false, error: '', order: null, deposits: [], collections: [], events: [] },
   onLoad(options) { this.orderId = options.id || ''; this.photoFiles = [] },
-  onShow() { if (this.previewing) { this.previewing = false; return } return this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     if (this.previewing) { this.previewing = false; return } return this.load() },
   onHide() { if (!this.previewing) this.clear() },
   onUnload() { this.clear() },
   clear() {
@@ -52,7 +54,7 @@ Page({
     if (!deposit) return
     if (!deposit.photoPath) return this.loadPhoto(id)
     this.previewing = true
-    wx.previewImage({ current: deposit.photoPath, urls: this.data.deposits.map(d => d.photoPath).filter(Boolean), fail: () => { this.previewing = false; wx.showToast({ title: '照片预览未打开，请重试', icon: 'none' }) } })
+    wx.previewImage({ current: deposit.photoPath, urls: this.data.deposits.map(d => d.photoPath).filter(Boolean), fail: () => { this.previewing = false; (this.dialogs || wx).showToast({ title: '照片预览未打开，请重试', icon: 'none' }) } })
   },
   photoFailed(event) { const id = event.currentTarget.dataset.id; this.setData({ deposits: this.data.deposits.map(d => d.id === id ? Object.assign({}, d, { photoPath: '', photoError: '照片显示失败，点击重新读取' }) : d) }) },
   openMembership() { wx.switchTab({ url: '/pages/profile/index' }) },

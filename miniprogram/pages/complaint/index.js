@@ -20,7 +20,9 @@ Page({
     this.refreshScope()
     this.setData({ tableCode: getTableSession().tableCode, isDevelopment: getRuntimeConfig().isDevelopment })
   },
-  onShow() { this.refreshScope() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.refreshScope() },
   refreshScope() {
     const scope = tableRequestScope(getTableSession())
     if (this.complaintScope !== scope) {

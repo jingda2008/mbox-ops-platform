@@ -57,6 +57,7 @@ async function loadAppModule(storage, options = {}) {
       app.globalData = Object.assign({}, definition.globalData)
     },
     require(specifier) { if (specifier === './format') return actualMiniFormat;
+      if (specifier === './utils/language') return { restore() {} }
       if (specifier === './config/index') return { getRuntimeConfig: () => production }
       if (specifier === './utils/session') return sessionContext.module.exports
       if (specifier === './utils/auth') return {

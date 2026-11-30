@@ -71,7 +71,8 @@
         <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedCategory === item.code}}" bindtap="selectCategory"><view wx:if="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
       </view>
       <view class="menu-filter-line">
-        <text wx:if="{{browseCatalogLoaded && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
+        <text wx:if="{{menuLoadingMore}}" class="menu-result-count" role="status">正在加载更多菜品</text>
+        <text wx:elif="{{browseCatalogLoaded && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
         <view class="search-box">
           <view class="menu-search-icon" aria-hidden="true"></view>
           <input value="{{searchText}}" aria-label="搜索菜品、门票或场次" placeholder="搜索菜品、门票或场次" confirm-type="search" bindinput="onSearchInput" />
@@ -148,7 +149,8 @@
         <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedCategory === item.code}}" bindtap="selectCategory"><view wx:if="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
       </view>
       <view class="menu-filter-line">
-        <text wx:if="{{orderReady && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
+        <text wx:if="{{menuLoadingMore}}" class="menu-result-count" role="status">正在加载更多菜品</text>
+        <text wx:elif="{{orderReady && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
         <view class="search-box">
           <view class="menu-search-icon" aria-hidden="true"></view>
           <input value="{{searchText}}" aria-label="搜索菜品、门票或场次" placeholder="搜索菜品、门票或场次" confirm-type="search" bindinput="onSearchInput" />

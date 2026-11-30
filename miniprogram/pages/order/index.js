@@ -291,12 +291,16 @@ function menuAvailability(item) {
   return { text: '暂不可点', detail: '当前暂不能下单' }
 }
 
-function menuProducts(items) {
+function menuProducts(items, firstPageProducts) {
+  // Pagination retains the first record for each ID. Reuse its view model only
+  // when finishing that same read, including any thumbnail fallback already shown.
+  const firstPage = firstPageProducts && new Map(firstPageProducts.map(item => [item.productId, item]))
   const {apiBaseUrl} = getRuntimeConfig()
   return (items || []).sort((left, right) => {
     if (left.productKind !== right.productKind) return left.productKind === 'bundle' ? -1 : 1
     return (left.sortOrder || 0) - (right.sortOrder || 0)
   }).map((item) => {
+    if (firstPage && firstPage.has(item.productId)) return firstPage.get(item.productId)
     const availability = menuAvailability(item)
     return Object.assign({}, item, bundleValuePresentation(item), {
       categoryName: customerCategoryName(item),
@@ -681,6 +685,7 @@ Page({
     menuImageGeneration: 0,
     browseOnly: false,
     browseCatalogLoaded: false,
+    menuLoadingMore: false,
     busy: false,
     error: '',
     success: '',
@@ -1050,17 +1055,18 @@ Page({
     this.firstScreenImages.delete(data.id)
     this.recordOrderTiming('first_screen_image', this.menuDisplayStartedAt, event.type !== 'error')
   },
-  showMenuBeforeCart(menu, request) {
+  showMenuBeforeCart(menu, request, partial = false) {
     if (request && !this.isCurrentTableRequest(request)) return
-    const products = menuProducts(menu)
-    this.menuDisplayStartedAt = Date.now()
-    this.setData({ loading: false, browseOnly: false, products, menuUpdatePending: false, menuUpdatedAt: dateTime(new Date().toISOString()),
-      menuImageGeneration: this.data.menuImageGeneration + 1,
+    const firstDisplay = !this.data.menuLoadingMore
+    const products = menuProducts(menu, firstDisplay ? null : this.data.products)
+    if (firstDisplay) this.menuDisplayStartedAt = Date.now()
+    this.setData({ loading: false, browseOnly: false, products, menuLoadingMore: partial, menuUpdatePending: false, menuUpdatedAt: dateTime(new Date().toISOString()),
+      menuImageGeneration: firstDisplay ? this.data.menuImageGeneration + 1 : this.data.menuImageGeneration,
       ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, true, this.ticketMenuRows, this.data) })
     this.applyFilters(() => {
-      if (!request || this.isCurrentTableRequest(request)) this.recordOrderTiming('menu', this.orderLoadStartedAt, true)
+      if (firstDisplay && (!request || this.isCurrentTableRequest(request))) this.recordOrderTiming('menu', this.orderLoadStartedAt, true)
     })
-    this.firstScreenImages = new Set(this.data.visibleProducts.slice(0,4).filter(item => item.listImageUrl || item.imageUrl).map(item => item.productId))
+    if (firstDisplay) this.firstScreenImages = new Set(this.data.visibleProducts.slice(0,4).filter(item => item.listImageUrl || item.imageUrl).map(item => item.productId))
   },
 
   stopMenuWindowRefresh() {
@@ -1119,7 +1125,7 @@ Page({
     if (transfer) return this.showTableTransfer(transfer)
     const request = this.beginTableRequest(session)
     this.orderLoadStartedAt = Date.now()
-    this.setData({ menuUpdateBusy: false, orderReady: false, paymentStateReady: false, membershipStatus: 'unknown', checkoutMemberInviteVisible: false, menuInviteAvailable: false, membershipTerms: null })
+    this.setData({ menuLoadingMore: false, menuUpdateBusy: false, orderReady: false, paymentStateReady: false, membershipStatus: 'unknown', checkoutMemberInviteVisible: false, menuInviteAvailable: false, membershipTerms: null })
     const scopeChanged = this.visibleTableScope !== request.scope
     const retainedCartScope = !scopeChanged && session.cartScope
       && this.data.connectionState === 'active' && this.cartSnapshotScope === tableSessionCacheScope()
@@ -1222,7 +1228,11 @@ Page({
         // "expired" instruction; otherwise preserve the neutral browse entry.
         const connectionError = session.tableToken
           ? customerErrorMessage(error, '桌台连接已失效，请重新扫描桌面二维码') : ''
-        await this.loadBrowseData(connectionError, undefined, request)
+        // Cart and menu are read in parallel. An expired cart can switch this
+        // page to public prices while its old table menu is still in flight.
+        const browseRequest = this.beginTableRequest(getTableSession())
+        this.setData({ loading: true, menuLoadingMore: false, detailProduct: null })
+        await this.loadBrowseData(connectionError, undefined, browseRequest)
       }
     }
   },
@@ -1233,10 +1243,10 @@ Page({
       connectionMessage: '',
       table: null,
     }, view || {})
-    try {
-      const menu = await getPublicMenu({})
+    const showMenu = (menu, partial) => {
       if (request && !this.isCurrentTableRequest(request)) return false
-      const products = menuProducts(menu)
+      const firstDisplay = !this.data.menuLoadingMore
+      const products = menuProducts(menu, firstDisplay ? null : this.data.products)
       const categoryState = menuCategoryState(
         products,
         this.data.selectedCategory,
@@ -1246,7 +1256,7 @@ Page({
         loading: false,
         browseOnly: true,
         menuUpdatePending: false, menuUpdatedAt: dateTime(new Date().toISOString()),
-        browseCatalogLoaded: true,
+        browseCatalogLoaded: !partial, menuLoadingMore: partial,
         connectionState: browseView.connectionState,
         connectionMessage: browseView.connectionMessage,
         table: browseView.table,
@@ -1258,7 +1268,14 @@ Page({
         error: connectionError || '',
       })
       this.applyFilters()
-      this.recordOrderTiming('menu', this.orderLoadStartedAt, true)
+      if (firstDisplay) this.recordOrderTiming('menu', this.orderLoadStartedAt, true)
+      return true
+    }
+    try {
+      const menu = await getPublicMenu({ onFirstPage: rows => {
+        if (this.data.loading && this.data.selectedCategory === 'all') showMenu(rows, true)
+      } })
+      if (!showMenu(menu, false)) return false
       this.startMenuWindowRefresh(request)
       return true
     } catch (error) {
@@ -1267,7 +1284,7 @@ Page({
         loading: false,
         browseOnly: true,
         menuUpdatePending: false, menuUpdatedAt: '',
-        browseCatalogLoaded: false,
+        browseCatalogLoaded: false, menuLoadingMore: false, detailProduct: null,
         connectionState: browseView.connectionState,
         connectionMessage: browseView.connectionMessage,
         table: browseView.table,
@@ -1287,7 +1304,12 @@ Page({
     const performanceRead = this.readTablePerformance(request)
     const tableOrdersPromise = getTableOrders().catch(() => null)
     const [, sharedCart] = await Promise.all([
-      this.timeOrderRead('menu_read', request, () => getMenu({})).then(menu => this.showMenuBeforeCart(menu, request)).catch(error => {
+      this.timeOrderRead('menu_read', request, () => getMenu({ onFirstPage: rows => {
+        if (this.data.loading && this.data.selectedCategory === 'all') this.showMenuBeforeCart(rows, request, true)
+      } })).then(menu => this.showMenuBeforeCart(menu, request)).catch(error => {
+        if (this.data.menuLoadingMore && (!request || this.isCurrentTableRequest(request))) {
+          this.setData({ menuLoadingMore: false, products: [], visibleProducts: [], detailProduct: null })
+        }
         if (!request || this.isCurrentTableRequest(request)) this.recordOrderTiming('menu', this.orderLoadStartedAt, false)
         throw error
       }),

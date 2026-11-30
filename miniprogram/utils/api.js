@@ -632,9 +632,7 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
         })
       }
       offset = nextOffset
-      continue
-    }
-    if (items.length < MENU_PAGE_SIZE) {
+    } else if (items.length < MENU_PAGE_SIZE) {
       if (reportedTotalCount !== null && productsById.size !== reportedTotalCount) {
         throw menuCatalogError('MENU_CATALOG_INCOMPLETE', '菜单数量不完整，请稍后重新加载', {
           failedOffset: offset,
@@ -643,8 +641,12 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
         })
       }
       return Array.from(productsById.values())
+    } else {
+      offset += MENU_PAGE_SIZE
     }
-    offset += MENU_PAGE_SIZE
+    if (pageNumber === 0 && productsById.size && query && query.onFirstPage) {
+      query.onFirstPage(Array.from(productsById.values()))
+    }
   }
 
   throw menuCatalogError('MENU_CATALOG_INCOMPLETE', '菜单商品超过当前安全加载范围，请联系门店处理', {

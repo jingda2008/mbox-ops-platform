@@ -1,3 +1,44 @@
+// Older published pages link the header to the homepage's menu summary.
+const headerNav = document.querySelector('.header > nav');
+const menuLink = headerNav?.querySelector('a[href$="/#menu"], a[href$="/menu/"]');
+if (menuLink) {
+ const language = document.body.dataset.language;
+ const menuPath = '/' + language + '/menu/';
+ const labels = {zh:'看菜单', en:'View menu', ja:'メニューを見る', ko:'메뉴 보기', fr:'Voir la carte', de:'Speisekarte', ru:'Смотреть меню'};
+ menuLink.href = menuPath;
+ menuLink.textContent = labels[language] || menuLink.textContent;
+ if (headerNav.firstElementChild !== menuLink) headerNav.prepend(menuLink);
+}
+
+if (headerNav) {
+ const links = Array.from(headerNav.querySelectorAll('a[href]'));
+ function showCurrentSection(destination) {
+  const current = links.find(link => link.hash
+   ? link.pathname === destination.pathname && link.hash === destination.hash
+   : destination.pathname.startsWith(link.pathname));
+  for (const link of links) {
+   if (link === current) link.setAttribute('aria-current', link.hash ? 'location' : 'page');
+   else link.removeAttribute('aria-current');
+  }
+  if (current) {
+   const item = current.getBoundingClientRect();
+   const rail = headerNav.getBoundingClientRect();
+   if (item.left < rail.left) headerNav.scrollLeft += item.left - rail.left;
+   else if (item.right > rail.right) headerNav.scrollLeft += item.right - rail.right;
+  }
+ }
+ const syncLocation = () => showCurrentSection(location);
+ headerNav.addEventListener('click', event => {
+  const link = event.target.closest('a[href]');
+  if (link && !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !link.target) {
+   showCurrentSection(link);
+  }
+ });
+ syncLocation();
+ window.addEventListener('hashchange', syncLocation);
+ window.addEventListener('pageshow', syncLocation);
+}
+
 const messages=JSON.parse(document.querySelector('#ui-messages')?.textContent||'{}');
 const toast=document.querySelector('#toast');let toastTimer;
 function notify(text){toast.textContent=text;toast.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.classList.remove('visible'),4000)}
@@ -17,8 +58,6 @@ function filterMenu(){
   item.hidden=!matches;
   if(matches)visible++;
  }
- const picker=document.querySelector('#menu-category');
- if(picker)picker.value=activeFilter;
  const count=document.querySelector('#result-count');
  count.textContent=visible+' '+(count.dataset.suffix||count.textContent.replace(/^\d+\s*/,''));
  document.querySelector('#no-results').hidden=visible>0;
@@ -30,9 +69,6 @@ function filterMenu(){
 }
 document.addEventListener('input',e=>{if(e.target.id==='menu-search')filterMenu()});
 document.addEventListener('click',e=>{const b=e.target.closest('.filter');if(b){activeFilter=b.dataset.filter;filterMenu()}});
-document.addEventListener('change',event=>{
- if(event.target.id==='menu-category'){activeFilter=event.target.value;filterMenu()}
-});
 document.addEventListener('click',event=>{
  if(event.target.closest('#reset-menu')){
   const search=document.querySelector('#menu-search');search.value='';activeFilter='all';filterMenu();search.focus();

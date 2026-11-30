@@ -47,7 +47,7 @@ def head(lang,c,menu=False,reserve=False):
 def header(lang,c,menu=False,reserve=False):
  home=f'/{lang}/'; links=['why','story','menu','events','visit']
  opts=''.join(f'<option value="/{x}/{"menu/" if menu else "reserve/" if reserve else ""}" {"selected" if x==lang else ""}>{name}</option>' for x,name in LANGS)
- nav=''.join(f'<a href="{home}#{key}">{txt}</a>' for key,txt in zip(links,c['nav']))
+ nav=f'<a href="{home}menu/">{esc(c["nav"][2])}</a>'+''.join(f'<a href="{home}#{key}">{txt}</a>' for key,txt in zip(links,c['nav']) if key!='menu')
  return f'''<header class="header"><a class="wordmark" href="{home}" aria-label="M-BOX">M—BOX<span>SHANGHAI · LIVE MUSIC</span></a><nav aria-label="M-BOX">{nav}</nav><div class="header-tools"><label class="language"><span aria-hidden="true">◎</span><span class="sr-only">{c['langLabel']}</span><select id="language">{opts}</select></label><a class="button small seat-link" href="/{lang}/reserve/">{c['book']} <span aria-hidden="true">↗</span></a></div></header>'''
 ICP_RECORD='<a class="icp" href="https://beian.miit.gov.cn/#/Integrated/recordQuery" target="_blank" rel="noopener">沪ICP备2023018086号-3</a>'
 def contact_pair(c, arrow=False, phone_class=''):

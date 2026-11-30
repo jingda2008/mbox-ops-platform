@@ -1,0 +1,23 @@
+/* Keep the partner service in charge of its login and base styles. */
+@import url("/cooperation/base-style.css");
+
+body > header > span:only-of-type {
+  display: inline-flex;
+  align-items: center;
+  gap: .65em;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 5px;
+  color: #fff9ea;
+  background: #244c3b;
+  font: 600 18px/1.25 Georgia, "Songti SC", "Noto Serif CJK SC", serif;
+  letter-spacing: .015em;
+}
+body > header > span:only-of-type::after {
+  content: "";
+  width: .35em;
+  height: .35em;
+  border: solid #ecd29a;
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}

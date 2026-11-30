@@ -5,3 +5,7 @@ This runtime is separate from the staff/backend application. Prepare an empty re
 The SSR menu reads the public backend endpoint with a five-minute cache. It uses the same gateway as the legacy website; no employee credentials are forwarded. Static overrides retain the old-origin reservation recovery link in seven languages. Legacy Sites uses its own source and redirects marketing routes only.
 
 Production 2026-10-14: `mbox-public-site-www-v14`, release `/opt/mbox-public-site/releases/20261014-www-canonical-v14`, loopback 8795. Caddy changed only its www public-site upstream. Original public container and `/opt/mbox-public-site/Caddyfile.before-www-v14` remain for rollback. Staff application was not restarted or redeployed.
+
+Production 2026-11-30 runs `mbox-public-site-www-v29` from `/opt/mbox-public-site/releases/20261130-navigation-v29`. The previous website container is `mbox-public-site-www-v28`. The www ingress configuration immediately before the switch is saved in `/opt/mbox-public-site/menu-release-20261130-v29/Caddyfile.before`.
+
+On www, Caddy rewrites the exact path `/cooperation/style.css` to the website asset `/cooperation-header.css`. That stylesheet imports `/cooperation/base-style.css`, which Caddy proxies to the partner service's original `/cooperation/style.css`. The partner service continues to serve the login HTML, JavaScript and API directly.

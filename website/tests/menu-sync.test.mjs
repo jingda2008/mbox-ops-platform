@@ -66,14 +66,16 @@ test('website filters use the specific category before the broad parent',()=>{
  ])assert.equal(group({categoryName:name,categoryParentName:parent}),expected);
 });
 
-test('catalog offers a mobile category filter and shows a serving unit only on explicit single-glass prices',()=>{
+test('catalog exposes every category as a button and shows a serving unit only on explicit single-glass prices',()=>{
  const product={...item(),name:'人头马特级（单杯）',amountMinor:12000};
  const render=(product,view='catalog')=>renderMenu(normalizeMenu(payload([product])),'en',MENU_COPY.en,view);
  const html=render(product);
- assert.match(html,/id="menu-category"/);
+ assert.doesNotMatch(html,/<select/);
+ assert.deepEqual([...html.matchAll(/data-filter="([^"]+)"/g)].map(match=>match[1]),['all',...MENU_COPY.en.categories.map((_,i)=>String(i))]);
+ assert.match(html,/data-filter="all" aria-pressed="true"/);
  assert.match(html,/¥120<small class="price-unit">per glass<\/small>/);
  assert.ok(!render({...product,name:'人头马特级'}).includes('price-unit'));
- assert.ok(!render(product,'home').includes('id="menu-category"'));
+ assert.ok(!render(product,'home').includes('data-filter='));
 });
 
 test('cocktail ingredients come from catalog wording and remain searchable in English and Chinese',()=>{

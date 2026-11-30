@@ -7,7 +7,28 @@
 #dynamic-menu[data-view=catalog] .catalog-item[hidden] { display:none }
 .catalog-item .selection-control { grid-column:2/-1; display:flex; gap:8px; align-items:center; justify-content:flex-end; font-size:14px }
 .selection-control:empty { display:none }
-.catalog .menu-category-picker { display:none }
+.catalog .filters {
+  gap: 6px;
+  margin: 0 0 18px;
+}
+.catalog .filter {
+  padding: 6px 14px;
+  border: 1px solid #bac2b6;
+  border-radius: 6px;
+  background: #fbf9f2;
+  color: #284337;
+  font: 550 15px/1.25 var(--sans, system-ui, sans-serif);
+}
+.catalog .filter[aria-pressed="true"] {
+  background: #244b3b;
+  border-color: #244b3b;
+  color: #fff9ea;
+  font-weight: 700;
+}
+.catalog .filter:focus-visible { outline-offset: 1px }
+@media (hover: hover) {
+  .catalog .filter[aria-pressed="false"]:hover { background: #e8ecdf }
+}
 .catalog #reset-menu { min-height:44px; background:none; border:0; padding:0 8px; color:#254b3c; text-decoration:underline; font:inherit; cursor:pointer }
 
 .selection-sheet {
@@ -44,10 +65,16 @@
   .catalog.section h1 { font-size:34px; line-height:1.2; margin:0 0 6px }
   .catalog .catalog-intro { font-size:15px; line-height:1.45; margin:0 0 12px }
   .catalog .catalog-tools { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 10px; align-items:center; margin:12px 0 }
-  .catalog-tools label:first-child { grid-column:1/-1 }
-  .catalog .menu-category-picker { display:block }
-  .menu-category-picker select,.catalog .catalog-tools input { width:100%; min-height:44px; font:inherit; font-size:16px; padding:6px 10px; border:1px solid #97a092; border-radius:4px; background:#fffdf7; color:#203c32 }
-  .catalog .filters:has(button) { display:none }
+  .catalog .catalog-tools input { width:100%; min-height:44px; font:inherit; font-size:16px; padding:6px 10px; border:1px solid #97a092; border-radius:4px; background:#fffdf7; color:#203c32 }
+  .catalog .filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .catalog .filter {
+    padding: 5px 4px;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
   .catalog .menu-sync-status { margin:0; line-height:1.4 }
   .catalog .menu-sync-status span { margin:0 }
   .catalog .selection-bar { display:none }

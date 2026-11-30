@@ -9,3 +9,9 @@
 [PR #520](https://github.com/jingda2008/mbox-ops-platform/pull/520) 已合入主干，发布提交为 `daffaf3331edd6a80d13684d9a420d5df018e1f7`。[标签 CI](https://github.com/jingda2008/mbox-ops-platform/actions/runs/46397558115) 与[发布流水线](https://github.com/jingda2008/mbox-ops-platform/actions/runs/46397558118)通过，[候选包](https://github.com/jingda2008/mbox-ops-platform/releases/tag/v1.0.0-rc.327)已发布。
 
 2026-11-30 18:54 北京时间，标准部署预检核对了镜像、目标主机及三次 TLS 就绪探测，结果为 `dry_run=verified`。当时门店运营机仍运行 rc.326、schema 386。支付机带有应用退役标记，仅承担中继。商业验收阻断见本版 TC 报告，生产切流和微信公众发布另行记录。
+
+## 陆家嘴正式后台部署
+
+2026-11-30 21:55 北京时间，陆家嘴后台从 rc.326（`6689df0`）切换至 rc.327（`daffaf3`），数据库从 386 升至 387。正式入口就绪检查确认生产环境可写，且运行镜像摘要与发布清单一致（`sha256:d227103aac2bd22bc23054e6d1af3279365405ddfec9880afc2a8abb1956473c`）。回退方式为应用镜像回退，保留本次新增的三个索引。
+
+标准发布脚本返回 `deployment=complete`。移动端浏览器验证首页、扫码点单、预约和员工工作台均已渲染本次构建。独立读回 OSS 备份、部署和完成回执，分别核对 4、11、3 个对象。微信配套包的开发版上传记录及门店真机验收状态见上文。

@@ -66,11 +66,14 @@ test('failed todo refresh preserves the last complete successful time and an ini
   const status = panel.locator('.normalized-section-heading small, small[role=status]')
   const lastSuccess = fixed.toLocaleTimeString('zh-CN', {timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit'})
   await expect(status).toContainText(lastSuccess)
+  for (const endpoint of ['/api/payments/workbench/todo-summary','/api/hardware/print-jobs/summary']) {
+    await page.route('**'+endpoint,r=>r.fulfill({status:503,json:{error:{code:'UNAVAILABLE'}}}))
+  }
   await page.route('**/api/payments/workbench?*',r=>r.fulfill({status:503,json:{error:{code:'UNAVAILABLE'}}}))
   await page.route('**/api/hardware/print-jobs?*',r=>r.fulfill({status:503,json:{error:{code:'UNAVAILABLE'}}}))
   await page.clock.setFixedTime(new Date(fixed.getTime()+120000))
   await panel.getByRole('button',{name:'刷新待办',exact:true}).click()
-  await expect(panel.getByRole('alert')).toContainText('部分待办未能更新')
+  await expect(panel.getByRole('alert').filter({hasText:'部分待办未能更新'})).toBeVisible()
   await expect(status).toContainText(`最近全部核对成功 ${lastSuccess}`)
   await panel.screenshot({path:info.outputPath('todo-failed-refresh-fixed.png')})
   await page.reload()

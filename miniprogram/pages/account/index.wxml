@@ -1,6 +1,6 @@
 <view class="page">
   <view class="top-band">
-    <view class="brand-row"><view><text class="eyebrow">{{historyMode ? '个人订单' : '当前桌台'}}</text><text class="account-table">{{historyMode ? '我的订单' : tableCode + ' 桌账单'}}</text></view></view>
+    <view class="brand-row"><view><text class="eyebrow">{{historyMode ? '本人在各桌的订单' : '当前桌台'}}</text><text class="account-table">{{historyMode ? '我的订单' : tableCode + ' 桌账单'}}</text></view><text wx:if="{{historyMode && !loading && !readFailed}}" class="history-refresh-hint">下拉刷新</text></view>
   </view>
   <state-panel wx:if="{{loading}}" type="loading" title="{{historyMode ? '正在读取我的订单' : '正在查看桌账'}}" />
   <view wx:elif="{{readFailed}}" class="panel">
@@ -25,10 +25,10 @@
       <text wx:else class="account-note">可一起支付多笔订单。</text>
       <button wx:if="{{!pendingBatch && selectedPublicIds.length}}" loading="{{payingBatch}}" disabled="{{payingBatch}}" bindtap="paySelectedOrders">支付所选 {{selectedPublicIds.length}} 单 · {{selectedTotalText}}</button>
     </view>
-    <view class="warning payment-boundary">{{historyMode ? '显示本人在各桌的订单，可继续翻页；不包含同桌其他客人的订单。' : '付款或退款到账后更新金额。如需帮助，请联系员工。'}}</view>
+    <view wx:if="{{!historyMode}}" class="warning payment-boundary">付款或退款到账后更新金额。如需帮助，请联系员工。</view>
     <navigator wx:if="{{orders.length}}" class="section-link" url="/pages/profile-contact/index">取消订单请联系工作人员 ›</navigator>
     <view class="section">
-      <view class="section-title"><text>{{historyMode ? '我的点单记录' : '本桌订单'}}</text><text class="section-link">下拉刷新</text></view>
+      <view wx:if="{{!historyMode}}" class="section-title"><text>本桌订单</text><text class="section-link">下拉刷新</text></view>
       <view wx:if="{{orders.length}}" class="order-list">
         <view wx:for="{{orders}}" wx:key="publicId" class="panel order-card">
           <text wx:if="{{pendingBatch && item.selected}}" class="account-note">上次付款所选订单</text>
@@ -59,7 +59,7 @@
           </view>
         </view>
       </view>
-      <state-panel wx:else type="empty" title="{{historyMode ? '暂无本人订单' : '当前暂无订单'}}" message="{{historyMode ? '本人下单后，可在此查看原桌号、明细与进度' : '下单后，商品与出品进度会显示在这里'}}" />
+      <state-panel wx:else type="empty" title="{{historyMode ? '暂无本人订单' : '当前暂无订单'}}" />
       <button wx:if="{{historyMode && hasMoreHistory}}" bindtap="loadMoreHistory" disabled="{{loading}}">查看更多订单</button>
     </view>
   </block>

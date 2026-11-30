@@ -19,6 +19,10 @@ function stored<T>(key:string,fallback:T):T{try{return JSON.parse(localStorage.g
 function storage(){try{return localStorage}catch{return undefined}}
 function shortOrder(value:string){return value.length>14?value.slice(-10):value}
 function clock(value:string){return new Date(value).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})}
+function tableSummary(items: { tableCode: string }[]) {
+  const codes = [...new Set(items.map(item => item.tableCode))]
+  return codes.length > 3 ? `${codes.slice(0, 3).join('、')} 等 ${codes.length} 桌` : codes.join('、')
+}
 function ProductionNote({text}:{text:string}){return text?<span className="kitchen-production-note">{text}</span>:null}
 
 export function KitchenProductionBoard({api,employeeId,blocked,onChanged,onLegacy,onLoginRequired,stationCode='kitchen',headerActions,barTicketAction}:{
@@ -208,7 +212,7 @@ export function KitchenProductionBoard({api,employeeId,blocked,onChanged,onLegac
     <div className="kitchen-columns" data-active-pane={activePane} style={activePane==='activity'?{display:'none'}:undefined}>
       <section className={`kitchen-pane ${start&&group?'has-selection':'is-browsing'}`} aria-label="待制作"><h2>待制作 <span>{data?.pending.reduce((sum,item)=>sum+item.unmade,0)??0} 份</span></h2>
         <div className="kitchen-cards">{groups.filter(item=>item.items.some(row=>matchesSearch(row.tableCode,row.orderPublicId,item.name))).map(item=><button type="button" className="kitchen-group" key={item.key} aria-pressed={start?.key===item.key} disabled={locked} onClick={()=>choose(item.key)}>
-          <strong>{item.name} <b>{item.total} 份</b></strong><ProductionNote text={item.notes}/><small>{!item.notes&&'无特殊备注 · '}最早 {clock(item.anchor)}</small>
+          <strong>{item.name} <b>{item.total} 份</b></strong><small className="kitchen-card-tables">{tableSummary(item.items)}</small><ProductionNote text={item.notes}/><small>{!item.notes&&'无特殊备注 · '}最早 {clock(item.anchor)}</small>
         </button>)}{data&&groups.length===0&&<p>当前没有待制作的出品</p>}</div>
         <div className="kitchen-detail">{start&&group?<><h3>{group.name}</h3><ProductionNote text={group.notes}/>
           <div className="kitchen-start-fields">

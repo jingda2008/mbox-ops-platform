@@ -31,6 +31,7 @@ import {
   CustomerExperienceRequestError,
   normalizeCheckoutBasket,
   type ProtectedActivityRegistrationContact,
+  portalPageFields, type PortalPage,
   type AlcoholPreference,
   type CheckoutBasketLine,
   type CustomerOccasion,
@@ -155,16 +156,21 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
   registerLoyaltyRefundReviewRoutes(app, options)
   registerManualPointsRoutes(app, options)
   registerOrderFinancialRecoveryRoutes(app, options)
-  app.get('/public/mini/bootstrap', async (request, reply) => handle(reply, async () => {
+  app.get<{Querystring: {view?: string}}>('/public/mini/bootstrap', async (request, reply) => handle(reply, async () => {
     const context = await options.resolvePublicContext(request)
-    const portal = await options.service.portal(context)
-    const membership = portal.membership === null ? null : {
+    const view = request.query.view
+    if (view !== undefined && (typeof view !== 'string' || !Object.hasOwn(portalPageFields, view))) return reply.code(400).send({error:{code:'INVALID_REQUEST',message:'页面查询范围无效'}})
+    const page = view as PortalPage | undefined
+    const portal = await options.service.portal(context, page)
+    const membership = !portal.membership || (page && page !== 'center') ? portal.membership : {
       ...portal.membership,
       memberCodeQrDataUrl: await createMemberIdentificationQrDataUrl(portal.membership.memberNo),
     }
     reply.header('cache-control', 'private, no-store')
     reply.header('pragma', 'no-cache')
-    return reply.send({ data: { ...portal, membership } })
+    const data = { ...portal, membership }
+    if (!page) return reply.send({data})
+    return reply.send({data: Object.fromEntries(portalPageFields[page].map(field => [field, data[field]]))})
   }))
 
   app.put('/public/mini/annual-benefits/birthday-consent', async (request, reply) => handle(reply, async () => {

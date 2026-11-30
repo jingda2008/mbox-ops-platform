@@ -264,7 +264,7 @@ Page({
     // Resolve a scanned table independently of optional homepage content.
     const tableState = session.tableToken ? this.loadTableState(false, request) : null
     const [bootstrap, reservations, performances] = await Promise.all([
-      settled(() => getMiniBootstrap(), { membership: null, activities: [] }),
+      settled(() => getMiniBootstrap('home'), { membership: null, activities: [] }),
       settled(() => getReservations(true), { reservations: [] }),
       settled(() => getReservationPerformances(shanghaiDate()), null),
     ])

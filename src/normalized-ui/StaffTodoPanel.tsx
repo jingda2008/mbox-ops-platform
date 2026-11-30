@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom'
+import { RefreshCw } from 'lucide-react'
 import {beijingDisplayTime} from './beijing-display-time'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { NormalizedApiClient, NormalizedApiError } from '../normalized-api'
@@ -11,7 +13,8 @@ interface CountResult { id: string; label: string; count: TodoCount | null; erro
 interface SourceResult { id: string; label: string; route: string; items: StaffTodo[]; error: string | null; limited: boolean }
 const domainLabels = { service: '服务', member: '会员', refund: '退款', print: '打印' }
 
-export function StaffTodoPanel({ api, bootstrap, onNavigate, onLoginRequired }: {
+export function StaffTodoPanel({ api, bootstrap, onNavigate, onLoginRequired, shortcutHost, onShortcut }: {
+  shortcutHost?: HTMLElement | null; onShortcut?(): void
   api: NormalizedApiClient; bootstrap: StaffBootstrapView; onNavigate?(route: string): void; onLoginRequired?(): void
 }) {
   const signature = `${bootstrap.staff.id}:${bootstrap.access.permissions.join(',')}:${bootstrap.navigation.map(item => item.code).join(',')}`
@@ -34,13 +37,24 @@ export function StaffTodoPanel({ api, bootstrap, onNavigate, onLoginRequired }: 
     request.current = controller
     setLoading(true)
     const countedSources = sources.filter(source => source.id === 'refunds' || source.id === 'printing')
-    const countsPromise = Promise.allSettled(countedSources.map(async source => {
+    const summaryReads = countedSources.map(async source => {
       const response = await api.getEndpoint<{ data: TodoCount & { refunds?: Omit<TodoCount, 'asOf'> } }>(source.id === 'refunds' ? '/api/payments/workbench/todo-summary' : '/api/hardware/print-jobs/summary', { signal: controller.signal })
       const count = source.id === 'refunds' ? { ...response.data.refunds!, asOf: response.data.asOf, activities: response.data.activities } : response.data
       if (!count || ![count.total, count.action, count.waiting, ...(count.activities ? [count.activities.pendingPayment, count.activities.requestedRefund, count.activities.processingRefund] : [])].every(value => Number.isSafeInteger(value) && value >= 0) || typeof count.asOf !== 'string') throw new Error('待办汇总不完整')
       return count
-    }))
+    })
+    const countsPromise = Promise.allSettled(summaryReads)
+    const summaryBySource = new Map(countedSources.map((source, index) => [source.id, summaryReads[index]]))
     const settled = await Promise.allSettled(sources.map(async source => {
+      const summary = summaryBySource.get(source.id)
+      if (summary) {
+        // An unavailable summary still permits the existing scoped detail read.
+        const count = await summary.catch((error: unknown) => {
+          if (error instanceof NormalizedApiError && (error.status === 403 || error.recovery === 'login')) throw error
+          return null
+        })
+        if (count && count.total === 0 && count.action === 0 && count.waiting === 0) return []
+      }
       const response = await api.getEndpoint<{ data: unknown }>(source.endpoint, { signal: controller.signal })
       return source.map(response.data)
     }))
@@ -77,10 +91,23 @@ export function StaffTodoPanel({ api, bootstrap, onNavigate, onLoginRequired }: 
   const matching = todos.filter(todo => (filter === 'all' || todo.domain === filter) && todo.state === stateFilter)
   const errors = visibleResults.filter(result => result.error)
   const staleIds = new Set(errors.flatMap(result => result.items.map(item => item.id)))
+  const currentActionCount = todos.filter(todo => !staleIds.has(todo.id) && todo.state === 'action').length
+  const fullyEmpty = updatedAt && visibleResults.length === sources.length && !errors.length && !todos.length
+    && counts.every(({count}) => count && count.total === 0 && count.action === 0 && count.waiting === 0
+      && Object.values(count.activities ?? {}).every(value => value === 0))
+  if (fullyEmpty) return <section className="normalized-section staff-unified-todos staff-todos-clear" aria-labelledby="staff-todo-title">
+    <h2 id="staff-todo-title">待办事项</h2><small role="status">暂无待办 · {updatedAt} 更新</small>
+    <button type="button" aria-label="刷新待办" disabled={loading} onClick={() => void load()}><RefreshCw size={17}/></button>
+  </section>
   return <section className="normalized-section staff-unified-todos" aria-labelledby="staff-todo-title">
+    {shortcutHost && !loading && (currentActionCount > 0 || counts.some(row => !row.error && row.count && row.count.action > 0)) && createPortal(
+      <button type="button" onClick={() => { setFilter('all'); setStateFilter('action'); onShortcut?.() }}>
+        <strong>{currentActionCount ? `当前待处理 · 已列出 ${currentActionCount} 项` : '当前有待处理事项'}</strong><span>去处理 ›</span>
+      </button>, shortcutHost)}
     <div className="normalized-section-heading"><div><h2 id="staff-todo-title">待办事项</h2><small>{updatedAt ? `最近全部核对成功 ${updatedAt} · 当前已读取 ${todos.length} 项` : loading ? '正在读取各业务待办' : `尚未完整读取各业务待办 · 当前已读取 ${todos.length} 项`}</small></div><button type="button" disabled={loading} onClick={() => void load()}>{loading ? '读取中…' : '刷新待办'}</button></div>
-    {counts.filter(item => sources.some(source => source.id === item.id)).map(item => <div key={item.id} className="staff-todo-authoritative-summary">
-      {item.count ? <><p>{item.label}完整授权范围：共 {item.count.total} 项，当前可处理 {item.count.action} 项、等待处理 {item.count.waiting} 项；截至 {beijingDisplayTime(item.count.asOf)}（北京时间）。</p>{item.count.activities && <div>{([['unpaid', '活动待收款', item.count.activities.pendingPayment], ['requested', '活动待复核', item.count.activities.requestedRefund], ['processing', '活动待退款', item.count.activities.processingRefund]] as const).map(([filter, label, count]) => <button type="button" key={filter} disabled={!onNavigate} onClick={() => onNavigate?.(`/staff/payments?activityFilter=${filter}`)}>{label} {count} 项</button>)}</div>}</> : <p role="alert">{item.label}完整范围汇总暂未读取，数量未知；下方仅保留已读明细。<button type="button" onClick={() => void load()}>重读待办汇总</button></p>}
+    {counts.filter(item => sources.some(source => source.id === item.id)
+      && (!item.count || item.count.total > 0 || item.count.action > 0 || item.count.waiting > 0 || Object.values(item.count.activities ?? {}).some(value => value > 0))).map(item => <div key={item.id} className="staff-todo-authoritative-summary">
+      {item.count ? <><p>{item.label}完整授权范围：共 {item.count.total} 项，当前可处理 {item.count.action} 项、等待处理 {item.count.waiting} 项；截至 {beijingDisplayTime(item.count.asOf)}（北京时间）。</p>{item.count.activities && <div>{([['unpaid', '活动待收款', item.count.activities.pendingPayment], ['requested', '活动待复核', item.count.activities.requestedRefund], ['processing', '活动待退款', item.count.activities.processingRefund]] as const).filter(([, , count]) => count > 0).map(([filter, label, count]) => <button type="button" key={filter} disabled={!onNavigate} onClick={() => onNavigate?.(`/staff/payments?activityFilter=${filter}`)}>{label} {count} 项</button>)}</div>}</> : <p role="alert">{item.label}完整范围汇总暂未读取，数量未知；下方仅保留已读明细。<button type="button" onClick={() => void load()}>重读待办汇总</button></p>}
     </div>)}
     <div className="staff-todo-filters">
       <div role="group" aria-label="待办处理状态">

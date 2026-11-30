@@ -171,7 +171,7 @@ describe('public loyalty projection', () => {
     expect(processingQuery.sql).not.toContain('worker_id')
     expect(processingQuery.sql).not.toContain('resolution_code')
     expect(processingQuery.sql).not.toContain('request.reason')
-    expect(processingQuery.values).toEqual([scope.tenantId, scope.storeId, customerId, membershipId])
+    expect(processingQuery.values).toEqual([scope.tenantId, scope.storeId, customerId, membershipId, 10])
   })
 
   it('returns authoritative growth fields and a cross-year annual calendar contract', async () => {

@@ -10,7 +10,7 @@ import { StaffMemberNavigation } from './StaffMemberNavigation'
 import { reconcileStaffAuth } from './staff-auth-update'
 import { STAFF_SESSION_CHANGE_KEY } from '../shared/staff-session-binding'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, KeyRound, LoaderCircle, LogOut, Repeat2, ShieldCheck, UserRound, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronDown, House, KeyRound, LoaderCircle, LogOut, Repeat2, ShieldCheck, UserRound, X } from 'lucide-react'
 import { NormalizedApiClient, NormalizedApiError, type StaffAuthView } from '../normalized-api'
 import type { StaffBootstrapView } from '../shared/normalized-contracts'
 import type { BusinessDayNavigationContext } from '../shared/business-day-closure-contracts'
@@ -28,13 +28,22 @@ const StaffActionsPanel = lazy(() => import('./staff-actions').then((module) => 
 const StaffModulePanel = lazy(() => import('./StaffModulePanel').then((module) => ({
   default: module.StaffModulePanel,
 })))
+const MemberAccountPage = lazy(() => import('./MemberAccountPage').then(module => ({ default: module.MemberAccountPage })))
+const OperatingDashboardPage = lazy(() => import('./OperatingDashboardPanel').then(module => ({ default: module.OperatingDashboardPage })))
 const ThreeScreenWorkspace=lazy(()=>import('./staff-actions/ThreeScreenWorkspace').then(module=>({default:module.ThreeScreenWorkspace})))
 const StaffScanPanel=lazy(()=>import('./staff-actions/StaffScanPanel').then(module=>({default:module.StaffScanPanel})))
 
-export function NormalizedStaffApp({ api: suppliedApi }: { api?: NormalizedApiClient }) {
+type StaffEntry = Awaited<ReturnType<NormalizedApiClient['getStaffEntry']>>
+
+export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
+  api?: NormalizedApiClient
+  initialEntry?: Promise<PromiseSettledResult<StaffEntry>>
+}) {
   const api = useMemo(() => suppliedApi ?? new NormalizedApiClient(), [suppliedApi])
   const [auth, setAuth] = useState<StaffAuthView | null>(null)
   const [serviceHistorySessionId, setServiceHistorySessionId] = useState<string | null>(null)
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const [printToolsHost, setPrintToolsHost] = useState<HTMLDivElement | null>(null)
   const [phase, setPhase] = useState<'checking' | 'credential' | 'login' | 'ready'>('checking')
   const [message, setMessage] = useState<string | null>(null)
   const [initialBootstrap, setInitialBootstrap] = useState<StaffBootstrapView | null>(null)
@@ -51,6 +60,7 @@ export function NormalizedStaffApp({ api: suppliedApi }: { api?: NormalizedApiCl
   }, [])
   const authenticatedSessionId = auth?.session.id ?? null
   const authenticatedEmployeeId = auth?.employee.id ?? null
+  useEffect(() => { setToolsOpen(false) }, [authenticatedSessionId, staffLocation])
   const rememberStaffNavigation = useCallback((bootstrap: StaffBootstrapView) => {
     if (bootstrap.staff.id !== authenticatedEmployeeId) return
     setInitialBootstrap(bootstrap)
@@ -60,10 +70,9 @@ export function NormalizedStaffApp({ api: suppliedApi }: { api?: NormalizedApiCl
   const checkSession = useCallback(async () => {
     setPhase('checking')
     try {
-      const [session, bootstrapResult] = await Promise.all([
-        api.getStaffSession(),
-        api.getStaffBootstrap().catch(() => null),
-      ])
+      const entry = await initialEntry
+      if (entry?.status === 'rejected') throw entry.reason
+      const [session, bootstrapResult] = entry?.value ?? await api.getStaffEntry()
       const bootstrap = bootstrapForAuthenticatedStaff(bootstrapResult?.data ?? null, session)
       setAuth(session)
       setInitialBootstrap(bootstrap)
@@ -80,7 +89,7 @@ export function NormalizedStaffApp({ api: suppliedApi }: { api?: NormalizedApiCl
         setMessage(displayError(error, '暂时没有连上门店系统，请重试'))
       }
     }
-  }, [api])
+  }, [api, initialEntry])
 
   useEffect(() => { void checkSession() }, [checkSession])
   useEffect(() => {
@@ -212,27 +221,38 @@ export function NormalizedStaffApp({ api: suppliedApi }: { api?: NormalizedApiCl
     setStaffLocation(target.pathname + target.search + target.hash)
     window.dispatchEvent(new Event('hashchange'))
   }
-  const sessionControls = <><TableServiceLauncher onOpen={() => setServiceHistorySessionId(auth.session.id)} /><StaffSessionMenu
-    api={api}
-    auth={auth}
-    onSwitched={switchReady}
-    onLoggedOut={logoutReady}
-  /></>
+  const sessionControls = <StaffPageTools open={toolsOpen} onOpenChange={setToolsOpen}>
+    <StaffSessionMenu api={api} auth={auth} onSwitched={switchReady} onLoggedOut={logoutReady} />
+    <TableServiceLauncher onOpen={() => setServiceHistorySessionId(auth.session.id)} />
+    <div ref={setPrintToolsHost} />
+  </StaffPageTools>
+  const permitted = staffNavigation?.some(item => item.code === normalizedStaffNavigationCode(locationUrl.pathname, locationUrl.hash))
+  const moduleHeader = permitted && staffRoute !== null && !dedicatedScreen && staffRoute !== 'scan' && !isStaffActionsTab(staffRoute)
+  const back = <nav className="staff-return-actions" aria-label="工作台导航">
+    {window.history.state?.staffSession === auth.session.id && window.history.state?.staffReturnTo &&
+      <button type="button" aria-label="返回上一页" title="返回上一页" onClick={() => window.history.back()}><ArrowLeft size={18} /></button>}
+    <button type="button" aria-label="工作台" title="工作台" onClick={() => navigate('/')}><House size={18} />{!moduleHeader && '工作台'}</button>
+  </nav>
+  const navigation = staffNavigation && locationUrl.pathname.startsWith('/staff/member-') &&
+    <StaffMemberNavigation key={locationUrl.pathname} entries={staffNavigation} activeRoute={locationUrl.pathname} onNavigate={navigate} />
+  const toolbar = { back, tools: sessionControls, navigation }
+  const shellHeader = <header className="staff-utility-bar">{back}{sessionControls}</header>
+  const moduleFallback = <>{shellHeader}<StaffGateLoading /></>
   const content = staffRoute !== null ? (
     <main className={`normalized-staff-action-shell${dedicatedScreen?' three-screen-shell':''}`}>
-      {!dedicatedScreen&&<header>
-        <div className="staff-return-actions">
-          {window.history.state?.staffSession === auth.session.id && window.history.state?.staffReturnTo && <button type="button" onClick={() => window.history.back()}><ArrowLeft size={18} /> 返回上一页</button>}
-          <button type="button" onClick={() => navigate('/')}><ArrowLeft size={18} /> 工作台</button>
-        </div>
-        {sessionControls}
-      </header>}
+      {!dedicatedScreen && !moduleHeader && shellHeader}
       {!dedicatedScreen&&<StaffObjectFocus route={staffLocation} />}
-      {staffNavigation !== null && window.location.pathname.startsWith('/staff/member-') && <StaffMemberNavigation entries={staffNavigation} activeRoute={window.location.pathname} onNavigate={navigate} />}
-      {staffNavigation === null ? navigationError === null ? <StaffGateLoading /> : <div className="normalized-route-notice" role="alert"><p>{navigationError}</p><button type="button" onClick={() => setNavigationAttempt(value => value + 1)}>重新读取工作台</button></div> : !staffNavigation.some((item) => item.code === normalizedStaffNavigationCode(window.location.pathname, window.location.hash))
+      {!moduleHeader && navigation}
+      {staffNavigation === null ? navigationError === null ? <StaffGateLoading /> : <div className="normalized-route-notice" role="alert"><p>{navigationError}</p><button type="button" onClick={() => setNavigationAttempt(value => value + 1)}>重新读取工作台</button></div> : !permitted
         ? <div className="normalized-route-notice" role="alert">当前账号没有这个页面的有效权限。请由管理员授权后刷新；</div>
         : dedicatedScreen
         ? <Suspense fallback={<StaffGateLoading/>}><ThreeScreenWorkspace client={api} key={`${staffWorkspaceIdentityKey(auth)}:${dedicatedScreen}`} mode={dedicatedScreen} employeeId={auth.employee.id} staffSessionId={auth.session.id} canViewOriginalTasks={auth.permissions.includes('dashboard.view')} onExit={()=>navigate(auth.permissions.includes('dashboard.view')?'/staff/fulfillment?view=all':'/')} onLoginRequired={loginRequired}/></Suspense>
+        : staffRoute === 'member-accounts'
+        ? <Suspense fallback={moduleFallback}><MemberAccountPage key={staffWorkspaceIdentityKey(auth)} api={api} auth={auth} toolbar={toolbar}
+            initialBlockerFact={businessDayBlockerFactFromHistory(window.history.state)} /></Suspense>
+        : staffRoute === 'operations'
+        ? <Suspense fallback={moduleFallback}><OperatingDashboardPage toolbar={toolbar} key={`${staffWorkspaceIdentityKey(auth)}:${staffLocation}`} api={api} auth={auth}
+            initialBlockerFact={businessDayBlockerFactFromHistory(window.history.state)} onLoginRequired={loginRequired} onNavigate={navigate} /></Suspense>
         : staffRoute === 'scan'
         ? <Suspense fallback={<StaffGateLoading/>}><StaffScanPanel key={staffWorkspaceIdentityKey(auth)} api={api} auth={auth}/></Suspense>
         : isStaffActionsTab(staffRoute)
@@ -246,7 +266,7 @@ export function NormalizedStaffApp({ api: suppliedApi }: { api?: NormalizedApiCl
             onLoginRequired={loginRequired}
             onNavigate={navigate}
           /></Suspense>
-        : <Suspense fallback={<StaffGateLoading />}><StaffModulePanel key={`${staffWorkspaceIdentityKey(auth)}:${staffLocation}`} api={api} auth={auth} module={staffRoute}
+        : <Suspense fallback={moduleFallback}><StaffModulePanel toolbar={toolbar} key={`${staffWorkspaceIdentityKey(auth)}:${staffLocation}`} api={api} auth={auth} module={staffRoute}
             initialBlockerFact={businessDayBlockerFactFromHistory(window.history.state)}
             onLoginRequired={loginRequired} onNavigate={navigate} /></Suspense>}
     </main>
@@ -265,7 +285,7 @@ export function NormalizedStaffApp({ api: suppliedApi }: { api?: NormalizedApiCl
     </>)
   return <StaffViewStateProvider key={staffWorkspaceIdentityKey(auth)}>
     <StaffRouteRestoration route={staffLocation} />
-    <StaffPrintAlertNotice key={staffWorkspaceIdentityKey(auth)} api={api} permissions={auth.permissions} roleCodes={auth.employee.roleCodes} compact={dedicatedScreen !== null} canOpenDevices={staffNavigation?.some(item => item.code === 'devices') === true} onNavigate={navigate}/>
+    <StaffPrintAlertNotice key={staffWorkspaceIdentityKey(auth)} api={api} permissions={auth.permissions} roleCodes={auth.employee.roleCodes} toolsHost={printToolsHost} compact={dedicatedScreen !== null} canOpenDevices={staffNavigation?.some(item => item.code === 'devices') === true} onNavigate={navigate}/>
     {!dedicatedScreen&&<StaffReadyNotice key={staffWorkspaceIdentityKey(auth)} employeeId={auth.employee.id} sessionId={auth.session.id} canDeliver={initialBootstrap?.access.permissions.includes('kds.deliver')===true} usesActionQueue={staffRoute!==null&&isStaffActionsTab(staffRoute)} onNavigate={navigate}/>}
     {!dedicatedScreen&&<StaffReservationNotice key={staffWorkspaceIdentityKey(auth)} sessionId={auth.session.id} enabled={auth.permissions.includes('reservation.view')} onNavigate={navigate}/>}
     {dedicatedScreen&&<TableServiceLauncher onOpen={() => setServiceHistorySessionId(auth.session.id)}/>}
@@ -278,6 +298,31 @@ export function NormalizedStaffApp({ api: suppliedApi }: { api?: NormalizedApiCl
       onNavigate={navigate}
     />}
   </StaffViewStateProvider>
+}
+
+function StaffPageTools({ open, onOpenChange, children }: {
+  open: boolean
+  onOpenChange(open: boolean): void
+  children: ReactNode
+}) {
+  const menu = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      const element = menu.current
+      if (element?.open && event.target instanceof Node && !element.contains(event.target)) onOpenChange(false)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    return () => document.removeEventListener('pointerdown', closeOutside)
+  }, [onOpenChange])
+  return <details className="staff-page-tools" open={open} ref={menu} onKeyDown={event => {
+    if (event.key === 'Escape' && menu.current?.open && !menu.current.querySelector('[role="dialog"]')) {
+      onOpenChange(false)
+      menu.current.querySelector('summary')?.focus()
+    }
+  }}>
+    <summary aria-label="更多工作台操作" onClick={event => { event.preventDefault(); onOpenChange(!open) }}>更多<ChevronDown size={14} aria-hidden="true" /></summary>
+    <div className="staff-page-tools-list">{children}</div>
+  </details>
 }
 
 export function businessDayBlockerFactFromHistory(value: unknown) {

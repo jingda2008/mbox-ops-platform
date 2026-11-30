@@ -284,7 +284,7 @@ test('one business-day order and guest requests flow through bartender, kitchen,
     }))
   }
   await callTask.getByRole('button', { name: '完成' }).click()
-  await expect(server.page.locator('.normalized-staff-action-shell').getByRole('status')).toContainText('已完成')
+  await expect(server.page.locator('.normalized-staff-action-shell').getByRole('status',{name:'操作结果'})).toContainText('已完成')
   await expect(callTask).toHaveCount(0)
   await expect(server.page.getByText(/心情.*开心|开心.*心情/)).toHaveCount(0)
   await server.context.close()
@@ -294,14 +294,14 @@ test('one business-day order and guest requests flow through bartender, kitchen,
   const complaintCard = manager.page.locator('.staff-action-card').filter({ hasText: '营业日验收：音乐太响' }).first()
   await expect(complaintCard).toBeVisible()
   await complaintCard.getByRole('button', { name: '记录并完成' }).click()
-  await expect(manager.page.locator('.normalized-staff-action-shell').getByRole('status')).toContainText('投诉需要值班经理简要记录')
+  await expect(manager.page.locator('.normalized-staff-action-shell').getByRole('status',{name:'操作结果'})).toContainText('投诉需要值班经理简要记录')
   await expect(complaintCard).toBeVisible()
   await complaintCard.getByRole('button', { name: '我来跟进' }).click()
   await expect(complaintCard).toContainText('我已接手')
   await expect(complaintCard.getByRole('button', { name: '我来跟进' })).toHaveCount(0)
   await complaintCard.getByRole('textbox').fill('已到桌沟通并调整音量，客人表示可以')
   await complaintCard.getByRole('button', { name: '记录并完成' }).click()
-  await expect(manager.page.locator('.normalized-staff-action-shell').getByRole('status')).toContainText('已完成')
+  await expect(manager.page.locator('.normalized-staff-action-shell').getByRole('status',{name:'操作结果'})).toContainText('已完成')
   await manager.context.close()
 
   const cashier = await staffPage(browser, data, 'sanmu')
@@ -557,7 +557,7 @@ test('我的已制作多商品长单号在窄屏逐项显示，保留商品处�
   for (const top of [0, 200]) {
     await page.evaluate(top => window.scrollTo({top,behavior:'instant'}), top)
     await expect.poll(() => page.locator('.normalized-staff-action-shell > header').evaluate(node => {
-      const notice = document.querySelector('.staff-print-alert-notice')
+      const notice = document.querySelector('.staff-print-alert-notice:not(.is-tool)')
       return Math.abs(node.getBoundingClientRect().top - (notice?.getBoundingClientRect().bottom ?? 0))
     })).toBeLessThanOrEqual(1)
     const back = page.getByRole('button',{name:'工作台',exact:true})

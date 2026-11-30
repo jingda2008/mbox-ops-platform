@@ -26,4 +26,21 @@ function beginMemberPage(page, lane, cursor) {
   }
 }
 
-module.exports = { beginMemberPage }
+// The summary endpoint is optional on older server versions. Keep their paginated
+// counts exact and discard responses belonging to an old identity or page load.
+async function availableCouponCount(page, memberQuantity, readWallet, isCurrent) {
+  const ids = new Set()
+  let cursor = null
+  do {
+    const accept = beginMemberPage(page, 'available-coupon-count', cursor)
+    const result = await readWallet({status: 'available', cursor, countOnly: !cursor})
+    if (!isCurrent()) return null
+    accept(result.nextCursor)
+    if (Number.isSafeInteger(result.availableCount) && result.availableCount >= 0) return memberQuantity + result.availableCount
+    for (const claim of result.items) ids.add(claim.id)
+    cursor = result.nextCursor
+  } while (cursor)
+  return memberQuantity + ids.size
+}
+
+module.exports = { beginMemberPage, availableCouponCount }

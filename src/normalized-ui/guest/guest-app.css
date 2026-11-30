@@ -97,6 +97,25 @@ button:active:not(:disabled) {
   color: #9a7a25;
 }
 
+.guest-performance-card.is-empty {
+  display: flex;
+  align-items: center;
+  min-height: 0;
+  gap: 7px;
+  padding-block: 6px;
+  background: #f1f4ee;
+  color: #4c6052;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.guest-performance-card.is-empty > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: #58735f;
+}
+
 .guest-performance-card > span > strong,
 .guest-performance-card > span > small {
   display: block;

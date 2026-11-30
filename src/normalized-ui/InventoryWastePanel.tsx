@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react'
 import {withRecoveryJournalBoundary} from './RecoveryJournalBoundary'
 import {executeRecoverableCommand} from './recoverable-command'
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
@@ -44,16 +45,20 @@ function InventoryWastePanelContent({api,auth,items,onChanged}:{api:NormalizedAp
 
 function InventoryWasteReviewPanelContent({api,auth,items,onChanged}:{api:NormalizedApiClient;auth:StaffAuthView;items:Item[];onChanged():Promise<void>}){
   const [allowanceItem,setAllowanceItem]=useState(''),[allowance,setAllowance]=useState(''),[allowanceReason,setAllowanceReason]=useState('')
-  const [page,setPage]=useState(1),[rows,setRows]=useState<WasteRequest[]>([]),[hasMore,setHasMore]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const [page,setPage]=useState(1),[rows,setRows]=useState<WasteRequest[] | null>(null),[hasMore,setHasMore]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const readGeneration=useRef(0)
   const load=useCallback(async()=>{const generation=++readGeneration.current;const response=await api.getEndpoint<{data:{items:WasteRequest[];hasMore:boolean}}>(`/api/inventory/waste-requests?page=${page}`);if(generation!==readGeneration.current)return;setRows(response.data.items);setHasMore(response.data.hasMore);setError('')},[api,page])
   useEffect(()=>{const refresh=()=>{void load().catch(()=>setError('损耗申请暂未读到，请重新读取'))};refresh();window.addEventListener('mbox:inventory-waste-changed',refresh);return()=>{readGeneration.current++;window.removeEventListener('mbox:inventory-waste-changed',refresh)}},[load])
-  return <section className="staff-module-form" aria-label="损耗复核"><header><strong>损耗申请与复核</strong><small>审批人不能是申请人；通过时按当时库存重新核对，驳回不扣库存。</small><button type="button" disabled={busy} onClick={()=>void load().catch(()=>setError('记录暂未读到，请重试'))}>刷新损耗申请</button></header>
+  return <section className="staff-module-form inventory-waste-review" aria-label="损耗复核">
+    <header><div><strong>损耗申请与复核</strong>{rows?.length === 0 && !error && <small>暂无损耗申请</small>}</div>
+      <button type="button" aria-label="刷新损耗申请" title="刷新损耗申请" disabled={busy} onClick={()=>void load().catch(()=>setError('记录暂未读到，请重试'))}><RefreshCw size={16} /></button>
+    </header>
+    {rows === null && !error && <p role="status">正在读取损耗申请</p>}
+    {rows?.some(row => row.status === 'pending') && <p>审批人不能是申请人；通过时按当时库存重新核对，驳回不扣库存。</p>}
     {auth.permissions.includes('inventory.count.approve')&&<details><summary>设置每笔免审批数量</summary><p>仅影响后续登记；已有待复核申请仍需独立审批。填0表示每笔均需复核。</p><form onSubmit={event=>{event.preventDefault();if(busy)return;setBusy(true);const body={quantity:allowance,reason:allowanceReason.trim()};void executeRecoverableCommand(`${auth.employee.id}:waste-allowance:${allowanceItem}`,body,crypto.randomUUID(),key=>api.postEndpoint(`/api/inventory/items/${allowanceItem}/waste-allowance`,body,{idempotencyKey:key})).then(async()=>{setNotice('免审批数量已保存；已有待复核申请保持不变');await onChanged()}).catch(error=>setNotice(error instanceof Error?error.message:'调整结果暂未确认')).finally(()=>setBusy(false))}}><label>物料<select required value={allowanceItem} onChange={event=>{setAllowanceItem(event.target.value);setAllowance(items.find(item=>item.id===event.target.value)?.reasonableWasteQuantity??'')}}><option value="">请选择</option>{items.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>每笔免审批数量（{inventoryUnitLabel(items.find(item=>item.id===allowanceItem)?.baseUnit??'')}）<input required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,6})?" value={allowance} onChange={event=>setAllowance(event.target.value)}/></label><label>调整原因<input required minLength={2} maxLength={500} value={allowanceReason} onChange={event=>setAllowanceReason(event.target.value)}/></label><button type="submit" disabled={busy}>保存免审批数量</button></form></details>}
     {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
-    {rows.map(row=><WasteReview key={row.id} row={row} api={api} employeeId={auth.employee.id} busy={busy} setBusy={setBusy} setNotice={setNotice} refresh={async()=>{await load();await onChanged()}}/>)}
-    {rows.length===0&&!error&&<p>暂无损耗申请</p>}
-    <div><button type="button" disabled={page===1||busy} onClick={()=>setPage(p=>p-1)}>上一页</button><span>第 {page} 页</span><button type="button" disabled={!hasMore||busy} onClick={()=>setPage(p=>p+1)}>下一页</button></div>
+    {rows?.map(row=><WasteReview key={row.id} row={row} api={api} employeeId={auth.employee.id} busy={busy} setBusy={setBusy} setNotice={setNotice} refresh={async()=>{await load();await onChanged()}}/>)}
+    {(page > 1 || hasMore) && <div><button type="button" disabled={page===1||busy} onClick={()=>setPage(p=>p-1)}>上一页</button><span>第 {page} 页</span><button type="button" disabled={!hasMore||busy} onClick={()=>setPage(p=>p+1)}>下一页</button></div>}
   </section>
 }
 function WasteReview({row,api,employeeId,busy,setBusy,setNotice,refresh}:{row:WasteRequest;api:NormalizedApiClient;employeeId:string;busy:boolean;setBusy(value:boolean):void;setNotice(value:string):void;refresh():Promise<void>}){

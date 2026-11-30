@@ -11,3 +11,5 @@
 .action { display: block; margin: 20rpx 0; padding: 22rpx; border-radius: 16rpx; text-align: center; background: #eaf1ea; color: #315d46; font-size: 28rpx; }
 
 .admission-serial { font:700 38rpx/1.4 ui-monospace,monospace; color:#244839; }
+
+.record .registration-entry { display: flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; margin: 2rpx 0; padding: 10rpx 20rpx; background: #315d46; color: #fffdf7; font-weight: 600; }

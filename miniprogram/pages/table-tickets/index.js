@@ -103,7 +103,7 @@ Page({
   },
   async readMember(current){
     let bootstrap
-    try {bootstrap=await api.getMiniBootstrap()} catch(e){
+    try {bootstrap=await api.getMiniBootstrap('enrollment')} catch(e){
       if(current())this.setData({...clearMemberDisplay(),historyLoading:false,loginRequired:['AUTH_REQUIRED','CUSTOMER_AUTHENTICATION_REQUIRED'].includes(e?.code) || e?.statusCode===401,identityError:customerErrorMessage(e,'暂时无法确认会员身份，请刷新重试')})
       return
     }

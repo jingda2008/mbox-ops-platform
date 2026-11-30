@@ -59,10 +59,13 @@ export const membershipConfigurationApiPlugin:FastifyPluginAsync<MembershipConfi
     })
     return reply.send({data:await service(options,context,'loyalty.configuration.edit').get('wechat_notifications',created)})
   }))
-  app.get('/staff/loyalty/configuration-center',async(request,reply)=>handle(reply,async()=>{
+  app.get<{Querystring:{view?:string}}>('/staff/loyalty/configuration-center',async(request,reply)=>handle(reply,async()=>{
     const context=await authorized(options,request,'loyalty.configuration.view')
+    const view=request.query.view
+    if(view!==undefined && view!=='approvals' && view!=='publish')throw invalid('配置版本范围无效')
+    const statuses=view==='approvals'?['draft']:view==='publish'?['approved','published']:undefined
     const rows=await authorizedTransactions(options,context,'loyalty.configuration.view').run(context.scope,async(transaction)=>{
-      return listMembershipConfigurations(transaction)
+      return listMembershipConfigurations(transaction,statuses)
     },{readOnly:true})
     return reply.send({data:rows})
   }))
@@ -161,7 +164,7 @@ function integer(value:unknown,label:string){if(!Number.isSafeInteger(value)||(v
 function text(value:unknown,label:string,min:number,max:number){if(typeof value!=='string'||value.trim().length<min||value.trim().length>max)throw invalid(`${label}无效`);return value.trim()}
 function invalid(message:string){return new CustomerExperienceRequestError(message,'INVALID_REQUEST',400)}
 
-export async function listMembershipConfigurations(transaction:ScopedTransaction){
+export async function listMembershipConfigurations(transaction:ScopedTransaction, statuses?: readonly string[]){
       const result=await transaction.query<ConfigurationListRow>(`
         SELECT * FROM (
           SELECT 'base_points'::text domain,id,status,draft_revision,version,
@@ -180,8 +183,8 @@ export async function listMembershipConfigurations(transaction:ScopedTransaction
           UNION ALL SELECT 'wechat_notifications',id,status,draft_revision,policy_version,notification_type,updated_at,effective_from,effective_until,approved_by_employee_id
             FROM mbox.wechat_notification_policies WHERE tenant_id=$1::uuid AND store_id=$2::uuid
               AND governance_mode='managed'
-        ) configuration ORDER BY updated_at DESC,domain,version DESC,id
-      `,[transaction.scope.tenantId,transaction.scope.storeId])
+        ) configuration ${statuses ? 'WHERE status=ANY($3::text[])' : ''} ORDER BY updated_at DESC,domain,version DESC,id
+      `,[transaction.scope.tenantId,transaction.scope.storeId,...(statuses?[statuses]:[])])
       return result.rows.map((row)=>({domain:row.domain,configurationId:row.id,status:row.status,
         revision:row.draft_revision,version:row.version,title:row.title,updatedAt:row.updated_at,effectiveFrom:row.effective_from,effectiveUntil:row.effective_until,approvedByEmployeeId:row.approved_by_employee_id}))
 }

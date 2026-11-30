@@ -52,7 +52,7 @@ for (const width of [390, 1280]) test(`print incident recovery works at ${width}
   await panel.getByRole('button', {name: '核对原请求结果'}).click()
   expect(resolutionKeys[1]).toBe(resolutionKeys[0])
   await expect(panel).toContainText('未出纸已记录，尚未补打')
-  await expect(panel.getByRole('heading')).toContainText('1 项未解决')
+  await expect(panel.locator('header')).toContainText('1 项未解决')
   failRead = true
   await panel.getByRole('button', {name: '刷新故障'}).click()
   await expect(panel.getByRole('alert')).toContainText('列表可能已过期')
@@ -68,7 +68,7 @@ for (const width of [390, 1280]) test(`print incident recovery works at ${width}
   await page.screenshot({path: testInfo.outputPath('print-incidents.png'), fullPage: true})
   await panel.getByRole('combobox').selectOption('paper_confirmed')
   await panel.getByRole('button', {name: '确认保存现场核验'}).click()
-  await expect(panel).toContainText('当前列表没有未解决故障')
+  await expect(panel).toContainText('暂无故障')
   // UI authorization downgrade is mocked; backend authorization is tested separately.
   incident.status = 'open'; incident.claimedBy = null; incident.resolution = null
   await page.route(/\/api\/auth\/(session|heartbeat)$/, async route => {

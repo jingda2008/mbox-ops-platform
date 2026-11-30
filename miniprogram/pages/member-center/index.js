@@ -1,7 +1,9 @@
 const { beijingDate, parseInstant, money, dateTime } = require('../../utils/format')
 const { beginMemberAction, invalidateMemberActions } = require('../../utils/member-page-action')
 const { memberCardProgress: buildMemberCardProgress, progressNumber } = require('../../utils/member-card-progress')
-const { getMiniBootstrap, claimAnnualDailySnack } = require('../../utils/api')
+const { availableCouponCount } = require('../../utils/member-pagination')
+const { commandIdentityScope } = require('../../utils/recoverable-command')
+const { getCustomerBenefits, getChannelWalletPage, getMiniBootstrap, claimAnnualDailySnack } = require('../../utils/api')
 const { customerErrorMessage } = require('../../utils/customer-error')
 const { getRuntimeConfig } = require('../../config/index')
 
@@ -181,7 +183,7 @@ function annualBenefitStatusText(item) {
 
 Page({
   data: {
-    loading: true, error: '', membership: null, benefits: [], points: [], growth: [], processing: [], annualCalendar: [],
+    loading: true, error: '', benefitCount:null, benefitReadFailed:false, growthDetailsVisible:false, membership: null, benefits: [], points: [], growth: [], processing: [], annualCalendar: [],
     calendarFilters: CALENDAR_FILTERS, calendarFilterIndex: 0, calendarItems: [], dailySnackBusy: false,
     dailySnackClaim: null, memberCodePreviewVisible: false,
     tierBenefitsVisible: false, tierBenefits: [], tierBenefitsTitle: '',
@@ -190,6 +192,8 @@ Page({
   onLoad(options) {
     this.setData({ tierBenefitsVisible: Boolean(options && options.view === 'next-tier-benefits') })
   },
+
+  toggleGrowthDetails() { this.setData({growthDetailsVisible: !this.data.growthDetailsVisible}) },
 
   openNextTierBenefits() {
     if (!this.data.membership) return
@@ -210,7 +214,7 @@ Page({
 
   onUnload() { this._pageHidden = true; this.invalidateMemberLoad(); invalidateMemberActions(this); this.clearPrivateState() },
 
-  clearPrivateState() { this.setData({ membership: null, benefits: [], points: [], growth: [], processing: [], annualCalendar: [], calendarItems: [], tierBenefits: [], tierBenefitsTitle: '', dailySnackClaim: null, dailySnackBusy: false, memberCodePreviewVisible: false }) },
+  clearPrivateState() { this.setData({ benefitCount:null, benefitReadFailed:false, growthDetailsVisible:false, membership: null, benefits: [], points: [], growth: [], processing: [], annualCalendar: [], calendarItems: [], tierBenefits: [], tierBenefitsTitle: '', dailySnackClaim: null, dailySnackBusy: false, memberCodePreviewVisible: false }) },
 
   invalidateMemberLoad() { this._memberLoadGeneration = (this._memberLoadGeneration || 0) + 1 },
 
@@ -223,9 +227,8 @@ Page({
 
     if (isCurrent()) this.setData({ loading: true, error: '', memberCodePreviewVisible: false })
     try {
-      const bootstrap = await getMiniBootstrap()
+      const bootstrap = await getMiniBootstrap('center')
       if (!isCurrent()) return
-      const benefits = (bootstrap.benefits || []).map(benefitView)
       const annualCalendar = (bootstrap.annualBenefitCalendar || []).map(annualBenefitView)
       const membership = bootstrap && bootstrap.membership ? membershipView(bootstrap.membership) : null
       if (isCurrent()) this.setData({
@@ -233,7 +236,6 @@ Page({
         membership,
         tierBenefits: membership ? nextTierBenefits(bootstrap.annualBenefitCalendar || [], membership.cardBenefitTier) : [],
         tierBenefitsTitle: membership ? `${CARD_LEVEL_NAMES[membership.cardBenefitTier]}权益` : '',
-        benefits,
         points: (bootstrap.points || []).slice(0, 5).map((item) => ledgerView(item, 'points')),
         growth: (bootstrap.growth || []).slice(0, 5).map((item) => ledgerView(item, 'growth')),
         processing: (bootstrap.processing || []).slice(0, 5),
@@ -241,6 +243,21 @@ Page({
         calendarFilterIndex: 0,
         calendarItems: calendarItems(annualCalendar, 0),
       })
+      if (membership) {
+        const owner = commandIdentityScope()
+        const sameMember = () => isCurrent() && commandIdentityScope() === owner
+        try {
+          const rows = await getCustomerBenefits()
+          if (!sameMember()) return
+          const benefits = rows.map(benefitView)
+          this.setData({benefits})
+          const quantity = benefits.reduce((total, item) => total + item.quantity, 0)
+          const count = await availableCouponCount(this, quantity, getChannelWalletPage, sameMember)
+          if (sameMember()) this.setData({benefitCount:count})
+        } catch (_) {
+          if (sameMember()) this.setData({benefitCount:null, benefitReadFailed:true})
+        }
+      }
     } catch (error) {
       if (!isCurrent()) return
       if (isCurrent()) this.setData({ loading: false, error: customerErrorMessage(error, '会员中心暂时无法读取') })

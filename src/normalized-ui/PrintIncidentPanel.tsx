@@ -22,14 +22,15 @@ export function PrintIncidentPanelView(props: ViewProps) {
   if (!permission.view) return null
   const active = props.rows.filter(row => row.status !== 'resolved')
   return <section className="staff-song-requests print-incident-panel" aria-label="打印故障处理">
-    <h2>打印故障处理 · {active.length} 项未解决</h2>
+    <header className="print-incident-heading"><h2>打印故障处理</h2><small>{props.fresh ? (active.length ? `${active.length} 项未解决` : '暂无故障') : '待核对'}</small>
+      <button type="button" aria-label="刷新故障" disabled={props.busy} onClick={props.onRefresh}>刷新</button></header>
+    {(props.rows.length > 0 || props.pending) && <>
     <p className="staff-module-footnote">Windows 已接收不代表实际出纸。结果不明时禁止自动补打，请先核对实体纸票；这里的确认不会触发打印。</p>
     <p className="staff-module-footnote">本页打开时定时刷新，最多显示100项未解决故障。微信、短信等外发通知尚未接通；关闭页面后不能保证及时收到提醒。</p>
-    <button type="button" disabled={props.busy} onClick={props.onRefresh}>刷新故障</button>
+    </>}
     {props.error && <p role="alert">{props.error}</p>}
     {props.notice && <p role="status">{props.notice}</p>}
-    {!permission.claim && <p>当前仅可查看，请有打印补救权限的员工认领并完成现场核验。</p>}
-    {props.fresh && props.rows.length === 0 && <p>当前列表没有未解决故障。</p>}
+    {!permission.claim && active.length > 0 && <p>当前仅可查看，请有打印补救权限的员工认领并完成现场核验。</p>}
     {props.pending && !props.rows.some(row => row.id === props.pending!.id) && <p>原请求仍需确认。<button type="button" disabled={props.busy || !props.fresh || !permission.claim} onClick={() => props.onAction(props.pending!.id, props.pending!.action)}>核对原请求结果</button></p>}
     {props.rows.map(row => <article key={row.id}>
       <div>

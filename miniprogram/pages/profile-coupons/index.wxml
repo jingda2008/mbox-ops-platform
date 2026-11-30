@@ -1,40 +1,50 @@
 <view class="page coupons-page">
-  <view class="coupons-hero"><text>M-BOX · 优惠券</text><text>我的优惠券</text><text>查看待生效、可用与历史权益。时间均为北京时间。</text></view>
-  <navigator url="/pages/profile-cards/index" class="coupon-nav">我的专属卡 <text>发现同好 ›</text></navigator>
-  <navigator url="/pages/channel-coupons/index" class="coupon-nav">餐后推荐优惠 <text>扫码或输入优惠号码 ›</text></navigator>
-  <view class="channel-wallet">
-    <view class="coupon-section-title"><text>推广优惠</text><button class="secondary-button" bindtap="loadChannelCoupons" disabled="{{channelLoading || channelLoadingMore}}">刷新</button></view>
+  <view class="coupon-shortcuts">
+    <navigator url="/pages/profile-cards/index" class="coupon-nav">我的专属卡 <text>发现同好 ›</text></navigator>
+    <navigator url="/pages/channel-coupons/index" class="coupon-nav">领取优惠券 <text>扫码或输入优惠号码 ›</text></navigator>
+  </view>
+  <view wx:if="{{!loading && !error && !coupons.length && !channelLoading && !channelError && !channelCoupons.length && !nextCursor && !channelNextCursor}}" class="coupon-empty-row">
+    <text>暂无优惠券</text><button bindtap="load" aria-label="刷新全部优惠券">刷新</button>
+  </view>
+  <block wx:else>
+  <view wx:if="{{channelLoading || channelCoupons.length || channelNextCursor || (channelError && channelError !== error)}}" class="channel-wallet">
+    <view wx:if="{{!channelError || channelCoupons.length || channelError !== error}}" class="coupon-section-title"><text>推广优惠</text><button wx:if="{{!channelError}}" class="secondary-button" bindtap="loadChannelCoupons" disabled="{{channelLoading || channelLoadingMore}}">刷新</button></view>
     <state-panel wx:if="{{channelLoading}}" type="loading" title="正在读取推广优惠" />
+    <text wx:if="{{channelStale}}" class="coupon-copy">上次读取的推广优惠，刷新后可使用。</text>
     <view wx:for="{{channelCoupons}}" wx:key="id" class="coupon-card channel-coupon">
       <view class="coupon-card__head"><text>推广优惠</text><text>{{item.stateText}}</text></view>
       <text class="coupon-title">{{item.title}}</text><text class="channel-offer">{{item.offerText}}</text>
       <text class="coupon-copy">推荐来源：{{item.sourceLabel}}</text><text class="coupon-copy">适用商品：{{item.productText}}</text>
       <text class="coupon-copy">{{item.validText}}（北京时间）</text>
-      <button class="primary-button" bindtap="openChannelCoupon" data-id="{{item.id}}">{{item.canUse ? '去点单使用' : item.canOrder ? '继续本次点单' : '查看优惠券状态'}}</button>
+      <button class="primary-button" bindtap="openChannelCoupon" disabled="{{channelStale}}" data-id="{{item.id}}">{{item.canUse ? '去点单使用' : item.canOrder ? '继续本次点单' : '查看优惠券状态'}}</button>
     </view>
-    <view wx:if="{{channelError}}" class="error-banner">{{channelError}}<button class="secondary-button" bindtap="loadChannelCoupons">重新读取推广优惠</button></view>
+    <view wx:if="{{channelError && channelError !== error}}" class="error-banner">{{channelError}}<button class="secondary-button" bindtap="loadChannelCoupons">重新读取推广优惠</button></view>
     <button wx:if="{{channelNextCursor}}" class="secondary-button" loading="{{channelLoadingMore}}" disabled="{{channelLoading || channelLoadingMore}}" bindtap="loadMoreChannelCoupons">加载更多推广优惠</button>
   </view>
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取优惠券" />
   <block wx:else>
-    <view wx:if="{{error}}" class="error-banner">{{error}}<button class="secondary-button" bindtap="load">重新读取优惠券</button></view>
-    <block wx:elif="{{coupons.length}}">
+    <view wx:if="{{error}}" class="error-banner">{{error}}
+      <button wx:if="{{error === channelError}}" class="secondary-button" bindtap="load">重新读取全部优惠券</button>
+      <button wx:else class="secondary-button" bindtap="reloadBenefits">重新读取优惠券</button>
+    </view>
+    <block wx:if="{{coupons.length}}">
+      <text wx:if="{{benefitsStale}}" class="coupon-copy">上次读取的权益，刷新后可使用。</text>
       <view class="coupon-list">
         <view wx:for="{{coupons}}" wx:key="id" class="coupon-card">
           <view class="coupon-card__head"><text>{{item.typeText}}</text><text>{{item.stateText}}</text></view>
           <text class="coupon-title">{{item.title}}</text>
+          <view class="coupon-foot"><text class="coupon-value" wx:if="{{item.valueText}}">{{item.valueText}}</text><text>{{item.validText}}（北京时间）</text></view>
           <text class="coupon-copy">{{item.description}}</text>
           <text class="coupon-copy">{{item.quantityText}}</text>
           <text wx:if="{{item.calendarText}}" class="coupon-copy">{{item.calendarText}}</text>
           <text wx:if="{{item.calendarNextText}}" class="coupon-copy">{{item.calendarNextText}}</text>
           <text wx:if="{{item.calendarLimitText}}" class="coupon-copy">{{item.calendarLimitText}}</text>
-          <button wx:if="{{item.canUsePriceCoupon}}" class="secondary-button" bindtap="usePriceCoupon">去点单使用已有兑换券</button>
-          <view class="coupon-foot"><text wx:if="{{item.valueText}}">{{item.valueText}}</text><text>{{item.validText}}</text></view>
+          <button wx:if="{{item.canUsePriceCoupon && !benefitsStale}}" class="secondary-button" bindtap="usePriceCoupon">去点单使用已有兑换券</button>
         </view>
       </view>
       <view wx:if="{{moreError}}" class="error-banner">{{moreError}}</view>
       <button wx:if="{{nextCursor}}" class="secondary-button coupon-more" loading="{{loadingMore}}" disabled="{{loadingMore}}" bindtap="loadMore">{{moreError ? '重试加载更多' : '加载更多权益'}}</button>
     </block>
-    <state-panel wx:elif="{{!channelLoading && !channelError && !channelCoupons.length}}" type="empty" title="暂无优惠券" message="门店发放后会出现在这里；也可在会员卡查看权益。" />
+  </block>
   </block>
 </view>

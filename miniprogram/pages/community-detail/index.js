@@ -644,7 +644,7 @@ Page({
         await this.loadAnonymousSharePreview(false, generation)
         return
       }
-      const bootstrap = await getMiniBootstrap()
+      const bootstrap = await getMiniBootstrap('enrollment')
       if (generation !== this.readGeneration) return
       const membership = bootstrap.membership || null
       const membershipTerms = bootstrap.membershipTerms || null
@@ -1760,6 +1760,9 @@ Page({
     } finally { this.setData({ busy: false }) }
   },
 
+  openActivityList() {
+    wx.switchTab({ url: '/pages/community/index' })
+  },
   contactStaffForOrder() {
     wx.navigateTo({url:'/pages/profile-contact/index'})
   },

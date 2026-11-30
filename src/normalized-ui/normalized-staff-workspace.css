@@ -699,7 +699,7 @@
 }
 
 .normalized-identity {
-  padding: 20px 4px 16px;
+  padding: 10px 4px;
 }
 
 .normalized-eyebrow {
@@ -889,8 +889,9 @@
 }
 .inventory-selling-guide>summary,.staff-finance-management>summary{min-height:44px;padding:12px 8px;cursor:pointer;font-weight:650;box-sizing:border-box}
 
-.staff-member-workspace { display:grid; gap:12px; margin:12px 0; padding:16px; background:#fff; border:1px solid #dce5df; border-radius:16px; }
-.staff-member-workspace > div { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.staff-member-workspace { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:4px 0; padding:0 4px; background:#fff; border:1px solid #dce5df; border-radius:12px; }
+.staff-member-workspace > div { flex:1 0 100%; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px; }
+.staff-member-workspace > button { flex:1 0 auto; }
 .staff-member-workspace small { flex-basis:100%; color:#5c6c62; }
 .staff-member-workspace button, .staff-todo-filters button, .staff-unified-todos button { min-height:44px; border:1px solid #dce5df; border-radius:10px; background:#fff; color:#315d46; padding:8px 12px; cursor:pointer; }
 .staff-member-workspace button[aria-current=page], .staff-todo-filters button[aria-pressed=true] { color:white; background:#315d46; }
@@ -911,3 +912,16 @@
 .staff-unified-todos summary, .staff-operating-summary > summary { cursor:pointer; min-height:44px; padding:12px 0; }
 .staff-todo-target { outline:3px solid #315d46; outline-offset:4px; scroll-margin-top:20px; }
 @media(max-width:480px) { .staff-todo-list article { align-items:stretch; flex-direction:column; gap:6px; } .staff-todo-list button { align-self:flex-start; } }
+
+.staff-member-workspace > button { border:0; padding:6px; }
+
+
+.normalized-identity > div { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.normalized-identity h1 { font-size: 18px; }
+.normalized-identity p:last-child { margin: 0; }
+.normalized-topbar { min-height: 48px; padding-block: 2px; }
+
+.normalized-section.staff-todos-clear { display:flex; align-items:center; gap:8px; padding:2px 12px; }
+.staff-todos-clear h2 { margin:0; font-size:16px; }
+.staff-todos-clear small { margin-left:auto; color:#546358; }
+.staff-todos-clear button { width:44px; min-height:44px; border:0; background:transparent; color:#315d46; }

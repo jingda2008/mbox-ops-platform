@@ -116,7 +116,9 @@ describe('customer experience management reachability contract', () => {
 
   it('keeps every membership workspace operable without horizontal scrolling on staff tablets and phones', () => {
     expect(source).toContain("import './customer-experience-management-panel.css'")
-    expect(source).toContain('staff-module-summary member-account-panel')
+    const accountPage = readFileSync(new URL('./MemberAccountPage.tsx', import.meta.url), 'utf8')
+    expect(accountPage).toContain('staff-module-summary member-account-panel')
+    expect(accountPage).toContain("import './customer-experience-management-panel.css'")
     expect(responsiveCss).toContain('.customer-experience-management .staff-module-form > fieldset')
     expect(responsiveCss).toContain("input:not([type='checkbox']):not([type='radio'])")
     expect(responsiveCss).toMatch(/inline-size:\s*100%/)

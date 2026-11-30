@@ -83,6 +83,10 @@ export class NormalizedApiClient {
     this.defaultTimeoutMs = validTimeout(options.defaultTimeoutMs ?? 8_000)
   }
 
+  getStaffEntry() {
+    return Promise.all([this.getStaffSession(), this.getStaffBootstrap().catch(() => null)] as const)
+  }
+
   async getStaffSession(options: Readonly<NormalizedRequestOptions> = {}): Promise<StaffAuthView> {
     return this.rememberSession(await this.getDataEndpoint<StaffAuthView>('/api/auth/session', options))
   }

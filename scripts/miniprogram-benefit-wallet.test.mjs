@@ -119,6 +119,24 @@ test('promotion appears in My Coupons even when membership wallet is empty',asyn
  const f=channelPage();await f.page.onShow();assert.equal(f.page.data.coupons.length,0);assert.equal(f.page.data.channelCoupons[0].id,'mine');assert.match(f.page.data.channelCoupons[0].offerText,/气泡水 1 份/);assert.equal(f.page.data.channelError,'')
  f.page.openChannelCoupon({currentTarget:{dataset:{id:'mine'}}});assert.match(f.state.calls.at(-1)[1].url,/code=ABCDEFGH2345&claimId=mine&order=1$/)
 })
+test('WeChat pull-down refresh waits for both wallets even if the promotion section was empty', async () => {
+  const promotion = deferred()
+  let memberReads = 0
+  let stopped = 0
+  const f = channelPage({
+    getCustomerBenefitWallet: async () => { memberReads++; return {items: [], nextCursor: null} },
+    getChannelWalletPage: () => promotion.promise,
+  })
+  f.wx.stopPullDownRefresh = () => { stopped++ }
+  const read = f.page.onPullDownRefresh()
+  await tick()
+  assert.equal(memberReads, 1)
+  assert.equal(stopped, 0)
+  promotion.resolve({items: [channelRow('new')], nextCursor: null})
+  await read
+  assert.equal(f.page.data.channelCoupons[0].id, 'new')
+  assert.equal(stopped, 1)
+})
 test('wallet refresh after returning shows newly claimed coupon and server refund/use states',async()=>{
  let rows=[];const f=channelPage({getChannelWalletPage:async()=>({items:rows,nextCursor:null})});await f.page.onShow();assert.equal(f.page.data.channelCoupons.length,0)
  f.page.onHide();rows=[channelRow('new','fulfilled')];await f.page.onShow();assert.equal(f.page.data.channelCoupons[0].stateText,'已兑现');assert.equal(f.page.data.channelCoupons[0].canUse,false)
@@ -138,4 +156,31 @@ test('account switch blocks a stale coupon navigation before another wallet read
 })
 test('wallet has a promotion card and never claims empty while its lane is unread or failed',async()=>{
  const wxml=await readFile(new URL('../miniprogram/pages/profile-coupons/index.wxml',import.meta.url),'utf8');assert.match(wxml,/wx:for="{{channelCoupons}}"/);assert.match(wxml,/去点单使用/);assert.match(wxml,/!channelLoading && !channelError && !channelCoupons.length/)
+})
+
+test('wallet refresh retains last verified cards offline and discards them when the owner changes', async () => {
+  let offline = false
+  const fetchPage = items => async () => {
+    if (offline) throw Object.assign(new Error('offline'), { code: 'NETWORK_ERROR' })
+    return { items, nextCursor: null }
+  }
+  const fixture = channelPage({
+    getCustomerBenefitWallet: fetchPage([row('member')]),
+    getChannelWalletPage: fetchPage([channelRow('promo')]),
+  })
+  const { page, state } = fixture
+  state.storage.set('mbox.wechat.identity.principal.v1', { principalId: 'a' })
+  await page.onShow()
+  offline = true
+  await page.load()
+  assert.equal(page.data.benefitsStale, true)
+  assert.equal(page.data.channelStale, true)
+  assert.equal(page.data.coupons[0].id, 'member')
+  assert.equal(page.data.channelCoupons[0].id, 'promo')
+  page.openChannelCoupon({ currentTarget: { dataset: { id: 'promo' } } })
+  assert.equal(state.calls.length, 0)
+  state.storage.set('mbox.wechat.identity.principal.v1', { principalId: 'b' })
+  await page.load()
+  assert.equal(page.data.coupons.length, 0)
+  assert.equal(page.data.channelCoupons.length, 0)
 })

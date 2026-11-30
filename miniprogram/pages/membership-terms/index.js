@@ -52,7 +52,7 @@ Page({
 
   async loadEnrollmentContext(generation) {
     try {
-      const bootstrap = await getMiniBootstrap()
+      const bootstrap = await getMiniBootstrap('enrollment')
       if (generation !== this.termsReadGeneration) return
       this.setData({ membership: bootstrap.membership || null, enrollmentReady: true })
     } catch (error) {

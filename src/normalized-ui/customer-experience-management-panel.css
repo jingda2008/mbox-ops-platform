@@ -249,3 +249,13 @@
     flex-basis: 100%;
   }
 }
+
+.member-account-panel > div > .staff-module-form {
+  padding: 0; border: 0; box-shadow: none; background: transparent;
+}
+.member-account-panel > div > .staff-module-form > button:disabled {
+  background: #e5ece6; color: #536358; border-color: transparent; opacity: 1;
+}
+
+.membership-rule-link { margin: 0; }
+.membership-rule-link a { display: inline-flex; align-items: center; min-height: 44px; color: #315d46; font-weight: 600; text-underline-offset: 3px; }

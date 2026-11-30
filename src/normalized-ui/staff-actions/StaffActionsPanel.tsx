@@ -1206,8 +1206,6 @@ export function StaffActionsPanel({
 
   return (
     <section className="staff-actions-panel" aria-label="现场高频操作">
-      {(permissions.includes('reconciliation.view')||((permissions.includes('refund.request')||permissions.includes('table.minimum_spend.adjust'))&&permissions.includes('table.view_all')))&&<TablePrepaymentDirectory staffSessionId={staffSessionId} permissions={permissions}/>}
-
       {redeliveryItemId&&operations&&<ItemAfterSalesPanel itemId={redeliveryItemId} employeeId={operations.actor.id} onClose={()=>setRedeliveryItemId(null)} onChanged={()=>void load(true)}/>}
       <header className="staff-actions-header">
         <div>
@@ -1218,6 +1216,7 @@ export function StaffActionsPanel({
           <RefreshCw size={18} className={phase === 'loading' ? 'is-spinning' : ''} />
         </button>
       </header>
+      {(permissions.includes('reconciliation.view')||((permissions.includes('refund.request')||permissions.includes('table.minimum_spend.adjust'))&&permissions.includes('table.view_all')))&&<TablePrepaymentDirectory staffSessionId={staffSessionId} permissions={permissions}/>}
 
       <div ref={noticeRef} className={`staff-actions-notice ${notice === null ? 'is-hidden' : `is-${notice.kind}`}`} role="status" aria-label="操作结果" data-action-reveal={tab === 'fulfillment' ? 'off' : undefined}>
         {notice?.kind === 'error' || notice?.kind === 'attention' ? <CircleAlert size={18} /> : notice?.kind === 'guidance' ? <AlertTriangle size={18} /> : <Check size={18} />}
@@ -1601,9 +1600,9 @@ export function StaffActionsPanel({
 
       {tab === 'reservations' && (
         <>{(permissions.includes('community.activity.verify') || permissions.includes('community.activity.manage')) && <ReservationTicketInbox api={api}/>}
-        {api.reservationReception&&operations?.actor.id&&<ReservationReceptionPanel key={operations.actor.id} api={api.reservationReception} employeeId={operations.actor.id} permissions={permissions} selected={receptionSelected} onClose={()=>setReceptionSelected(null)} onOpenTables={()=>setTab('tables')} onChanged={loadReservations}/>}
         <PriorityQueue entries={priorityQueue} canManage={permissions.includes('reservation.manage')}
           pendingAction={pendingAction} onOverride={(entry, mode) => void overridePriority(entry, mode)} />
+        {api.reservationReception&&operations?.actor.id&&<ReservationReceptionPanel key={operations.actor.id} api={api.reservationReception} employeeId={operations.actor.id} permissions={permissions} selected={receptionSelected} onClose={()=>setReceptionSelected(null)} onOpenTables={()=>setTab('tables')} onChanged={loadReservations}/>}
         <ReservationList
           reservations={reservations}
           contactApi={api} canViewContact={permissions.includes('reservation.contact.view')} canOverrideCancel={permissions.includes('reservation.cancel.override')}
@@ -1703,8 +1702,7 @@ function MemberBenefitTaskCards({
 }) {
   const count=memberBenefitTaskCount(tasks)
   return <section className="staff-member-benefit-tasks" aria-label={title}>
-    <header><div><Gift size={18}/><strong>{title}</strong></div><span>{count} 项</span></header>
-    {count===0&&<p className="staff-actions-empty">当前范围没有会员权益暂留。</p>}
+    <header><div><Gift size={18}/><strong>{title}</strong></div><span>{count ? `${count} 项` : '当前范围暂无待办'}</span></header>
     {tasks.annualGifts.map((item)=>{
       const selection=giftSelections[item.reservationId]??{productId:item.originalProductId,reason:''}
       const selected=item.allowedProducts.find((product)=>product.productId===selection.productId)
@@ -1812,7 +1810,7 @@ function PriorityQueue({ entries, canManage, pendingAction, onOverride }: {
 }) {
   if (entries === null) return null
   const active = entries.filter((entry) => !['cancelled', 'completed', 'no_show'].includes(entry.status))
-  return <section className="staff-reservations" aria-label="优先安排队列"><header><div><CalendarDays size={20} /><span><strong>优先安排队列</strong><small>同一到店时段先按会员规则；手动调整必须留原因，不改变容量或桌位承诺。</small></span></div></header>{active.map((entry) => <article className="staff-reservation-card" key={`${entry.kind}:${entry.publicId}`}><div className="staff-reservation-time"><strong>{formatReservationTime(entry.arrivalAt)}</strong><span>{entry.kind === 'waitlist' ? '候位' : '预约'} · {entry.guestCount}人</span></div><div className="staff-reservation-copy"><strong>{entry.customerName}</strong><small>{entry.priorityBooking === null ? '普通安排' : '会员优先安排'}{entry.queueOverride === null ? '' : ` · 已${entry.queueOverride.mode === 'promote' ? '上调' : entry.queueOverride.mode === 'demote' ? '下调' : '恢复默认'}`}</small>{entry.queueOverride !== null && <small>原因：{entry.queueOverride.reason}</small>}</div>{canManage && <div className="staff-inline-actions"><button type="button" disabled={pendingAction !== null} onClick={() => onOverride(entry, 'promote')}>上调</button><button type="button" disabled={pendingAction !== null} onClick={() => onOverride(entry, 'demote')}>下调</button><button type="button" disabled={pendingAction !== null} onClick={() => onOverride(entry, 'clear')}>恢复默认</button></div>}</article>)}</section>
+  return <section className="staff-reservations" aria-label="优先安排队列"><header><div><CalendarDays size={20} /><span><strong>优先安排队列</strong>{active.length > 0 && <small>同一时段按会员规则排序</small>}</span></div>{active.length === 0 && <small>暂无待安排</small>}</header>{active.map((entry) => <article className="staff-reservation-card" key={`${entry.kind}:${entry.publicId}`}><div className="staff-reservation-time"><strong>{formatReservationTime(entry.arrivalAt)}</strong><span>{entry.kind === 'waitlist' ? '候位' : '预约'} · {entry.guestCount}人</span></div><div className="staff-reservation-copy"><strong>{entry.customerName}</strong><small>{entry.priorityBooking === null ? '普通安排' : '会员优先安排'}{entry.queueOverride === null ? '' : ` · 已${entry.queueOverride.mode === 'promote' ? '上调' : entry.queueOverride.mode === 'demote' ? '下调' : '恢复默认'}`}</small>{entry.queueOverride !== null && <small>原因：{entry.queueOverride.reason}</small>}</div>{canManage && <div className="staff-inline-actions"><button type="button" disabled={pendingAction !== null} onClick={() => onOverride(entry, 'promote')}>上调</button><button type="button" disabled={pendingAction !== null} onClick={() => onOverride(entry, 'demote')}>下调</button><button type="button" disabled={pendingAction !== null} onClick={() => onOverride(entry, 'clear')}>恢复默认</button></div>}</article>)}</section>
 }
 
 function ReservationList({

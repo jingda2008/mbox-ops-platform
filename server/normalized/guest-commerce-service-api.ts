@@ -225,7 +225,7 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
 ) => {
   const createPublicId = options.createPublicId ?? deterministicPublicId
 
-  app.get('/public/mini/menu/products', async (request, reply) => handleRoute(reply, async () => {
+  app.get('/public/mini/menu/products', { compress: { threshold: 2048, encodings: ['gzip'] } }, async (request, reply) => handleRoute(reply, async () => {
     reply.header('Cache-Control','private, no-store')
     const context = await options.resolvePublicContext(request)
     const query = readMenuQuery(request.query)
@@ -239,7 +239,7 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     })
   }))
 
-  app.get('/guest/menu/products', async (request, reply) => handleRoute(reply, async () => {
+  app.get('/guest/menu/products', { compress: { threshold: 2048, encodings: ['gzip'] } }, async (request, reply) => handleRoute(reply, async () => {
     reply.header('Cache-Control','private, no-store')
     const context = await requireTableContext(options, request, 'guest.menu.read')
     const query = readMenuQuery(request.query)
@@ -1259,14 +1259,92 @@ export async function searchGuestCatalog(
   query: Readonly<{ search: string; categoryCode: string | null; limit: number; offset: number; productIds?: readonly string[]; includeSoldOut?: boolean }>,
   customerId: string | null = null,
 ): Promise<CatalogMenuRow[]> {
+  // Eligibility and ranking decide the page before bundle, stock and price details are expanded.
+  const pageOrder = `recommendation_rank, product.recommendation_priority DESC, guest_menu_position,
+    bundle_rank, margin_rank DESC, product.category_code, product.name, product.id`
   const searchPattern = `%${escapeLike(query.search)}%`
   const result = await transaction.query<CatalogMenuRow>(`
+    WITH menu_page AS MATERIALIZED (
+      SELECT product.*, price.amount_minor AS standard_price, price.currency AS standard_currency,
+        store.timezone AS store_timezone, COALESCE(current_session.guest_count, 2) AS menu_guest_count,
+        COALESCE(current_session.guest_profile_snapshot, '{}'::jsonb) AS menu_guest_profile,
+        menu_category.display_name AS category_name,
+        menu_category.parent_code AS category_parent_code,
+        parent_menu_category.display_name AS category_parent_name,
+        menu_category.sort_order AS category_sort_order,
+        COALESCE(parent_menu_category.sort_order,menu_category.sort_order) AS top_category_sort_order,
+        CASE WHEN product.recommendation_enabled
+        AND product.cost_amount_minor IS NOT NULL
+        AND price.amount_minor > product.cost_amount_minor
+        AND product.recommendation_min_guests <= COALESCE(current_session.guest_count, 2)
+        AND product.recommendation_max_guests >= COALESCE(current_session.guest_count, 2)
+        THEN 0
+        WHEN product.recommendation_enabled THEN 1
+        ELSE 2
+      END AS recommendation_rank,
+      COALESCE((SELECT min(mi.sort_order) FROM mbox.member_card_menu_items mi JOIN mbox.member_cards card ON card.tenant_id=mi.tenant_id AND card.store_id=mi.store_id AND card.project_id=mi.project_id JOIN mbox.member_card_projects cp ON cp.tenant_id=card.tenant_id AND cp.store_id=card.store_id AND cp.id=card.project_id WHERE mi.tenant_id=product.tenant_id AND mi.store_id=product.store_id AND mi.product_id=product.id AND mi.active AND mi.exclusive AND mbox.customer_has_usable_member_card(card.tenant_id,card.store_id,card.project_id,$9::uuid,true) AND mbox.service_window_deadline(mi.tenant_id,mi.store_id,mi.product_id,mi.project_id,true) IS NOT NULL),product.menu_sort_order) AS guest_menu_position,
+      CASE WHEN product.product_kind = 'bundle' THEN 0 ELSE 1 END AS bundle_rank,
+      CASE
+        WHEN product.cost_amount_minor IS NOT NULL AND price.amount_minor > product.cost_amount_minor
+        THEN price.amount_minor - product.cost_amount_minor
+        ELSE 0
+      END AS margin_rank
+      FROM mbox.products AS product
+      LEFT JOIN mbox.table_sessions AS current_session
+        ON current_session.tenant_id = product.tenant_id
+        AND current_session.store_id = product.store_id
+        AND current_session.id = $3::uuid
+        AND current_session.status = 'open'
+      JOIN mbox.stores AS store
+        ON store.tenant_id=product.tenant_id AND store.id=product.store_id AND store.status='active'
+      LEFT JOIN mbox.menu_categories AS menu_category
+        ON menu_category.tenant_id=product.tenant_id
+       AND menu_category.store_id=product.store_id
+       AND menu_category.code=product.category_code
+      LEFT JOIN mbox.menu_categories AS parent_menu_category
+        ON parent_menu_category.tenant_id=menu_category.tenant_id
+       AND parent_menu_category.store_id=menu_category.store_id
+       AND parent_menu_category.code=menu_category.parent_code
+      LEFT JOIN LATERAL (
+        SELECT amount_minor, currency
+        FROM mbox.product_prices
+        WHERE tenant_id = product.tenant_id
+          AND store_id = product.store_id
+          AND product_id = product.id
+          AND price_type = 'standard'
+          AND valid_from <= clock_timestamp()
+          AND (valid_until IS NULL OR valid_until > clock_timestamp())
+        ORDER BY valid_from DESC, id DESC
+        LIMIT 1
+      ) AS price ON true
+      WHERE product.tenant_id = $1::uuid
+        AND product.store_id = $2::uuid
+        AND ($3::uuid IS NULL OR current_session.id IS NOT NULL)
+        AND (product.status = 'active' OR ($11::boolean AND product.status = 'sold_out'))
+        AND mbox.product_visible_now(product.tenant_id,product.store_id,product.id,$9::uuid)
+        -- Unconfigured legacy codes stay visible until staff explicitly map
+        -- them.  Once configured, parent and child visibility is authoritative
+        -- for the customer menu without altering the product itself.
+        AND mbox.menu_category_visible_at(product.tenant_id,product.store_id,product.category_code,statement_timestamp())
+        AND (menu_category.id IS NULL OR (
+          menu_category.guest_visible
+          AND (parent_menu_category.id IS NULL OR parent_menu_category.guest_visible)
+        ))
+        AND 'guest_qr'=ANY(product.allowed_channels)
+        AND price.amount_minor IS NOT NULL
+        AND ($10::uuid[] IS NULL OR product.id=ANY($10::uuid[]))
+        AND ($4::text IS NULL OR product.category_code = $4)
+        AND (
+          $5 = ''
+          OR product.name ILIKE $6 ESCAPE '\\'
+          OR product.code ILIKE $6 ESCAPE '\\'
+          OR product.search_text ILIKE $6 ESCAPE '\\'
+        )
+      ORDER BY ${pageOrder}
+      LIMIT $7 OFFSET $8
+    )
     SELECT product.id, product.code, product.name, product.category_code,
-      menu_category.display_name AS category_name,
-      menu_category.parent_code AS category_parent_code,
-      parent_menu_category.display_name AS category_parent_name,
-      menu_category.sort_order AS category_sort_order,
-      COALESCE(parent_menu_category.sort_order,menu_category.sort_order) AS top_category_sort_order,
+      product.category_name, product.category_parent_code, product.category_parent_name, product.category_sort_order, product.top_category_sort_order,
       product.fulfillment_station, product.product_kind,
       (
         product.product_kind = 'single'
@@ -1318,7 +1396,7 @@ export async function searchGuestCatalog(
       COALESCE(choice_group_list.items, '[]'::jsonb) AS bundle_choice_groups,
       component_list.separate_amount_minor AS fixed_separate_amount_minor,
       choice_group_list.minimum_choice_amount_minor,
-      product.product_snapshot, mbox.product_visible_now(product.tenant_id,product.store_id,product.id,$9::uuid) AS guest_visible, product.search_text,
+      product.product_snapshot, true AS guest_visible, product.search_text,
       product.recommendation_beverage_family,
       product.recommendation_enabled, product.recommendation_min_guests,
       product.recommendation_max_guests, product.recommendation_priority,
@@ -1332,39 +1410,12 @@ export async function searchGuestCatalog(
       product.max_order_quantity, ${customerSupplyProjection('product','$9')},
       (mbox.product_purchase_deadline(product.tenant_id,product.store_id,product.id,$9::uuid) IS NOT NULL) AS within_availability,
       product.cost_amount_minor::text, product.status,
-      LEAST(price.amount_minor,mbox.customer_card_price(product.tenant_id,product.store_id,product.id,$9::uuid))::text AS amount_minor, price.currency,
-      COALESCE(current_session.guest_count, 2) AS guest_count,
-      COALESCE(current_session.guest_profile_snapshot, '{}'::jsonb) AS guest_profile_snapshot,
+      LEAST(product.standard_price,mbox.customer_card_price(product.tenant_id,product.store_id,product.id,$9::uuid))::text AS amount_minor, product.standard_currency AS currency,
+      product.menu_guest_count AS guest_count,
+      product.menu_guest_profile AS guest_profile_snapshot,
       COALESCE(inventory_readiness.configuration_complete, false) AS inventory_configuration_complete,
       (COALESCE(inventory_stock.available, false) AND mbox.product_sale_quantity_available(product.tenant_id,product.store_id,product.id)) AS inventory_available
-    FROM mbox.products AS product
-    LEFT JOIN mbox.table_sessions AS current_session
-      ON current_session.tenant_id = product.tenant_id
-      AND current_session.store_id = product.store_id
-      AND current_session.id = $3::uuid
-      AND current_session.status = 'open'
-    JOIN mbox.stores AS store
-      ON store.tenant_id=product.tenant_id AND store.id=product.store_id AND store.status='active'
-    LEFT JOIN mbox.menu_categories AS menu_category
-      ON menu_category.tenant_id=product.tenant_id
-     AND menu_category.store_id=product.store_id
-     AND menu_category.code=product.category_code
-    LEFT JOIN mbox.menu_categories AS parent_menu_category
-      ON parent_menu_category.tenant_id=menu_category.tenant_id
-     AND parent_menu_category.store_id=menu_category.store_id
-     AND parent_menu_category.code=menu_category.parent_code
-    LEFT JOIN LATERAL (
-      SELECT amount_minor, currency
-      FROM mbox.product_prices
-      WHERE tenant_id = product.tenant_id
-        AND store_id = product.store_id
-        AND product_id = product.id
-        AND price_type = 'standard'
-        AND valid_from <= clock_timestamp()
-        AND (valid_until IS NULL OR valid_until > clock_timestamp())
-      ORDER BY valid_from DESC, id DESC
-      LIMIT 1
-    ) AS price ON true
+    FROM menu_page AS product
     LEFT JOIN LATERAL (
       SELECT jsonb_agg(
           jsonb_build_object(
@@ -1377,7 +1428,7 @@ export async function searchGuestCatalog(
           WHEN count(*) = 0 THEN '0'
           WHEN bool_and(
             component_price.amount_minor IS NOT NULL
-            AND component_price.currency = price.currency
+            AND component_price.currency = product.standard_currency
           )
           THEN sum(component.quantity * component_price.amount_minor)::bigint::text
           ELSE NULL
@@ -1432,11 +1483,11 @@ export async function searchGuestCatalog(
             AND mbox.product_base_service_deadline(option_product.tenant_id,option_product.store_id,option_product.id) IS NOT NULL
             AND (option_product.available_from IS NULL OR option_product.available_until IS NULL
               OR (option_product.available_from<option_product.available_until
-                AND (clock_timestamp() AT TIME ZONE store.timezone)::time>=option_product.available_from
-                AND (clock_timestamp() AT TIME ZONE store.timezone)::time<option_product.available_until)
+                AND (clock_timestamp() AT TIME ZONE product.store_timezone)::time>=option_product.available_from
+                AND (clock_timestamp() AT TIME ZONE product.store_timezone)::time<option_product.available_until)
               OR (option_product.available_from>=option_product.available_until
-                AND ((clock_timestamp() AT TIME ZONE store.timezone)::time>=option_product.available_from
-                  OR (clock_timestamp() AT TIME ZONE store.timezone)::time<option_product.available_until)))
+                AND ((clock_timestamp() AT TIME ZONE product.store_timezone)::time>=option_product.available_from
+                  OR (clock_timestamp() AT TIME ZONE product.store_timezone)::time<option_product.available_until)))
           ),
           'unavailableReason',CASE
             WHEN option_product.status<>'active' THEN '当前已停用'
@@ -1446,11 +1497,11 @@ export async function searchGuestCatalog(
             WHEN mbox.product_base_service_deadline(option_product.tenant_id,option_product.store_id,option_product.id) IS NULL THEN '当前不在可售时间'
             WHEN NOT (option_product.available_from IS NULL OR option_product.available_until IS NULL
               OR (option_product.available_from<option_product.available_until
-                AND (clock_timestamp() AT TIME ZONE store.timezone)::time>=option_product.available_from
-                AND (clock_timestamp() AT TIME ZONE store.timezone)::time<option_product.available_until)
+                AND (clock_timestamp() AT TIME ZONE product.store_timezone)::time>=option_product.available_from
+                AND (clock_timestamp() AT TIME ZONE product.store_timezone)::time<option_product.available_until)
               OR (option_product.available_from>=option_product.available_until
-                AND ((clock_timestamp() AT TIME ZONE store.timezone)::time>=option_product.available_from
-                  OR (clock_timestamp() AT TIME ZONE store.timezone)::time<option_product.available_until)))
+                AND ((clock_timestamp() AT TIME ZONE product.store_timezone)::time>=option_product.available_from
+                  OR (clock_timestamp() AT TIME ZONE product.store_timezone)::time<option_product.available_until)))
               THEN '当前不在可售时间'
             ELSE NULL END
         ) ORDER BY choice_option.sort_order,choice_option.id) AS items
@@ -1468,7 +1519,7 @@ export async function searchGuestCatalog(
               AND current_price.price_type='standard'
               AND current_price.valid_from<=clock_timestamp()
               AND (current_price.valid_until IS NULL OR current_price.valid_until>clock_timestamp())
-              AND current_price.currency=price.currency
+              AND current_price.currency=product.standard_currency
             ORDER BY current_price.valid_from DESC,current_price.id DESC LIMIT 1
         ) option_price ON true
         LEFT JOIN LATERAL (
@@ -1559,7 +1610,7 @@ export async function searchGuestCatalog(
               AND current_price.price_type='standard'
               AND current_price.valid_from<=clock_timestamp()
               AND (current_price.valid_until IS NULL OR current_price.valid_until>clock_timestamp())
-              AND current_price.currency=price.currency
+              AND current_price.currency=product.standard_currency
             ORDER BY current_price.valid_from DESC,current_price.id DESC LIMIT 1
           ) option_price ON true
           WHERE choice_option.tenant_id=choice_group.tenant_id
@@ -1668,49 +1719,7 @@ export async function searchGuestCatalog(
           AND COALESCE(product.product_kind,'single')='bundle'
       ) required_product
     ) AS inventory_stock ON true
-    WHERE product.tenant_id = $1::uuid
-      AND product.store_id = $2::uuid
-      AND ($3::uuid IS NULL OR current_session.id IS NOT NULL)
-      AND (product.status = 'active' OR ($11::boolean AND product.status = 'sold_out'))
-      AND mbox.product_visible_now(product.tenant_id,product.store_id,product.id,$9::uuid)
-      -- Unconfigured legacy codes stay visible until staff explicitly map
-      -- them.  Once configured, parent and child visibility is authoritative
-      -- for the customer menu without altering the product itself.
-      AND mbox.menu_category_visible_at(product.tenant_id,product.store_id,product.category_code,statement_timestamp())
-      AND (menu_category.id IS NULL OR (
-        menu_category.guest_visible
-        AND (parent_menu_category.id IS NULL OR parent_menu_category.guest_visible)
-      ))
-      AND 'guest_qr'=ANY(product.allowed_channels)
-      AND price.amount_minor IS NOT NULL
-      AND ($10::uuid[] IS NULL OR product.id=ANY($10::uuid[]))
-      AND ($4::text IS NULL OR product.category_code = $4)
-      AND (
-        $5 = ''
-        OR product.name ILIKE $6 ESCAPE '\\'
-        OR product.code ILIKE $6 ESCAPE '\\'
-        OR product.search_text ILIKE $6 ESCAPE '\\'
-      )
-    ORDER BY
-      CASE WHEN product.recommendation_enabled
-        AND product.cost_amount_minor IS NOT NULL
-        AND price.amount_minor > product.cost_amount_minor
-        AND product.recommendation_min_guests <= COALESCE(current_session.guest_count, 2)
-        AND product.recommendation_max_guests >= COALESCE(current_session.guest_count, 2)
-        THEN 0
-        WHEN product.recommendation_enabled THEN 1
-        ELSE 2
-      END,
-      product.recommendation_priority DESC,
-      COALESCE((SELECT min(mi.sort_order) FROM mbox.member_card_menu_items mi JOIN mbox.member_cards card ON card.tenant_id=mi.tenant_id AND card.store_id=mi.store_id AND card.project_id=mi.project_id JOIN mbox.member_card_projects cp ON cp.tenant_id=card.tenant_id AND cp.store_id=card.store_id AND cp.id=card.project_id WHERE mi.tenant_id=product.tenant_id AND mi.store_id=product.store_id AND mi.product_id=product.id AND mi.active AND mi.exclusive AND mbox.customer_has_usable_member_card(card.tenant_id,card.store_id,card.project_id,$9::uuid,true) AND mbox.service_window_deadline(mi.tenant_id,mi.store_id,mi.product_id,mi.project_id,true) IS NOT NULL),product.menu_sort_order),
-      CASE WHEN product.product_kind = 'bundle' THEN 0 ELSE 1 END,
-      CASE
-        WHEN product.cost_amount_minor IS NOT NULL AND price.amount_minor > product.cost_amount_minor
-        THEN price.amount_minor - product.cost_amount_minor
-        ELSE 0
-      END DESC,
-      product.category_code, product.name, product.id
-    LIMIT $7 OFFSET $8
+    ORDER BY ${pageOrder}
   `, [
     transaction.scope.tenantId,
     transaction.scope.storeId,

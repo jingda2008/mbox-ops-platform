@@ -232,7 +232,7 @@ export function NormalizedStaffWorkspaceView({
           <span className="normalized-brand-mark"><img src={staffLogo} alt="" aria-hidden="true" /></span>
           <span>
             <strong>{bootstrap.store.name}</strong>
-            <small>SUPERHIGH CULTURE · {businessDayLabel(bootstrap)}</small>
+            <small>{businessDayLabel(bootstrap)}</small>
           </span>
         </div>
         <div className="normalized-topbar-actions">
@@ -254,7 +254,6 @@ export function NormalizedStaffWorkspaceView({
         <div className="normalized-workspace-content">
           <section className="normalized-identity" aria-labelledby="workspace-title">
             <div>
-              <p className="normalized-eyebrow">当前员工</p>
               <h1 id="workspace-title">{bootstrap.staff.displayName}</h1>
               <p>{bootstrap.staff.roleNames.join(' · ') || '已授权员工'}</p>
             </div>
@@ -268,7 +267,6 @@ export function NormalizedStaffWorkspaceView({
           <section className="normalized-section" aria-labelledby="quick-title">
             <div className="normalized-section-heading">
               <div>
-                <p className="normalized-eyebrow">高频操作</p>
                 <h2 id="quick-title">现在要做什么</h2>
               </div>
             </div>

@@ -1,4 +1,4 @@
-import {bulkOrderNeedsCollectionSql,orderCollectionBalancesCtesSql} from './order-collection-balances-sql.js'
+import {bulkOrderNeedsCollectionSql,orderCollectionBalancesForHistoryPage} from './order-collection-balances-sql.js'
 import {operatingHistorySummariesSql} from './operating-history-summary-sql.js'
 import {currentRefundAttemptSql} from './refund-attempt-sql.js'
 import {canonicalTableCode} from '../../src/shared/table-code-alias.js'
@@ -15,9 +15,39 @@ export interface OperatingHistoryFilter { businessDate: string; endDate?: string
   earliestBusinessDate?:string|null; allowFinancialSummary?:boolean; includeCallContact?:boolean; includeStockReturnWork?:boolean }
 
 export async function readOperatingHistory(tx: ScopedTransaction, input: OperatingHistoryFilter): Promise<OperatingHistory> {
+  let pageOrderIds: string[] | null = null
+  if (input.page === 0 && !input.exportAll && !input.workKind && !input.table && !input.employee
+      && !input.search && !input.area && !input.paymentStatus) {
+    // The list and this probe use the same repeatable-read snapshot and order.
+    // Only a full first page plus its lookahead can exclude every older exception.
+    const latest = await tx.query<{id:string; business_date:string}>(`
+      SELECT id,business_date::text FROM mbox.orders
+      WHERE tenant_id=$1 AND store_id=$2 AND status<>'draft'
+      ORDER BY created_at DESC,id DESC LIMIT 51
+    `, [tx.scope.tenantId,tx.scope.storeId])
+    if (latest.rows.length === 51 && latest.rows.every(row =>
+      row.business_date >= input.businessDate && row.business_date <= (input.endDate ?? input.businessDate)
+      && (!input.earliestBusinessDate || row.business_date >= input.earliestBusinessDate))) {
+      pageOrderIds = latest.rows.map(row => row.id)
+    }
+  }
   const orders=await tx.query<{id:string;business_date:string;has_call_contact?:boolean;public_id:string;table_code:string;employee_name:string|null;
     submitted_at:string;status:string;payment_status:string;total_amount_minor:string;effective_amount_minor?:string;table_session_id:string;session_public_id:string;area_name:string}>(`
-    WITH ${orderCollectionBalancesCtesSql}, table_filters AS (SELECT ${historyTableIdSql('$4','$15')} AS table_id,${historyTableIdSql('$9','$16')} AS search_table_id)
+    WITH ${orderCollectionBalancesForHistoryPage(pageOrderIds !== null)},
+      open_refund_orders AS MATERIALIZED (
+        SELECT DISTINCT payment.order_id FROM mbox.refunds refund
+        JOIN mbox.order_payment_facts payment ON (payment.tenant_id,payment.store_id,payment.id)=(refund.tenant_id,refund.store_id,refund.payment_id)
+        WHERE refund.tenant_id=$1 AND refund.store_id=$2 AND refund.status IN ('requested','approved','processing','failed')
+          AND (refund.order_id IS NULL OR refund.order_id=payment.order_id) AND ${currentRefundAttemptSql('refund')}
+      ),
+      ${input.includeStockReturnWork ? `refunds_with_goods AS MATERIALIZED (
+        SELECT DISTINCT COALESCE(refund.order_id,payment.order_id) AS order_id
+        FROM mbox.refunds refund JOIN mbox.payments payment
+          ON (payment.tenant_id,payment.store_id,payment.id)=(refund.tenant_id,refund.store_id,refund.payment_id)
+        WHERE refund.tenant_id=$1 AND refund.store_id=$2 AND refund.status='succeeded'
+          AND (refund.purpose IS NULL OR refund.purpose='return_goods')
+      ),` : ''}
+      table_filters AS (SELECT ${historyTableIdSql('$4','$15')} AS table_id,${historyTableIdSql('$9','$16')} AS search_table_id)
     SELECT ordering.id,ordering.business_date::text,ordering.public_id,venue.code AS table_code,employee.display_name AS employee_name,
       ${input.includeCallContact ? `EXISTS(SELECT 1 FROM mbox.guest_order_call_contacts c
         WHERE (c.tenant_id,c.store_id,c.order_id)=(ordering.tenant_id,ordering.store_id,ordering.id)) AS has_call_contact,` : ''}
@@ -32,11 +62,9 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
       AND employee.id=ordering.created_by_employee_id
     CROSS JOIN LATERAL (SELECT (
       ${bulkOrderNeedsCollectionSql('ordering')}
-      OR EXISTS(SELECT 1 FROM mbox.refunds refund JOIN mbox.order_payment_facts payment
-        ON payment.tenant_id=refund.tenant_id AND payment.store_id=refund.store_id AND payment.id=refund.payment_id AND (refund.order_id IS NULL OR refund.order_id=payment.order_id)
-        WHERE payment.tenant_id=ordering.tenant_id AND payment.store_id=ordering.store_id AND payment.order_id=ordering.id
-          AND refund.status IN ('requested','approved','processing','failed') AND ${currentRefundAttemptSql('refund')})
-      ${input.includeStockReturnWork?`OR ${orderHasLegacyStockReturnSql('ordering')}`:''}
+      OR ordering.id IN (SELECT order_id FROM open_refund_orders)
+      ${input.includeStockReturnWork ? `OR CASE WHEN ordering.id IN (SELECT order_id FROM refunds_with_goods)
+        THEN ${orderHasLegacyStockReturnSql('ordering')} ELSE false END` : ''}
     ) AS needs_attention) attention
     WHERE ordering.tenant_id=$1::uuid AND ordering.store_id=$2::uuid
       AND (ordering.business_date BETWEEN $3::date AND $7::date OR (ordering.business_date<$3::date AND attention.needs_attention))
@@ -60,7 +88,7 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
     ORDER BY ordering.created_at DESC,ordering.id DESC LIMIT ${input.exportAll?5001:51} OFFSET $6
   `,[tx.scope.tenantId,tx.scope.storeId,input.businessDate,input.table,input.employee,input.exportAll?0:input.page*50,input.endDate??input.businessDate,
     input.earliestBusinessDate??null,input.search??'',input.paymentStatus??'',input.area??'',input.workKind??null,input.workEmployeeId??null,input.workStations??null,
-    canonicalTableCode(input.table),canonicalTableCode(input.search??'')])
+    canonicalTableCode(input.table),canonicalTableCode(input.search??''),...(pageOrderIds ? [pageOrderIds] : [])])
   if(input.exportAll&&orders.rows.length>5000)throw new TypeError('筛选结果超过5000单，请缩小日期或桌台范围后导出；不会只导出部分数据')
   const page=input.exportAll?orders.rows:orders.rows.slice(0,50)
   const items=page.length?await tx.query<{id:string;order_id:string;name:string;quantity:number;unit_price_minor:string;

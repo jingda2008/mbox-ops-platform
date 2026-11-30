@@ -359,3 +359,36 @@ test('WeChat slow old-tab points do not block adding and a late read cannot repl
     assert.equal(h.page.data.tabPoints.length, 0)
   } finally { h.dispose() }
 })
+
+test('WeChat table lineup uses the business date and renders while the shared cart is pending', {timeout: 5000}, async () => {
+  const cart = deferred()
+  const rendered = deferred()
+  const lateShow = {id: 'late', performerStageName: '午夜场', startsAt: '2026-12-01T00:10:00+08:00', endsAt: '2026-12-01T01:15:00+08:00'}
+  let dailyView = {localDate: '2026-11-30', current: null, next: lateShow, schedules: [lateShow]}
+  const scopes = []
+  const h = createOrderPage({overrides: {
+    getSharedCart: () => cart.promise,
+    getTodayPerformances: async options => { scopes.push(options.atTable); return dailyView },
+  }})
+  const setData = h.page.setData
+  h.page.setData = (patch, callback) => {
+    setData(patch, callback)
+    if (patch.performance?.state) rendered.resolve()
+  }
+  try {
+    const load = h.page.preparePage()
+    await rendered.promise
+    assert.equal(h.page.data.orderReady, false)
+    assert.deepEqual(scopes, [true])
+    assert.equal(h.page.data.performance.time, '次日 00:10–01:15')
+    assert.equal(h.page.data.performance.state, '下一场')
+    cart.resolve(h.state.cart)
+    await load
+    dailyView = {...dailyView, next: null}
+    await h.page.retryPerformance()
+    assert.equal(h.page.data.performance.state, '本晚已结束')
+    dailyView = {...dailyView, schedules: []}
+    await h.page.retryPerformance()
+    assert.equal(h.page.data.performance.state, '暂无演出安排')
+  } finally { h.dispose() }
+})

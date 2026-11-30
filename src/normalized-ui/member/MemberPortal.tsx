@@ -1,4 +1,5 @@
-import { BadgeCheck, CalendarDays, Gift, LoaderCircle, RefreshCw, ShieldCheck, Ticket, Wine } from 'lucide-react'
+import memberLogo from '../assets/mbox-logo-badge.png'
+import { BadgeCheck, CalendarDays, Gift, LoaderCircle, RefreshCw, Ticket, Wine } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import './member-portal.css'
 
@@ -88,29 +89,25 @@ export function MemberPortal() {
   }, [load, pendingBenefitId])
 
   if (phase === 'loading') return <MemberGate icon={<LoaderCircle className="is-spinning" />} title="正在读取会员权益" detail="只显示当前微信或访客身份下的真实数据。" />
-  if (phase === 'identity_required') return <MemberGate icon={<ShieldCheck />} title="登录后查看会员权益" detail="正式微信小程序或服务号上线后，将在这里完成微信身份授权；当前不会展示测试会员或虚构权益。" />
+  if (phase === 'identity_required') return <MemberGate icon={<img src={memberLogo} width="32" height="32" alt="M-BOX" />} title="请重新扫描桌面二维码" detail="用手机扫描桌上的 M-BOX 桌码，在打开的页面查看本人的会员权益。" action={<a href="/guest">查看扫码指引</a>} />
   if (phase === 'error') return <MemberGate icon={<RefreshCw />} title="会员资料暂时没有接上" detail={message} action={<button type="button" onClick={() => void load()}>重新加载</button>} />
   if (profile === null) return null
 
   return <main className="normalized-member">
     <header><span className="normalized-member-mark">M</span><div><strong>M-BOX</strong><small>SUPERHIGH CULTURE · MEMBER</small></div><BadgeCheck size={21} /><button type="button" aria-label="刷新会员资料" onClick={() => void load()}><RefreshCw size={18} /></button></header>
-    <section className="normalized-member-identity"><p>今晚，欢迎回来</p><h1>{profile.displayName?.trim() || 'M-BOX 会员'}</h1><span>相识于 {formatDate(profile.firstSeenAt)}</span></section>
+    <section className="normalized-member-identity"><div><p>今晚，欢迎回来</p><h1>{profile.displayName?.trim() || 'M-BOX 会员'}</h1><span>相识于 {formatDate(profile.firstSeenAt)}</span></div><a href="/reserve"><CalendarDays size={16} aria-hidden="true" />预约座位</a></section>
     <section className="normalized-member-summary"><div><strong>{benefits.reduce((sum, item) => sum + item.quantityAvailable, 0)}</strong><span>可用权益</span></div><div><strong>{profile.tags.length}</strong><span>偏好标签</span></div></section>
-    <nav className="normalized-member-actions" aria-label="会员快捷操作">
-      <a href="/reserve"><CalendarDays size={18} /><span><strong>预约座位</strong><small>选择日期、时间和位置偏好</small></span></a>
-      <button type="button" onClick={() => void load()}><RefreshCw size={18} /><span><strong>刷新权益</strong><small>查看最新可用数量与有效期</small></span></button>
-    </nav>
     {profile.tags.length > 0 && <section className="normalized-member-tags" aria-labelledby="member-tags-title"><h2 id="member-tags-title">我的偏好</h2><div>{profile.tags.map((tag) => <span key={tag}>{tag}</span>)}</div></section>}
     {operationMessage !== '' && <p className="normalized-member-operation" role="status">{operationMessage}</p>}
     <section className="normalized-member-benefits"><header><Gift size={18} /><h2>我的权益</h2></header>
-      {benefits.length === 0 ? <div className="normalized-member-empty"><Gift size={25} /><strong>当前没有可用权益</strong><span>门店赠送或活动权益到账后会显示在这里。</span><a href="/reserve">先预约到店</a></div> : benefits.map((benefit) => <article key={benefit.id}><span>{benefitIcon(benefit.type)}</span><div><strong>{benefitName(benefit)}</strong><small>{benefitDescription(benefit)} · 有效期至 {formatDate(benefit.validUntil)}</small></div><div className="normalized-member-benefit-action"><b>×{benefit.quantityAvailable}</b><button type="button" disabled={pendingBenefitId !== null || benefit.quantityAvailable < 1} onClick={() => void reserveBenefit(benefit)}>{pendingBenefitId === benefit.id ? '预约中' : '预约使用'}</button></div></article>)}
+      {benefits.length === 0 ? <div className="normalized-member-empty"><strong>当前没有可用权益</strong></div> : benefits.map((benefit) => <article key={benefit.id}><span>{benefitIcon(benefit.type)}</span><div><strong>{benefitName(benefit)}</strong><small>{benefitDescription(benefit)} · 有效期至 {formatDate(benefit.validUntil)}</small></div><div className="normalized-member-benefit-action"><b>×{benefit.quantityAvailable}</b><button type="button" disabled={pendingBenefitId !== null || benefit.quantityAvailable < 1} onClick={() => void reserveBenefit(benefit)}>{pendingBenefitId === benefit.id ? '预约中' : '预约使用'}</button></div></article>)}
     </section>
-    <p className="normalized-member-note">权益以本页最新状态和门店确认结果为准；部分权益需入座扫码后才能预约使用。</p>
+    {benefits.length > 0 && <p className="normalized-member-note">权益以本页最新状态和门店确认结果为准；部分权益需入座扫码后才能预约使用。</p>}
   </main>
 }
 
 function MemberGate({ icon, title, detail, action }: { icon: ReactNode; title: string; detail: string; action?: ReactNode }) {
-  return <main className="normalized-member-gate"><span className="normalized-member-mark">M</span>{icon}<strong>{title}</strong><p>{detail}</p>{action}</main>
+  return <main className="normalized-member-gate"><div className="member-gate-title">{icon}<strong>{title}</strong></div><p>{detail}</p>{action}</main>
 }
 
 function memberProfile(value: unknown): MemberProfile | null {

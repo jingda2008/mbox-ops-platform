@@ -10,3 +10,7 @@
 .state__action.state__action { border-radius:22px;border-color:#d5dfd4;background:#f1f4ed;color:#365743;box-shadow:none; }
 .state__action.button-hover { opacity:.78;transform:none; }
 .state__action:focus-visible { outline:2px solid #537b64;outline-offset:2px; }
+
+.state--quiet { min-height: 0; align-items: flex-start; padding: 14rpx 18rpx; border-left: 4rpx solid #d0ddd1; text-align: left; }
+.state--quiet .state__title { color: #4d6054; font-size: 25rpx; }
+.state--quiet .state__message { margin-top: 3rpx; }

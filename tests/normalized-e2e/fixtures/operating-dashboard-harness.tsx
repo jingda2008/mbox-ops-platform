@@ -22,7 +22,7 @@ function report(url:URL):DashboardReport{const period=(url.searchParams.get('per
 const api={
  getStaffBootstrap:async()=>({data:bootstrap()}),
  getEndpoint:async(path:string)=>{calls.push(path);const url=new URL(path,'http://fixture');
- if(path.includes('/profit?')){const value=report(url);if(state.holdMonth&&url.searchParams.get('period')==='month')await new Promise<void>(resolve=>releases.push(resolve));if(state.failProfit)throw Error('经营接口读取中断');if(!state.permissions.includes('commercial.profit.view'))throw new NormalizedApiError('无经营权限','http','none',403);return {data:value}}
+ if(path.includes('/profit?')){const value=report(url);if(state.holdMonth&&url.searchParams.get('period')==='month')await new Promise<void>(resolve=>releases.push(resolve));if(state.failProfit)throw Error('经营接口读取中断');if(!state.permissions.includes('commercial.profit.view'))throw new NormalizedApiError('无经营权限','http','none',403);return {data:url.searchParams.get('view')==='sources'?{sources:value.sources,asOf:value.asOf}:value}}
  if(path.includes('/employee-sales')){if(state.failSales)throw Error('销售归属读取中断');return {data:[{employeeCode:'public',employeeDisplayName:'测试员工',productCode:'tea',productName:'茶',quantity:'1',salesAmountMinor:500,currency:'CNY'}]}}
  if(path.includes('/owner-finance'))return {data:{businessDate:'2026-10-23',categories:[],costCenters:[],employees:[],compensationRules:[],costs:[],recurringRules:[],payrollRuns:[],payrollLines:[],canViewCost:true,canViewPayroll:false}}
  if(path.includes('/todo-summary')){if(state.failCounts)throw Error('待办汇总读取中断');return {data:{refunds:{total:201,action:200,waiting:1},activities:{pendingPayment:125,requestedRefund:101,processingRefund:100},asOf:'2026-10-23T04:01:00Z'}}}

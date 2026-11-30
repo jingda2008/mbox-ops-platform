@@ -40,9 +40,9 @@
 .staff-module-list article b { color: #176b43; font-size: 15px; white-space: nowrap; }
 .staff-module-list article b.is-negative { color: #b3383f; }
 .staff-module-list article em { padding: 4px 7px; border-radius: 4px; background: #f6edd0; color: #745d19; font-size: 11px; font-style: normal; }
-.staff-module-empty, .staff-module-state { min-height: 132px; display: grid; place-items: center; align-content: center; gap: 7px; padding: 20px; border: 1px dashed #c8cdc6; border-radius: 7px; background: #fff; color: #657067; text-align: center; }
-.staff-module-empty strong, .staff-module-state strong { color: #2d342e; font-size: 13px; }
-.staff-module-empty span, .staff-module-state p { margin: 0; font-size: 11px; }
+.staff-module-state { min-height: 132px; display: grid; place-items: center; align-content: center; gap: 7px; padding: 20px; border: 1px dashed #c8cdc6; border-radius: 7px; background: #fff; color: #657067; text-align: center; }
+.staff-module-state strong { color: #2d342e; font-size: 13px; }
+.staff-module-state p { margin: 0; font-size: 11px; }
 .staff-module-state.is-error { color: #a53139; }
 .staff-module-state button { min-height: 44px; padding: 0 14px; border: 1px solid #aeb5ad; border-radius: 5px; background: #fff; box-shadow: 0 2px 0 #aeb5ad; }
 .staff-module-footnote { margin: 0; padding: 10px 12px; border-left: 3px solid #d4b44f; background: #fffaf0; color: #655f4e; font-size: 11px; line-height: 1.55; }
@@ -580,7 +580,6 @@
 .staff-module-list article,
 .staff-settings-grid article,
 .staff-metric-grid article,
-.staff-module-empty,
 .staff-module-state,
 .staff-settings-scope,
 .staff-module-disclosure,
@@ -929,4 +928,88 @@
   ) {
     border-radius: 12px;
   }
+}
+
+.inventory-primary-scan { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 16px; border: 0; border-radius: 10px; background: #315d46; color: #fff; font-weight: 650; }
+
+.inventory-stock-toggle { min-height: 44px; padding: 8px 14px; border: 1px solid #c6d2ca; border-radius: 8px; background: #fff; color: #315d46; }
+
+.staff-module-panel > .staff-module-bar {
+  position: sticky; top: var(--staff-print-notice-height, 0px); z-index: 20;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) 44px auto; gap: 2px;
+  box-sizing: border-box; min-height: 48px; width: 100%; margin: 0; padding: 1px max(6px, calc((100% - 920px) / 2));
+  border: 0; border-bottom: 1px solid #cfdbd2; border-radius: 0;
+  background: #fff; color: #254a37; box-shadow: none;
+}
+.staff-module-panel > .staff-module-bar h1 { color: #203c2b; font-size: 17px; line-height: 1.25; }
+.staff-module-panel > .staff-module-bar > button {
+  background: transparent; color: #365844; border: 0; box-shadow: none; cursor: pointer;
+}
+@media (max-width: 759px) and (max-height: 600px) {
+  html:has(.staff-print-alert-notice.needs-attention) .staff-module-bar { position: static; }
+}
+
+.staff-module-form.inventory-waste-review > header {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.inventory-waste-review > header > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.inventory-waste-review > header button {
+  flex: none; display: grid; place-items: center; width: 44px; min-height: 44px;
+  padding: 0; border: 0; border-radius: 6px; background: transparent; color: #315d46;
+}
+
+/* Keep the first receiving action next to the stock figures it relates to. */
+.inventory-overview {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  min-height: 60px;
+  box-shadow: none;
+}
+.inventory-overview > span { width: 32px; height: 32px; }
+.inventory-overview .inventory-primary-scan { padding-inline: 10px; border-radius: 8px; font-size: 14px; }
+.inventory-overview strong { font-size: 14px; }
+.inventory-selling-guide > summary { color: #526459; font-size: 14px; }
+.staff-module-actions[aria-label="库存操作"] { gap: 6px; margin-bottom: 6px; }
+.staff-module-actions[aria-label="库存操作"] button:not([aria-pressed="true"]) {
+  border-color: #ced9d1; border-radius: 8px; box-shadow: none;
+  background: #fff; color: #315742;
+}
+.staff-module-actions[aria-label="库存操作"] button { padding-inline: 10px; }
+.staff-module-form.inventory-waste-review { border: 1px solid #d4ddd5; border-radius: 10px; }
+@media (max-width: 600px) {
+  .staff-task-section-nav[aria-label="库存工作"] {
+    gap: 0; margin-bottom: 6px; padding: 0; background: #f6f7f3;
+    border-bottom: 1px solid #ccd7ce;
+    top: calc(var(--staff-print-notice-height, 0px) + 48px);
+  }
+  .staff-task-section-nav[aria-label="库存工作"] > button {
+    border: 0; border-radius: 0; color: #58675e; background: transparent; font-size: 14px;
+  }
+  .staff-task-section-nav[aria-label="库存工作"] > button[aria-current="page"] {
+    color: #214e35; font-weight: 700; box-shadow: inset 0 -2px #315d46;
+  }
+}
+
+@media (max-width: 359px) {
+  .inventory-overview { grid-template-columns: minmax(0, 1fr) auto; }
+  .inventory-overview > span { display: none; }
+  .staff-module-actions[aria-label="库存操作"] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .staff-module-actions[aria-label="库存操作"] button { padding-inline: 2px; justify-content: center; }
+}
+
+.staff-print-setup-flow > summary { min-height:44px; align-content:center; cursor:pointer; color:#294d39; }
+.staff-print-setup-flow > summary em { margin-left:12px; font-size:12px; font-style:normal; color:#58685b; }
+
+.staff-module-empty {
+  margin: 0;
+  padding: 8px 12px;
+  border-inline-start: 3px solid #b4c6b8;
+  border-radius: 3px;
+  background: #f2f5ef;
+  color: #485c4e;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }

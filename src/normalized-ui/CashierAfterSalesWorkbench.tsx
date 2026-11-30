@@ -795,7 +795,7 @@ export function CashierAfterSalesWorkbenchView({
     />}
 
     {filteredOrders.length === 0
-      ? (view.activityRegistrations?.length && /^[a-z][0-9]{6}$/i.test(view.query)) ? null : <div className="cashier-workbench-state"><ReceiptText /><strong>{view.query || summaryFilter !== 'all' || areaId !== 'all' || paymentState !== 'all' ? '没有找到对应订单' : '本营业日暂无可处理订单'}</strong><p>可按桌号、订单号、金额、区域或支付状态查找，或切换上方筛选。</p></div>
+      ? (view.activityRegistrations?.length && /^[a-z][0-9]{6}$/i.test(view.query)) ? null : <p className="staff-module-empty">{view.query || summaryFilter !== 'all' || areaId !== 'all' || paymentState !== 'all' ? '没有找到对应订单，可调整筛选' : '本营业日暂无可处理订单'}</p>
       : <div className="cashier-order-list">
           {filteredOrders.map((order) => {
             const action = order.ticketDiningReview ? null : orderListAction(order,view.actions)

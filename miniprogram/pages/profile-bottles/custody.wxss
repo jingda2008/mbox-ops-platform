@@ -26,7 +26,7 @@
 .custody-section-title { display:block; font-size:29rpx; font-weight:650; line-height:1.5; }
 .custody-section-head { margin:30rpx 0 18rpx; }
 .custody-empty { display:flex; flex-direction:column; align-items:center; padding:54rpx 24rpx; gap:18rpx; text-align:center; color:#79776d; font-size:25rpx; }
-.custody-empty-logo { width:100rpx; height:100rpx; opacity:.75; }
+.custody-pickup-note { display:block; margin:0 0 16rpx; font-size:24rpx; color:var(--custody-brand); }
 .custody-button,.custody-link { display:flex; width:100%; min-height:44px; align-items:center; justify-content:center; margin:18rpx 0 0; padding:18rpx 24rpx; border-radius:18rpx; font-size:25rpx; line-height:1.5; white-space:normal; background:#edf2ec; color:var(--custody-brand); }
 .custody-link { background:transparent; }
 .custody-end { display:block; padding:18rpx; text-align:center; font-size:22rpx; color:#8a8278; }

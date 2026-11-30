@@ -127,3 +127,50 @@
   .normalized-session-dialog { top: auto; right: 0; bottom: 0; left: 0; width: 100%; max-height: calc(100dvh - 36px); transform: none; border-right: 0; border-bottom: 0; border-left: 0; border-radius: 14px 14px 0 0; }
   .normalized-session-logout { align-items: stretch; flex-direction: column; }.normalized-session-logout button { width: 100%; }
 }
+
+.normalized-staff-action-shell > .staff-utility-bar {
+  min-height: 48px;
+  padding: 1px 8px;
+  border-bottom: 1px solid #cfdbd2;
+  background: #fff;
+  color: #254a37;
+}
+.staff-page-tools { position: relative; flex: none; }
+.staff-page-tools > summary {
+  display: flex; align-items: center; justify-content: center; gap: 3px;
+  min-height: 44px; min-width: 54px; padding: 0 6px; list-style: none;
+  color: inherit; font-size: 13px; font-weight: 650; cursor: pointer;
+}
+.staff-page-tools:not([open]) > .staff-page-tools-list { display: none; }
+.staff-page-tools > summary::-webkit-details-marker { display: none; }
+.staff-page-tools[open] > summary svg { transform: rotate(180deg); }
+.staff-page-tools-list {
+  position: absolute; z-index: 24; top: 100%; right: 0; width: min(260px, calc(100vw - 16px));
+  display: grid; padding: 6px; border: 1px solid #cdd8ce; border-radius: 10px;
+  background: #fff; color: #253f30; box-shadow: 0 8px 24px rgb(20 44 29 / 16%);
+}
+.staff-page-tools .staff-page-tools-list > :is(.normalized-session-trigger,.table-service-launcher) {
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+  min-height: 44px; padding: 0 10px; border: 0; border-radius: 5px;
+  background: #fff; color: #254a37; font-size: 14px;
+}
+.staff-page-tools .normalized-session-trigger > span { display: flex; align-items: center; gap: 8px; }
+.staff-page-tools .normalized-session-trigger > span small { display: inline; color: #56675b; }
+.staff-page-tools-list > button:hover, .staff-page-tools > summary:hover { background: #edf2ed; color: #254a37; }
+.staff-page-tools-list .staff-print-alert-notice.is-tool {
+  position: static; padding: 4px 8px 0; margin-top: 2px; border: 0; border-top: 1px solid #dbe3db;
+  background: #fff; color: #56675b; font-size: 12px;
+}
+.is-tool .print-alert-heading > span { min-width: 0; }
+.is-tool .print-alert-heading button { background: transparent; border: 0; color: #27523a; font-weight: 650; }
+.normalized-staff-action-shell > .staff-utility-bar .staff-return-actions > button,
+.staff-module-panel .staff-module-bar .staff-return-actions > button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 44px; min-height: 44px; padding: 0 6px; background: transparent; color: #254a37;
+  border: 0; border-radius: 5px; cursor: pointer;
+}
+.staff-utility-bar .staff-return-actions, .staff-module-bar .staff-return-actions { display: flex; flex-wrap: nowrap; gap: 0; }
+
+/* Keep the open menu above route notices and below urgent print and pickup alerts. */
+.normalized-staff-action-shell > .staff-utility-bar:has(.staff-page-tools[open]),
+.staff-module-panel > .staff-module-bar:has(.staff-page-tools[open]) { z-index: 64; }

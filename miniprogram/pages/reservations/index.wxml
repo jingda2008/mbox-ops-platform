@@ -54,14 +54,15 @@
       <view wx:elif="{{step === 2}}" class="flow-panel flow-panel--experience">
         <text class="flow-title">演出与位置偏好</text>
         <view class="show-selection show-selection--mini">
-          <view class="field-title"><text>当日演出</text><text>选填</text></view>
+          <view wx:if="{{performances.length && !loadingShows && !showsError}}" class="field-title"><text>当日演出</text><text>选填</text></view>
           <state-panel wx:if="{{loadingShows}}" type="loading" title="读取演出" />
+          <view wx:elif="{{showsError}}" class="show-read-error"><text>{{showsError}}</text><button bindtap="loadPerformances">重试</button></view>
           <view wx:elif="{{performances.length}}" class="show-row show-row--mini">
               <button wx:for="{{performances}}" wx:key="id" class="show-chip {{selectedPerformanceId === item.id ? 'is-selected' : ''}}" data-id="{{item.id}}" bindtap="selectPerformance">
                 <text>{{item.name}}</text><text>{{item.shortTimeText}}</text>
               </button>
           </view>
-          <text wx:else class="empty-inline">这天暂未发布演出，可直接选位置。</text>
+          <text wx:else class="show-empty-note">这天暂未发布演出，可直接选位置。</text>
         </view>
         <label class="field choice-picker">
           <text class="field__label">更想坐在哪里？</text>

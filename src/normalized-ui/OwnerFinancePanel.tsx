@@ -674,7 +674,7 @@ export function OwnerFinancePanel({
       <header>
         <div>
           <strong>财务仪表盘</strong>
-          <small>金额按输入值记录，无需区分含税或未税，不做税务计算。</small>
+          {(mode === "cost" || mode === "recurring") && <small>按票面金额录入，无需拆分税额。</small>}
         </div>
         <button
           type="button"
@@ -691,12 +691,12 @@ export function OwnerFinancePanel({
         </p>
       )}
       <nav aria-label="经营费用功能">
-        {(canManage || overview?.canViewCost) && <button data-active={mode === "dashboard"} onClick={() => setMode("dashboard")}>
+        {(canManage || overview?.canViewCost) && <button aria-pressed={mode === "dashboard"} onClick={() => setMode("dashboard")}>
           <CircleDollarSign size={16} />费用总览
         </button>}
-        {canManage && <button data-active={mode === "cost"} onClick={() => setMode("cost")}>录入费用</button>}
+        {canManage && <button aria-pressed={mode === "cost"} onClick={() => setMode("cost")}>录入费用</button>}
         {canManage && <button
-          data-active={mode === "recurring"}
+          aria-pressed={mode === "recurring"}
           onClick={() => setMode("recurring")}
         >
           <CalendarPlus size={16} />
@@ -704,7 +704,7 @@ export function OwnerFinancePanel({
         </button>}
         {overview?.canViewPayroll && (
           <button
-            data-active={mode === "payroll"}
+            aria-pressed={mode === "payroll"}
             onClick={() => setMode("payroll")}
           >
             <Users size={16} />
@@ -712,7 +712,7 @@ export function OwnerFinancePanel({
           </button>
         )}
         {canManage && <button
-          data-active={mode === "settings"}
+          aria-pressed={mode === "settings"}
           onClick={() => setMode("settings")}
         >
           <Settings2 size={16} />

@@ -28,6 +28,7 @@ import {
   type ExperiencePlanView,
   type ExperiencePlanIntentView,
   type CheckoutBasketLine,
+  type PortalPage,
   type CheckoutUpgradeOfferView,
   type RegistrationHistoryQuery,
   type ActivityFeeBasis,
@@ -93,9 +94,9 @@ export class CustomerExperienceService {
     private readonly ticketContactProtection?:ActivityContactProtectionKeyring,
   ) {}
 
-  portal(context: PublicCustomerExperienceContext): Promise<PublicPortalSnapshot> {
+  portal(context: PublicCustomerExperienceContext, page?: PortalPage): Promise<PublicPortalSnapshot> {
     return this.transactions.run(context.scope, (transaction) => (
-      new CustomerExperienceRepository(transaction, this.activityPaymentProviderConfigured).publicPortal(context.customerId)
+      new CustomerExperienceRepository(transaction, this.activityPaymentProviderConfigured).publicPortal(context.customerId, page)
     ), { readOnly: true })
   }
 

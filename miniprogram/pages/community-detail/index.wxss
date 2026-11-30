@@ -257,3 +257,5 @@
 
 .admission-number { display:flex; flex-direction:column; gap:8rpx; padding:20rpx 24rpx; background:#edf4ed; color:#1c4436; border-radius:16rpx; }
 .admission-serial { font:700 46rpx/1.2 ui-monospace,monospace; letter-spacing:2rpx; }
+
+.detail-page .activity-list-action { width: calc(100% - 64rpx); max-width: 520rpx; margin: 16rpx auto; }

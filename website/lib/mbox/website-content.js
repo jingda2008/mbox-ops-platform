@@ -1,6 +1,6 @@
 import pages from '../../data/pages.json' with {type:'json'};
 import {normalizeMenu,renderMenu,escapeHTML as e} from '../../public/menu-model.js';
-import {MENU_COPY,TRANSLATIONS} from '../../public/menu-copy.js';
+import {LIST_COPY,MENU_COPY,TRANSLATIONS} from '../../public/menu-copy.js';
 import {normalize,shanghaiDate} from '../../public/performance-model.js';
 import {createReader} from './content-cache.js';
 import {dateSignals,datedPage,validDate} from './dated-performance.js';
@@ -8,8 +8,9 @@ const ORIGIN='https://mbox.shmbox.com';
 const json=value=>JSON.stringify(value).replace(/</g,'\\u003c');
 export function renderPage(html,lang,data){
  const view=html.includes('class="catalog section"')?'catalog':'home';
- if(view==='catalog')html=html.replace(/<p class="catalog-intro">.*?<\/p>/s,()=>`<p class="catalog-intro">${e(MENU_COPY[lang].intro)}</p>`).replace(/<meta name="description" content="[^"]*">/,()=>`<meta name="description" content="${e(MENU_COPY[lang].intro)}">`).replace(/<script type="application\/ld\+json">(.*?)<\/script>/s,(_all,value)=>{const schemas=JSON.parse(value);for(const schema of schemas)if(schema['@type']==='CollectionPage')schema.description=MENU_COPY[lang].intro;return `<script type="application/ld+json">${json(schemas)}</script>`});
- return html.replace(/<!--menu:start-->[\s\S]*?<!--menu:end-->/,()=>`<div id="dynamic-menu" data-view="${view}" data-available="${!!data}">${renderMenu(data,lang,MENU_COPY[lang],view,TRANSLATIONS)}</div>`)
+ if(view==='catalog')html=html.replace(/<h1>.*?<\/h1>/s,()=>`<h1>${e(LIST_COPY[lang].title)}</h1>`).replace(/<p class="catalog-intro">.*?<\/p>/s,()=>`<p class="catalog-intro">${e(LIST_COPY[lang].guide)}</p>`).replace(/<meta name="description" content="[^"]*">/,()=>`<meta name="description" content="${e(MENU_COPY[lang].intro)}">`).replace(/<script type="application\/ld\+json">(.*?)<\/script>/s,(_all,value)=>{const schemas=JSON.parse(value);for(const schema of schemas)if(schema['@type']==='CollectionPage')schema.description=MENU_COPY[lang].intro;return `<script type="application/ld+json">${json(schemas)}</script>`});
+ if(view==='catalog')html=html.replace('</head>','<link rel="stylesheet" href="/menu-selection.css"></head>').replace('</body>','<script type="module" src="/menu-selection.js"></script></body>');
+ return html.replace(/<!--menu:start-->[\s\S]*?<!--menu:end-->/,()=>`<div id="dynamic-menu" data-view="${view}" data-available="${!!data}" data-version="${e(data?.version)}">${renderMenu(data,lang,MENU_COPY[lang],view,TRANSLATIONS)}</div>`)
   .replace(/<!--menu-note:start-->[\s\S]*?<!--menu-note:end-->/,'')
   .replace('</body>','<script type="module" src="/menu-sync.js"></script></body>');
 }

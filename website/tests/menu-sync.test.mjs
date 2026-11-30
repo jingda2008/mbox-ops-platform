@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {normalizeMenu,renderMenu,displayName,publicImage} from '../public/menu-model.js';
+import {normalizeMenu,renderMenu,displayName,publicImage,group} from '../public/menu-model.js';
 import {MENU_COPY} from '../public/menu-copy.js';import {createReader} from '../lib/mbox/content-cache.js';
 import {createWebsiteContent,renderPage} from '../lib/mbox/website-content.js';
 import pages from '../data/pages.json' with {type:'json'};
@@ -47,4 +47,38 @@ test('Cloudflare runtime accepts reader requests and redirects remain rejected w
  const mf=new Miniflare({modules:true,script:source+`
 export default {async fetch(){let mode;const read=createReader('https://fixed.test',x=>x,100,async(url,init)=>{mode=new Request(url,init).redirect;return Response.json({ok:true})});const data=await read();const redirected=createReader('https://fixed.test',x=>x,100,async()=>new Response(null,{status:302,headers:{location:'https://elsewhere.test'}}));let rejected=false;try{await redirected()}catch{rejected=true}return Response.json({mode,data,rejected})}}`});
  try{const r=await mf.dispatchFetch('http://localhost/');assert.deepEqual(await r.json(),{mode:'manual',data:{ok:true},rejected:true})}finally{await mf.dispose()}
+});
+
+test('staff list uses current catalog identity, shows English names and loads only on menu pages',()=>{
+ const fries={...item(),id:'42a847f2-36fc-4f63-952e-7cf7d93f245b',name:'炸薯条',availability:'unavailable'};
+ const render=(path,product)=>renderPage(pages[path],'en',normalizeMenu(payload([product])));
+ const catalog=render('/en/menu/',fries);
+ for(const fragment of ['data-source-name="炸薯条"','data-english="French fries"','data-availability="unavailable"','src="/menu-selection.js"'])assert.ok(catalog.includes(fragment));
+ assert.ok(!render('/en/menu/',{...fries,name:'New product'}).includes('French fries'));
+ assert.ok(!render('/en/',fries).includes('src="/menu-selection.js"'));
+});
+
+test('website filters use the specific category before the broad parent',()=>{
+ for(const [name,parent,expected] of [
+  ['葡萄酒','其他烈酒',4],['香槟&起泡酒','其他烈酒',4],['干邑','其他烈酒',6],
+  ['烈酒','其他烈酒',6],['无酒精','鸡尾酒',1],['暖冬热红酒','鸡尾酒',4],
+  ['特调鸡尾酒','鸡尾酒',0],['新子类','威士忌',5],['组合甄选',null,7],
+ ])assert.equal(group({categoryName:name,categoryParentName:parent}),expected);
+});
+
+test('catalog offers a mobile category filter and shows a serving unit only on explicit single-glass prices',()=>{
+ const product={...item(),name:'人头马特级（单杯）',amountMinor:12000};
+ const render=(product,view='catalog')=>renderMenu(normalizeMenu(payload([product])),'en',MENU_COPY.en,view);
+ const html=render(product);
+ assert.match(html,/id="menu-category"/);
+ assert.match(html,/¥120<small class="price-unit">per glass<\/small>/);
+ assert.ok(!render({...product,name:'人头马特级'}).includes('price-unit'));
+ assert.ok(!render(product,'home').includes('id="menu-category"'));
+});
+
+test('cocktail ingredients come from catalog wording and remain searchable in English and Chinese',()=>{
+ const render=description=>renderMenu(normalizeMenu(payload([{...item(),categoryName:'特调鸡尾酒',description}])),'en',MENU_COPY.en);
+ assert.match(render('金酒 青柠 薄荷'),/data-search="[^"]*gin, lime, mint[^"]*金酒、青柠、薄荷"/);
+ assert.match(render('金酒 青柠 薄荷'),/class="menu-ingredients" lang="en">gin, lime, mint/);
+ for(const description of [null,'金酒 未识别配料','限时供应'])assert.ok(!render(description).includes('class="menu-ingredients"'));
 });

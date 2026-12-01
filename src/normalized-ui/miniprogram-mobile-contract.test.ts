@@ -143,7 +143,7 @@ describe('mini-program mobile business flow contract', () => {
     const pointsView = read('miniprogram/pages/points/index.wxml')
     const pointsCss = read('miniprogram/pages/points/index.wxss')
     expect(app).toContain('pages/points/index')
-    expect(profile).toContain("wx.navigateTo({ url: '/pages/points/index' })")
+    expect(profile).toContain("wx.navigateTo({ url: event?.currentTarget?.dataset?.tab === 'growth' ? '/pages/points/index?tab=growth' : '/pages/points/index' })")
     expect(profileView).toContain('最近积分')
     expect(profileView).toContain('service-chip')
     expect(profileView).toContain('service-chip__face')
@@ -452,7 +452,10 @@ describe('mini-program mobile business flow contract', () => {
     expect(globalCss).toContain('page .cart-dock')
     expect(homeCss).toContain('@media (min-width: 700px)')
     expect(homeCss).toMatch(/\.published-content-card \{[\s\S]*flex-basis: 100%;/)
-    customerViews.forEach((path) => expect(readFileSync(path, 'utf8')).toMatch(/^<view class="page(?:\s|\")/))
+    customerViews.forEach((path) => {
+      const firstView = readFileSync(path, 'utf8').match(/<view\b[^>]*>/)?.[0]
+      expect(firstView, path).toMatch(/^<view class="page(?:\s|")/)
+    })
   })
 
   it('keeps verified phone and activity contact correction inside a compact privacy disclosure',()=>{

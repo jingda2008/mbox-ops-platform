@@ -23,7 +23,7 @@ describe('member content card mini-program contract', () => {
     const view = read('miniprogram/pages/profile/index.wxml')
     expect(page).toContain('CONTENT_CARD_SIMPLE_TARGETS')
     expect(page).toContain("value.match(/^\\/pages\\/community-detail\\/index\\?id=([^&#]+)$/)")
-    expect(page).toContain("wx.showToast({ title: '该内容暂不支持跳转'")
+    expect(page).toContain("(this.dialogs || wx).showToast({ title: '该内容暂不支持跳转'")
     expect(page).toContain('safeContentCardTarget(card.targetPath)')
     expect(page).not.toMatch(/wx\.(?:navigateTo|switchTab)\(\{\s*url:\s*(?:item|card)\.targetPath/)
     expect(view).toContain('wx:if="{{item.hasTarget}}"')

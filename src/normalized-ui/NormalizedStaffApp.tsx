@@ -246,7 +246,7 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
       {staffNavigation === null ? navigationError === null ? <StaffGateLoading /> : <div className="normalized-route-notice" role="alert"><p>{navigationError}</p><button type="button" onClick={() => setNavigationAttempt(value => value + 1)}>重新读取工作台</button></div> : !permitted
         ? <div className="normalized-route-notice" role="alert">当前账号没有这个页面的有效权限。请由管理员授权后刷新；</div>
         : dedicatedScreen
-        ? <Suspense fallback={<StaffGateLoading/>}><ThreeScreenWorkspace client={api} key={`${staffWorkspaceIdentityKey(auth)}:${dedicatedScreen}`} mode={dedicatedScreen} employeeId={auth.employee.id} staffSessionId={auth.session.id} canViewOriginalTasks={auth.permissions.includes('dashboard.view')} onExit={()=>navigate(auth.permissions.includes('dashboard.view')?'/staff/fulfillment?view=all':'/')} onLoginRequired={loginRequired}/></Suspense>
+        ? <Suspense fallback={<StaffGateLoading/>}><ThreeScreenWorkspace client={api} key={`${staffWorkspaceIdentityKey(auth)}:${dedicatedScreen}`} mode={dedicatedScreen} onOpenServiceHistory={()=>setServiceHistorySessionId(auth.session.id)} employeeId={auth.employee.id} staffSessionId={auth.session.id} canViewOriginalTasks={auth.permissions.includes('dashboard.view')} onExit={()=>navigate(auth.permissions.includes('dashboard.view')?'/staff/fulfillment?view=all':'/')} onLoginRequired={loginRequired}/></Suspense>
         : staffRoute === 'member-accounts'
         ? <Suspense fallback={moduleFallback}><MemberAccountPage key={staffWorkspaceIdentityKey(auth)} api={api} auth={auth} toolbar={toolbar}
             initialBlockerFact={businessDayBlockerFactFromHistory(window.history.state)} /></Suspense>
@@ -288,7 +288,6 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
     <StaffPrintAlertNotice key={staffWorkspaceIdentityKey(auth)} api={api} permissions={auth.permissions} roleCodes={auth.employee.roleCodes} toolsHost={printToolsHost} compact={dedicatedScreen !== null} canOpenDevices={staffNavigation?.some(item => item.code === 'devices') === true} onNavigate={navigate}/>
     {!dedicatedScreen&&<StaffReadyNotice key={staffWorkspaceIdentityKey(auth)} employeeId={auth.employee.id} sessionId={auth.session.id} canDeliver={initialBootstrap?.access.permissions.includes('kds.deliver')===true} usesActionQueue={staffRoute!==null&&isStaffActionsTab(staffRoute)} onNavigate={navigate}/>}
     {!dedicatedScreen&&<StaffReservationNotice key={staffWorkspaceIdentityKey(auth)} sessionId={auth.session.id} enabled={auth.permissions.includes('reservation.view')} onNavigate={navigate}/>}
-    {dedicatedScreen&&<TableServiceLauncher onOpen={() => setServiceHistorySessionId(auth.session.id)}/>}
     {serviceHistorySessionId === auth.session.id && <TableServiceDirectory key={auth.session.id} staffSessionId={auth.session.id} canHandover={auth.permissions.includes('table.assignment.manage')} onClose={() => setServiceHistorySessionId(null)} />}
     {content}
     {staffNavigation !== null && !dedicatedScreen && <StaffBottomNavigation

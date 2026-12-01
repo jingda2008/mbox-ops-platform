@@ -926,7 +926,7 @@ function Progress({ step }: { step: ReservationStep }) {
   return (
     <ol className="reservation-progress" aria-label="预约进度">
       {['时间人数', '位置联系', '确认提交'].map((label, index) => (
-        <li className={index + 1 <= active ? 'is-active' : ''} key={label}><span>{index + 1}</span>{label}</li>
+        <li className={index + 1 <= active ? 'is-active' : ''} aria-current={index + 1 === active ? 'step' : undefined} key={label}><span>{index + 1}</span>{label}</li>
       ))}
     </ol>
   )

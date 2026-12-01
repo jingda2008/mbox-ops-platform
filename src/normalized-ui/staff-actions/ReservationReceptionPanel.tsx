@@ -53,10 +53,15 @@ export function ReservationReceptionPanel({api,employeeId,permissions,selected,o
         <label>顾客称呼<input value={name} maxLength={120} required autoComplete="off" onChange={e=>setName(e.target.value)}/></label>
         <label>手机号或微信<input value={contact} minLength={3} maxLength={256} required autoComplete="off" onChange={e=>setContact(e.target.value)}/><small>仅用于本次接待；不会按手机号自动绑定旧会员。</small></label>
         <label>预约人数<input type="number" min={1} max={200} step={1} value={count} required onChange={e=>setCount(e.target.value)}/></label>
-        <label>到店日期（上海）<input type="date" value={arrivalDate} required onChange={e=>{setArrivalDate(e.target.value);setOptionsRead(null)}}/></label>
-        <label>到店时间（上海）<input type="time" value={arrivalTime} required onChange={e=>{setArrivalTime(e.target.value);setOptionsRead(null)}}/></label>
-        <label>预计结束日期（上海）<input type="date" value={endDate} required onChange={e=>{setEndDate(e.target.value);setOptionsRead(null)}}/></label>
-        <label>预计结束时间（上海）<input type="time" value={endTime} required onChange={e=>{setEndTime(e.target.value);setOptionsRead(null)}}/></label>
+        <div className="staff-reception-time-pair">
+          <label>到店日期（上海）<input type="date" value={arrivalDate} required onChange={e=>{setArrivalDate(e.target.value);setOptionsRead(null)}}/></label>
+          <label>到店时间（上海）<input type="time" value={arrivalTime} required onChange={e=>{setArrivalTime(e.target.value);setOptionsRead(null)}}/></label>
+        </div>
+        <div className="staff-reception-time-pair">
+          <label>预计结束日期（上海）<input type="date" value={endDate} required onChange={e=>{setEndDate(e.target.value);setOptionsRead(null)}}/></label>
+          <label>预计结束时间（上海）<input type="time" value={endTime} required onChange={e=>{setEndTime(e.target.value);setOptionsRead(null)}}/></label>
+        </div>
+        {endDate > arrivalDate && arrivalDate && <p className="staff-reception-overnight">跨日预约 · {arrivalDate} {arrivalTime} 到店，{endDate} {endTime} 结束</p>}
         <button type="button" disabled={!arrival||!end} onClick={()=>void run(async()=>{const value=await api.options(localTime(arrival),localTime(end));if(isCurrent(context)&&canManage)setOptionsRead({context,value})})}>读取名额与规则</button>
         {optionsMatch&&options&&options.creationEnabled!==true&&<p role="status">新预约登记暂未开放，仍可处理原预约及核对原请求。</p>}
         {optionsMatch&&options&&<p>该时段总接待容量 {options.capacity.totalGuests} 人，已登记 {options.capacity.committedGuests} 人。提交时会再次核对名额。</p>}

@@ -88,10 +88,13 @@ export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, o
       .catch(reason => { if (!controller.signal.aborted) { if (reason instanceof NormalizedApiError && reason.recovery === 'login') login.current(); setSalesError(reason instanceof Error ? reason.message : '销售归属暂未读取') } })
     return () => controller.abort()
   }, [api, authKey, canSales, rangeKey, range?.start, range?.end, revision, reload, salesReload])
+  const [sourcesOpen, setSourcesOpen] = useStaffViewState('operations:show-sources', () =>
+    typeof window !== 'undefined' && window.matchMedia('(min-width: 760px)').matches)
   const sourceFilter = useRef<HTMLSelectElement>(null)
   function chooseCategory(kind: 'income' | 'cost', category: string) {
     setSource({kind, category})
-    sourceFilter.current?.focus()
+    setSourcesOpen(true)
+    requestAnimationFrame(() => sourceFilter.current?.focus())
   }
   function choose(next: DashboardSelection) { setSelection(next); setSource({}) }
   const anchor = selection.anchor || current
@@ -122,18 +125,23 @@ export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, o
       </div>}
       {report && <>
         <div ref={setTodoShortcut} className="operating-todo-shortcut" />
-        {selection.period !== 'day' && <section aria-label="收入与成本趋势"><h2>{selection.period === 'year' ? '每月' : '每日'}收入与成本</h2><OperatingTrend rows={report.trend}/><details><summary>查看各期间准确金额</summary><div className="operating-table-wrap"><table><thead><tr><th>期间</th><th>经营收入</th><th>经营成本</th><th>实际净收</th></tr></thead><tbody>{report.trend.map(row => <tr key={row.businessDate}><th>{row.label}{row.provisional ? ' · 暂估' : ''}</th><td>{dashboardMoney(row.incomeMinor)}</td><td>{dashboardMoney(row.costMinor)}</td><td>{dashboardMoney(row.actualNetReceiptsMinor)}</td></tr>)}</tbody></table></div></details></section>}
-        <div className="operating-breakdowns"><Breakdown title="收入分类" rows={report.incomeBreakdown} onChoose={category => chooseCategory('income', category)}/><Breakdown title="成本分类" rows={report.costBreakdown} onChoose={canReadCost ? category => chooseCategory('cost', category) : undefined}/></div>
-        <OperatingSources key={authKey + key} api={api} report={report} source={source} setSource={setSource}
-          canReadCost={canReadCost} filterRef={sourceFilter} onLoginRequired={login}
-          onDenied={sourceDenied} />
-
       </>}
 
     </section> : <p>当前账号没有全店经营利润查看权限；下方仅显示已授权的费用或销售内容。</p>}
     {canSales && <section className="operating-detail-card" aria-label="员工销售归属"><div className="operating-section-head"><h2><UsersRound aria-hidden="true" size={19}/>员工销售归属</h2><small>所选期间 · 当前授权范围</small></div>{salesError ? <p role="alert">{salesError}<button type="button" onClick={() => setSalesReload(value => value + 1)}>重新读取销售归属</button></p> : sales?.key === rangeKey ? <EmployeeSalesSummary sales={sales.rows}/> : <p role="status">正在读取所选期间销售归属…</p>}</section>}
-    {canFinance && range && <Suspense fallback={<p role="status">正在读取费用与工资…</p>}><OwnerFinancePanel api={api} auth={auth} reportRange={range}/></Suspense>}
     <section ref={todoRegion} tabIndex={-1} aria-label="当前待处理"><h2>当前待处理 · 截至现在</h2><p>以下事项不受上方历史期间筛选。处理后返回保留原期间，重新核对最新结果。</p>{report && <p>目前全部有效未收款：<strong>{dashboardMoney(report.dashboard.currentAllOutstandingMinor)}</strong>，包含历史遗留；查询时间 {beijingUpdatedAt(report.asOf)}（北京时间）。</p>}{bootstrap && <StaffTodoPanel key={authKey} shortcutHost={todoShortcut} onShortcut={() => { todoRegion.current?.focus(); todoRegion.current?.scrollIntoView({block:"start"}) }} api={api} bootstrap={bootstrap} onNavigate={onNavigate} onLoginRequired={onLoginRequired}/>}</section>
+    {canProfit && report && <div className="operating-report">
+        {selection.period !== 'day' && <section aria-label="收入与成本趋势"><h2>{selection.period === 'year' ? '每月' : '每日'}收入与成本</h2><OperatingTrend rows={report.trend}/><details><summary>查看各期间准确金额</summary><div className="operating-table-wrap"><table><thead><tr><th>期间</th><th>经营收入</th><th>经营成本</th><th>实际净收</th></tr></thead><tbody>{report.trend.map(row => <tr key={row.businessDate}><th>{row.label}{row.provisional ? ' · 暂估' : ''}</th><td>{dashboardMoney(row.incomeMinor)}</td><td>{dashboardMoney(row.costMinor)}</td><td>{dashboardMoney(row.actualNetReceiptsMinor)}</td></tr>)}</tbody></table></div></details></section>}
+        <div className="operating-breakdowns"><Breakdown title="收入分类" rows={report.incomeBreakdown} onChoose={category => chooseCategory('income', category)}/><Breakdown title="成本分类" rows={report.costBreakdown} onChoose={canReadCost ? category => chooseCategory('cost', category) : undefined}/></div>
+        <details className="operating-source-disclosure" open={sourcesOpen} onToggle={event => setSourcesOpen(event.currentTarget.open)}>
+          <summary><span>查看来源明细</span><small>本期 {report.sources.total} 条</small></summary>
+          {sourcesOpen && <OperatingSources key={authKey + key} api={api} report={report} source={source} setSource={setSource}
+          canReadCost={canReadCost} filterRef={sourceFilter} onLoginRequired={login}
+          onDenied={sourceDenied} />}
+        </details>
+
+    </div>}
+    {canFinance && range && <Suspense fallback={<p role="status">正在读取费用与工资…</p>}><OwnerFinancePanel api={api} auth={auth} reportRange={range} onRecorded={()=>setReload(value=>value+1)}/></Suspense>}
   </div>
 }
 export function OperatingDashboardSummary({ report }: { report: DashboardReport }) {

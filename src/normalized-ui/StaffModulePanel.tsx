@@ -18,6 +18,7 @@ import {
   PackageSearch,
   Printer,
   ScanLine,
+  Search,
   Settings2,
   ShieldCheck,
 } from 'lucide-react'
@@ -236,7 +237,7 @@ interface InventoryView {
   items: InventoryItemView[]
   lowStockCount: number
   receipts: PurchaseReceiptView[]
-  storedBottles: unknown[]
+  storedBottleCount: number
 }
 
 interface ProfitView {
@@ -404,7 +405,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
           'inventory.count', 'inventory.count.approve', 'inventory.waste', 'inventory.barcode.bind', 'inventory.cost.correct',
         ].includes(permission))
         if (canReadInventory) {
-          const response = await api.getEndpoint<{ data: unknown }>('/api/inventory')
+          const response = await api.getEndpoint<{ data: unknown }>('/api/inventory?view=overview')
           setData({ ...emptyData, inventory: inventoryView(response.data) })
         } else {
           setData(emptyData)
@@ -839,6 +840,7 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
   const [newItemPackageVolumeMl, setNewItemPackageVolumeMl] = useState('')
   const [newItemLowStockThreshold, setNewItemLowStockThreshold] = useState('')
   const [allStockRows, setAllStockRows] = useStaffViewState('inventory:all-rows', false)
+  const [stockQuery, setStockQuery] = useStaffViewState('inventory:query', '')
   const [categoryFilter, setCategoryFilter] = useStaffViewState('inventory:category', 'all')
   const [pendingReceipt, setPendingReceipt] = useState<PurchaseReceiptCommandView | null>(null)
   const [busy, setBusy] = useState(false)
@@ -874,10 +876,12 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
   useEffect(() => { void loadPublishProducts() }, [loadPublishProducts])
   if (view === null) return <div className="staff-module-body"><EmptyState text="库存数据暂时为空" />{canManageCatalog && <CatalogManagementPanel api={api} auth={auth} placement="inventory" openRequest={catalogOpenRequest} />}</div>
   const lowStock = view.items.filter((item) => item.lowStock)
+  const stockKeyword = stockQuery.trim().toLocaleLowerCase()
   const visibleItems = [...lowStock, ...view.items.filter((item) => !item.lowStock)]
-    .filter((item) => categoryFilter === 'all' || item.categoryCode === categoryFilter)
+    .filter(item => (categoryFilter === 'all' || item.categoryCode === categoryFilter)
+      && (!stockKeyword || item.name.toLocaleLowerCase().includes(stockKeyword) || item.sku.toLocaleLowerCase().includes(stockKeyword)))
   const firstStockCount = Math.max(5, lowStock.length)
-  const showShortList = categoryFilter === 'all' && !allStockRows
+  const showShortList = !stockKeyword && categoryFilter === 'all' && !allStockRows
   const displayedItems = showShortList ? visibleItems.slice(0, firstStockCount) : visibleItems
   const canCount = auth.permissions.includes('inventory.count')
   const canWaste = auth.permissions.includes('inventory.waste')
@@ -1226,14 +1230,26 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
 
   if(!auth.permissions.some(permission=>permission.startsWith('inventory.')||permission.startsWith('catalog.')||permission==='media.asset.menu.manage'))return <div className="staff-module-body"><BottleCustodyPanel key={auth.employee.id} api={api} auth={auth} /></div>
 
+  const stockResults = <>
+    <label className="inventory-category-filter">查看库存<select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="all">全部库存（{view.items.length}）</option>{[...new Set(view.items.map((item) => item.categoryCode))].sort().map((code) => <option value={code} key={code}>{inventoryCategoryLabel(code)}（{view.items.filter((item) => item.categoryCode === code).length}）</option>)}</select></label>
+    {visibleItems.length === 0 ? <EmptyState text={stockKeyword ? '没有匹配的库存物料' : '当前分类没有库存物料'} /> : <div className="staff-module-list">{displayedItems.map((item) => <article key={item.id} className={item.lowStock ? 'has-attention' : ''}><div><strong>{item.name}</strong><small>{item.sku} · {inventoryCategoryLabel(item.categoryCode)} · 可用 {formatInventoryQuantityWithUnit(item.availableQuantity, item.baseUnit)}{item.packageVolumeMl === null ? '' : ` · 每瓶 ${formatInventoryQuantity(item.packageVolumeMl)} 毫升`}{isLiquidInventoryCategory(item.categoryCode) && item.baseUnit !== 'ml' ? ' · 历史单位待核对' : ''}</small>{item.latestReceivedAt !== null && item.latestReceivedAt !== undefined && <small>最近确认入库 {formatDateTime(item.latestReceivedAt)}</small>}{canViewInventoryCost && <small>{item.costStatus === 'complete' && item.weightedUnitCostMinor !== null && item.weightedUnitCostMinor !== undefined ? `${item.costBasis === 'manual_correction' ? '核对后当前成本' : '当前加权成本'} ¥${formatInventoryUnitCostMinor(item.weightedUnitCostMinor, item.baseUnit)}/${inventoryUnitLabel(item.baseUnit)}${item.latestPurchaseUnitCostMinor === null || item.latestPurchaseUnitCostMinor === undefined ? '' : ` · 最近采购 ¥${formatInventoryUnitCostMinor(item.latestPurchaseUnitCostMinor, item.baseUnit)}/${inventoryUnitLabel(item.baseUnit)}`}` : item.costStatus === 'needs_review' ? '成本待核对，不会猜测毛利' : '尚无可用成本'}</small>}</div><div className="staff-inline-actions"><em>{item.lowStock ? '需补货' : '正常'}</em>{canCount && <button type="button" disabled={busy} onClick={() => startQuickCount(item)}>录入实盘</button>}{canManage && <button type="button" onClick={() => startEditInventoryItem(item)}>编辑资料</button>}</div></article>)}</div>}
+    {!stockKeyword && categoryFilter === 'all' && visibleItems.length > firstStockCount && <button type="button" className="inventory-stock-toggle" aria-expanded={allStockRows} onClick={() => setAllStockRows(!allStockRows)}>
+      {allStockRows ? '收起库存明细' : `查看全部 ${visibleItems.length} 项库存物料`}
+    </button>}
+  </>
+
   return <div className="staff-module-body"><TaskSections label="库存工作" sections={[
     {id:'stock',label:'收货与库存',content:<>
-    <div className={`staff-module-summary inventory-overview${view.lowStockCount > 0 ? ' has-attention' : ''}`}><span><PackageSearch size={18} /></span><div><strong>{view.lowStockCount} 项低库存 · {view.items.length} 项物料</strong><small>{view.receipts.length} 笔进货记录 · {view.storedBottles.length} 笔存酒</small></div>
+    <div className={`staff-module-summary inventory-overview${view.lowStockCount > 0 ? ' has-attention' : ''}`}><span><PackageSearch size={18} /></span><div><strong>{view.lowStockCount} 项低库存 · {view.items.length} 项物料</strong><small>{view.receipts.length} 笔进货记录 · {view.storedBottleCount} 笔存酒</small></div>
     {canReceive && pendingReceipt === null && <button type="button" disabled={busy} className="inventory-primary-scan" onClick={() => {
       setMode('receive')
       setScannerOpen(true)
     }}><ScanLine size={18} /> 扫码收货</button>}
     </div>
+    <label className="inventory-lookup"><Search size={17} aria-hidden="true" />
+      <input type="search" aria-label="查找库存物料" placeholder="输入物料名称或 SKU" value={stockQuery}
+        onChange={event => setStockQuery(event.target.value)} /></label>
+    {stockKeyword && stockResults}
     {notice !== '' && <p className="staff-module-notice" role="status">{notice}</p>}
 
     {(canCount || auth.permissions.includes('inventory.count.approve')) && <InventoryStockCountPanel key={`stock-count:${auth.employee.id}`} api={api} auth={auth} refreshToken={view} onChanged={onChanged}
@@ -1305,11 +1321,7 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
       <label>每个条码包装计入数量<NumberInputWithUnit required inputMode="decimal" unit={`${inventoryUnitLabel(selectedBindableItem?.baseUnit ?? '')}/包装`} value={packageQuantity} onChange={(event) => setPackageQuantity(event.target.value)} /><small>例如750毫升酒瓶填750；按整件计数的物料填1。</small></label>
       <button type="submit" disabled={busy}>{busy ? '正在绑定' : '确认绑定条码'}</button>
     </form>}
-    <label className="inventory-category-filter">查看库存<select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="all">全部库存（{view.items.length}）</option>{[...new Set(view.items.map((item) => item.categoryCode))].sort().map((code) => <option value={code} key={code}>{inventoryCategoryLabel(code)}（{view.items.filter((item) => item.categoryCode === code).length}）</option>)}</select></label>
-    {visibleItems.length === 0 ? <EmptyState text="当前分类没有库存物料" /> : <div className="staff-module-list">{displayedItems.map((item) => <article key={item.id} className={item.lowStock ? 'has-attention' : ''}><div><strong>{item.name}</strong><small>{item.sku} · {inventoryCategoryLabel(item.categoryCode)} · 可用 {formatInventoryQuantityWithUnit(item.availableQuantity, item.baseUnit)}{item.packageVolumeMl === null ? '' : ` · 每瓶 ${formatInventoryQuantity(item.packageVolumeMl)} 毫升`}{isLiquidInventoryCategory(item.categoryCode) && item.baseUnit !== 'ml' ? ' · 历史单位待核对' : ''}</small>{item.latestReceivedAt !== null && item.latestReceivedAt !== undefined && <small>最近确认入库 {formatDateTime(item.latestReceivedAt)}</small>}{canViewInventoryCost && <small>{item.costStatus === 'complete' && item.weightedUnitCostMinor !== null && item.weightedUnitCostMinor !== undefined ? `${item.costBasis === 'manual_correction' ? '核对后当前成本' : '当前加权成本'} ¥${formatInventoryUnitCostMinor(item.weightedUnitCostMinor, item.baseUnit)}/${inventoryUnitLabel(item.baseUnit)}${item.latestPurchaseUnitCostMinor === null || item.latestPurchaseUnitCostMinor === undefined ? '' : ` · 最近采购 ¥${formatInventoryUnitCostMinor(item.latestPurchaseUnitCostMinor, item.baseUnit)}/${inventoryUnitLabel(item.baseUnit)}`}` : item.costStatus === 'needs_review' ? '成本待核对，不会猜测毛利' : '尚无可用成本'}</small>}</div><div className="staff-inline-actions"><em>{item.lowStock ? '需补货' : '正常'}</em>{canCount && <button type="button" disabled={busy} onClick={() => startQuickCount(item)}>录入实盘</button>}{canManage && <button type="button" onClick={() => startEditInventoryItem(item)}>编辑资料</button>}</div></article>)}</div>}
-    {categoryFilter === 'all' && visibleItems.length > firstStockCount && <button type="button" className="inventory-stock-toggle" aria-expanded={allStockRows} onClick={() => setAllStockRows(!allStockRows)}>
-      {allStockRows ? '收起库存明细' : `查看全部 ${visibleItems.length} 项库存物料`}
-    </button>}
+    {!stockKeyword && stockResults}
     <p className="staff-module-footnote">酒水按配方扣减库存；小吃和水果标记为暂不管理库存时不拦截下单。盘点须复核后生效，扫码进货必须经过建立收货单和实物确认两步。</p>
 
     {scannerOpen && <InventoryBarcodeScanner onClose={() => setScannerOpen(false)} onDetected={acceptScan} />}
@@ -1832,7 +1844,7 @@ function inventoryView(value: unknown): InventoryView | null {
       ? [{ ...item, packageVolumeMl: typeof item.packageVolumeMl === 'string' ? item.packageVolumeMl : null } as InventoryItemView] : []),
     lowStockCount: typeof value.lowStockCount === 'number' ? value.lowStockCount : 0,
     receipts: purchaseReceiptViews(value.receipts),
-    storedBottles: Array.isArray(value.storedBottles) ? value.storedBottles : [],
+    storedBottleCount: typeof value.storedBottleCount === 'number' ? value.storedBottleCount : (Array.isArray(value.storedBottles) ? value.storedBottles.length : 0),
   }
 }
 

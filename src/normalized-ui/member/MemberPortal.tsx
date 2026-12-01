@@ -96,13 +96,12 @@ export function MemberPortal() {
   return <main className="normalized-member">
     <header><span className="normalized-member-mark">M</span><div><strong>M-BOX</strong><small>SUPERHIGH CULTURE · MEMBER</small></div><BadgeCheck size={21} /><button type="button" aria-label="刷新会员资料" onClick={() => void load()}><RefreshCw size={18} /></button></header>
     <section className="normalized-member-identity"><div><p>今晚，欢迎回来</p><h1>{profile.displayName?.trim() || 'M-BOX 会员'}</h1><span>相识于 {formatDate(profile.firstSeenAt)}</span></div><a href="/reserve"><CalendarDays size={16} aria-hidden="true" />预约座位</a></section>
-    <section className="normalized-member-summary"><div><strong>{benefits.reduce((sum, item) => sum + item.quantityAvailable, 0)}</strong><span>可用权益</span></div><div><strong>{profile.tags.length}</strong><span>偏好标签</span></div></section>
-    {profile.tags.length > 0 && <section className="normalized-member-tags" aria-labelledby="member-tags-title"><h2 id="member-tags-title">我的偏好</h2><div>{profile.tags.map((tag) => <span key={tag}>{tag}</span>)}</div></section>}
     {operationMessage !== '' && <p className="normalized-member-operation" role="status">{operationMessage}</p>}
-    <section className="normalized-member-benefits"><header><Gift size={18} /><h2>我的权益</h2></header>
+    <section className="normalized-member-benefits"><header><Gift size={18} /><h2>我的权益</h2><span className="normalized-member-count">可用 {benefits.reduce((sum, item) => sum + item.quantityAvailable, 0)} 份</span></header>
       {benefits.length === 0 ? <div className="normalized-member-empty"><strong>当前没有可用权益</strong></div> : benefits.map((benefit) => <article key={benefit.id}><span>{benefitIcon(benefit.type)}</span><div><strong>{benefitName(benefit)}</strong><small>{benefitDescription(benefit)} · 有效期至 {formatDate(benefit.validUntil)}</small></div><div className="normalized-member-benefit-action"><b>×{benefit.quantityAvailable}</b><button type="button" disabled={pendingBenefitId !== null || benefit.quantityAvailable < 1} onClick={() => void reserveBenefit(benefit)}>{pendingBenefitId === benefit.id ? '预约中' : '预约使用'}</button></div></article>)}
     </section>
     {benefits.length > 0 && <p className="normalized-member-note">权益以本页最新状态和门店确认结果为准；部分权益需入座扫码后才能预约使用。</p>}
+    {profile.tags.length > 0 && <section className="normalized-member-tags" aria-labelledby="member-tags-title"><h2 id="member-tags-title">我的偏好</h2><div>{profile.tags.map((tag) => <span key={tag}>{tag}</span>)}</div></section>}
   </main>
 }
 

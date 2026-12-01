@@ -5,10 +5,10 @@ import type {OperatingHistory} from '../shared/operating-history'
 
 export function CashierDaySummary({api,businessDate,revision,printEmployeeId}:{api:NormalizedApiClient;businessDate:string;revision:unknown;printEmployeeId?:string}) {
  const [data,setData]=useState<OperatingHistory|null>(null),[error,setError]=useState('')
- useEffect(()=>{let current=true
+ useEffect(()=>{const controller = new AbortController()
   setData(previous=>previous?.businessDate===businessDate?previous:null)
-  void api.getEndpoint<{data:OperatingHistory}>(`/api/operations/history?businessDate=${encodeURIComponent(businessDate)}`).then(value=>{if(current){setData(value.data);setError('')}}).catch(reason=>{if(current)setError(reason instanceof Error?reason.message:'营业金额暂未刷新')})
-  return()=>{current=false}
+  void api.getEndpoint<{data:OperatingHistory}>(`/api/operations/history?businessDate=${encodeURIComponent(businessDate)}&view=summary`, {signal: controller.signal}).then(value=>{if(!controller.signal.aborted){setData(value.data);setError('')}}).catch(reason=>{if(!controller.signal.aborted)setError(reason instanceof Error?reason.message:'营业金额暂未刷新')})
+  return()=>controller.abort()
  },[api,businessDate,revision])
  if(data?.financialSummaryVisible===false)return null
  const total=data?.receipts.reduce((sum,row)=>({received:sum.received+row.receivedMinor,refunded:sum.refunded+row.refundedMinor,net:sum.net+row.netMinor}),{received:0,refunded:0,net:0})

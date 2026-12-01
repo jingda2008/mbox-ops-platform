@@ -273,3 +273,113 @@ test('reservation: viewing bookings avoids availability reads and shares the not
   assert.equal(checks, 1)
   assert.equal(authorizations, 1)
 })
+
+test('service keeps the custom draft while a quick request succeeds and loads order choices once on entry', async () => {
+  let reads = 0
+  const requests = []
+  const {page} = pageFixture('service', {
+    getTableOrders: async () => { reads++; return [] },
+    createServiceTask: async request => {
+      requests.push(request)
+      return {taskPublicId: 'demo-clear-table', taskStatus: 'pending'}
+    },
+  })
+  page.onLoad()
+  page.onShow()
+  await tick()
+  assert.equal(reads, 1)
+  page.toggleCustom()
+  page.onNoteInput({detail: {value: '请再拿两个杯子'}})
+  page.toggleCustom()
+  const option = page.data.serviceTypes.find(item => item.name === '清理桌面')
+  assert.ok(option)
+  assert.ok(!page.data.serviceTypes.some(item => item.name === '加水'))
+  await page.requestService({currentTarget: {dataset: {id: option.id}}})
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].requestType, 'custom')
+  assert.equal(requests[0].detail, '请到桌收空杯、空瓶，清理桌面。')
+  page.toggleCustom()
+  assert.equal(page.data.note, '请再拿两个杯子')
+  await page.submitCustomRequest()
+  assert.equal(page.data.note, '')
+  assert.equal(page.data.customOpen, false)
+})
+
+test('song schedule read failure can retry to a confirmed empty evening', async () => {
+  let attempts = 0
+  const {page} = pageFixture('songs', {getTodayPerformances: async () => {
+    if (++attempts === 1) throw new Error('fixture offline')
+    return {schedules: [], phase: 'no_schedule'}
+  }})
+  await page.loadData()
+  assert.equal(page.data.scheduleReadFailed, true)
+  assert.ok(page.data.error)
+  await page.loadData()
+  assert.equal(page.data.scheduleReadFailed, false)
+  assert.equal(page.data.error, '')
+  assert.equal(page.data.schedules.length, 0)
+})
+
+test('growth links open growth directly and a failed ledger can retry without replacing the verified balance', async () => {
+  const link = {currentTarget:{dataset:{tab:'growth'}}}
+  for (const name of ['profile', 'member-center']) {
+    const {page,state} = pageFixture(name)
+    page.data.membership = {memberNo:'M-1'}
+    page.openPoints(link)
+    assert.equal(state.calls.at(-1)[1].url, '/pages/points/index?tab=growth')
+  }
+  const first = deferred()
+  let reads = 0, profiles = 0
+  const {page} = pageFixture('points', {
+    getMiniBootstrap: async () => { profiles++; return {membership:{pointsBalance:18,growthValue:120}} },
+    getMiniLoyaltyLedger: () => ++reads === 1 ? first.promise : Promise.resolve(emptyLedger),
+  })
+  page.onLoad({tab:'growth'})
+  const request = page.load()
+  await tick()
+  assert.equal(page.data.membership.pointsBalance,18)
+  assert.equal(page.data.ledgerLoading,true)
+  first.reject(Error('offline')); await request
+  assert.ok(page.data.ledgerError)
+  assert.equal(page.data.error,'')
+  await page.retryLedger()
+  assert.equal(profiles,1)
+  assert.equal(page.data.ledgerError,'')
+  assert.equal(page.data.tab,'growth')
+})
+
+test('a ledger arriving after an identity switch clears the previous member balance', async () => {
+  const ledger = deferred()
+  const {page,wx} = pageFixture('points',{getMiniBootstrap:async()=>({membership:{pointsBalance:18}}),getMiniLoyaltyLedger:()=>ledger.promise})
+  wx.setStorageSync('mbox.wechat.identity.principal.v1',{memberId:'first'})
+  const load = page.load(); await tick()
+  wx.setStorageSync('mbox.wechat.identity.principal.v1',{memberId:'second'})
+  ledger.resolve(emptyLedger); await load
+  assert.equal(page.data.membership,null)
+  assert.ok(page.data.error)
+})
+
+test('table songs use the trading-day lineup, restrict extensions and recover a changed slot without resubmitting', async () => {
+  const slots = ['past','current','next','later'].map((id,i)=>({id,status:i===0?'completed':'scheduled'}))
+  let view = {phase:'live',schedules:slots,current:slots[1],next:slots[2]}
+  const writes = []
+  const {page} = pageFixture('songs',{
+    getTodayPerformances:async options=>{assert.equal(options.atTable,true);return view},
+    submitSongRequest:async input=>{writes.push(input);throw Object.assign(Error('slot changed'),{code:'SONG_REQUEST_NOT_ELIGIBLE'})},
+  })
+  page.onLoad(); await page.loadData()
+  assert.deepEqual(Array.from(page.data.schedules,s=>s.id),['current','next'])
+  page.onExtensionChange({detail:{value:true}})
+  assert.equal(page.data.requestExtension,true)
+  page.onScheduleChange({detail:{value:1}})
+  page.onExtensionChange({detail:{value:true}})
+  assert.equal(page.data.requestExtension,false)
+  page.onSongInput({detail:{value:'测试歌曲'}})
+  view = {phase:'ended',schedules:slots,current:null,next:null}
+  await page.submitIntent(); await page.submitIntent()
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].scheduleId,'next')
+  assert.equal(writes[0].requestExtension,false)
+  assert.equal(page.data.songTitle,'测试歌曲')
+  assert.equal(page.data.schedules.length,0)
+})

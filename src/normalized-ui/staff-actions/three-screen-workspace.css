@@ -1,2 +1,14 @@
 .normalized-staff-action-shell.three-screen-shell{padding:0;min-height:100dvh;background:#f7f3ec}
 .three-screen-production{height:100dvh;overflow:hidden}
+
+.station-more { position: relative; flex: none; }
+.station-more > summary { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 10px; border: 1px solid #b5c6b8; border-radius: 8px; color: #294a37; background: #fbfdf9; font-weight: 650; cursor: pointer; }
+.station-more > summary span { margin-left: 5px; }
+.station-more:not([open]) > button { display: none; }
+.station-more[open] { z-index: 5; }
+.station-more[open] > button { position: absolute; top: calc(100% + 3px); inset-inline-start: 0; z-index: 1; width: max-content; background: #fff; color: #234231; box-shadow: 0 4px 18px #203a2929; }
+.pickup-top .station-more > button { inset-inline-start: auto; inset-inline-end: 0; }
+
+@media (max-width: 760px) {
+  .three-screen-production .kitchen-top > div { flex: 1 1 140px; }
+}

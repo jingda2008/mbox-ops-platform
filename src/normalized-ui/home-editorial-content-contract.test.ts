@@ -57,7 +57,7 @@ describe('mini-program home editorial content',()=>{
     expect(view).toContain('本桌快捷服务')
     expect(liveSection).toBeLessThan(view.indexOf('发现 M-BOX'))
     expect(view).not.toContain('当前状态')
-    expect(view).toMatch(/class="home-browse-menu"[^>]*data-url="\/pages\/order\/index"[^>]*bindtap="openTab"/)
+    expect(view).toMatch(/class="home-table-order"[^>]*data-url="\/pages\/order\/index"[^>]*bindtap="openTab"/)
     expect(app).toContain('"pagePath": "pages/order/index"')
     expect(app).toContain('"text": "点单"')
     expect(view).toContain('wx:if="{{brandStoryCard || upcomingActivity || editorialCards.length}}"')

@@ -1,6 +1,6 @@
 import {withRecoveryJournalBoundary} from './RecoveryJournalBoundary'
 import './item-after-sales.css'
-import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
+import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import type {ItemAfterSalesWorkspace} from '../shared/item-after-sales'
 import {ItemAfterSalesApi} from './item-after-sales-api'
 import {AssistedOrderSheet} from './staff-actions/AssistedOrderSheet'
@@ -23,6 +23,10 @@ function ItemAfterSalesPanelContent({itemId,employeeId,onClose,onChanged,initial
   const [replacementCase,setReplacementCase]=useState<{caseId:string;previousOrderId?:string}|null>(null)
   useEffect(()=>{if(!replacementCase)return;const previous=document.activeElement;return()=>{if(previous instanceof HTMLElement&&previous.isConnected)previous.focus({preventScroll:true})}},[replacementCase])
   const [data,setData]=useState<ItemAfterSalesWorkspace|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
+  const scrollRegion=useRef<HTMLDivElement>(null)
+  useLayoutEffect(()=>{
+    if((error||notice)&&scrollRegion.current)scrollRegion.current.scrollTop=0
+  },[error,notice])
   const initialCaseRevealed=useRef(false)
   useEffect(()=>{if(!data||!initialCaseId||initialCaseRevealed.current)return;const target=[...dialog.current!.querySelectorAll<HTMLElement>('[data-case-id]')].find(element=>element.dataset.caseId===initialCaseId),region=dialog.current?.querySelector<HTMLElement>('[data-dialog-scroll]');if(target&&region){region.scrollTop=target.offsetTop-region.offsetTop;initialCaseRevealed.current=true}},[data,initialCaseId])
   const [needsRefresh,setNeedsRefresh]=useState(true)
@@ -70,8 +74,8 @@ function ItemAfterSalesPanelContent({itemId,employeeId,onClose,onChanged,initial
   const locked=busy||!!pending||needsRefresh
   return <dialog ref={dialog} aria-label="商品停止与退款" className="staff-item-after-sales" onCancel={event=>{event.preventDefault();event.stopPropagation();if(replacementCase)setReplacementCase(null);else onClose()}}>
     <header><h3>{data?`${data.item.tableCode} · ${data.item.name}`:'商品处理'}</h3><button type="button" onClick={onClose}>关闭商品处理</button></header>
-    <div className="staff-item-after-sales-body" data-dialog-scroll>
-    {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+    <div ref={scrollRegion} className="staff-item-after-sales-body" data-dialog-scroll>
+    {error&&<p role="alert" data-action-reveal="off">{error}</p>}{notice&&<p role="status" data-action-reveal="off">{notice}</p>}
     {refreshDelayed&&<p role="status" data-action-reveal="off">状态更新暂时延迟，可刷新查看；原处理结果保留。</p>}
     <button disabled={busy} onClick={()=>{setBusy(true);setError('');void read().then(()=>setNotice('商品状态已更新')).catch(()=>setError('最新商品状态暂未读回，请稍后再刷新')).finally(()=>setBusy(false))}}>刷新商品状态</button>
     {pending&&<p>上次处理结果待确认。<button disabled={busy} onClick={()=>void run(()=>api.recover(itemId))}>恢复上次商品处理</button></p>}

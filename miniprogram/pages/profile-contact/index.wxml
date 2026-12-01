@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page profile-contact-page">
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取联系信息" />
   <block wx:else>
@@ -16,3 +20,6 @@
     </view>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

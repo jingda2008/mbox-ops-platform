@@ -90,6 +90,57 @@ export const ownerFinanceApiPlugin: FastifyPluginAsync<
     }));
   }
 
+  app.get("/commercial-ops/manual-finance", async (request, reply) => handle(reply, async () => {
+    const context = await options.resolveContext(request);
+    const kind = enumValue(object(request.query).kind, ["cost", "income"] as const, "收支类型");
+    const data = await options.transactions.run(context.scope, async tx => {
+      await access(tx).assertPermission(context.employeeId, "commercial.cost.manage");
+      const params = [...ids(context), kind];
+      const projects = await tx.query("SELECT id,name,active FROM mbox.finance_manual_projects WHERE tenant_id=$1 AND store_id=$2 AND kind=$3 ORDER BY active DESC,name", params);
+      const recent = await tx.query(`SELECT e.id,p.name,e.business_date::text AS date,e.amount_minor::text AS amount,e.note
+        FROM mbox.finance_manual_entries e JOIN mbox.finance_manual_projects p
+        ON (p.tenant_id,p.store_id,p.id)=(e.tenant_id,e.store_id,e.project_id)
+        WHERE e.tenant_id=$1 AND e.store_id=$2 AND p.kind=$3 ORDER BY e.created_at DESC,e.id LIMIT 20`, params);
+      return {projects:projects.rows, recent:recent.rows};
+    }, {readOnly:true});
+    return reply.send({data});
+  }));
+
+  app.post("/commercial-ops/manual-finance", async (request, reply) => handle(reply, async () => {
+    const context = await options.resolveContext(request);
+    const body = object(request.body);
+    const kind = enumValue(body.kind, ["cost","income"] as const, "收支类型");
+    const action = enumValue(body.action, ["add","disable","record"] as const, "操作");
+    const input = action === "add"
+      ? {action,kind,name:text(body.name,"项目名称",64)}
+      : action === "disable"
+        ? {action,kind,projectId:uuid(body.projectId,"项目")}
+        : {action,kind,projectId:uuid(body.projectId,"项目"),day:date(body.day,"营业日"),
+           amount:integer(body.amount,"金额",-999999999,999999999),note:text(body.note,"摘要",200)};
+    return commandReply(reply,options,context,request,"commercial.cost.manual."+action,input,async tx => {
+      await access(tx).assertPermission(context.employeeId,"commercial.cost.manage");
+      const scope = ids(context);
+      if (input.action === "add") {
+        const row = await tx.query<{id:string}>(`INSERT INTO mbox.finance_manual_projects(tenant_id,store_id,kind,name)
+          VALUES($1,$2,$3,$4) ON CONFLICT(tenant_id,store_id,kind,name) DO UPDATE SET active=true
+          WHERE NOT finance_manual_projects.active RETURNING id`,[...scope,kind,input.name]);
+        if (!row.rows[0]) throw new OwnerFinanceRequestError("同名项目已存在");
+        return result(row.rows[0].id,row.rows[0].id,"active");
+      }
+      const params = [...scope,kind,input.projectId];
+      const project = await tx.query("SELECT id FROM mbox.finance_manual_projects WHERE tenant_id=$1 AND store_id=$2 AND kind=$3 AND id=$4 AND active FOR UPDATE", params);
+      if (!project.rows.length) throw new OwnerFinanceRequestError("项目已停用，请刷新");
+      if (input.action === "disable") {
+        await tx.query("UPDATE mbox.finance_manual_projects SET active=false WHERE tenant_id=$1 AND store_id=$2 AND kind=$3 AND id=$4", params);
+        return result(input.projectId!,input.projectId!,"disabled");
+      }
+      if (!input.amount) throw new OwnerFinanceRequestError("金额必须大于零");
+      const entry = one(await tx.query<{id:string}>(`INSERT INTO mbox.finance_manual_entries(tenant_id,store_id,project_id,business_date,amount_minor,note)
+        VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,[...scope,input.projectId,input.day,input.amount,input.note]));
+      return result(entry.id,entry.id,"recorded");
+    },"commercial.manual_finance."+action,action==="record"?"finance_manual_entry":"finance_manual_project");
+  }));
+
   app.get("/commercial-ops/owner-finance", async (request, reply) =>
     handle(reply, async () => {
       const context = await options.resolveContext(request);

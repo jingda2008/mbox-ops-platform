@@ -444,8 +444,9 @@ export function GuestApp({ apiFactory }: GuestAppProps) {
       window.history.replaceState(null, '', tokenFreeLocation(currentUrl))
     }
     if (expectedTable === null) {
+      const hasScanDetails = currentUrl.searchParams.has('table') || new URLSearchParams(currentUrl.hash.slice(1)).has('token')
       setPhase('blocked')
-      setGateReason('scan_required')
+      setGateReason(hasScanDetails ? 'scan_required' : 'browse_menu')
       setGateMessage(parsed.error ?? '没有识别到桌号，请重新扫描桌面二维码。')
       return
     }
@@ -791,24 +792,6 @@ export function GuestApp({ apiFactory }: GuestAppProps) {
         onRetry={() => void loadPerformance()}
       />
 
-      <section className={`guest-mood${moodExpanded ? ' is-expanded' : ''}`} aria-labelledby="guest-mood-title">
-        <button className="guest-mood-toggle" type="button" aria-expanded={moodExpanded} onClick={() => setMoodExpanded((value) => !value)}>
-          <span><small>可选</small><strong id="guest-mood-title">记录今晚心情</strong></span>
-          <span>{selectedMood === null ? '用于优化推荐' : `已选：${moods.find((item) => item.code === selectedMood)?.label ?? '已记录'}`}</span>
-          <ChevronRight aria-hidden="true" />
-        </button>
-        {moodExpanded && <div className={selectedMood === null ? 'guest-mood-options' : 'guest-mood-options has-selection'}>
-          {moods.map((mood) => <button
-            type="button"
-            key={mood.code}
-            className={selectedMood === mood.code ? 'is-selected' : ''}
-            aria-pressed={selectedMood === mood.code}
-            aria-label={`心情：${mood.label}`}
-            onClick={() => void selectMood(mood.code)}
-          ><img src={`/brand/moods-v2/${mood.asset}.webp`} alt="" aria-hidden="true" decoding="async" /><small>{mood.label}</small></button>)}
-        </div>}
-      </section>
-
       {serviceIntent !== null && <div className="guest-inline-error" role="status">
         <AlertCircle /><span>有一条{serviceIntent.input.requestType === 'complaint' ? '投诉' : '服务'}请求待确认{serviceIntent.input.detail ? `：${serviceIntent.input.detail}` : ''}。{serviceIntent.retryAt ? '尚未受理，请稍后恢复原请求。' : '请恢复原请求确认结果。'}</span>
         <button type="button" disabled={pendingService !== null} onClick={() => void requestService(null, null)}>恢复本次请求</button>
@@ -833,6 +816,26 @@ export function GuestApp({ apiFactory }: GuestAppProps) {
       {menuError !== null && <div className="guest-inline-error" role="alert"><AlertCircle /><span>{menuError}</span><button type="button" onClick={() => void loadMenu()}>重试</button></div>}
       {menuLoading || (cartProtocolVersion === 2 && sharedCart === null) ? <div className="guest-menu-loading"><LoaderCircle className="is-spinning" /> {sharedCartError ?? (cartProtocolVersion === 2 ? '正在同步同桌购物车' : '正在准备菜单')}{sharedCartError !== null && <button type="button" onClick={() => void loadSharedCart()}>重试</button>}</div> : (
         <MenuOrderingWorkspace
+          renderGuestTools={tools => (
+            <section className={`guest-mood${moodExpanded ? ' is-expanded' : ''}`} aria-labelledby="guest-mood-title">
+              <button className="guest-mood-toggle" type="button" aria-expanded={moodExpanded} onClick={() => setMoodExpanded((value) => !value)}>
+                <span><strong id="guest-mood-title">选酒助手 · 记录今晚心情</strong></span>
+                <span>{selectedMood === null ? (moodExpanded ? '收起' : '展开') : `已选：${moods.find((item) => item.code === selectedMood)?.label ?? '已记录'}`}</span>
+                <ChevronRight aria-hidden="true" />
+              </button>
+              {moodExpanded && tools}
+              {moodExpanded && <div className={selectedMood === null ? 'guest-mood-options' : 'guest-mood-options has-selection'}>
+                {moods.map((mood) => <button
+                  type="button"
+                  key={mood.code}
+                  className={selectedMood === mood.code ? 'is-selected' : ''}
+                  aria-pressed={selectedMood === mood.code}
+                  aria-label={`心情：${mood.label}`}
+                  onClick={() => void selectMood(mood.code)}
+                ><img src={`/brand/moods-v2/${mood.asset}.webp`} alt="" aria-hidden="true" decoding="async" /><small>{mood.label}</small></button>)}
+              </div>}
+            </section>
+          )}
           confirmRepeatedQuantities
           key={`${cartStorageKey ?? "shared"}:${checkoutViewRevision}`}
           products={menuProducts}
@@ -977,7 +980,7 @@ export function GuestGate({ reason, message, table, refreshing, onRetry }: {
   const content = guestGatePresentation(reason, table, message)
   const Icon = reason === 'connecting' ? LoaderCircle
     : reason === 'waiting' ? CheckCircle2
-      : reason === 'scan_required' ? ScanLine
+      : (reason === 'scan_required' || reason === 'browse_menu') ? ScanLine
         : reason === 'temporary_failure' ? WifiOff
           : reason === 'session_ended' ? Store
             : AlertCircle
@@ -997,6 +1000,7 @@ export function GuestGate({ reason, message, table, refreshing, onRetry }: {
         <span className="is-current"><LoaderCircle className="is-spinning" />等待开台</span><i />
         <span><Store />进入菜单</span>
       </div>}
+      {reason === 'browse_menu' && <a className="guest-browse-menu" href="https://www.shmbox.com/zh/menu/">先看菜单 <span aria-hidden="true">›</span></a>}
       {content.note !== null && <div className="guest-gate-note">{content.note}</div>}
       {content.action !== null && <button type="button" onClick={onRetry} disabled={refreshing}>
         <RefreshCw className={refreshing ? 'is-spinning' : ''} />{refreshing ? '正在更新' : content.action}

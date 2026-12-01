@@ -140,6 +140,11 @@ function softNetworkError(error) {
   return customerErrorMessage(error, '桌台连接已失效，请重新扫描桌面二维码')
 }
 
+function setHomeData(page, patch) {
+  const language = typeof getApp === 'function' && getApp()?.language
+  page.setData(language ? language.homePatch(page.data, patch) : patch)
+}
+
 Page({
   data: {
     loading: true,
@@ -175,7 +180,7 @@ Page({
     // must not clear or replace the table already established by App.
     const session = getTableSession()
     const config = getRuntimeConfig()
-    this.setData({
+    setHomeData(this, {
       tableCode: session.tableCode,
       isDevelopment: config.isDevelopment,
       // 仅有桌码、没有桌台令牌时不强制拉取会话，避免开发态出现 request:fail 红条。
@@ -185,6 +190,7 @@ Page({
   },
 
   onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this)
     this.transferFundingPrompt = null; if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/home/index') } enablePublicShareMenu(); this.loadData() },
   onHide() { this.stopWaitingPoll(); this.invalidateTableRequests() },
   onUnload() { this.stopWaitingPoll(); this.invalidateTableRequests() },
@@ -240,7 +246,7 @@ Page({
 
   resetTableScope(session) {
     this.stopWaitingPoll()
-    this.setData({
+    setHomeData(this, {
       tableCode: session.tableCode || '',
       hasTableSession: Boolean(session.tableToken),
       table: null,
@@ -260,7 +266,7 @@ Page({
     const scopeChanged = this.visibleTableScope !== request.scope
     this.visibleTableScope = request.scope
     if (scopeChanged) this.resetTableScope(session)
-    this.setData({ loading: true, error: '', tableCode: session.tableCode || '', hasTableSession: Boolean(session.tableToken) })
+    setHomeData(this, { loading: true, error: '', tableCode: session.tableCode || '', hasTableSession: Boolean(session.tableToken) })
     // Resolve a scanned table independently of optional homepage content.
     const tableState = session.tableToken ? this.loadTableState(false, request) : null
     const [bootstrap, reservations, performances] = await Promise.all([
@@ -271,7 +277,7 @@ Page({
     if (!this.isCurrentTableRequest(request)) return
     const app = getApp()
     const homepageCards = homepageContentCards(bootstrap.content)
-    this.setData({
+    setHomeData(this, {
       membership: bootstrap.membership || null,
       membershipTerms: bootstrap.membershipTerms || null,
       membershipInviteVisible: false,
@@ -285,7 +291,7 @@ Page({
       performance: performanceView(performances),
     })
     if (!session.tableToken) {
-      this.setData({ loading: false, visitState: 'prearrival', canEnter: false, table: null })
+      setHomeData(this, { loading: false, visitState: 'prearrival', canEnter: false, table: null })
       return
     }
     await tableState
@@ -294,7 +300,7 @@ Page({
   async loadTableState(silent, request) {
     const tableRequest = request || this.beginTableRequest()
     if (!this.isCurrentTableRequest(tableRequest)) return
-    if (!silent) this.setData({ loading: true })
+    if (!silent) setHomeData(this, { loading: true })
     try {
       const result = await getGuestSession()
       // The scan starts with a fixed-QR scope. A verified response upgrades it
@@ -305,7 +311,7 @@ Page({
       const session = result.data || {}
       const active = session.status === 'active' || session.status === 'already_active'
       const waiting = session.status === 'waiting_for_table'
-      this.setData({
+      setHomeData(this, {
         loading: false,
         warning: result.warning || '',
         table: session.table || null,
@@ -320,14 +326,14 @@ Page({
         const promptKey = String(session.cartScope) + ':' + session.prepayment.locationVersion
         if (this.transferFundingPrompt !== promptKey) {
           this.transferFundingPrompt = promptKey
-          wx.showModal({ title: '转台补款提醒', content: '已转至 ' + (session.table && session.table.code || '') + '，还需补足 ¥' + (session.prepayment.initialFundingRequiredMinor / 100).toFixed(2) + '。补款继续作为本桌点单额度。', confirmText: '查看补款', success: result => { if (result.confirm && this.isCurrentTableRequest(tableRequest)) wx.switchTab({ url: '/pages/order/index' }) } })
+          ;(this.dialogs || wx).showModal({ title: '转台补款提醒', content: '已转至 ' + (session.table && session.table.code || '') + '，还需补足 ¥' + (session.prepayment.initialFundingRequiredMinor / 100).toFixed(2) + '。补款继续作为本桌点单额度。', confirmText: '查看补款', success: result => { if (result.confirm && this.isCurrentTableRequest(tableRequest)) wx.switchTab({ url: '/pages/order/index' }) } })
         }
       }
       if (waiting || active) this.scheduleWaitingPoll(tableRequest)
     } catch (error) {
       if (!this.isCurrentTableRequest(tableRequest)) return
       const waiting = this.data.visitState === 'waiting' || error.statusCode === 429
-      this.setData({
+      setHomeData(this, {
         loading: false,
         visitState: waiting ? 'waiting' : 'prearrival',
         canEnter: false,
@@ -345,27 +351,27 @@ Page({
   openTonightSchedule() {
     const performance = this.data.performance
     if (!performance || !(performance.schedules && performance.schedules.length)) {
-      wx.showToast({ title: '今晚暂无演出安排', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '今晚暂无演出安排', icon: 'none' })
       return
     }
-    this.setData({ performancePanel: 'tonight' })
+    setHomeData(this, { performancePanel: 'tonight' })
   },
 
-  onPerformerImageError() { this.setData({ performerImageFailed: true }) },
+  onPerformerImageError() { setHomeData(this, { performerImageFailed: true }) },
   openPerformerProfile() {
     const performance = this.data.performance
     if (performance && performance.hasSchedule) {
-      this.setData({ performancePanel: 'performer', performerImageFailed: false })
+      setHomeData(this, { performancePanel: 'performer', performerImageFailed: false })
       return
     }
     if (performance && performance.schedules && performance.schedules.length) {
-      this.setData({ performancePanel: 'tonight' })
+      setHomeData(this, { performancePanel: 'tonight' })
       return
     }
     wx.navigateTo({ url: '/pages/performances/index' })
   },
 
-  closePerformancePanel() { this.setData({ performancePanel: '' }) },
+  closePerformancePanel() { setHomeData(this, { performancePanel: '' }) },
 
   openMonthlyPerformance() {
     const card = this.data.monthlyPerformanceCard
@@ -383,10 +389,10 @@ Page({
     if (!activity || !activity.publicId) return
     if (!this.data.membership) {
       if (!this.data.membershipTerms) {
-        wx.showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
+        ;(this.dialogs || wx).showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
         return
       }
-      this.setData({
+      setHomeData(this, {
         membershipInviteVisible: true,
         membershipInviteAgreed: false,
         pendingActivityId: activity.publicId,
@@ -405,13 +411,13 @@ Page({
       return
     }
     if (card.type === 'article' || !card.hasTarget) {
-      this.setData({ editorialPanel: card })
+      setHomeData(this, { editorialPanel: card })
       return
     }
     this.openEditorialTarget(card)
   },
 
-  closeEditorial() { this.setData({ editorialPanel: null }) },
+  closeEditorial() { setHomeData(this, { editorialPanel: null }) },
 
   openEditorialTarget(candidate) {
     const card = candidate && candidate.targetPath ? candidate : this.data.editorialPanel
@@ -424,7 +430,7 @@ Page({
 
   openMembershipInvite() {
     if (this.data.membership || !this.data.membershipTerms) return
-    this.setData({ membershipInviteVisible: true, membershipInviteAgreed: false, pendingActivityId: '' })
+    setHomeData(this, { membershipInviteVisible: true, membershipInviteAgreed: false, pendingActivityId: '' })
   },
 
   dismissMembershipInvite() {
@@ -432,16 +438,16 @@ Page({
     const cooldownHours = Number.isFinite(configuredHours) && configuredHours >= 1 && configuredHours <= 2160
       ? configuredHours : 24
     wx.setStorageSync(MEMBERSHIP_INVITE_DISMISSED_KEY, Date.now() + cooldownHours * 60 * 60 * 1000)
-    this.setData({ membershipInviteVisible: false, membershipInviteAgreed: false, pendingActivityId: '' })
+    setHomeData(this, { membershipInviteVisible: false, membershipInviteAgreed: false, pendingActivityId: '' })
   },
 
   onMembershipInviteAgreementChange(event) {
     const values = event && event.detail && Array.isArray(event.detail.value) ? event.detail.value : []
-    this.setData({ membershipInviteAgreed: values.indexOf('agree') >= 0 })
+    setHomeData(this, { membershipInviteAgreed: values.indexOf('agree') >= 0 })
   },
 
   remindMembershipInviteAgreement() {
-    wx.showToast({ title: '请先勾选同意协议', icon: 'none' })
+    ;(this.dialogs || wx).showToast({ title: '请先勾选同意协议', icon: 'none' })
   },
 
   showMembershipTerms() {
@@ -462,35 +468,35 @@ Page({
     }
     const terms = this.data.membershipTerms
     if (!terms) {
-      wx.showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
       return
     }
     const authorization = readWechatPhoneAuthorization(event)
     if (!authorization.code) {
-      wx.showToast({ title: authorization.message, icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: authorization.message, icon: 'none' })
       return
     }
-    this.setData({ membershipInviteBusy: true, error: '' })
+    setHomeData(this, { membershipInviteBusy: true, error: '' })
     try {
       const result = await enrollMembership(terms.version, 'mini_profile', authorization.code)
       const membership = result.membership || null
       if (!membership) throw new Error('会员状态暂时未刷新，请稍后重试')
       const pendingActivityId = this.data.pendingActivityId
-      this.setData({
+      setHomeData(this, {
         membership,
         membershipInviteVisible: false,
         membershipInviteAgreed: false,
         pendingActivityId: '',
       })
-      wx.showToast({ title: '入会成功', icon: 'success' })
+      ;(this.dialogs || wx).showToast({ title: '入会成功', icon: 'success' })
       if (pendingActivityId) {
         wx.navigateTo({ url: `/pages/community-detail/index?id=${encodeURIComponent(pendingActivityId)}` })
       }
     } catch (error) {
-      this.setData({ error: customerErrorMessage(error, '入会暂时没有完成') })
-      wx.showToast({ title: customerErrorMessage(error, '入会未完成'), icon: 'none' })
+      setHomeData(this, { error: customerErrorMessage(error, '入会暂时没有完成') })
+      ;(this.dialogs || wx).showToast({ title: customerErrorMessage(error, '入会未完成'), icon: 'none' })
     } finally {
-      this.setData({ membershipInviteBusy: false })
+      setHomeData(this, { membershipInviteBusy: false })
     }
   },
 

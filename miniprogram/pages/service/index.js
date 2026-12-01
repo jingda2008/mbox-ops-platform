@@ -19,10 +19,10 @@ function cachedRequests(scope) {
 
 Page({
   data: {
-    submittingId: '', error: '', success: '', isDevelopment: false, tableCode: '', note: '',
+    submittingId: '', error: '', success: '', isDevelopment: false, tableCode: '', note: '', customOpen: false,
     complaintOrders: [{ publicId: '', label: '整桌问题（不指定订单）' }], complaintOrderIndex: 0,
     serviceTypes: [
-      { id: 'water', name: '加水', detail: '顾客需要加水', mark: '水' },
+      { id: 'clear_table', name: '清理桌面', detail: '请到桌收空杯、空瓶，清理桌面。', mark: '✦' },
       { id: 'ice', name: '加冰', detail: '顾客需要加冰', mark: '冰' },
       { id: 'tableware', name: '补充杯具', detail: '顾客需要补充杯具或餐具', mark: '杯' },
       { id: 'order_help', name: '点单协助', detail: '顾客需要点单协助', mark: '单' },
@@ -35,13 +35,13 @@ Page({
     this.serviceScope = tableRequestScope(getTableSession())
     this.ensureTableRequestGuard()
     this.setData({ tableCode: getTableSession().tableCode, isDevelopment: getRuntimeConfig().isDevelopment })
-    this.loadComplaintOrders()
   },
   onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this)
     const scope = tableRequestScope(getTableSession())
     if (this.serviceScope !== scope) {
       this.serviceScope = scope
-      this.setData({ submittingId: '', note: '', error: '', success: '', complaintOrderIndex: 0, complaintOrders: [{ publicId: '', label: '整桌问题（不指定订单）' }] })
+      this.setData({ submittingId: '', note: '', customOpen: false, error: '', success: '', complaintOrderIndex: 0, complaintOrders: [{ publicId: '', label: '整桌问题（不指定订单）' }] })
     }
     this.setData({ tableCode: getTableSession().tableCode })
     this.loadComplaintOrders()
@@ -76,6 +76,7 @@ Page({
     } catch (_) {}
   },
 
+  toggleCustom() { this.setData({ customOpen: !this.data.customOpen }) },
   onNoteInput(event) { if (!this.data.submittingId) this.setData({ note: String(event.detail.value || '').slice(0, 300) }) },
   onComplaintOrderChange(event) { const index = Number(event.detail.value); if (!this.data.submittingId && Number.isInteger(index) && index >= 0 && index < this.data.complaintOrders.length) this.setData({ complaintOrderIndex: index }) },
 
@@ -119,7 +120,7 @@ Page({
         savedAt: new Date().toISOString(),
         tasks: [record].concat(stored.tasks.filter((item) => item.publicId !== record.publicId)).slice(0, 30),
       })
-      this.setData({ tableCode: getTableSession().tableCode, success: task.message || '收到，我们马上来照顾您。', note: '' })
+      this.setData({ tableCode: getTableSession().tableCode, success: task.message || '收到，我们马上来照顾您。', ...(id === 'custom' ? { note: '', customOpen: false } : {}) })
     } catch (error) {
       if (guard.isCurrentWrite(request)) this.setData({ error: customerErrorMessage(error, '呼叫是否送达还未确认，请稍后查看服务进度') })
     } finally { if (guard.finishWrite(request)) this.setData({ submittingId: '' }) }

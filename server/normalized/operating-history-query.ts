@@ -1,4 +1,4 @@
-import {bulkOrderNeedsCollectionSql,orderCollectionBalancesForHistoryPage} from './order-collection-balances-sql.js'
+import {bulkOrderNeedsCollectionSql,orderCollectionBalancesSql} from './order-collection-balances-sql.js'
 import {operatingHistorySummariesSql} from './operating-history-summary-sql.js'
 import {currentRefundAttemptSql} from './refund-attempt-sql.js'
 import {canonicalTableCode} from '../../src/shared/table-code-alias.js'
@@ -8,13 +8,18 @@ import type { ScopedTransaction } from './transaction-runner.js'
 import type { OperatingHistory,SharedDeliveryHistory } from '../../src/shared/operating-history.js'
 import type { PickupUnit } from '../../src/shared/pickup-workflow.js'
 import type { OperatingDaySummary } from '../../src/shared/operating-history.js'
-export interface OperatingHistoryFilter { businessDate: string; endDate?: string; table: string; employee: string; page: number; exportAll?:boolean;
+export interface OperatingHistoryFilter { businessDate: string; endDate?: string; table: string; employee: string; page: number; exportAll?:boolean; view?: 'orders' | 'summary';
   workKind?:'prepared'|'delivered'; workEmployeeId?:string; workStations?:string[];
   sharedDeliveryScope?:{employeeId:string;canViewAllTables:boolean};
   search?:string; paymentStatus?:string; area?:string;
   earliestBusinessDate?:string|null; allowFinancialSummary?:boolean; includeCallContact?:boolean; includeStockReturnWork?:boolean }
 
 export async function readOperatingHistory(tx: ScopedTransaction, input: OperatingHistoryFilter): Promise<OperatingHistory> {
+  if (input.view === 'summary') {
+    const financials = await readHistoryFinancials(tx, input)
+    return { businessDate: input.businessDate, endDate: input.endDate ?? input.businessDate,
+      page: 0, hasMore: false, orders: [], generatedAt: new Date().toISOString(), ...financials }
+  }
   let pageOrderIds: string[] | null = null
   if (input.page === 0 && !input.exportAll && !input.workKind && !input.table && !input.employee
       && !input.search && !input.area && !input.paymentStatus) {
@@ -31,29 +36,47 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
       pageOrderIds = latest.rows.map(row => row.id)
     }
   }
+  const filtered = Boolean(input.table || input.employee || input.search || input.paymentStatus || input.area)
+  const lookupOrders = `
+    table_filters AS (SELECT ${historyTableIdSql('$4','$15')} AS table_id,${historyTableIdSql('$9','$16')} AS search_table_id),
+    lookup_orders AS MATERIALIZED (
+      SELECT ordering.id FROM mbox.orders ordering CROSS JOIN table_filters
+      JOIN mbox.table_sessions session ON (session.tenant_id,session.store_id,session.id)=(ordering.tenant_id,ordering.store_id,ordering.table_session_id)
+      JOIN mbox.tables venue ON (venue.tenant_id,venue.store_id,venue.id)=(session.tenant_id,session.store_id,session.table_id)
+      JOIN mbox.areas area ON (area.tenant_id,area.store_id,area.id)=(venue.tenant_id,venue.store_id,venue.area_id)
+      LEFT JOIN mbox.employees employee ON (employee.tenant_id,employee.store_id,employee.id)=(ordering.tenant_id,ordering.store_id,ordering.created_by_employee_id)
+      WHERE ordering.tenant_id=$1 AND ordering.store_id=$2 AND ordering.status<>'draft'
+        AND ordering.business_date <= $7::date AND ($4='' OR CASE WHEN table_filters.table_id IS NOT NULL
+        THEN venue.id=table_filters.table_id ELSE venue.code ILIKE '%'||$4||'%' END)
+      AND ($5='' OR employee.display_name ILIKE '%'||$5||'%')
+      AND ($9='' OR CASE WHEN table_filters.search_table_id IS NOT NULL THEN venue.id=table_filters.search_table_id
+        ELSE ordering.public_id ILIKE '%'||$9||'%' OR venue.code ILIKE '%'||$9||'%'
+        OR ordering.total_amount_minor::numeric/100=CASE WHEN $9 ~ '^\\d+(\\.\\d{1,2})?$' THEN $9::numeric ELSE NULL END END)
+      AND ($10='' OR ordering.payment_status=$10)
+      AND ($11='' OR area.name ILIKE '%'||$11||'%')
+    ),`
   const orders=await tx.query<{id:string;business_date:string;has_call_contact?:boolean;public_id:string;table_code:string;employee_name:string|null;
     submitted_at:string;status:string;payment_status:string;total_amount_minor:string;effective_amount_minor?:string;table_session_id:string;session_public_id:string;area_name:string}>(`
-    WITH ${orderCollectionBalancesForHistoryPage(pageOrderIds !== null)},
+    WITH ${lookupOrders} ${orderCollectionBalancesSql(filtered ? 'lookup' : pageOrderIds ? 'historyPage' : 'store')},
       open_refund_orders AS MATERIALIZED (
         SELECT DISTINCT payment.order_id FROM mbox.refunds refund
         JOIN mbox.order_payment_facts payment ON (payment.tenant_id,payment.store_id,payment.id)=(refund.tenant_id,refund.store_id,refund.payment_id)
         WHERE refund.tenant_id=$1 AND refund.store_id=$2 AND refund.status IN ('requested','approved','processing','failed')
           AND (refund.order_id IS NULL OR refund.order_id=payment.order_id) AND ${currentRefundAttemptSql('refund')}
-      ),
-      ${input.includeStockReturnWork ? `refunds_with_goods AS MATERIALIZED (
+      )
+      ${input.includeStockReturnWork ? `, refunds_with_goods AS MATERIALIZED (
         SELECT DISTINCT COALESCE(refund.order_id,payment.order_id) AS order_id
         FROM mbox.refunds refund JOIN mbox.payments payment
           ON (payment.tenant_id,payment.store_id,payment.id)=(refund.tenant_id,refund.store_id,refund.payment_id)
         WHERE refund.tenant_id=$1 AND refund.store_id=$2 AND refund.status='succeeded'
           AND (refund.purpose IS NULL OR refund.purpose='return_goods')
-      ),` : ''}
-      table_filters AS (SELECT ${historyTableIdSql('$4','$15')} AS table_id,${historyTableIdSql('$9','$16')} AS search_table_id)
+      )` : ''}
     SELECT ordering.id,ordering.business_date::text,ordering.public_id,venue.code AS table_code,employee.display_name AS employee_name,
       ${input.includeCallContact ? `EXISTS(SELECT 1 FROM mbox.guest_order_call_contacts c
         WHERE (c.tenant_id,c.store_id,c.order_id)=(ordering.tenant_id,ordering.store_id,ordering.id)) AS has_call_contact,` : ''}
       COALESCE(ordering.submitted_at,ordering.created_at)::text AS submitted_at,
       ordering.status,ordering.payment_status,ordering.total_amount_minor::text,ordering.effective_minor::text AS effective_amount_minor,ordering.table_session_id,session.public_id AS session_public_id,area.name AS area_name
-    FROM collection_balances ordering CROSS JOIN table_filters
+    FROM collection_balances ordering
     JOIN mbox.table_sessions session
       ON session.tenant_id=ordering.tenant_id AND session.store_id=ordering.store_id AND session.id=ordering.table_session_id
     JOIN mbox.tables venue ON venue.tenant_id=session.tenant_id AND venue.store_id=session.store_id AND venue.id=session.table_id
@@ -69,14 +92,7 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
     WHERE ordering.tenant_id=$1::uuid AND ordering.store_id=$2::uuid
       AND (ordering.business_date BETWEEN $3::date AND $7::date OR (ordering.business_date<$3::date AND attention.needs_attention))
       AND ($8::date IS NULL OR ordering.business_date>=$8::date OR attention.needs_attention)
-      AND ordering.status<>'draft' AND ($4='' OR CASE WHEN table_filters.table_id IS NOT NULL
-        THEN venue.id=table_filters.table_id ELSE venue.code ILIKE '%'||$4||'%' END)
-      AND ($5='' OR employee.display_name ILIKE '%'||$5||'%')
-      AND ($9='' OR CASE WHEN table_filters.search_table_id IS NOT NULL THEN venue.id=table_filters.search_table_id
-        ELSE ordering.public_id ILIKE '%'||$9||'%' OR venue.code ILIKE '%'||$9||'%'
-        OR ordering.total_amount_minor::numeric/100=CASE WHEN $9 ~ '^\\d+(\\.\\d{1,2})?$' THEN $9::numeric ELSE NULL END END)
-      AND ($10='' OR ordering.payment_status=$10)
-      AND ($11='' OR area.name ILIKE '%'||$11||'%')
+      AND ordering.status<>'draft'
       AND ($12::text IS NULL OR EXISTS(SELECT 1 FROM mbox.order_items history_item JOIN mbox.kds_tasks history_task
         ON history_task.tenant_id=history_item.tenant_id AND history_task.store_id=history_item.store_id AND history_task.order_item_id=history_item.id
         JOIN mbox.audit_events history_event ON history_event.tenant_id=history_task.tenant_id AND history_event.store_id=history_task.store_id
@@ -170,6 +186,22 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
           AND ($5::uuid IS NULL OR he.actor_employee_id=$5) AND ($6::text[] IS NULL OR ht.station_code=ANY($6))))
     ORDER BY item.created_at,item.id
   `,[tx.scope.tenantId,tx.scope.storeId,page.map(row=>row.id),input.workKind??null,input.workEmployeeId??null,input.workStations??null]):{rows:[]}
+  const financials = input.view === 'orders'
+    ? {receipts: [], financialSummaryVisible: input.allowFinancialSummary !== false,
+       financialSummaryDeferred: input.allowFinancialSummary !== false}
+    : await readHistoryFinancials(tx, input)
+  const shared=input.workKind==='delivered'&&input.sharedDeliveryScope?await readSharedDeliveryHistory(tx,input):undefined
+  return {businessDate:input.businessDate,endDate:input.endDate??input.businessDate,generatedAt:new Date().toISOString(),page:input.exportAll?0:input.page,hasMore:!input.exportAll&&(orders.rows.length>50||shared?.hasMore===true),
+    ...(shared?{sharedDeliveries:shared.records}:{}),
+    ...financials,
+    orders:page.map(row=>({...(row.has_call_contact ? {hasCallContact:true} : {}),id:row.id,businessDate:row.business_date,publicId:row.public_id,tableCode:row.table_code,employeeName:row.employee_name,
+      tableSessionId:row.table_session_id,sessionPublicId:row.session_public_id,areaName:row.area_name,
+      submittedAt:row.submitted_at,status:row.status,paymentStatus:row.payment_status,totalMinor:minor(row.total_amount_minor),effectiveAmountMinor:minor(row.effective_amount_minor??row.total_amount_minor),stoppedAmountMinor:Math.max(0,minor(row.total_amount_minor)-minor(row.effective_amount_minor??row.total_amount_minor)),...(minor(row.effective_amount_minor??row.total_amount_minor)>minor(row.total_amount_minor)?{receivableIncreaseMinor:minor(row.effective_amount_minor??row.total_amount_minor)-minor(row.total_amount_minor)}:{}),
+      items:items.rows.filter(item=>item.order_id===row.id).map(item=>({id:item.id,name:item.name,quantity:item.quantity,...(item.fulfillment_closure_note?{fulfillmentClosureNote:item.fulfillment_closure_note}:{}),...(item.work_quantity==null?{}:{workQuantity:item.work_quantity}),productId:item.product_id,categoryLabel:item.category_label??null,unitLabel:item.unit_label??null,bundleParentId:item.parent_order_item_id,
+        unitPriceMinor:minor(item.unit_price_minor),totalMinor:minor(item.total_amount_minor),includedInBundle:item.parent_order_item_id!=null,status:item.status,note:item.note,returnedQuantity:item.returned_quantity??0,...(item.stock_return_capability?{stockReturn:item.stock_return_capability}:{}),...(item.quantity_facts?{quantities:item.quantity_facts}:{}),
+        deliveredAt:item.delivered_at??null,deliveredBy:item.delivered_by??null,preparedAt:item.prepared_at??null,preparedBy:item.prepared_by??null}))}))}
+}
+async function readHistoryFinancials(tx: ScopedTransaction, input: OperatingHistoryFilter) {
   const receipts=input.allowFinancialSummary===false?{rows:[]}:await tx.query<{provider:string;received:string;refunded:string;net:string;historical_received?:string}>(`
     SELECT provider,COALESCE(sum(amount_minor) FILTER(WHERE entry_type='payment'),0)::text AS received,
       (-COALESCE(sum(amount_minor) FILTER(WHERE entry_type='refund'),0))::text AS refunded,
@@ -192,19 +224,14 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
       ? (await tx.query<{summary:OperatingDaySummary}>(operatingHistorySummariesSql,[tx.scope.tenantId,tx.scope.storeId,financialStartDate,financialEndDate])).rows[0]?.summary
       : combineOperatingSummaries((await tx.query<{summary:OperatingDaySummary}>(operatingHistorySummariesSql,[tx.scope.tenantId,tx.scope.storeId,financialStartDate,financialEndDate])).rows.map(row=>row.summary))
     :undefined
-  const shared=input.workKind==='delivered'&&input.sharedDeliveryScope?await readSharedDeliveryHistory(tx,input):undefined
-  return {businessDate:input.businessDate,endDate:input.endDate??input.businessDate,summary,generatedAt:new Date().toISOString(),page:input.exportAll?0:input.page,hasMore:!input.exportAll&&(orders.rows.length>50||shared?.hasMore===true),
-    ...(shared?{sharedDeliveries:shared.records}:{}),
+  return {
+    summary,
     financialSummaryVisible:input.allowFinancialSummary!==false,
-    financialStartDate:input.earliestBusinessDate&&input.businessDate<input.earliestBusinessDate?input.earliestBusinessDate:input.businessDate,
+    financialStartDate,
     receipts:receipts.rows.map(row=>({provider:row.provider,receivedMinor:minor(row.received),refundedMinor:minor(row.refunded),netMinor:minor(row.net),historicalCollectionMinor:minor(row.historical_received??'0')})),
-    orders:page.map(row=>({...(row.has_call_contact ? {hasCallContact:true} : {}),id:row.id,businessDate:row.business_date,publicId:row.public_id,tableCode:row.table_code,employeeName:row.employee_name,
-      tableSessionId:row.table_session_id,sessionPublicId:row.session_public_id,areaName:row.area_name,
-      submittedAt:row.submitted_at,status:row.status,paymentStatus:row.payment_status,totalMinor:minor(row.total_amount_minor),effectiveAmountMinor:minor(row.effective_amount_minor??row.total_amount_minor),stoppedAmountMinor:Math.max(0,minor(row.total_amount_minor)-minor(row.effective_amount_minor??row.total_amount_minor)),...(minor(row.effective_amount_minor??row.total_amount_minor)>minor(row.total_amount_minor)?{receivableIncreaseMinor:minor(row.effective_amount_minor??row.total_amount_minor)-minor(row.total_amount_minor)}:{}),
-      items:items.rows.filter(item=>item.order_id===row.id).map(item=>({id:item.id,name:item.name,quantity:item.quantity,...(item.fulfillment_closure_note?{fulfillmentClosureNote:item.fulfillment_closure_note}:{}),...(item.work_quantity==null?{}:{workQuantity:item.work_quantity}),productId:item.product_id,categoryLabel:item.category_label??null,unitLabel:item.unit_label??null,bundleParentId:item.parent_order_item_id,
-        unitPriceMinor:minor(item.unit_price_minor),totalMinor:minor(item.total_amount_minor),includedInBundle:item.parent_order_item_id!=null,status:item.status,note:item.note,returnedQuantity:item.returned_quantity??0,...(item.stock_return_capability?{stockReturn:item.stock_return_capability}:{}),...(item.quantity_facts?{quantities:item.quantity_facts}:{}),
-        deliveredAt:item.delivered_at??null,deliveredBy:item.delivered_by??null,preparedAt:item.prepared_at??null,preparedBy:item.prepared_by??null}))}))}
+  }
 }
+
 async function readSharedDeliveryHistory(tx:ScopedTransaction,input:OperatingHistoryFilter):Promise<{records:SharedDeliveryHistory[];hasMore:boolean}> {
   const scope=input.sharedDeliveryScope!
   const result=await tx.query<{id:string;business_date:string;table_session_id:string;table_code:string;pickup_table_code:string;taken_at:string;units:PickupUnit[]}>(`

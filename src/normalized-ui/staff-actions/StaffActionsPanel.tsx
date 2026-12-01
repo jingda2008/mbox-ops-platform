@@ -1,3 +1,4 @@
+import { staffModuleForRoute } from '../../shared/staff-module-access'
 import {DiningDayRules} from './DiningDayRules'
 import {SessionMoneySummary} from '../SessionMoneySummary'
 import {beijingDisplayTime} from '../beijing-display-time'
@@ -185,6 +186,7 @@ export function StaffActionsPanel({
   onLoginRequired,
   onNavigate,
 }: StaffActionsPanelProps) {
+  const floorToolsRef = useRef<HTMLElement>(null)
   const api = useMemo(() => suppliedApi ?? new StaffActionsApi({ staffSessionId }), [suppliedApi, staffSessionId])
   const { confirmAction, promptAction } = useConfirmationDialog()
   const [tab, setTab] = useState<StaffActionsTab>(initialTab)
@@ -252,7 +254,9 @@ export function StaffActionsPanel({
   const [observationOpen, setObservationOpen] = useState(false)
   const [recommendationOpen, setRecommendationOpen] = useState(false)
   const [participantMovementOpen,setParticipantMovementOpen]=useState(false)
-  const [tableScope, setTableScope] = useStaffViewState<StaffTableScope>('tables:scope', 'attention')
+  const [chosenTableScope, setTableScope] = useStaffViewState<StaffTableScope | null>('tables:scope', null)
+  const hasAssignedTables = operations?.actor.roleCodes.includes('SERVER') && operations.tables.some(table => table.assignedToActor)
+  const tableScope = chosenTableScope ?? (hasAssignedTables ? 'mine' : 'attention')
   const [tableQuery, setTableQuery] = useStaffViewState('tables:query', '')
   const [tableAreaId, setTableAreaId] = useStaffViewState('tables:area', 'all')
   const noticeRef = useRef<HTMLDivElement | null>(null)
@@ -531,6 +535,7 @@ export function StaffActionsPanel({
   }, [showNotice])
 
   const permissions = operations?.actor.capabilities ?? []
+  const showFloorTools = permissions.some(p => ['table.open', 'table.manage', 'table.view_all', 'table.participation.manage', 'table.assignment.manage'].includes(p))
   const pendingKds = api.pendingKdsActions?.() ?? []
   const legacyKdsTaskIds = api.unattributedKdsTaskIds?.() ?? []
   const fulfillmentBlocked = (taskId: string) => fulfillmentStale || fulfillment?.actor.actionSessionValid === false || pendingFulfillment.has(taskId) || legacyKdsTaskIds.includes(taskId) || pendingKds.some(item => item.taskId === taskId)
@@ -590,6 +595,10 @@ export function StaffActionsPanel({
   const tableFinancialSummary = useMemo(() => staffTableFinancialSummary(
     operations?.tables ?? [],
   ), [operations?.tables])
+  const paymentExceptionCount = operations?.tables.filter(table => table.activeSession?.financialState === 'payment_exception').length ?? 0
+  const canOpenCashier = staffModuleForRoute('/staff/payments')?.permissionCodes.some(code => permissions.includes(code))
+  const hasMatchOutsideScope = visibleTables.length === 0 && tableQuery.trim() !== ''
+    && visibleStaffTables(operations?.tables ?? [], 'all', tableQuery).length > 0
   const tableExceptionCount = tableFinancialSummary.exceptions
   const tablePaymentDueCount = tableFinancialSummary.paymentDue
   const tableRefundCount = tableFinancialSummary.refunds
@@ -1228,11 +1237,6 @@ export function StaffActionsPanel({
 
       {tab === 'tables' && operations !== null && (
         <div className="staff-table-workspace">
-          {permissions.some(p=>['table.open','table.manage','table.view_all'].includes(p)) && <DiningDayRules key={operations.actor.id} staffSessionId={staffSessionId} canEdit={permissions.includes('table.manage')} onMinimum={setDailyMinimum}/>}
-          {permissions.includes('table.participation.manage')&&<ParticipantMovementHistoryPanel api={api} ownerKey={operations.actor.id}/>}
-          {permissions.includes('table.assignment.manage') && (
-            <ResponsibilityAssignmentPanel api={api} tables={operations.tables} />
-          )}
           <div className="staff-table-tools">
             <label><Search size={17} /><input value={tableQuery} onChange={(event) => setTableQuery(event.target.value)} placeholder="搜索桌号或区域" aria-label="搜索桌号或区域" /></label>
             <label className="staff-table-area-filter"><span>区域</span><select aria-label="按区域筛选桌台" value={tableAreaId} onChange={(event) => setTableAreaId(event.target.value)}>
@@ -1240,24 +1244,32 @@ export function StaffActionsPanel({
               {tableAreas.map(([areaId, areaName]) => <option key={areaId} value={areaId}>{areaName}</option>)}
             </select></label>
             <div role="group" aria-label="桌台显示范围">
-              <button type="button" className={tableScope === 'attention' ? 'is-active' : ''} onClick={() => setTableScope('attention')}>营业中</button>
-              <button type="button" className={`${tableScope === 'unpaid' ? 'is-active' : ''}${tablePaymentDueCount > 0 ? ' has-payment-due' : ''}`} onClick={() => setTableScope('unpaid')}>待支付{tablePaymentDueCount > 0 && <i aria-label={`${tablePaymentDueCount}桌待支付`}>{tablePaymentDueCount}</i>}</button>
-              <button type="button" className={tableScope === 'mine' ? 'is-active' : ''} onClick={() => setTableScope('mine')}>负责桌</button>
-              <button type="button" className={`${tableScope === 'all' ? 'is-active' : ''}${tableExceptionCount > 0 ? ' has-attention' : ''}`} onClick={() => setTableScope('all')}>全部{tableExceptionCount > 0 && <i aria-label={`${tableExceptionCount}桌有支付或退款异常`}>{tableExceptionCount}</i>}</button>
+              <button type="button" aria-pressed={tableScope === 'attention'} className={tableScope === 'attention' ? 'is-active' : ''} onClick={() => setTableScope('attention')}>营业中</button>
+              <button type="button" aria-pressed={tableScope === 'unpaid'} className={`${tableScope === 'unpaid' ? 'is-active' : ''}${tablePaymentDueCount > 0 ? ' has-payment-due' : ''}`} onClick={() => setTableScope('unpaid')}>待支付{tablePaymentDueCount > 0 && <i aria-label={`${tablePaymentDueCount}桌待支付`}>{tablePaymentDueCount}</i>}</button>
+              <button type="button" aria-pressed={tableScope === 'mine'} className={tableScope === 'mine' ? 'is-active' : ''} onClick={() => setTableScope('mine')}>负责桌</button>
+              <button type="button" aria-pressed={tableScope === 'all'} className={`${tableScope === 'all' ? 'is-active' : ''}${tableExceptionCount > 0 ? ' has-attention' : ''}`} onClick={() => setTableScope('all')}>全部{tableExceptionCount > 0 && <i aria-label={`${tableExceptionCount}桌有支付或退款异常`}>{tableExceptionCount}</i>}</button>
             </div>
           </div>
-          {(tablePaymentDueCount > 0 || tableRefundCount > 0) && <div className="staff-table-financial-alert" role="alert">
+          {showFloorTools && <button type="button" className="staff-floor-jump" onClick={() => floorToolsRef.current?.focus()}>桌台管理 ↓</button>}
+          {(paymentExceptionCount > 0 || tableRefundCount > 0) && <div className="staff-table-financial-alert" role="alert">
             <div><strong>{[
-              tablePaymentDueCount > 0 ? `${tablePaymentDueCount} 张桌待收款` : '',
+              paymentExceptionCount > 0 ? `${paymentExceptionCount} 张桌支付异常` : '',
               tableRefundActionCount > 0 ? `${tableRefundActionCount} 张桌退款待处理` : '',
               tableRefundProcessingCount > 0 ? `${tableRefundProcessingCount} 张桌退款由系统核对中` : '',
             ].filter(Boolean).join(' · ')}</strong><span>{tableRefundProcessingCount > 0
               ? '退款正在处理，到账后会更新结果。'
-              : '有待核对的款项，请进入收银查看详情并继续处理。'}</span></div>
-            {tablePaymentDueCount > 0 && <button type="button" onClick={() => setTableScope('unpaid')}>查看待支付</button>}
-            {tableRefundCount > 0 && onNavigate !== undefined && <button type="button" className={tableRefundActionCount > 0 ? 'is-danger' : ''} onClick={() => onNavigate('/staff/payments')}>{tableRefundActionCount > 0 ? '处理退款' : '查看退款进度'}</button>}
+              : canOpenCashier ? '有待核对的款项，请进入收银查看详情。' : '请联系收银核对款项。'}</span></div>
+            {paymentExceptionCount > 0 && canOpenCashier && onNavigate && <button type="button" onClick={() => onNavigate('/staff/payments')}>核对支付</button>}
+            {tableRefundCount > 0 && canOpenCashier && onNavigate !== undefined && <button type="button" className={tableRefundActionCount > 0 ? 'is-danger' : ''} onClick={() => onNavigate('/staff/payments')}>{tableRefundActionCount > 0 ? '处理退款' : '查看退款进度'}</button>}
           </div>}
-          {visibleTables.length === 0 && <div className="staff-table-empty"><strong>当前范围没有桌台</strong><span>可搜索桌号，或切换到“全部”查看完整桌图。</span><button type="button" onClick={() => setTableScope('all')}>查看全部桌台</button></div>}
+          {visibleTables.length === 0 && <div className="staff-table-empty">
+            <strong>{hasMatchOutsideScope ? '当前筛选范围没有匹配的桌台' : '当前范围没有桌台'}</strong>
+            <button type="button" onClick={() => {
+              if (!hasMatchOutsideScope) setTableQuery('')
+              setTableAreaId('all')
+              setTableScope('all')
+            }}>{hasMatchOutsideScope ? `在全部可见桌中查找 ${tableQuery.trim()}` : '查看全部桌台'}</button>
+          </div>}
           {tableGroups(visibleTables).map((group) => (
             <section className="staff-table-area" key={group.area}>
               <h2>{group.area}</h2>
@@ -1332,6 +1344,14 @@ export function StaffActionsPanel({
               </div>
             </section>
           ))}
+          {showFloorTools && <section className="staff-floor-tools" ref={floorToolsRef} tabIndex={-1} aria-label="桌台管理">
+          {permissions.some(p=>['table.open','table.manage','table.view_all'].includes(p)) && <DiningDayRules key={operations.actor.id} staffSessionId={staffSessionId} canEdit={permissions.includes('table.manage')} onMinimum={setDailyMinimum}/>}
+          {permissions.includes('table.participation.manage')&&<ParticipantMovementHistoryPanel api={api} ownerKey={operations.actor.id}/>}
+          {permissions.includes('table.assignment.manage') && (
+            <ResponsibilityAssignmentPanel api={api} tables={operations.tables} />
+          )}
+          </section>}
+
           {selectedTable !== null && tableActionDialogOpen && (
             <TableActionSheet
               key={selectedTable.id}
@@ -1416,21 +1436,8 @@ export function StaffActionsPanel({
         </div>
       )}
 
-      {tab === 'tasks' && (quantityBatchEnabled||quantityRecoveryAvailable)&&operations!==null&&<ItemAfterSalesPendingPanel employeeId={operations.actor.id}/>}
       {tab === 'tasks' && operations !== null && (
-        <><div className="staff-member-benefit-tools">
-          <label><Search size={17}/><input value={memberBenefitQuery} onChange={(event)=>{setMemberBenefitQuery(event.target.value);setMemberLookup(null)}} placeholder="输入会员号或核销码" aria-label="输入会员号或核销码"/></label>
-          <button type="button" disabled={!memberBenefitQuery.trim()} onClick={()=>acceptMemberCode(memberBenefitQuery)}>查询活动与权益</button>
-          <button type="button" onClick={()=>setMemberScannerOpen(true)}><ScanLine size={17}/>扫描会员码</button>
-        </div>
-        {memberLookup && <MemberParticipationCard key={memberLookup.revision} code={memberLookup.code} api={api} onClose={()=>setMemberLookup(null)}/>}
-        {memberBenefits!==null&&<MemberBenefitTaskCards title="会员权益待办" tasks={filteredMemberBenefits}
-          giftSelections={giftSelections} pendingAction={pendingAction}
-          onSelection={(reservationId,selection)=>setGiftSelections((current)=>({...current,[reservationId]:selection}))}
-          onRedeemGift={(item)=>void redeemAnnualGift(item)}
-          onCancelGift={(item)=>void cancelAnnualGift(item)}
-          onRedeemSnack={(item)=>void redeemDailySnack(item)}
-          onCancelSnack={(item)=>void cancelDailySnack(item)}/>}
+        <>
         <ActionList empty="当前没有需要处理的服务任务">
           {visibleServiceActions.map((task) => (
             <article
@@ -1484,7 +1491,22 @@ export function StaffActionsPanel({
           {serviceActions.length > visibleServiceActions.length && (
             <button type="button" className="staff-actions-more" onClick={() => setServiceLimit((limit) => limit + 24)}>显示更多服务事项（还有 {serviceActions.length - visibleServiceActions.length} 项）</button>
           )}
-        </ActionList></>
+        </ActionList>
+        {(quantityBatchEnabled || quantityRecoveryAvailable) && <ItemAfterSalesPendingPanel employeeId={operations.actor.id}/>}
+        <div className="staff-member-benefit-tools">
+          <label><Search size={17}/><input value={memberBenefitQuery} onChange={(event)=>{setMemberBenefitQuery(event.target.value);setMemberLookup(null)}} placeholder="输入会员号或核销码" aria-label="输入会员号或核销码"/></label>
+          <button type="button" disabled={!memberBenefitQuery.trim()} onClick={()=>acceptMemberCode(memberBenefitQuery)}>查询活动与权益</button>
+          <button type="button" onClick={()=>setMemberScannerOpen(true)}><ScanLine size={17}/>扫描会员码</button>
+        </div>
+        {memberLookup && <MemberParticipationCard key={memberLookup.revision} code={memberLookup.code} api={api} onClose={()=>setMemberLookup(null)}/>}
+        {memberBenefits!==null&&<MemberBenefitTaskCards title="会员权益待办" tasks={filteredMemberBenefits}
+          giftSelections={giftSelections} pendingAction={pendingAction}
+          onSelection={(reservationId,selection)=>setGiftSelections((current)=>({...current,[reservationId]:selection}))}
+          onRedeemGift={(item)=>void redeemAnnualGift(item)}
+          onCancelGift={(item)=>void cancelAnnualGift(item)}
+          onRedeemSnack={(item)=>void redeemDailySnack(item)}
+          onCancelSnack={(item)=>void cancelDailySnack(item)}/>}
+        </>
       )}
 
       {tab === 'fulfillment' && operations !== null && (
@@ -2004,6 +2026,9 @@ function TableActionSheet(props: TableActionSheetProps) {
   const [forTicketHolder,setForTicketHolder] = useState(false)
   useEffect(() => setForTicketHolder(false), [table.id, table.ticketTableHeld])
   const [moreOpen, setMoreOpen] = useState(false)
+  const [transferQuery, setTransferQuery] = useState('')
+  const transferOpen = props.transferTargetId !== null
+  useEffect(() => { setTransferQuery('') }, [table.id, transferOpen])
   useEffect(() => setMoreOpen(false), [table.id])
   const closeInPrimary = table.activeSession?.status === 'closing'
     || (table.activeSession !== null && ['paid', 'refunded', 'partially_refunded', 'cancelled'].includes(table.activeSession.financialState))
@@ -2013,12 +2038,16 @@ function TableActionSheet(props: TableActionSheetProps) {
     </button>
   ) : <button type="button" onClick={() => props.onPermissionGuidance('table.close')}>关台说明</button>
   const guestNumber = /^\d+$/.test(props.guestCount) ? Number(props.guestCount) : null
-  const transferTarget = props.allTables.find((candidate) => candidate.id === props.transferTargetId) ?? null
-  const transferNeedsReason = transferTarget !== null && table.activeSession !== null
-    && table.activeSession.guestCount > transferTarget.capacity
   const availableTargets = props.allTables.filter((candidate) => (
     candidate.id !== table.id && candidate.status === 'available' && candidate.activeSession === null
   ))
+
+  const transferTarget = availableTargets.find(candidate => candidate.id === props.transferTargetId) ?? null
+  const transferNeedsReason = transferTarget !== null && table.activeSession !== null
+    && table.activeSession.guestCount > transferTarget.capacity
+  const matchTransfer = tableSearchMatcher(transferQuery, availableTargets.map(candidate => candidate.code))
+  const targetGroups = props.transferTargetId === null ? [] : tableGroups(availableTargets.filter(candidate =>
+    matchTransfer(candidate.code, candidate.displayName, candidate.areaName)))
 
   useEffect(() => {
     const focusTimer = globalThis.setTimeout(() => closeButtonRef.current?.focus(), 0)
@@ -2149,18 +2178,21 @@ function TableActionSheet(props: TableActionSheetProps) {
           {props.transferTargetId !== null && (
             <div className="staff-transfer-targets" data-action-reveal>
               <strong>选择空闲目标桌台</strong>
-              <div>
-                {availableTargets.map((candidate) => (
-                  <button
-                    type="button"
+              {availableTargets.length > 0 && <input type="search" aria-label="搜索可转入桌号或区域" placeholder="搜索桌号或区域"
+                value={transferQuery} onChange={event => { setTransferQuery(event.target.value); props.onTransferTarget('') }} />}
+              <div className="staff-transfer-options" role="group" aria-label="可转入的空桌">
+                {targetGroups.map(group => <section key={group.area}><h4>{group.area}</h4><div>
+                  {group.tables.map(candidate => <button type="button" key={candidate.id}
+                    aria-pressed={props.transferTargetId === candidate.id}
                     className={props.transferTargetId === candidate.id ? 'is-active' : ''}
-                    key={candidate.id}
-                    onClick={() => props.onTransferTarget(candidate.id)}
-                  >{candidate.code}<small>{candidate.capacity}人</small></button>
-                ))}
+                    onClick={() => props.onTransferTarget(candidate.id)}>
+                    {candidate.code}<small>{candidate.capacity}人</small>
+                  </button>)}
+                </div></section>)}
               </div>
-              {availableTargets.length === 0 && <p>当前没有可转入的空闲桌台。</p>}
-              {transferTarget&&<p>转至 {transferTarget.code} 后，已有收款及本桌的持票记录随桌次转移。</p>}
+              {targetGroups.length === 0 && <p>{availableTargets.length ? '没有符合搜索条件的空桌' : '当前没有可转入的空闲桌台。'}</p>}
+              {transferTarget && <p><strong>{table.code} → {transferTarget.code} · {table.activeSession?.guestCount} 人</strong><br />
+                转至 {transferTarget.code} 后，已有收款及本桌的持票记录随桌次转移。</p>}
               {transferNeedsReason && (
                 <label>加座说明<input value={props.transferReason} maxLength={1000} placeholder="说明加座及现场安全确认" onChange={(event) => props.onTransferReason(event.target.value)} /></label>
               )}

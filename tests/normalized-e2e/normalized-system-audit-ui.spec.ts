@@ -82,7 +82,21 @@ test('failed todo refresh preserves the last complete successful time and an ini
 })
 
 test('activity cashier keeps its grouping at narrow and wide widths and payment guidance stays readable',async({page},info)=>{
-  await login(page,'sanmu');await page.goto('/staff/payments')
+  await login(page,'sanmu')
+  await page.goto('/staff/payments')
+  const empty = page.locator('.cashier-activity-empty')
+  await expect(empty.locator('summary')).toContainText('暂无待办')
+  await empty.locator('summary').click()
+  await expect(empty.getByRole('button', {name: /活动待复核/})).toBeVisible()
+  await page.route('**/api/payments/workbench/todo-summary', async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.data.activities.requestedRefund = 2
+    await route.fulfill({response, json: body})
+  })
+  await page.reload()
+  await expect(empty).toHaveCount(0)
+  await expect(page.getByRole('button', {name: /活动待复核/})).toContainText('2')
   const activity=page.locator('.cashier-activity-worklist')
   await expect(activity).toBeVisible()
   for(const width of [375,390,844,1440]) {

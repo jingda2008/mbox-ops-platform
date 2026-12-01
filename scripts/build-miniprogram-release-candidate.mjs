@@ -17,7 +17,7 @@ export async function buildMiniProgramReleaseCandidate(input) {
   if (projectFailures.length > 0) throw new Error(projectFailures.join('; '))
   const packageRoot = resolve(outputRoot, 'miniprogram')
   await mkdir(outputRoot, { recursive: false, mode: 0o700 })
-  const uploadExtensions = new Set(['.js', '.json', '.wxml', '.wxss', '.png', '.jpg', '.jpeg', '.svg', '.webp'])
+  const uploadExtensions = new Set(['.js', '.json', '.wxml', '.wxs', '.wxss', '.png', '.jpg', '.jpeg', '.svg', '.webp'])
   await cp(sourceRoot, packageRoot, {
     recursive: true, errorOnExist: true, force: false,
     filter: (source) => source === sourceRoot || (

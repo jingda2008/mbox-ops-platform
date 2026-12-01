@@ -1129,3 +1129,6 @@
 .service-module .module-title { margin-top: 0; color: #243e30; }
 .profile-page .benefit-tip { min-height: 44px; padding: 12rpx 22rpx; background: #e9efe4; color: #284a34; border-radius: 16rpx; }
 .profile-page .benefit-tip > text:first-child { flex: 1; font-size: 26rpx; }
+
+.service-module .service-grid--personal { margin-top: 18rpx; }
+.service-grid--personal .service-chip__face { background: #fffdf9; }

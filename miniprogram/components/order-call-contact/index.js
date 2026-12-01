@@ -5,7 +5,7 @@ const { tableSessionCacheScope } = require('../../utils/session')
 function contactPath(id) { return '/api/guest/orders/' + encodeURIComponent(id) + '/call-contact' }
 
 Component({
-  properties: { orderId: String },
+  properties: { uiLabels: Object, uiProducts: Object, uiNames: Object, orderId: String },
   data: { resolved: false, available: false, authorized: false, busy: false, message: '', showDetails: false },
   lifetimes: {
     attached() { this.mounted = true; this.load(this.data.orderId) },

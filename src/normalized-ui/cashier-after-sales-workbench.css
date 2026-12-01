@@ -223,3 +223,36 @@
 .cashier-dining-review > small { font-weight: 700; }
 .cashier-dining-review p { margin: 2px 0; }
 .cashier-dining-review button, .cashier-review-handoff button { justify-self: start; }
+
+.cashier-activity-empty {
+  border-block: 1px solid #dce3da;
+  color: #345543;
+}
+.cashier-activity-empty summary {
+  padding: 12px 6px;
+  min-height: 44px;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+.cashier-activity-empty summary span {
+  margin-inline-start: 12px;
+  color: #59685c;
+}
+.cashier-activity-empty p { margin: 0 6px 12px; overflow-wrap: anywhere; }
+
+.cashier-action-row.cashier-scope-tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  max-width: 42rem;
+  padding: 3px;
+  border-radius: 10px;
+  background: #e6ebe4;
+}
+.cashier-scope-tabs button {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #3e5145;
+  box-shadow: none;
+}
+.cashier-scope-tabs button[aria-pressed="true"] { background: #315d46; color: white; }

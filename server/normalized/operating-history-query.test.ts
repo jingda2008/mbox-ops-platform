@@ -3,6 +3,40 @@ import {readOperatingHistory} from './operating-history-query.js'
 import {operatingHistorySummariesSql} from './operating-history-summary-sql.js'
 import type {ScopedTransaction} from './transaction-runner.js'
 describe('operating history',()=>{
+  it('reads only authorized receipt and daily totals for the cashier summary', async () => {
+    const queries: string[] = []
+    const tx = {scope:{tenantId:'tenant',storeId:'store'},query:async (sql: string) => {
+      queries.push(sql)
+      return {rows:[]}
+    }} as unknown as ScopedTransaction
+    const filter = {businessDate:'2026-09-10',table:'',employee:'',page:0,view:'summary' as const}
+    const summary = await readOperatingHistory(tx,filter)
+    expect(summary.orders).toEqual([])
+    expect(queries).toHaveLength(2)
+    expect(queries[0]).toContain('mbox.reconciliation_entries')
+    expect(queries[1]).toBe(operatingHistorySummariesSql)
+    queries.length=0
+    const restricted = await readOperatingHistory(tx,{...filter,allowFinancialSummary:false})
+    expect(restricted.financialSummaryVisible).toBe(false)
+    expect(restricted.receipts).toEqual([])
+    expect(queries).toHaveLength(0)
+  })
+  it('reads the filtered order list without requesting full-store totals',async()=>{
+    const queries:string[]=[]
+    const tx={scope:{tenantId:'tenant',storeId:'store'},query:async(sql:string)=>{
+      queries.push(sql)
+      return {rows:[]}
+    }} as unknown as ScopedTransaction
+    for (const allowFinancialSummary of [true,false]) {
+      queries.length=0
+      const result=await readOperatingHistory(tx,{businessDate:'2026-09-10',table:'K01',employee:'',page:0,view:'orders',allowFinancialSummary})
+      expect(result.financialSummaryDeferred).toBe(allowFinancialSummary)
+      expect(result.summary).toBeUndefined()
+      expect(result.receipts).toEqual([])
+      expect(queries).toHaveLength(1)
+      expect(queries[0]).toContain('lookup_orders')
+    }
+  })
   it('exports beyond one page from the same read and refuses oversized exports without partial data',async()=>{
     const rows=Array.from({length:52},(_,i)=>({id:String(i),business_date:'2026-09-10',public_id:String(i),table_code:'W01',employee_name:null,submitted_at:'2026-09-10T01:00:00Z',status:'completed',payment_status:'paid',total_amount_minor:'100'}))
     const calls:unknown[][]=[]

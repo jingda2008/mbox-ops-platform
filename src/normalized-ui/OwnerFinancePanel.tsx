@@ -24,7 +24,9 @@ import "./owner-finance-panel.css";
 import { executeRecoverableCommand } from "./recoverable-command";
 import { operatingExpenseCategories } from "./owner-finance-categories";
 
-type Mode = "dashboard" | "cost" | "recurring" | "payroll" | "settings";
+import { ManualFinanceForm } from "./ManualFinanceForm";
+
+type Mode = "manualCost" | "manualIncome" | "dashboard" | "cost" | "recurring" | "payroll" | "settings";
 type Category = {
   id: string;
   code: string;
@@ -140,9 +142,11 @@ export function OwnerFinancePanel({
   api,
   auth,
   reportRange,
+  onRecorded,
 }: {
   api: NormalizedApiClient;
   auth: StaffAuthView;
+  onRecorded?: () => void;
   reportRange?: { start: string; end: string };
 }) {
   const { confirmAction } = useConfirmationDialog();
@@ -332,6 +336,7 @@ export function OwnerFinancePanel({
     setNotice("");
     try {
       await operation();
+      onRecorded?.();
       setNotice(success);
       await load(true);
       return true;
@@ -691,6 +696,10 @@ export function OwnerFinancePanel({
         </p>
       )}
       <nav aria-label="经营费用功能">
+        {canManage && <>
+          <button aria-pressed={mode==="manualCost"} onClick={()=>setMode("manualCost")}>成本</button>
+          <button aria-pressed={mode==="manualIncome"} onClick={()=>setMode("manualIncome")}>收入</button>
+        </>}
         {(canManage || overview?.canViewCost) && <button aria-pressed={mode === "dashboard"} onClick={() => setMode("dashboard")}>
           <CircleDollarSign size={16} />费用总览
         </button>}
@@ -719,6 +728,10 @@ export function OwnerFinancePanel({
           分类设置
         </button>}
       </nav>
+      {canManage && overview && (mode==="manualCost" || mode==="manualIncome") &&
+        <ManualFinanceForm key={auth.session.id + mode} api={api} today={overview.businessDate} busy={!!busy}
+          kind={mode==="manualCost"?"cost":"income"}
+          save={(body,message)=>run("manual-finance",()=>postCommand("/api/commercial-ops/manual-finance",body,{idempotencyKey:key("manual-finance")}),message)}/>}
       {mode === "dashboard" && <>
           {reportRange ? <p>费用记录范围随上方经营期间：{reportRange.start} 至 {reportRange.end}。这里是命中记录的原费用整笔金额，经营汇总另按归属期间分摊，不应直接相加。</p> : <div className="owner-finance-form">
             <label>记录开始日期<input type="date" value={range.start} onChange={(event) => setRange({ ...range, start: event.target.value })} /></label>

@@ -29,3 +29,13 @@
 
 .points-receipt { padding: 14rpx 0; border-top: 1rpx solid #e5dfd5; }
 .points-receipt view { display: flex; justify-content: space-between; margin: 5rpx 0; font-size: 26rpx; }
+
+.order-card button.history-disclosure {
+  display: flex; box-sizing: border-box; width: 100%; min-height: 44px;
+  margin: 12rpx 0 0; padding: 8rpx 0 0; align-items: center; justify-content: space-between;
+  gap: 16rpx; border: 0; border-top: 1rpx solid #dfdfd4; border-radius: 0;
+  background: transparent; color: #506052; text-align: left; line-height: 1.45; font-size: 24rpx;
+}
+.history-disclosure::after { border: 0; }
+.history-disclosure text:first-child { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.history-disclosure text:last-child { flex: none; max-width: 42%; white-space: normal; color: #28523d; font-weight: 650; }

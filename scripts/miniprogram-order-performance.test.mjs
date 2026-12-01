@@ -392,3 +392,93 @@ test('WeChat table lineup uses the business date and renders while the shared ca
     assert.equal(h.page.data.performance.state, '暂无演出安排')
   } finally { h.dispose() }
 })
+
+test('WeChat previews menu rows before the next page, preserves search and waits for confirmed cart before adding', async () => {
+  const preview = deferred(), rest = deferred(), cart = deferred()
+  const h = createOrderPage({ overrides: {
+    getMenu: ({ onFirstPage }) => {
+      onFirstPage(h.menu.slice(0, 100))
+      preview.resolve()
+      return rest.promise
+    },
+    getSharedCart: () => cart.promise,
+  } })
+  try {
+    const loading = h.page.preparePage()
+    await preview.promise
+    assert.equal(h.page.data.menuLoadingMore, true)
+    assert.equal(h.page.data.visibleProducts.length, 100)
+    assert.equal(h.page.data.orderReady, false)
+    await h.page.addProduct({ currentTarget: { dataset: { id: 'p-0' } } })
+    assert.equal(h.state.calls.includes('add'), false)
+    const generation = h.page.data.menuImageGeneration
+    h.page.productImageFailed({type: 'error', currentTarget: {dataset: {id: 'p-0', imageIndex: 0, loadGeneration: generation}}})
+    const thumbnail = h.page.data.products[0].listImageUrl
+    assert.equal(thumbnail, h.page.data.products[0].imageUrl)
+    h.page.onSearchInput({ detail: { value: '最后一款' } })
+    assert.equal(h.page.data.visibleProducts.length, 0)
+    const last = h.menu[h.menu.length - 1]
+    rest.resolve(h.menu.map(p => p === last ? { ...p, available: false } : p))
+    await Promise.resolve()
+    cart.resolve(h.state.cart)
+    await loading
+    assert.equal(h.page.data.menuLoadingMore, false)
+    assert.equal(h.page.data.products[0].listImageUrl, thumbnail)
+    assert.equal(h.page.data.menuImageGeneration, generation)
+    assert.equal(h.page.data.visibleProducts[0].productId, last.productId)
+    assert.equal(h.page.data.orderReady, true)
+    await h.page.addProduct({ currentTarget: { dataset: { id: last.productId } } })
+    assert.equal(h.state.calls.includes('add'), false)
+    await h.page.addProduct({ currentTarget: { dataset: { id: 'p-0' } } })
+    assert.equal(h.page.data.cartCount, 1)
+  } finally { h.dispose() }
+})
+
+test('WeChat discards incomplete menu previews on failure in browse and active sessions', async () => {
+  for (const browse of [true, false]) {
+    let previewShown = false
+    const route = browse ? 'getPublicMenu' : 'getMenu'
+    const h = createOrderPage({ overrides: { [route]: async ({ onFirstPage }) => {
+      onFirstPage(h.menu.slice(0, 100))
+      previewShown = h.page.data.menuLoadingMore && h.page.data.visibleProducts.length === 100
+      h.page.openProductDetail({ currentTarget: { dataset: { id: 'p-0' } } })
+      throw Object.assign(new Error('menu changed'), { code: 'MENU_CATALOG_CHANGED' })
+    } } })
+    try {
+      if (browse) h.state.session = {}
+      await h.page.preparePage()
+      assert.equal(previewShown, true)
+      assert.equal(h.page.data.menuLoadingMore, false)
+      assert.equal(h.page.data.orderReady, false)
+      assert.equal(h.page.data.browseCatalogLoaded, false)
+      assert.equal(h.page.data.visibleProducts.length, 0)
+      assert.equal(h.page.data.detailProduct, null)
+      assert.ok(h.page.data.error)
+    } finally { h.dispose() }
+  }
+})
+
+test('WeChat ignores late table menu pages after an expired cart switches to public prices', async () => {
+  const preview = deferred(), rest = deferred(), cart = deferred()
+  const product = { productId: 'same', name: '商品', amountMinor: 500, available: true }
+  const h = createOrderPage({ overrides: {
+    getMenu: ({ onFirstPage }) => {
+      onFirstPage([product])
+      preview.resolve()
+      return rest.promise
+    },
+    getSharedCart: () => cart.promise,
+    getPublicMenu: async () => [{ ...product, amountMinor: 800 }],
+  } })
+  try {
+    const loading = h.page.preparePage()
+    await preview.promise
+    cart.reject(Object.assign(new Error('expired'), { code: 'GUEST_SESSION_INVALID' }))
+    await loading
+    rest.resolve([product])
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(h.page.data.browseOnly, true)
+    assert.equal(h.page.data.orderReady, false)
+    assert.equal(h.page.data.products[0].amountMinor, 800)
+  } finally { h.dispose() }
+})

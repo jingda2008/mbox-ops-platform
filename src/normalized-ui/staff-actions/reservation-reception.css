@@ -14,3 +14,7 @@
 .staff-reception-receipt{padding:12px;background:#edf7ef;border-radius:10px}
 .staff-reception small{font-size:13px;line-height:1.5}
 @media(min-width:720px){.staff-reception form fieldset{grid-template-columns:repeat(2,minmax(0,1fr))}.staff-reception form fieldset>p,.staff-reception form fieldset>button{grid-column:1/-1}}
+
+.staff-reception-time-pair { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 10px; grid-column: 1 / -1; }
+.staff-reception-time-pair input { box-sizing: border-box; width: 100%; min-width: 0; }
+.staff-reception-overnight { grid-column: 1 / -1; margin: 0; color: #655024; }

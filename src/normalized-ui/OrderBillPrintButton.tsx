@@ -59,8 +59,22 @@ function savePendingReport(storageKey:string,selection:ReportSelection|null){
   try {if(selection)sessionStorage.setItem(storageKey,JSON.stringify(selection));else sessionStorage.removeItem(storageKey)}catch{/* The original action keeps its in-page request key. */}
 }
 
+function reportPointerKey(employeeId: string, businessDate: string, endDate = businessDate) {
+  return `mbox-daily-print-pending:${employeeId}:${businessDate}:${endDate}`
+}
+
+function hasLegacyPrintRequest(employeeId: string, businessDate: string, endDate = businessDate) {
+  try {
+    return !!sessionStorage.getItem(`mbox-manual-bill:${employeeId}:${businessDate}${endDate !== businessDate ? `:${endDate}` : ''}`)
+  } catch { return false }
+}
+
+export function hasPendingDailyPrint(employeeId: string, businessDate: string, endDate?: string) {
+  return !!readPendingReport(reportPointerKey(employeeId, businessDate, endDate)) || hasLegacyPrintRequest(employeeId, businessDate, endDate)
+}
+
 function DailyReportPrintChoices(props: BillProps) {
-  const pendingKey=`mbox-daily-print-pending:${props.employeeId}:${props.businessDate}:${props.endDate??props.businessDate}`
+  const pendingKey=reportPointerKey(props.employeeId, props.businessDate!, props.endDate)
   const [pending,setPending]=useState(()=>readPendingReport(pendingKey))
   const pendingRef=useRef(pending)
   const [mode,setMode]=useState<NonNullable<BillProps['reportMode']>>(pending?.mode??'summary')
@@ -82,9 +96,7 @@ function DailyReportPrintChoices(props: BillProps) {
       .catch(reason=>{if(current)setError(reason instanceof Error?reason.message:'打印预览暂不可用')})
     return()=>{current=false}
   },[props.api,props.businessDate,props.endDate,mode,grouping,revision])
-  const [hasLegacyRequest] = useState(() => {
-    try { return !!sessionStorage.getItem(`mbox-manual-bill:${props.employeeId}:${props.businessDate}${props.endDate&&props.endDate!==props.businessDate?`:${props.endDate}`:''}`) } catch { return false }
-  })
+  const [hasLegacyRequest] = useState(() => hasLegacyPrintRequest(props.employeeId, props.businessDate!, props.endDate))
   const [legacyChecked,setLegacyChecked] = useState(!hasLegacyRequest)
   return <section aria-label="扎账打印内容">
     {!legacyChecked&&<div><p>这个期间保留了一次旧版打印请求。先核对原任务和出纸情况，再生成新版票据。</p><BillPrintAction {...props} legacyReport/><button type="button" onClick={()=>setLegacyChecked(true)}>已核对旧票，准备新版打印</button></div>}

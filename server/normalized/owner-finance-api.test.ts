@@ -6,6 +6,7 @@ import { runNormalizedMigrations } from "../migrate-normalized.js";
 import { NormalizedCommandExecutor } from "./command-executor.js";
 import { ownerFinanceApiPlugin } from "./owner-finance-api.js";
 import { commercialOpsApiPlugin } from "./commercial-ops-api.js";
+import { readOperatingDashboard } from "./operating-dashboard-query.js";
 import { ProfitQueryService } from "./profit-query-service.js";
 import {
   ScopedPostgresTransactionRunner,
@@ -80,6 +81,32 @@ integration("owner finance normalized accounting workflow", () => {
       resolveContext: () => ({ scope: { tenantId, storeId }, employeeId: ownerId, businessDate: "2026-09-08", capabilities: [] }),
     });
     await app.ready();
+  });
+
+  it("keeps retired projects in profit and replays adjustments once", async () => {
+    const day = "2026-03-10";
+    const write = (payload:Record<string,unknown>, key=randomUUID()) => app.inject({
+      method:"POST",url:"/api/commercial-ops/manual-finance",headers:{"idempotency-key":key},payload,
+    });
+    for (const [kind,amount] of [["income",9000],["cost",1500]] as const) {
+      const added=await write({kind,action:"add",name:"临时项目"});
+      expect(added.statusCode,added.body).toBe(201);
+      const projectId=added.json().data.id;
+      const payload={kind,projectId,action:"record",amount,day,note:"当月补录"};
+      const key=randomUUID();
+      expect((await write(payload,key)).statusCode).toBe(201);
+      expect((await write(payload,key)).statusCode).toBe(200);
+      expect((await write({...payload,amount:-100})).statusCode).toBe(201);
+      expect((await write({projectId,kind,action:"disable"})).statusCode).toBe(201);
+      expect((await write(payload)).statusCode).toBeGreaterThanOrEqual(400);
+      const records=await app.inject({url:"/api/commercial-ops/manual-finance?kind="+kind});
+      expect(records.json().data.recent).toHaveLength(2);
+    }
+    const runner=new ScopedPostgresTransactionRunner(asPool(pool));
+    const report=await runner.run({tenantId,storeId},tx=>readOperatingDashboard(tx,"day",{
+      startDate:day,endDate:day,currentBusinessDate:day,requestedEndDate:day,
+    },"CNY"));
+    expect(report.dashboard).toMatchObject({incomeMinor:8900,totalCostMinor:1400,operatingProfitMinor:7500,actualNetReceiptsMinor:0});
   });
 
   it("replays a cost after a lost response without generating another public ID or accounting entry", async () => {

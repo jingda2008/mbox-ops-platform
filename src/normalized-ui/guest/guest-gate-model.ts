@@ -4,6 +4,7 @@ export type GuestGateReason =
   | 'connecting'
   | 'waiting'
   | 'session_ended'
+  | 'browse_menu'
   | 'scan_required'
   | 'table_mismatch'
   | 'temporary_failure'
@@ -26,6 +27,14 @@ export function guestGatePresentation(
     kicker: `${tableName} · 本次服务已结束`,
     title: '感谢今晚相聚',
     description: '如果您换了位置或重新入座，请扫描新桌面上的 M-BOX 二维码继续。',
+    note: null,
+    action: null,
+    alert: false,
+  }
+  if (reason === 'browse_menu') return {
+    kicker: '桌边点单',
+    title: '欢迎来到 M-BOX',
+    description: '到店后用微信扫描本桌二维码，即可点单。',
     note: null,
     action: null,
     alert: false,

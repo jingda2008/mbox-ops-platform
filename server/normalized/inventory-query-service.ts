@@ -77,6 +77,7 @@ export interface InventoryDashboard {
   lowStockCount: number;
   receipts: PurchaseReceiptView[];
   storedBottles: StoredBottleView[];
+  storedBottleCount?: number;
   visibility: { costs: boolean; supplierDetails: boolean; allTables: boolean };
 }
 
@@ -231,10 +232,28 @@ export class InventoryQueryService {
     }, { readOnly: true });
   }
 
+  getRecipeItems(scope: Readonly<StoreScope>, employeeId: string) {
+    return this.transactions.run(scope, async tx => {
+      await new StaffAccessRepository(tx).assertPermission(employeeId, 'inventory.manage');
+      const result = await tx.query<Pick<InventoryItemView, 'id'|'sku'|'name'|'baseUnit'|'categoryCode'|'packageVolumeMl'>>(`
+        SELECT item.id,item.sku,item.name,item.base_unit AS "baseUnit",
+          item.category_code AS "categoryCode",item.package_volume_ml::text AS "packageVolumeMl"
+        FROM mbox.inventory_items item JOIN mbox.inventory_balances balance
+          ON (balance.tenant_id,balance.store_id,balance.inventory_item_id)=(item.tenant_id,item.store_id,item.id)
+        WHERE item.tenant_id=$1 AND item.store_id=$2 AND item.status='active'
+        ORDER BY (item.low_stock_threshold IS NOT NULL AND
+          balance.on_hand_quantity-balance.reserved_quantity<=item.low_stock_threshold) DESC,
+          item.category_code,item.name,item.id
+      `, [scope.tenantId, scope.storeId]);
+      return {items: result.rows};
+    }, {readOnly: true});
+  }
+
   getDashboard(
     scope: Readonly<StoreScope>,
     employeeId: string,
     receiptFilter?: InventoryReceiptFilter,
+    view: "full" | "overview" = "full",
   ): Promise<InventoryDashboard> {
     return this.transactions.run(
       scope,
@@ -341,14 +360,7 @@ export class InventoryQueryService {
           [scope.tenantId, scope.storeId, canViewCosts,receiptFilter?.status??'',receiptFilter?.search??'',receiptFilter?.from??null,receiptFilter?.to??null,receiptFilter?101:100,(receiptFilter?.page??0)*100],
         );
 
-        const bottles = canViewBottles
-          ? await transaction.query<BottleRow>(
-              `
-        SELECT bottle.id, bottle.public_id, bottle.inventory_item_id, item.name AS item_name,
-          session.id AS table_session_id, venue_table.code AS table_code,
-          bottle.remaining_quantity::text, bottle.status, bottle.holder_display_name,
-          CASE WHEN $4::boolean THEN bottle.holder_contact_token ELSE NULL END AS holder_contact_token,
-          bottle.updated_at::text
+        const bottleScope = `
         FROM mbox.stored_bottles AS bottle
         JOIN mbox.inventory_items AS item
           ON item.tenant_id = bottle.tenant_id AND item.store_id = bottle.store_id
@@ -365,20 +377,30 @@ export class InventoryQueryService {
             $3::boolean OR EXISTS (
               SELECT 1 FROM mbox.table_assignments AS assignment
               WHERE assignment.tenant_id = session.tenant_id AND assignment.store_id = session.store_id
-                AND assignment.table_id = session.table_id AND assignment.employee_id = $5::uuid
+                AND assignment.table_id = session.table_id AND assignment.employee_id = $4::uuid
                 AND assignment.starts_at <= clock_timestamp()
                 AND (assignment.ends_at IS NULL OR assignment.ends_at > clock_timestamp())
             )
-          )
+          )`;
+        const bottleScopeArgs = [scope.tenantId, scope.storeId, canManageAllBottles, employeeId];
+        let storedBottleCount: number | undefined;
+        if (view === "overview") {
+          storedBottleCount = canViewBottles
+            ? (await transaction.query<{count: number}>(`SELECT count(*)::integer AS count ${bottleScope}`, bottleScopeArgs)).rows[0]!.count
+            : 0;
+        }
+        const bottles = view === "full" && canViewBottles
+          ? await transaction.query<BottleRow>(
+              `
+        SELECT bottle.id, bottle.public_id, bottle.inventory_item_id, item.name AS item_name,
+          session.id AS table_session_id, venue_table.code AS table_code,
+          bottle.remaining_quantity::text, bottle.status, bottle.holder_display_name,
+          CASE WHEN $5::boolean THEN bottle.holder_contact_token ELSE NULL END AS holder_contact_token,
+          bottle.updated_at::text
+        ${bottleScope}
         ORDER BY venue_table.code, bottle.updated_at DESC, bottle.id
       `,
-              [
-                scope.tenantId,
-                scope.storeId,
-                canManageAllBottles,
-                canViewBottleContact,
-                employeeId,
-              ],
+              [...bottleScopeArgs, canViewBottleContact],
             )
           : { rows: [] };
 
@@ -428,6 +450,7 @@ export class InventoryQueryService {
               : {}),
             lines: row.lines,
           })),
+          ...(storedBottleCount === undefined ? {} : {storedBottleCount}),
           storedBottles: bottles.rows.map((row) => ({
             id: row.id,
             publicId: row.public_id,

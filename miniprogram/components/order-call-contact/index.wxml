@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLabels}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="receipt">
   <button class="receipt__link" bindtap="openBill">查看本桌账单</button>
   <view wx:if="{{available}}" class="contact">
@@ -11,3 +15,6 @@
     <button wx:if="{{available && !authorized}}" class="receipt__authorize" open-type="getPhoneNumber" bindgetphonenumber="authorize" loading="{{busy}}" disabled="{{busy}}">允许本单电话联系</button>
   </view>
 </view>
+
+<!-- End default language -->
+</block>

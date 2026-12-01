@@ -20,7 +20,7 @@ export function AssistedCashTicketForm({api,tableSessionId,canCollect}:{api:Staf
     finally{running.current=false;setBusy(false)}
   }
   function load(){return run(async()=>{setOffers(await api.offers());setSelected('')})}
-  return <><button type="button" onClick={()=>{dialog.current?.showModal();if(!order)void load()}}>代客现金购票</button>
+  return <><button className="staff-cash-ticket-trigger" type="button" onClick={()=>{dialog.current?.showModal();if(!order)void load()}}>代客现金购票</button>
     <dialog ref={dialog} className="staff-ticket-cash" aria-label="代客现金购票" onCancel={e=>{if(busy)e.preventDefault()}}>
       <div className="staff-ticket-cash-heading"><strong>代客现金购票</strong><button type="button" disabled={busy} onClick={()=>dialog.current?.close()}>关闭</button></div>
     {order?<section><p>购票单号 {order.registrationPublicId} · {yuan(order.amountMinor)}</p>

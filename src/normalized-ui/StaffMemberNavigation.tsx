@@ -18,7 +18,9 @@ export function StaffMemberNavigation({ entries, activeRoute, onNavigate }: {
   const button = (entry: StaffBootstrapView['navigation'][number]) => <button type="button" key={entry.code}
     aria-current={entry.route === activeRoute ? 'page' : undefined} onClick={() => onNavigate(entry.route)}>{labels[entry.code]}</button>
   const primary = ['member-accounts', 'member-management'].flatMap(code => entries.filter(entry => entry.code === code))
-  const availableGroups = groups.map(group => ({ label: group.label, entries: group.codes.flatMap(code => entries.filter(entry => entry.code === code)) }))
+  const current = entries.find(entry => entry.code.startsWith('member-') && entry.route === activeRoute && !primary.some(item => item.code === entry.code))
+  if (current) primary.push(current)
+  const availableGroups = groups.map(group => ({ label: group.label, entries: group.codes.flatMap(code => entries.filter(entry => entry.code === code && entry.code !== current?.code)) }))
     .filter(group => group.entries.length > 0)
   return <nav className="staff-member-workspace" aria-label="会员工作台">
     {primary.map(button)}

@@ -139,7 +139,8 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   const [message, setMessage] = useState<string | null>(null)
   const [view, setView] = useState<CashierWorkbenchView | null>(null)
   const [lastReadAt,setLastReadAt] = useState<Date | null>(null)
-  const [activitySummary, setActivitySummary] = useState<ActivityTodoSummary | null>(null)
+  const [activitySummary, setActivitySummary] = useState<ActivityTodoSummary | null>()
+  const [globalRefundCount, setGlobalRefundCount] = useState<number | null>(null)
   const requestedActivityFilter = new URLSearchParams(staffLocationSearch()).get('activityFilter')
   const activityFilter = ['unpaid', 'requested', 'processing'].includes(requestedActivityFilter ?? '') ? requestedActivityFilter! : 'all'
   const [query, setQuery] = useStaffViewState(`cashier:${staffLocationSearch()}:query`, () => new URLSearchParams(staffLocationSearch()).get('query') ?? '')
@@ -153,6 +154,50 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   const mutationCoordinator = useRef(new CashierMutationCoordinator())
   const attentionCountRef = useRef<number | null>(null)
 
+  const summaryQueue = useMemo(() => new RefreshQueue(async signal => {
+    setActivitySummary(current => current === null ? undefined : current)
+    try {
+      const { data } = await api.getEndpoint<{ data: { activities: Omit<ActivityTodoSummary, 'asOf'>; asOf: string } }>(
+        '/api/payments/workbench/todo-summary', { signal })
+      if (signal.aborted) return
+      const counts = data.activities
+      if (!counts || ![counts.pendingPayment, counts.requestedRefund, counts.processingRefund]
+        .every(value => Number.isSafeInteger(value) && value >= 0) || typeof data.asOf !== 'string') throw new Error('活动汇总不完整')
+      setActivitySummary({ ...counts, asOf: data.asOf })
+    } catch (error) {
+      if (signal.aborted) return
+      setActivitySummary(null)
+      if (error instanceof NormalizedApiError && error.recovery === 'login') onLoginRequired()
+    }
+  }), [api, onLoginRequired])
+  useEffect(() => {
+    void summaryQueue.request()
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') void summaryQueue.request()
+    }
+    const afterSalesChanged = () => {
+      if (document.visibilityState === 'visible') void summaryQueue.request(true)
+    }
+    const timer = window.setInterval(refreshVisible, 15_000)
+    document.addEventListener('visibilitychange', refreshVisible)
+    window.addEventListener('mbox:after-sales-changed', afterSalesChanged)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisible)
+      window.removeEventListener('mbox:after-sales-changed', afterSalesChanged)
+      summaryQueue.cancel()
+    }
+  }, [summaryQueue, refreshToken])
+  useEffect(() => {
+    if (globalRefundCount === null || !activitySummary) return
+    const attentionCount = globalRefundCount + activitySummary.requestedRefund + activitySummary.processingRefund
+    const previousAttentionCount = attentionCountRef.current
+    if (previousAttentionCount !== null && attentionCount > previousAttentionCount) {
+      setNotice({ kind: 'attention', text: `新增 ${attentionCount - previousAttentionCount} 项退款或权益待办，请及时复核或执行。` })
+    }
+    attentionCountRef.current = attentionCount
+  }, [globalRefundCount, activitySummary])
+
   const read = useCallback(async (signal: AbortSignal) => {
     const searchQuery = query
     try {
@@ -164,20 +209,10 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       if (areaId !== 'all') search.set('areaId', areaId)
       if (paymentState !== 'all') search.set('paymentState', paymentState)
       if (activityFilter !== 'all') search.set('activityFilter', activityFilter)
-      const summaryRequest = api.getEndpoint<{ data: { activities: Omit<ActivityTodoSummary, 'asOf'>; asOf: string } }>('/api/payments/workbench/todo-summary', { signal }).then(result => {
-        const counts = result.data.activities
-        if (!counts || ![counts.pendingPayment, counts.requestedRefund, counts.processingRefund].every(value => Number.isSafeInteger(value) && value >= 0) || typeof result.data.asOf !== 'string') throw new Error('活动汇总不完整')
-        return { ...counts, asOf: result.data.asOf }
-      }).catch(error => {
-        if (!signal.aborted && error instanceof NormalizedApiError && error.recovery === 'login') onLoginRequired()
-        return null
-      })
       const response = await api.getEndpoint<{ data: CashierWorkbenchView }>(
         `/api/payments/workbench?${search.toString()}`, {signal},
       )
-      const completeSummary = await summaryRequest
       if(signal.aborted)return
-      setActivitySummary(completeSummary)
       setMessage(null)
       setView(response.data)
       setLastReadAt(new Date())
@@ -188,20 +223,9 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
         }
         return [...next.entries()].map(([id, name]) => ({ id, name }))
       })
-      const attentionCount = response.data.summary.requestedRefundCount
-        + (response.data.summary.couponRefundReviewCount ?? 0)
-        + response.data.summary.processingRefundCount
-        + (completeSummary?.requestedRefund ?? 0)
-        + (completeSummary?.processingRefund ?? 0)
-      const isGlobalView = searchQuery.trim() === '' && areaId === 'all' && paymentState === 'all' && activityFilter === 'all' && completeSummary !== null
-      const previousAttentionCount = attentionCountRef.current
-      if (isGlobalView && previousAttentionCount !== null && attentionCount > previousAttentionCount) {
-        setNotice({
-          kind: 'attention',
-          text: `新增 ${attentionCount - previousAttentionCount} 项退款或权益待办，请及时复核或执行。`,
-        })
-      }
-      if (isGlobalView) attentionCountRef.current = attentionCount
+      const isGlobalView = searchQuery.trim() === '' && areaId === 'all' && paymentState === 'all' && activityFilter === 'all'
+      setGlobalRefundCount(isGlobalView ? response.data.summary.requestedRefundCount
+        + (response.data.summary.couponRefundReviewCount ?? 0) + response.data.summary.processingRefundCount : null)
       setPhase('ready')
     } catch (error) {
       if(signal.aborted)return
@@ -280,6 +304,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
           },
           () => refreshQueue.requestConfirmed())
       }
+      void summaryQueue.request(true)
       setNotice({ kind: 'success', text: key.startsWith('payment-provider-query-')
         ? paymentQueryNotice(result, successMessage) : successMessage })
       return true
@@ -297,7 +322,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     } finally {
       setBusyKey(null)
     }
-  }, [api, auth.employee.id, onLoginRequired, refreshQueue])
+  }, [api, auth.employee.id, onLoginRequired, refreshQueue, summaryQueue])
 
   const closePendingBusinessDays = useCallback(async () => {
     const key = 'business-day-close-pending'
@@ -308,6 +333,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
         attempt => api.postEndpoint<BusinessDayClosureResult>(
           '/api/business-days/close-pending', attempt.body, { idempotencyKey: attempt.idempotencyKey }),
         () => refreshQueue.requestConfirmed())
+      void summaryQueue.request(true)
       setBusinessDayClosure(result)
       setNotice({
         kind: result.blockedTableSessionCount === 0 ? 'success' : 'error',
@@ -329,7 +355,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     } finally {
       setBusyKey(null)
     }
-  }, [api, onLoginRequired, refreshQueue])
+  }, [api, onLoginRequired, refreshQueue, summaryQueue])
 
   const createOnlinePayment = useCallback(async (
     input: Readonly<CashierOnlinePaymentInput>,
@@ -342,6 +368,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
         attempt => api.postEndpoint<{ providerAction: OnlinePaymentAction }>(
           '/api/payments', attempt.body, { idempotencyKey: attempt.idempotencyKey }),
         () => refreshQueue.requestConfirmed())
+      void summaryQueue.request(true)
       setNotice({
         kind: result.providerAction.status === 'failed' ? 'error' : 'success',
         text: result.providerAction.status === 'failed'
@@ -361,7 +388,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     } finally {
       setBusyKey(null)
     }
-  }, [api, onLoginRequired, refreshQueue])
+  }, [api, onLoginRequired, refreshQueue, summaryQueue])
 
   const [ticketLookup,setTicketLookup]=useState('')
   const [ticketSearchRevision,setTicketSearchRevision]=useState(0)
@@ -412,7 +439,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     : ticketLookup && !waitingForTicketSearch && auth.permissions.some(p => p === 'refund.request' || p === 'refund.approve')
     ? <TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup} searchRevision={ticketSearchRevision} onClose={() => setTicketLookup('')}/>
     : null
-  return <><nav className="cashier-action-row" aria-label="账款范围">{([['workbench','收银待办'],['unsettled','未结账款'],['history','历史账单']] as const).map(([scope,label])=><button key={scope} type="button" className={collectionScope===scope?'cashier-primary-action':'cashier-secondary-action'} aria-pressed={collectionScope===scope} disabled={busyKey!==null} onClick={()=>{setCollectionScope(scope);setDebtPage(0);setPaymentState('all');setQuery('');setFromDate('');setToDate('')}}>{label}</button>)}</nav>
+  return <><nav className="cashier-action-row cashier-scope-tabs" aria-label="账款范围">{([['workbench','收银待办'],['unsettled','未结账款'],['history','历史账单']] as const).map(([scope,label])=><button key={scope} type="button" className={collectionScope===scope?'cashier-primary-action':'cashier-secondary-action'} aria-pressed={collectionScope===scope} disabled={busyKey!==null} onClick={()=>{setCollectionScope(scope);setDebtPage(0);setPaymentState('all');setQuery('');setFromDate('');setToDate('')}}>{label}</button>)}</nav>
     {auth.permissions.includes('order.create') && <ExistingTabPoints api={api}/>}
     {view?.selectedTable && view.query===query.trim()
       && <section aria-label="查询桌次实收"><b>{view.selectedTable.tableCode} · 当前桌次（{view.selectedTable.businessDate}）</b><SessionMoneySummary money={view.selectedTable.money}/>
@@ -429,7 +456,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     {!view && ticketLookupPanel}
     {collectionScope!=='workbench'&&<div className="cashier-action-row"><label className="cashier-field"><span>起始营业日（留空不限）</span><input type="date" value={fromDate} onChange={event=>{setFromDate(event.target.value);setDebtPage(0)}}/></label><label className="cashier-field"><span>结束营业日（留空不限）</span><input type="date" value={toDate} onChange={event=>{setToDate(event.target.value);setDebtPage(0)}}/></label><p>按原营业日和原账单查询；已关闭桌次的欠款不会转给新客。</p></div>}
 
-    {!view&&<CashierReadState phase={phase} message={message} onReload={()=>void load(query)}/>}
+    {!view&&<CashierReadState phase={phase} message={message} onReload={()=>{void load(query);void summaryQueue.request(true)}}/>}
 
     {view&&<CashierAfterSalesWorkbenchView
       initialExpandedOrderId={new URLSearchParams(staffLocationSearch()).get('orderId')}
@@ -444,7 +471,9 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     areaId={areaId}
     paymentState={paymentState}
     activityFilter={activityFilter}
-      activitySummary={activitySummary}
+    activitySummary={activitySummary}
+    activitySummaryLoading={activitySummary === undefined}
+    onReloadSummary={() => void summaryQueue.request(true)}
     areaOptions={areaOptions}
     ticketLookupPanel={ticketLookupPanel}
     api={api} onOpenTicket={setTicketLookup}
@@ -463,7 +492,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     onSearch={value=>{setDebtPage(0);setQuery(value);setTicketSearchRevision(n=>n+1);setTicketLookup(/^(?:[a-z][0-9]{6}|(?:TT|AP)[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[0-9A-F]{12})$/i.test(value.trim())?value.trim():'')}}
     onAreaId={value=>{setDebtPage(0);setAreaId(value)}}
     onPaymentState={value=>{setDebtPage(0);setPaymentState(value)}}
-    onReload={() => void load(query)}
+    onReload={() => {void load(query);void summaryQueue.request(true)}}
     onMutation={mutate}
     onCreateOnlinePayment={createOnlinePayment}
     onClosePendingBusinessDays={closePendingBusinessDays}
@@ -495,6 +524,8 @@ export function CashierAfterSalesWorkbenchView({
   paymentState = 'all',
   activityFilter = 'all',
   activitySummary = null,
+  activitySummaryLoading = false,
+  onReloadSummary,
   areaOptions = [],
   ticketLookupPanel,
   initialExpandedOrderId = null,onOpenTicket,api,
@@ -518,6 +549,8 @@ export function CashierAfterSalesWorkbenchView({
   areaId?: string
   paymentState?: 'all' | 'unpaid' | 'processing' | 'completed' | 'refunded'
   activityFilter?: string
+  activitySummaryLoading?: boolean
+  onReloadSummary?(): void
   activitySummary?: ActivityTodoSummary | null
   areaOptions?: readonly { id: string; name: string }[]
   ticketLookupPanel?: ReactNode
@@ -670,6 +703,28 @@ export function CashierAfterSalesWorkbenchView({
     )))
   })
 
+  const activityQueueEmpty = activitySummary !== null
+    && activitySummary.pendingPayment === 0 && activitySummary.requestedRefund === 0
+    && activitySummary.processingRefund === 0 && view.activityRegistrations?.length === 0
+    && activityFilter === 'all' && phase === 'ready'
+
+  const activityTotals = activitySummaryLoading ? <p role="status">正在读取活动收银待办…</p> : <section aria-label="活动完整范围待办">
+    <p>当前全部活动待办，不受上方普通订单筛选影响。{activitySummary
+      ? `核对时间：${activitySummary.asOf}`
+      : '完整范围汇总暂未读取，数量未知；下方明细仍可核对。'}</p>
+    {activitySummary ? <div className="cashier-workbench-summary">
+      {([
+        ['unpaid', '活动待收款', activitySummary.pendingPayment],
+        ['requested', '活动待复核', activitySummary.requestedRefund],
+        ['processing', '活动待退款', activitySummary.processingRefund],
+      ] as const).map(([filter, label, count]) => <button type="button" key={filter}
+        className="cashier-summary-filter" aria-pressed={activityFilter === filter} disabled={!onNavigate}
+        onClick={() => onNavigate?.(`/staff/payments?activityFilter=${filter}`)}>
+        <b>{count}</b><small>{label}</small>
+      </button>)}
+    </div> : <button type="button" onClick={onReloadSummary ?? onReload}>重读完整活动待办</button>}
+  </section>
+
   return <div className="cashier-workbench">
     {phase==='loading'&&<p role="status">正在更新订单，当前显示上次读取的记录…</p>}
     {phase==='error'&&<p role="alert">订单更新失败：{message}；当前显示上次记录，请重新读取后再核对，不要重复收退款。<button type="button" onClick={onReload}>重新读取订单</button></p>}
@@ -772,7 +827,13 @@ export function CashierAfterSalesWorkbenchView({
       {(view.summary.carryoverOrderCount ?? 0) > 0 && <span className="has-attention"><b>{view.summary.carryoverOrderCount}</b><small>交班遗留</small></span>}
       {(view.summary.carryoverPendingPaymentCount ?? 0) > 0 && <span className="has-attention"><b>{view.summary.carryoverPendingPaymentCount}</b><small>待查渠道</small></span>}
     </div>
-    {view.actions.canUseActivityCashier && <section aria-label="活动完整范围待办"><p>当前全部活动待办，不受上方普通订单筛选影响。{activitySummary ? `核对时间：${activitySummary.asOf}` : '完整范围汇总暂未读取，数量未知；下方明细仍可核对。'}</p>{activitySummary ? <div className="cashier-workbench-summary">{([['unpaid', '活动待收款', activitySummary.pendingPayment], ['requested', '活动待复核', activitySummary.requestedRefund], ['processing', '活动待退款', activitySummary.processingRefund]] as const).map(([filter, label, count]) => <button type="button" key={filter} className="cashier-summary-filter" aria-pressed={activityFilter === filter} disabled={!onNavigate} onClick={() => onNavigate?.(`/staff/payments?activityFilter=${filter}`)}><b>{count}</b><small>{label}</small></button>)}</div> : <button type="button" onClick={onReload}>重读完整活动待办</button>}</section>}
+    {view.actions.canUseActivityCashier && (activityQueueEmpty
+      ? <details className="cashier-activity-empty">
+          <summary><strong>活动收银</strong><span>暂无待办</span></summary>
+          {activityTotals}
+        </details>
+      : activityTotals)}
+
     {(view.summary.couponRefundReviewCount??0)>0&&<p className="cashier-guidance" role="status">
       当前列表有 {view.summary.couponRefundReviewCount} 项退款后的权益待复核。退款金额已记录，券处理由授权人员另行核对，不影响收款或桌台。
       {auth.permissions.includes('loyalty.configuration.view')&&onNavigate
@@ -785,7 +846,7 @@ export function CashierAfterSalesWorkbenchView({
     </p>}
 
     {activityFilter !== 'all' && <p className="cashier-guidance">活动筛选：{activityFilter === 'unpaid' ? '待收款' : activityFilter === 'requested' ? '待复核' : '待执行或核对退款'}；普通订单保持原筛选。<button type="button" disabled={!onNavigate} onClick={() => onNavigate?.('/staff/payments')}>显示全部活动事项</button></p>}
-    {view.actions.canUseActivityCashier === true && <ActivityCashierPanel onOpenTicket={onOpenTicket && (reference=>onOpenTicket(
+    {view.actions.canUseActivityCashier === true && !activityQueueEmpty && (!activitySummaryLoading || Boolean(view.activityRegistrations?.length)) && <ActivityCashierPanel onOpenTicket={onOpenTicket && (reference=>onOpenTicket(
       /^[a-z][0-9]{6}$/i.test(view.query)?view.query:reference))}
       api={api} registrations={view.activityRegistrations ?? []}
       auth={auth}
@@ -1389,7 +1450,7 @@ function ActivityCashierPanel({ api,registrations, auth, actions, busyKey, onMut
       <strong>当前已读取 {registrations.length} 项</strong>
     </header>
     {registrations.length === 0
-      ? <p className="cashier-guidance">本营业日没有待处理的活动收银事项。已完成的活动收款和退款会进入日结对账。</p>
+      ? <p className="cashier-guidance">当前列表暂无活动收银明细。</p>
       : <div className="cashier-order-list">
         {registrations.map((registration) => <ActivityCashierRegistrationCard
           key={registration.id} api={api} onOpenTicket={onOpenTicket}

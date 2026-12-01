@@ -67,7 +67,9 @@ Page({
     return o?{title:o.name+' · '+o.time,path:'/pages/table-tickets/index?id='+encodeURIComponent(o.id)+'&quantity='+encodeURIComponent(this.data.quantity)}:
       {title:'整桌演出门票',path:'/pages/table-tickets/index'}
   },
-  onShow(){this.visible=true;return this.refresh()},
+  onShow(){
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+    this.visible=true;return this.refresh()},
   onHide(){
     this.visible=false
     this.visit+=1
@@ -276,7 +278,7 @@ Page({
     const contact=String(order.purchaseTerms?.serviceContact || order.purchaseContact || '')
     const phone=contact.replace(/[\s()（）－-]/g,'')
     const visit=this.visit
-    wx.showActionSheet({itemList:['复制购票信息',/^\+?\d{7,15}$/.test(phone)?'拨打本场客服电话':'查看门店联系方式'],success:res=>{
+    ;(this.dialogs || wx).showActionSheet({itemList:['复制购票信息',/^\+?\d{7,15}$/.test(phone)?'拨打本场客服电话':'查看门店联系方式'],success:res=>{
       const currentOrder=findOrder()
       if(!this.visible || !this.currentVisit(visit) || !currentOrder)return
       if(res.tapIndex===0){
@@ -291,7 +293,7 @@ Page({
     const {id,action}=event.currentTarget.dataset,accept=action==='accept'
     this.setData({busy:true,error:''})
     const visit=this.visit
-    const answer=await new Promise(resolve=>wx.showModal({title:accept?'确认新场次与桌号':'保留原票安排',content:accept?'确认后切换到所列场次和桌号，原购票赠分及有效期保留。':'如需调整安排，请联系门店。',success:resolve,fail:()=>resolve({confirm:false})}))
+    const answer=await new Promise(resolve=>(this.dialogs || wx).showModal({title:accept?'确认新场次与桌号':'保留原票安排',content:accept?'确认后切换到所列场次和桌号，原购票赠分及有效期保留。':'如需调整安排，请联系门店。',success:resolve,fail:()=>resolve({confirm:false})}))
     if(!answer.confirm || !this.currentVisit(visit)){this.setData({busy:false});return}
     try{await api.decideTicketMove(id,accept);await this.refresh()}catch(e){this.setData({error:customerErrorMessage(e,'暂时无法确认改期结果，请刷新门票查看安排')})}finally{this.setData({busy:false})}
   },
@@ -300,7 +302,7 @@ Page({
     const {id,points}=event.currentTarget.dataset
     this.setData({busy:true,error:''})
     const visit=this.visit
-    const answer=await new Promise(resolve=>wx.showModal({title:'确认本人授权消费',content:'确认上述菜品使用了本票 '+points+' 分，门店复核后该部分将计入本票已用积分。',success:resolve,fail:()=>resolve({confirm:false})}))
+    const answer=await new Promise(resolve=>(this.dialogs || wx).showModal({title:'确认本人授权消费',content:'确认上述菜品使用了本票 '+points+' 分，门店复核后该部分将计入本票已用积分。',success:resolve,fail:()=>resolve({confirm:false})}))
     if(!answer.confirm || !this.currentVisit(visit)){this.setData({busy:false});return}
     try{await api.confirmTicketUse(id);await this.refresh()}catch(e){this.setData({error:customerErrorMessage(e,'暂时无法确认积分使用情况，请刷新门票查看')})}finally{this.setData({busy:false})}
   },
@@ -310,7 +312,7 @@ Page({
     this.setData({busy:true,error:''})
     const visit=this.visit
     const content='顾客应补 '+money(Number(amount))+(merchant!=null?'，门店承担 '+money(Number(merchant)):'')+(Number(amount)>0?'。确认后由收银在原餐单收款。':'。确认后无需付款。')
-    const answer=await new Promise(resolve=>wx.showModal({title:'确认原菜品补款',content,success:resolve,fail:()=>resolve({confirm:false})}))
+    const answer=await new Promise(resolve=>(this.dialogs || wx).showModal({title:'确认原菜品补款',content,success:resolve,fail:()=>resolve({confirm:false})}))
     if(!answer.confirm || !this.currentVisit(visit)){this.setData({busy:false});return}
     try{
       await api.confirmTicketDining(id)

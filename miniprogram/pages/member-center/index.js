@@ -201,6 +201,7 @@ Page({
   },
 
   onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this)
     this._pageHidden = false; this.load() },
   onHide() { this._pageHidden = true; this.invalidateMemberLoad(); invalidateMemberActions(this); this.clearPrivateState(); this.closeMemberCodePreview() },
 
@@ -285,7 +286,7 @@ Page({
         claimCodeQrDataUrl: claim.claimCodeQrDataUrl || '',
         expiresText: expires,
       } })
-      wx.showToast({ title: '已生成核销码', icon: 'success' })
+      ;(this.dialogs || wx).showToast({ title: '已生成核销码', icon: 'success' })
     } catch (error) {
       if (!action.current()) return
       this.setData({ error: customerErrorMessage(error, '每日点心暂时无法申请') })
@@ -294,7 +295,7 @@ Page({
 
   closeDailySnackClaim() { this.setData({ dailySnackClaim: null }) },
 
-  openPoints() { wx.navigateTo({ url: '/pages/points/index' }) },
+  openPoints(event) { wx.navigateTo({ url: event?.currentTarget?.dataset?.tab === 'growth' ? '/pages/points/index?tab=growth' : '/pages/points/index' }) },
   openCoupons() { wx.navigateTo({ url: '/pages/profile-coupons/index' }) },
   backToProfile() { wx.switchTab({ url: '/pages/profile/index' }) },
 })

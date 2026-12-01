@@ -1,3 +1,8 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<import src="./localized.wxml"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page order-page" style="height: calc(100vh - {{customTabBarHeight || 50}}px)">
   <scroll-view scroll-y enhanced show-scrollbar="{{false}}" scroll-into-view="{{menuScrollTarget}}" class="order-scroll">
     <view class="order-scroll__content">
@@ -71,7 +76,8 @@
         <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedCategory === item.code}}" bindtap="selectCategory"><view wx:if="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
       </view>
       <view class="menu-filter-line">
-        <text wx:if="{{browseCatalogLoaded && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
+        <text wx:if="{{menuLoadingMore}}" class="menu-result-count" role="status">正在加载更多菜品</text>
+        <text wx:elif="{{browseCatalogLoaded && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
         <view class="search-box">
           <view class="menu-search-icon" aria-hidden="true"></view>
           <input value="{{searchText}}" aria-label="搜索菜品、门票或场次" placeholder="搜索菜品、门票或场次" confirm-type="search" bindinput="onSearchInput" />
@@ -118,7 +124,10 @@
         <navigator class="table-heading__account" url="/pages/account/index" aria-label="{{table.displayName}}，查看本桌账单">
           <text class="table-heading__number">{{table.displayName}}</text><text>本桌账单 ›</text>
         </navigator>
-        <button class="table-strip__service" bindtap="openStatus"><text class="table-strip__service-value">{{serviceSummary.label}}</text><text class="table-strip__service-link">查看进展 ›</text></button>
+        <block wx:if="{{serviceSummary.hasActiveTask}}">
+          <button class="table-strip__service" bindtap="openStatus"><text class="table-strip__service-value">{{serviceSummary.label}}</text><text class="table-strip__service-link">查看进展 ›</text></button>
+        </block>
+        <button wx:else class="table-strip__service" data-code="call" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><text class="table-strip__service-value">{{quickServiceBusy === 'call' ? '正在通知' : '呼叫服务员'}}</text></button>
         <button class="table-tools-toggle" aria-expanded="{{tableToolsExpanded}}" bindtap="toggleTableTools">{{tableToolsExpanded ? '收起' : '更多'}} {{tableToolsExpanded ? '⌃' : '⌄'}}</button>
       </view>
       <view class="tonight-live">
@@ -135,8 +144,9 @@
       </view>
     </view>
     <template wx:if="{{tableToolsExpanded && connectionState === 'active'}}" is="orderUtilities" data="{{busy, orderReady, cartSyncing, checkoutLocked, cartWritesFrozen}}" />
-    <view class="quick-service" aria-label="本桌快捷服务">
-      <button data-code="call" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{quickServiceBusy === 'call' ? '正在通知' : '呼叫服务员'}}</text></view></button>
+    <view wx:if="{{tableToolsExpanded}}" class="quick-service" aria-label="本桌快捷服务">
+      <button wx:if="{{serviceSummary.hasActiveTask}}" data-code="call" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{quickServiceBusy === 'call' ? '正在通知' : '呼叫服务员'}}</text></view></button>
+      <button wx:else bindtap="openStatus"><view class="quick-service__surface"><text>查看进展 ›</text></view></button>
       <button data-code="celebration" aria-label="生日或个性化需求" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{quickServiceBusy === 'celebration' ? '正在安排' : '生日/需求'}}</text></view></button>
       <button data-code="complaint" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{quickServiceBusy === 'complaint' ? '正在通知' : '投诉/不满意'}}</text></view></button>
     </view>
@@ -148,7 +158,8 @@
         <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedCategory === item.code}}" bindtap="selectCategory"><view wx:if="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
       </view>
       <view class="menu-filter-line">
-        <text wx:if="{{orderReady && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
+        <text wx:if="{{menuLoadingMore}}" class="menu-result-count" role="status">正在加载更多菜品</text>
+        <text wx:elif="{{orderReady && (selectedCategory !== ticketCategoryCode || (!ticketReadError && !ticketReading))}}" class="menu-result-count">{{selectedCategory === 'recommendation' ? '按本桌情况精选' : (visibleProducts.length + visibleTickets.length) + ' 款'}}</text>
         <view class="search-box">
           <view class="menu-search-icon" aria-hidden="true"></view>
           <input value="{{searchText}}" aria-label="搜索菜品、门票或场次" placeholder="搜索菜品、门票或场次" confirm-type="search" bindinput="onSearchInput" />
@@ -362,7 +373,9 @@
 
 <launch-popup />
 
-<template name="menuTicketCard">
+
+<!-- End default language -->
+</block><template name="menuTicketCard">
   <navigator class="product-row ticket-row" hover-class="product-row--pressed" url="/pages/table-tickets/index?id={{ticket.id}}" aria-label="{{ticket.name}}，{{ticket.price}}一桌，查看详情">
     <view class="product-media {{ticket.cover ? '' : 'ticket-cover-default'}}">
       <image wx:if="{{ticket.cover}}" src="{{ticket.cover}}" mode="aspectFill" lazy-load data-id="{{ticket.id}}" data-cover="{{ticket.cover}}" binderror="ticketCoverFailed" />

@@ -29,6 +29,7 @@ Page({
     }
   },
   onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this)
     this.visible = true
     this.setData({ notice: '', hasTable: Boolean(getTableSession().tableToken), canGoToOrder: Boolean(this.data.canGoToOrder && this.orderOwner === commandIdentityScope() && this.orderScope === getTableSession().cartScope && this.orderToken === getTableSession().tableToken) })
     const app = typeof getApp === 'function' ? getApp() : null
@@ -190,7 +191,7 @@ Page({
       const sameVisit = () => current() && this.visible !== false && table.tableToken === getTableSession().tableToken
         && table.scanNonce === getTableSession().scanNonce && table.cartScope === getTableSession().cartScope
       const coupon = this.data.coupons.find(row => row.id === id) || this.data.offer.existingCoupon
-      const answer = await new Promise((success, fail) => wx.showModal({
+      const answer = await new Promise((success, fail) => (this.dialogs || wx).showModal({
         title: '确认用券桌号', content: (coupon.title || '本张优惠券') + ' · ' + connected.table.code + ' 桌',
         confirmText: '确认使用', cancelText: '暂不使用', success, fail,
       }))

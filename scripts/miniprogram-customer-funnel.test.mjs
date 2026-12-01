@@ -175,14 +175,13 @@ for(const platform of ['miniprogram','alipay-miniprogram'])test(`${platform}: st
   assert.equal(stopped.feeAmountMinor,2000)
 })
 
-test('home offers menu browsing and an explicit opt-in membership invitation', async () => {
+test('home offers an explicit opt-in membership invitation', async () => {
   const [homeView, homeLogic, configSource] = await Promise.all([
     read('miniprogram/pages/home/index.wxml'),
     read('miniprogram/pages/home/index.js'),
     read('miniprogram/config/index.js'),
   ])
 
-  assert.match(homeView, /data-url="\/pages\/order\/index" bindtap="openTab"/)
   assert.match(homeView, /欢迎加入 M-BOX/)
   assert.doesNotMatch(homeView, /了解权益并阅读条款/)
   assert.match(homeView, /我已阅读并同意/)
@@ -207,18 +206,20 @@ test('home offers menu browsing and an explicit opt-in membership invitation', a
   assert.match(configSource, /membershipInviteCooldownHours:\s*24/)
 })
 
-test('home menu entry stays a compact full-width horizontal control', async () => {
-  const [homeView, homeStyle] = await Promise.all([
-    read('miniprogram/pages/home/index.wxml'),
-    read('miniprogram/pages/home/index.wxss'),
-  ])
-
-  assert.match(homeView, /<view class="primary-experience"[^>]*hover-class="button-hover"[^>]*aria-role="button"/)
-  assert.match(homeView, /class="primary-experience__body"/)
-  assert.match(homeStyle, /\.primary-experience\s*\{[^}]*width:\s*100%[^}]*min-width:\s*100%[^}]*max-width:\s*100%[^}]*min-height:\s*136rpx[^}]*box-sizing:\s*border-box[^}]*border-radius:\s*22rpx/)
-  assert.match(homeStyle, /\.primary-experience__body\s*\{[^}]*flex:\s*1/)
-  assert.match(homeStyle, /\.primary-experience__title\s*\{[^}]*white-space:\s*nowrap/)
-  assert.doesNotMatch(homeStyle, /\.primary-experience\s*\{[^}]*min-height:\s*218rpx/)
+test('home has one language picker and ordering remains reachable from the tab bar', async () => {
+  const app = JSON.parse(await read('miniprogram/app.json'))
+  assert.ok(app.tabBar.list.some(tab => tab.pagePath === 'pages/order/index'))
+  for (const route of app.pages) {
+    const view = await read('miniprogram/' + route + '.wxml')
+    assert.equal((view.match(/<language-picker\b/g) || []).length, route === 'pages/home/index' ? 1 : 0)
+    if (route === 'pages/home/index') {
+      assert.doesNotMatch(view, /home-browse-menu|primary-experience/)
+      const orderEntries = view.match(/<button\b[^>]*data-url="\/pages\/order\/index"[^>]*>/g) || []
+      assert.equal(orderEntries.length, 1)
+      assert.match(orderEntries[0], /wx:if="{{visitState === 'active'}}"/)
+      assert.match(orderEntries[0], /bindtap="openTab"/)
+    }
+  }
 })
 
 test('membership consent stays unchecked and phone authorization appears only after the customer checks it', async () => {
@@ -819,10 +820,9 @@ test('customers can browse a read-only menu before scanning, but the browse view
   assert.match(browseView, /bindtap="scanTable"/)
   assert.equal((browseView.match(/bindtap="scanTable"/g) || []).length, 1)
   assert.doesNotMatch(browseView, /已到店，扫描桌码开始点单/)
-  assert.doesNotMatch(browseView, /bindtap="addProduct"/)
+  assert.doesNotMatch(browseView, /(?:bind|catch)tap="addProduct"/)
   assert.match(orderLogic, /const \{ publicImageUrl \} = require\('\.\.\/\.\.\/utils\/media'\)/)
   assert.match(orderLogic, /imageUrl: publicImageUrl\(item\.imageUrl, undefined, apiBaseUrl\)/)
-  assert.match(orderLogic, /function menuProducts\(items\)/)
   assert.match(orderLogic, /if \(connected\.status === 'waiting_for_table'\)[\s\S]*?await this\.loadBrowseData\('', waitingView, request\)/)
   assert.match(orderLogic, /connectionMessage: '请联系服务人员开台。开台后可直接下单。'/)
   assert.doesNotMatch(orderLogic, /includeUnavailable/)
@@ -1031,7 +1031,7 @@ test('customer-only reservations stay executable, performances use the public sc
   assert.match(reservationLogic, /EXECUTABLE_RESERVATION_STATUSES/)
   assert.match(reservationLogic, /\['pending', 'confirmed'\]/)
   assert.match(reservationLogic, /cancelCustomerReservation/)
-  assert.match(reservationLogic, /wx\.showModal/)
+  assert.match(reservationLogic, /\(this\.dialogs \|\| wx\)\.showModal/)
   assert.match(reservationView, /bindtap="cancelReservation"/)
   assert.match(reservationView, /取消预约/)
   assert.match(miniApi, /async function cancelCustomerReservation/)

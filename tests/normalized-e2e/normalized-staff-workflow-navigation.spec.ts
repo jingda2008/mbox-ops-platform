@@ -23,11 +23,14 @@ test('table primary actions, more actions and return navigation preserve the lis
     const response = await route.fetch()
     const body = await response.json()
     const table = (body.data as StaffOperationsData).tables.find(table => table.code === 'W1')
-    if (table?.activeSession) table.activeSession.unpaidOrderCount = Math.max(1, table.activeSession.unpaidOrderCount)
+    if (table?.activeSession) {
+      table.activeSession.unpaidOrderCount = Math.max(1, table.activeSession.unpaidOrderCount)
+      table.activeSession.financialState = 'payment_exception'
+    }
     await route.fulfill({ response, json: body })
   })
   await page.getByRole('button', { name: '现场', exact: true }).first().click()
-  await expect(page.locator('.staff-table-financial-alert')).toContainText('待收款')
+  await expect(page.locator('.staff-table-financial-alert')).toContainText('支付异常')
   await page.getByRole('group', { name: '桌台显示范围' }).getByRole('button', { name: /^全部/ }).click()
   await page.getByLabel('搜索桌号或区域').fill('W1')
   await page.locator('.staff-table-tile').first().click()

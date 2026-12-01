@@ -1,4 +1,4 @@
-<view class="state state--{{type}} {{type === 'empty' && !actionText ? 'state--quiet' : ''}}" role="status">
+<view class="state {{!actionText && !message && type === 'loading' ? 'state--inline-loading' : ''}} state--{{type}} {{type === 'empty' && !actionText ? 'state--quiet' : ''}}" role="status">
   <view wx:if="{{type !== 'empty' || actionText}}" class="state__mark" aria-hidden="true">{{type === 'loading' ? '···' : type === 'error' ? '!' : '—'}}</view>
   <text class="state__title">{{title}}</text>
   <text wx:if="{{message}}" class="state__message">{{message}}</text>

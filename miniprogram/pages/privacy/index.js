@@ -47,7 +47,9 @@ Page({
     policyEffectiveLabel: '', policyMessage: '',
   },
 
-  onShow() { this.loadPrivacyPolicy() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.loadPrivacyPolicy() },
   onHide() { this.policyReadGeneration = (this.policyReadGeneration || 0) + 1; this.invalidateContacts() },
   onUnload() { this.policyReadGeneration = (this.policyReadGeneration || 0) + 1; this.invalidateContacts() },
   invalidateContacts() {
@@ -133,7 +135,7 @@ Page({
     if (!publicId) return
     const scope = this.contactScope || 0
     this.setData({ contactBusy: publicId })
-    const confirmed = await new Promise((resolve) => wx.showModal({
+    const confirmed = await new Promise((resolve) => (this.dialogs || wx).showModal({
       title: '停用验证手机号', content: '停用后不能用它继续找回或合并会员；订单和必要审计记录不会被删除。',
       confirmText: '确认停用', success: (result) => resolve(result.confirm), fail: () => resolve(false),
     }))

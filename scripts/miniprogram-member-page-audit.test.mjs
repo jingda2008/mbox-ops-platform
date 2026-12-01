@@ -176,3 +176,27 @@ test('declining profile enrollment keeps the guest profile available after closi
   assert.equal(page.data.loginError, '')
   assert.equal(page.data.membership, null)
 })
+
+test('only completed and fully paid delivery history folds by original order', async () => {
+  const delivered = { name: '青瓜金汤力', status: 'delivered', quantity: 2 }
+  const settled = { status: 'completed', paymentStatus: 'paid', paymentAccess: 'not_required', payableAmountMinor: 0, items: [delivered] }
+  const raw = [
+    { ...settled, publicId: 'settled', canRevokeCallContact: true },
+    { ...settled, publicId: 'due', paymentStatus: 'pending' },
+    { ...settled, publicId: 'review', settlementReviewRequired: true },
+    { ...settled, publicId: 'unknown', payableAmountMinor: null },
+    { ...settled, publicId: 'delivering', items: [{ ...delivered, status: 'ready' }] },
+  ]
+  const { page } = pageFixture('account', { getCustomerOrderHistory: async () => raw })
+  page.historyMode = true
+  page.data.historyMode = true
+  await page.loadData()
+  assert.deepEqual(Array.from(page.data.orders, order => order.foldable), [true, false, false, false, false])
+  assert.equal(page.data.orders[0].productSummary, '青瓜金汤力 ×2')
+  assert.equal(page.data.orders[0].canRevokeCallContact, true)
+  page.toggleHistoryDetails(event({ id: 'settled' }))
+  page.toggleHistoryDetails(event({ id: 'review' }))
+  assert.equal(page.data.expandedHistoryId, 'settled')
+  page.toggleHistoryDetails(event({ id: 'settled' }))
+  assert.equal(page.data.expandedHistoryId, '')
+})

@@ -8,11 +8,6 @@
 .normalized-member-identity { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 24px 16px 20px; color: #f8f5ea; background: #18241d; }
 .normalized-member-identity p, .normalized-member-identity span { margin: 0; color: #cad0c7; font-size: 12px; }
 .normalized-member-identity h1 { margin: 5px 0 8px; font-size: 28px; letter-spacing: 0; }
-.normalized-member-summary { display: grid; grid-template-columns: 1fr 1fr; margin: -1px 12px 0; border: 1px solid #d7dbd4; background: #fff; }
-.normalized-member-summary div { min-height: 68px; display: grid; place-items: center; align-content: center; gap: 2px; }
-.normalized-member-summary div + div { border-left: 1px solid #e0e3de; }
-.normalized-member-summary strong { font-size: 20px; }
-.normalized-member-summary span { color: #6d756d; font-size: 11px; }
 .normalized-member-identity > div { min-width: 0; overflow-wrap: anywhere; }
 .normalized-member-identity a { display: inline-flex; min-height: 44px; align-items: center; gap: 6px; padding: 0 12px; border: 1px solid #749181; border-radius: 22px; color: #fff8e9; text-decoration: none; font-size: 13px; }
 .normalized-member-tags { margin: 12px; padding: 11px 12px; border: 1px solid #d4d9d2; border-radius: 7px; background: #fff; }
@@ -44,7 +39,6 @@
 @media (min-width: 720px) {
   .normalized-member { width: min(calc(100% - 48px), 840px); margin: 0 auto; box-shadow: 0 0 28px rgb(22 30 24 / 10%); }
   .normalized-member-identity { padding: 32px 28px 26px; }
-  .normalized-member-summary { margin-inline: 24px; }
   .normalized-member-tags, .normalized-member-operation { margin-inline: 24px; }
   .normalized-member-benefits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 20px 24px 12px; }
   .normalized-member-benefits > header, .normalized-member-empty { grid-column: 1 / -1; }
@@ -62,3 +56,5 @@
 
 .member-gate-title { display: flex; gap: 9px; align-items: center; justify-content: center; color: #244432; }
 .member-gate-title img { border-radius: 50%; }
+
+.normalized-member-benefits .normalized-member-count { margin-left: auto; color: #375941; font-size: 14px; font-weight: 600; }

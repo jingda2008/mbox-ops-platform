@@ -361,7 +361,7 @@ export function CatalogManagementPanel({
     setRecipeState('loading')
     try {
       const [dashboardResponse, recipeResponse] = await Promise.all([
-        api.getEndpoint<{ data: unknown }>('/api/inventory'),
+        api.getEndpoint<{ data: unknown }>('/api/inventory?view=recipe-items'),
         api.getEndpoint<{ data: unknown }>(`/api/inventory/products/${productId}/recipe`),
       ])
       const items = readInventoryItems(dashboardResponse.data)

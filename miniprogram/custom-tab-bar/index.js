@@ -18,6 +18,12 @@ Component({
       const info = typeof wx.getWindowInfo === 'function' ? wx.getWindowInfo() : null
       const inset = info && info.safeArea && Number(info.screenHeight) - Number(info.safeArea.bottom)
       const safeBottom = Number.isFinite(inset) && inset >= 0 && inset <= 80 ? inset : 0
+      const language = typeof getApp === 'function' && getApp()?.language
+      const code = language ? language.current() : 'zh'
+      if (code !== (this.languageCode || 'zh')) {
+        this.languageCode = code
+        this.setData({ tabs: tabs.map(tab => ({ ...tab, text: language.text(tab.text) })) })
+      }
       this.setData({ safeBottom })
       if (page && typeof page.setData === 'function') page.setData({ customTabBarHeight: 50 + safeBottom })
       const route = path || '/' + (page || {}).route

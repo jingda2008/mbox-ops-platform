@@ -2,16 +2,17 @@ import {carryoverDebtSql} from './carryover-debt.js'
 import { orderCollectionDueSql } from './order-collection-sql.js'
 
 /**
- * Tenant/store are $1/$2. Keep all dates for debt and exceptions unless the
- * history reader has already proved which order IDs fill the page ($17).
- * All successful refunds form an upper bound (including compensation). Only a
- * proven zero skips the collection authority; positive candidates still use it
- * for settlement exceptions, return allocations and persistent recollection.
+ * Tenant/store are $1/$2. A lookup may restrict facts to the complete matching
+ * order set, or a proven first history page ($17). Neither introduces a date cutoff.
+ * Ordinary unadjusted sales use the invoice minus captured receipts. Exceptional
+ * orders retain the collection authority, including refund-purpose and carryover rules.
  * Materialize once so filtering, sorting and totals cannot repeat that work.
  */
-export function orderCollectionBalancesForHistoryPage(pageOnly: boolean) {
-  const factScope = pageOnly ? 'AND order_id=ANY($17::uuid[])' : ''
-  const orderScope = pageOnly ? 'AND o.id=ANY($17::uuid[])' : ''
+export function orderCollectionBalancesSql(scope: 'store' | 'historyPage' | 'lookup') {
+  const scopeFilter = scope === 'historyPage' ? '=ANY($17::uuid[])'
+    : scope === 'lookup' ? ' IN (SELECT id FROM lookup_orders)' : ''
+  const factScope = scopeFilter ? 'AND order_id' + scopeFilter : ''
+  const orderScope = scopeFilter ? 'AND o.id' + scopeFilter : ''
   return `
   collection_receipts AS (
     SELECT order_id,sum(amount_minor) amount FROM mbox.order_payment_facts
@@ -37,7 +38,11 @@ export function orderCollectionBalancesForHistoryPage(pageOnly: boolean) {
       CASE WHEN revised.order_id IS NOT NULL OR debt.order_id IS NOT NULL THEN ${orderCollectionDueSql('o')} WHEN (CASE WHEN o.status='cancelled' THEN COALESCE(d.amount,0)
         ELSE o.total_amount_minor-COALESCE(a.amount,0) END)
         -COALESCE(p.amount,0)+COALESCE(r.amount,0)>0
-        THEN ${orderCollectionDueSql('o')} ELSE 0 END AS amount
+        THEN CASE WHEN o.status<>'cancelled' AND a.order_id IS NULL AND r.order_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM mbox.order_settlement_exception_events e
+            WHERE (e.tenant_id,e.store_id,e.order_id)=(o.tenant_id,o.store_id,o.id))
+          THEN (o.total_amount_minor-COALESCE(p.amount,0))::bigint
+          ELSE ${orderCollectionDueSql('o')} END ELSE 0 END AS amount
     FROM mbox.orders o
     LEFT JOIN revised_orders revised ON revised.order_id=o.id
     LEFT JOIN collection_receipts p ON p.order_id=o.id
@@ -49,7 +54,7 @@ export function orderCollectionBalancesForHistoryPage(pageOnly: boolean) {
   )`
 }
 
-export const orderCollectionBalancesCtesSql = orderCollectionBalancesForHistoryPage(false)
+export const orderCollectionBalancesCtesSql = orderCollectionBalancesSql('store')
 
 /** The order alias must read from collection_balances, preserving its scope. */
 export function bulkOrderNeedsCollectionSql(order: string): string {

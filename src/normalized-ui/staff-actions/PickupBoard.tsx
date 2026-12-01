@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
+import {type ReactNode,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {requiresStaffLogin} from './staff-session-error'
 import {useScreenViewport} from './use-screen-viewport'
 import {ScreenFullscreenButton} from './ScreenFullscreenButton'
@@ -11,12 +11,12 @@ import {adjustPickupAmount,pickupDraft,pickupDraftCount,pickupDraftCurrent,picku
   PICKUP_PAGE_SIZE,PICKUP_REPEAT_GUARD_MS,type PickupDraft,type PickupLine,type PickupTable} from './pickup-board-state'
 import './pickup-board.css'
 
-export interface PickupBoardProps {staffSessionId:string;api?:PickupApiPort;canViewOriginalTasks?:boolean;onExit?:()=>void;onLoginRequired?:()=>void}
+export interface PickupBoardProps {moreActions?:ReactNode;staffSessionId:string;api?:PickupApiPort;canViewOriginalTasks?:boolean;onExit?:()=>void;onLoginRequired?:()=>void}
 const clock=(value:string)=>new Date(value).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
 const errorText=(error:unknown)=>error instanceof Error?error.message:'更新未完成，请核对原取餐操作'
 const hint=(message:string|null)=>staffErrorMessage(message,'已有后续变化，请联系值班经理核对',409)
 
-export function PickupBoard({staffSessionId,api:suppliedApi,canViewOriginalTasks=false,onExit,onLoginRequired}:PickupBoardProps){
+export function PickupBoard({moreActions,staffSessionId,api:suppliedApi,canViewOriginalTasks=false,onExit,onLoginRequired}:PickupBoardProps){
   const viewport=useScreenViewport()
   const api=useMemo(()=>suppliedApi??new PickupApi({staffSessionId}),[suppliedApi,staffSessionId])
   const [data,setData]=useState<PickupBoardData|null>(null),[stale,setStale]=useState(true),[busy,setBusy]=useState(false)
@@ -118,7 +118,7 @@ export function PickupBoard({staffSessionId,api:suppliedApi,canViewOriginalTasks
       <button type="button" aria-pressed={mode==='activity'} disabled={busy} onClick={()=>{setMode('activity');setDraft(null);setUndo(null)}}>活动餐号 {activityCount}份</button>
       <button type="button" aria-pressed={mode==='history'} disabled={busy} onClick={()=>{setMode('history');setDraft(null);setUndo(null)}}>取走记录</button>
       <button type="button" aria-pressed={mode==='settings'} disabled={busy} onClick={()=>{setMode('settings');setDraft(null);setUndo(null);setDeviceLabel(data?.device?.label??'吧台取餐屏')}}>设置</button>
-    </nav><span className="pickup-connection">{!online?'连接中断':stale?'待更新':busy?'核对中':'已更新'}</span><ScreenFullscreenButton/>{onExit&&<button type="button" onClick={onExit}>返回出品</button>}</header>
+    </nav><span className="pickup-connection">{!online?'连接中断':stale?'待更新':busy?'核对中':'已更新'}</span><ScreenFullscreenButton/>{moreActions}{onExit&&<button type="button" onClick={onExit}>返回出品</button>}</header>
     <div className={`pickup-notice ${stale||recovery.error?'is-warning':''} ${!stale&&!busy&&!unresolved&&!loginRequired&&!recent&&message==='核对实物后确认取走，送达同步完成'?'is-idle':''}`} data-action-reveal="off" role="status" aria-live="polite">
       <span>{busy?'正在核对原操作，请勿重复确认':recovery.error??(recovery.attempt?'有原操作结果待核对，请恢复后继续':recovery.previousAttempt?'本设备上次登录有取餐结果待核对':message)}</span>
       {recovery.attempt&&!recovery.error&&<button type="button" disabled={busy||!online||guard} onClick={()=>void submit()}>恢复原操作</button>}

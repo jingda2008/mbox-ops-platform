@@ -9,7 +9,7 @@ export function OrderCenterPanel({api,onLoginRequired,printEmployeeId,inventoryE
   useEffect(()=>{
     let active=true
     setError('')
-    void api.getEndpoint<{data:OperatingHistory}>('/api/operations/history').then(response=>{
+    void api.getEndpoint<{data:OperatingHistory}>('/api/operations/history?view=orders').then(response=>{
       if(active)setInitial(response.data)
     }).catch(reason=>{
       if(!active)return

@@ -87,6 +87,8 @@ for (const width of [320, 390, 1280]) test(`printer recovery is isolated and rea
   await page.screenshot({path:testInfo.outputPath('operating-history.png'),fullPage:true})
   const beforePreview=page.waitForResponse(response=>response.url().endsWith('/report-preview'))
   await page.goto('/staff/orders')
+  await expect(page.getByRole('region',{name:'扎账打印内容'})).toBeHidden()
+  await page.getByText('全店资金与扎账打印',{exact:true}).click()
   expect((await beforePreview).status()).toBe(200)
   const preview=page.getByRole('region',{name:'扎账打印内容'})
   await expect(preview.getByRole('combobox',{name:'打印内容',exact:true})).toHaveValue('summary')
@@ -136,9 +138,12 @@ for (const width of [320, 390, 1280]) test(`printer recovery is isolated and rea
   await historyDay.getByRole('button',{name:'上一营业日'}).click()
   const previousData=(await previousDay).json();const selectedDate=(await previousData).data.businessDate
   await expect(page.getByRole('button',{name:'查找订单',exact:true})).toBeEnabled()
-  await page.setViewportSize({width,height:width < 760 ? 480 : 800})
-  await page.evaluate(()=>window.scrollTo({top:240,behavior:'instant'}))
-  await expect.poll(()=>page.evaluate(()=>window.scrollY)).toBeGreaterThan(150)
+  // Use a short viewport so even a day with no orders has room to test scroll restoration.
+  await page.setViewportSize({width,height:480})
+  const scrollTarget=await page.evaluate(()=>Math.min(240, document.documentElement.scrollHeight - innerHeight))
+  expect(scrollTarget).toBeGreaterThan(40)
+  await page.evaluate(top=>window.scrollTo({top,behavior:'instant'}), scrollTarget)
+  await expect.poll(()=>page.evaluate(()=>window.scrollY)).toBeCloseTo(scrollTarget,0)
   // Layout/scroll anchoring can still move the page before navigation commits.
   // Independently observe the same pagehide instant the product must persist.
   const departureKey='test:print-recovery:pagehide'
@@ -150,7 +155,7 @@ for (const width of [320, 390, 1280]) test(`printer recovery is isolated and rea
   const {departure,savedPositions}=await page.evaluate(key=>({departure:sessionStorage.getItem(key),savedPositions:Object.fromEntries(Object.entries(sessionStorage).filter(([name])=>name.endsWith(':position')))}),departureKey)
   expect(departure).toMatch(/^\d+$/)
   const rememberedScroll=Number(departure)
-  expect(rememberedScroll).toBeGreaterThan(150)
+  expect(rememberedScroll).toBeGreaterThan(40)
   expect(Object.values(savedPositions),JSON.stringify(savedPositions)).toContain(String(rememberedScroll))
   await page.goto('/staff/orders')
   await expect(page.getByRole('navigation',{name:'常用营业日'})).toContainText(selectedDate)

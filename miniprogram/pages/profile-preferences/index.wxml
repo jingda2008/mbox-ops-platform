@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page preferences-page">
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取偏好" />
   <block wx:else>
@@ -63,3 +67,6 @@
     <button class="save-button" loading="{{saving}}" disabled="{{saving || loading || !profile}}" bindtap="save">确定保存</button>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

@@ -63,12 +63,13 @@ export async function readOperatingDashboard(tx: ScopedTransaction, period: stri
     if(row.kind==='refund')bucket.actualNetReceiptsMinor-=row.amountMinor??0
     if(row.missingCount)bucket.provisional=true
   }
-  const filtered=sourceRowsForDisplay(rows).filter(r=>(r.kind!=='cost'||filter.includeCostDetails===true)&&(!filter.kind||r.kind===filter.kind)&&(!filter.category||r.category===filter.category))
+  const displayRows=sourceRowsForDisplay(rows)
+  const filtered=displayRows.filter(r=>(r.kind!=='cost'||filter.includeCostDetails===true)&&(!filter.kind||r.kind===filter.kind)&&(!filter.category||r.category===filter.category))
   const page=filter.page??0,pageSize=50
   return {
     dashboard:{incomeMinor,totalCostMinor,operatingProfitMinor:money(incomeMinor-totalCostMinor),actualReceiptsMinor,successfulRefundsMinor,
       actualNetReceiptsMinor:money(actualReceiptsMinor-successfulRefundsMinor),periodOutstandingMinor:money(periodOutstandingMinor),currentAllOutstandingMinor:money(currentAllOutstandingMinor),validOrderCount,paidOrderCount},
-    trend:[...trend.values()],incomeBreakdown:breakdown(rows,'income'),costBreakdown:breakdown(rows,'cost'),
+    trend:[...trend.values()],incomeBreakdown:breakdown(displayRows,'income'),costBreakdown:breakdown(displayRows,'cost'),
     coverage:['普通订单及合并支付','活动报名、加餐和单点按各自购买记录归属','按已入账数据计算；未录费用无法量化','历史成本不按当前成本回填；未知调整保留为待核对'],
     currentBusinessDate:range.currentBusinessDate,effectiveEndDate:range.endDate,requestedEndDate:range.requestedEndDate,incomeBasis:'purchase_business_date',
     missingSaleMovementCostCount:stockCoverage.rows[0]!.missing,
@@ -78,7 +79,7 @@ export async function readOperatingDashboard(tx: ScopedTransaction, period: stri
     sources:{rows:filtered.slice(page*pageSize,(page+1)*pageSize),page,pageSize,total:filtered.length,hasMore:(page+1)*pageSize<filtered.length},
   }
 }
-const labels:Record<string,string>={ordinary_order:'普通订单',admission_package:'活动报名套餐',meal_package:'活动加餐套餐',single_dish:'活动单点',legacy_activity:'旧活动报名',unassigned:'归属待核对',goods:'普通订单商品成本',activity_goods:'活动商品成本',provider_fee:'支付手续费',inventory_loss:'独立库存损耗',activity_remake:'活动补做成本',rent:'租金',personnel:'人工',operating_labor:'临时用工',utilities:'水电',marketing:'营销',miscellaneous:'其他费用',performer:'演出人员',band:'乐队'}
+const labels:Record<string,string>={manual_income:'财务补录收入',manual_cost:'财务补录成本',ordinary_order:'普通订单',admission_package:'活动报名套餐',meal_package:'活动加餐套餐',single_dish:'活动单点',legacy_activity:'旧活动报名',unassigned:'归属待核对',goods:'普通订单商品成本',activity_goods:'活动商品成本',provider_fee:'支付手续费',inventory_loss:'独立库存损耗',activity_remake:'活动补做成本',rent:'租金',personnel:'人工',operating_labor:'临时用工',utilities:'水电',marketing:'营销',miscellaneous:'其他费用',performer:'演出人员',band:'乐队'}
 function sourceRowsForDisplay(rows:OperatingDashboardSource[]):OperatingDashboardSource[] {
   const combined=new Map<string,OperatingDashboardSource>()
   for(const source of rows){
@@ -97,7 +98,8 @@ function sourceRowsForDisplay(rows:OperatingDashboardSource[]):OperatingDashboar
 }
 function breakdown(rows:OperatingDashboardSource[],kind:'income'|'cost'):OperatingDashboardBreakdown[]{
   const groups=new Map<string,OperatingDashboardBreakdown>()
-  for(const row of sourceRowsForDisplay(rows).filter(r=>r.kind===kind)) {
+  for(const row of rows) {
+    if(row.kind!==kind)continue
     const group=groups.get(row.category)??{code:row.category,label:labels[row.category]??row.category,amountMinor:0,count:0,missingCount:0}
     group.amountMinor=money(group.amountMinor+(row.amountMinor??0));group.count++;group.missingCount+=row.missingCount;groups.set(row.category,group)
   }
@@ -155,6 +157,12 @@ const sourceCtes = `
         CASE WHEN entry_type='refund' THEN '成功退款归原购买日' ELSE '已收款归原购买日' END label,
         purchase_date business_date,occurred_at,amount,original_amount,0 missing
         FROM money_sources WHERE entry_type IN('payment','refund') AND purchase_date BETWEEN $3::date AND $4::date
+      UNION ALL
+      SELECT e.id::text,p.kind,'manual_'||p.kind,'finance_manual',e.id::text,p.name,
+        e.business_date,e.created_at,e.amount_minor,e.amount_minor,0
+        FROM mbox.finance_manual_entries e JOIN mbox.finance_manual_projects p
+          ON (p.tenant_id,p.store_id,p.id)=(e.tenant_id,e.store_id,e.project_id)
+        WHERE e.tenant_id=$1 AND e.store_id=$2 AND $5='CNY' AND e.business_date BETWEEN $3::date AND $4::date
       UNION ALL
       SELECT id,'income','unassigned',source_type,public_id,'缺少原购买归属或调整分类',NULL,occurred_at,NULL,original_amount,1
         FROM money_sources WHERE (purchase_date IS NULL OR entry_type='adjustment')

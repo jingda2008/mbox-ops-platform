@@ -40,7 +40,7 @@ html { min-width: 320px; min-height: 100%; background: var(--mbox-canvas); }
 body { min-width: 320px; min-height: 100%; margin: 0; }
 button, input, textarea, select { font: inherit; letter-spacing: 0; }
 button { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible {
   outline: 3px solid rgb(22 120 82 / 26%);
   outline-offset: 2px;
 }

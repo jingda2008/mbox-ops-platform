@@ -109,61 +109,6 @@
   font-size: 23rpx;
   line-height: 86rpx;
 }
-.primary-experience {
-  display: flex;
-  width: 100%;
-  min-width: 100%;
-  max-width: 100%;
-  min-height: 136rpx;
-  margin: 0;
-  padding: 20rpx 22rpx 20rpx 26rpx;
-  box-sizing: border-box;
-  align-items: center;
-  justify-content: space-between;
-  border: 0;
-  border-radius: 22rpx;
-  background: linear-gradient(135deg, #315d46, #214735 72%, #1a3528);
-  color: #fff;
-  text-align: left;
-  box-shadow: 0 10rpx 24rpx rgba(25, 70, 49, 0.12);
-  gap: 22rpx;
-}
-.primary-experience text {
-  display: block;
-}
-.primary-experience__body {
-  min-width: 0;
-  flex: 1;
-}
-.primary-experience__title {
-  overflow: hidden;
-  margin-top: 4rpx;
-  font-family: "Songti SC", "STSong", serif;
-  font-size: 33rpx;
-  font-weight: 600;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.primary-experience__copy {
-  margin-top: 5rpx;
-  color: rgba(255, 255, 255, .74);
-  font-size: 19rpx;
-}
-.primary-experience__arrow {
-  display: flex;
-  width: 62rpx;
-  height: 62rpx;
-  flex: 0 0 62rpx;
-  align-items: center;
-  justify-content: center;
-  border: 1rpx solid rgba(212, 178, 125, .48);
-  border-radius: 50%;
-  background: rgba(13, 38, 26, .28);
-  color: #ddb978;
-  font-size: 36rpx;
-  line-height: 1;
-}
 .reservation-experience {
   margin-top: 0;
   background: linear-gradient(145deg, #4a2c26, #211817);
@@ -821,6 +766,10 @@
 .home-hero .hero-content { margin-top: 26rpx; max-width: none; }
 .home-arrival { display: flex; align-items: center; justify-content: space-between; gap: 18rpx; }
 .home-arrival .hero-title { min-width: 0; overflow-wrap: anywhere; }
-.home-browse-menu { display: flex; min-height: 44px; align-items: center; flex: none; padding: 0 18rpx; border: 1rpx solid #8c997d; border-radius: 16rpx; color: #f7e8c4; font-size: 24rpx; }
 .home-calendar-link { display: flex; min-height: 44px; margin: 18rpx 0; padding: 12rpx 20rpx; align-items: center; justify-content: space-between; gap: 12rpx; border: 1rpx solid #dbd8cb; border-radius: 16rpx; background: #fffdf7; color: #3c5142; font-size: 24rpx; }
 .home-calendar-link text:last-child { flex: none; color: #375d46; }
+
+.home-arrival { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8rpx 18rpx; }
+.home-arrival .hero-title { min-width: 0; overflow-wrap: anywhere; }
+.home-arrival button.home-table-order { display: flex; width: auto; min-height: 44px; margin: 0; padding: 6rpx 22rpx; align-items: center; justify-content: center; border: 1rpx solid #dcd8bd; border-radius: 16rpx; background: #f9f4df; color: #234934; font-size: 26rpx; line-height: 1.4; font-weight: 650; }
+.home-table-order::after { border: 0; }

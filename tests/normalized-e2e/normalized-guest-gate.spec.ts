@@ -54,6 +54,12 @@ test('legacy W01 QR hint accepts verified W1 and waiting state is compact, self-
   expect(dimensions.gateBottom).toBeLessThan(dimensions.viewportHeight)
 })
 
+test('visitors without a table can browse the public menu', async ({ page }) => {
+  await page.goto('/guest')
+  await expect(page.getByRole('link', { name: '先看菜单' })).toHaveAttribute('href', 'https://www.shmbox.com/zh/menu/')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
 test('invalid unsigned entry gives one precise recovery instruction and no ineffective retry', async ({ page }) => {
   await page.goto('/guest?table=W1')
 

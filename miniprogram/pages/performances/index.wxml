@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page performances-page">
   <picker mode="date" fields="month" value="{{monthValue}}" start="{{minimumMonth}}" bindchange="onDateChange">
     <view class="date-picker-card">
@@ -36,3 +40,6 @@
   </block>
   <text wx:if="{{schedules.length}}" class="schedule-note">演出安排可能调整，以当晚现场为准。</text>
 </view>
+
+<!-- End default language -->
+</block>

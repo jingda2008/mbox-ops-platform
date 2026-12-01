@@ -212,7 +212,13 @@ test('home has one language picker and ordering remains reachable from the tab b
   for (const route of app.pages) {
     const view = await read('miniprogram/' + route + '.wxml')
     assert.equal((view.match(/<language-picker\b/g) || []).length, route === 'pages/home/index' ? 1 : 0)
-    if (route === 'pages/home/index') assert.doesNotMatch(view, /home-browse-menu|primary-experience|data-url="\/pages\/order\/index"/)
+    if (route === 'pages/home/index') {
+      assert.doesNotMatch(view, /home-browse-menu|primary-experience/)
+      const orderEntries = view.match(/<button\b[^>]*data-url="\/pages\/order\/index"[^>]*>/g) || []
+      assert.equal(orderEntries.length, 1)
+      assert.match(orderEntries[0], /wx:if="{{visitState === 'active'}}"/)
+      assert.match(orderEntries[0], /bindtap="openTab"/)
+    }
   }
 })
 

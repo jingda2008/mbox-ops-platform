@@ -37,6 +37,8 @@ def binding(s, path):
             name = v + ".name"
             return "{{i.menuName(" + name + ", " + key + ", uiProducts[" + key + "], uiNames[" + name + "], uiLabels[" + name + "])}}"
         return "{{i.product(uiProducts, uiNames, uiLabels, " + v + ")}}"
+    if path.parent.name == "status" and e == "item.detail":
+        return "{{" + lookup(e, fast) + "}}"
     if e == "product.componentsText":
         return "{{i.parts(uiProducts, uiNames, uiLabels, product.components, product.componentsText)}}"
     if e == "item.productName":

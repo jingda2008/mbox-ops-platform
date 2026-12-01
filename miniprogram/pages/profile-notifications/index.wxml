@@ -7,7 +7,7 @@
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取提醒设置" />
   <block wx:else>
     <view wx:if="{{error}}" class="error-banner">{{error}}<button class="secondary-button" bindtap="load">重新读取提醒设置</button></view>
-    <view class="notice-card">
+    <view wx:if="{{official}}" class="notice-card">
       <view class="notice-setting">
         <text class="notice-title">公众号积分变动提醒</text>
         <switch wx:if="{{official}}" checked="{{official.enabled}}" disabled="{{saving || (!official.enabled && (!official.available || !official.linked))}}" bindchange="changeOfficial" aria-label="接收公众号积分变动提醒" color="#315d46" />

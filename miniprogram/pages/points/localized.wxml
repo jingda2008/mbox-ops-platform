@@ -4,7 +4,7 @@
     <text class="eyebrow">{{i.t(uiLabels, 'M-BOX 会员')}}</text>
     <view class="points-heading">
       <text class="points-title">{{i.t(uiLabels, '积分与成长值')}}</text>
-      <button wx:if="{{!loading && !error}}" class="rules-toggle" aria-expanded="{{rulesExpanded}}" bindtap="toggleRules">{{i.t(uiLabels, rulesExpanded ? '收起规则' : '积分规则')}} {{rulesExpanded ? '⌃' : '⌄'}}</button>
+      <button wx:if="{{ruleDisplay}}" class="rules-toggle" aria-expanded="{{rulesExpanded}}" bindtap="toggleRules">{{i.t(uiLabels, rulesExpanded ? '收起规则' : '积分规则')}} {{rulesExpanded ? '⌃' : '⌄'}}</button>
     </view>
     <text wx:if="{{ruleDisplay.redemption}}" class="points-copy">{{ruleDisplay.redemption}}</text>
     <view wx:if="{{rulesExpanded && !loading && !error}}" class="points-rules">
@@ -38,14 +38,16 @@
       <button class="ledger-tab {{tab === 'growth' ? 'is-active' : ''}}" data-tab="growth" bindtap="switchTab">{{i.t(uiLabels, '成长值明细')}}</button>
     </view>
 
-    <view wx:if="{{membership && tab === 'points'}}" class="ledger-list">
+    <view wx:if="{{membership && ledgerLoading}}" class="ledger-note" role="status"><text>{{i.t(uiLabels, '正在读取明细')}}</text></view>
+    <view wx:elif="{{membership && ledgerError}}" class="error-banner"><text>{{i.t(uiLabels, ledgerError)}}</text><button bindtap="retryLedger">{{i.t(uiLabels, '重新读取')}}</button></view>
+    <view wx:if="{{membership && !ledgerLoading && !ledgerError && tab === 'points'}}" class="ledger-list">
       <block wx:if="{{hasPoints}}">
         <view wx:for="{{points}}" wx:key="id" class="ledger-row"><view><text>{{i.t(uiLabels, item.title)}}</text><text>{{i.t(uiLabels, item.description)}}</text><text wx:if="{{item.metaText}}">{{i.t(uiLabels, item.metaText)}}</text><text>{{item.occurredAt}}</text></view><view><text class="{{item.positive ? 'positive' : 'negative'}}">{{i.t(uiLabels, item.amountText)}}</text><text>{{i.t(uiLabels, item.balanceText)}}</text></view></view>
       </block>
       <state-panel wx:else type="empty" title="{{i.t(uiLabels, '还没有积分记录')}}" />
     </view>
 
-    <view wx:if="{{membership && tab === 'growth'}}" class="ledger-list">
+    <view wx:if="{{membership && !ledgerLoading && !ledgerError && tab === 'growth'}}" class="ledger-list">
       <block wx:if="{{hasGrowth}}">
         <view wx:for="{{growth}}" wx:key="id" class="ledger-row"><view><text>{{i.t(uiLabels, item.title)}}</text><text>{{i.t(uiLabels, item.description)}}</text><text wx:if="{{item.metaText}}">{{i.t(uiLabels, item.metaText)}}</text><text>{{item.occurredAt}}</text></view><view><text class="{{item.positive ? 'positive' : 'negative'}}">{{i.t(uiLabels, item.amountText)}}</text><text>{{i.t(uiLabels, item.balanceText)}}</text></view></view>
       </block>

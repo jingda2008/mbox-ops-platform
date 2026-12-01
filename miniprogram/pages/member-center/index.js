@@ -295,7 +295,7 @@ Page({
 
   closeDailySnackClaim() { this.setData({ dailySnackClaim: null }) },
 
-  openPoints() { wx.navigateTo({ url: '/pages/points/index' }) },
+  openPoints(event) { wx.navigateTo({ url: event?.currentTarget?.dataset?.tab === 'growth' ? '/pages/points/index?tab=growth' : '/pages/points/index' }) },
   openCoupons() { wx.navigateTo({ url: '/pages/profile-coupons/index' }) },
   backToProfile() { wx.switchTab({ url: '/pages/profile/index' }) },
 })

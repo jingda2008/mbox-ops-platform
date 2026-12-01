@@ -41,6 +41,11 @@
             </view>
             <view class="order-card__amount"><block wx:if="{{!item.pointsReceipt}}"><text wx:if="{{item.receivableReductionText || item.receivableIncreaseText}}">{{i.t(uiLabels, '原成交')}}</text><text class="amount">{{i.t(uiLabels, item.totalText)}}</text></block><text>{{i.t(uiLabels, item.paymentText)}}</text></view>
           </view>
+          <button wx:if="{{historyMode && item.canRevokeCallContact}}" data-id="{{item.publicId}}" bindtap="revokeContact">{{i.t(uiLabels, '撤回本单电话授权')}}</button>
+          <button wx:if="{{item.foldable}}" class="history-disclosure" data-id="{{item.publicId}}" bindtap="toggleHistoryDetails" aria-expanded="{{expandedHistoryId === item.publicId}}">
+            <text>{{i.t(uiLabels, item.productSummary)}}</text><text>{{i.t(uiLabels, expandedHistoryId === item.publicId ? '收起' : '查看详情 ›')}}</text>
+          </button>
+          <block wx:if="{{!item.foldable || expandedHistoryId === item.publicId}}">
           <view wx:if="{{item.pointsReceipt}}" class="points-receipt">
             <view wx:if="{{item.pointsReceipt.original}}"><text>{{i.t(uiLabels, '商品原价')}}</text><text>{{item.pointsReceipt.original}}</text></view>
             <view><text>{{i.t(uiLabels, item.pointsReceipt.state === 'released' ? '已取消抵扣' : item.pointsReceipt.state === 'held' ? '待抵积分' : '积分抵扣')}}</text><text>{{item.pointsReceipt.used}} {{i.t(uiLabels, '分 ·')}} {{item.pointsReceipt.discount}}</text></view>
@@ -53,11 +58,11 @@
           <view class="payment-line">
             <text class="payment-line__hint">{{i.t(uiLabels, item.paymentHint)}}</text>
           </view>
-          <button wx:if="{{historyMode && item.canRevokeCallContact}}" data-id="{{item.publicId}}" bindtap="revokeContact">{{i.t(uiLabels, '撤回本单电话授权')}}</button>
           <view class="order-detail-meta"><text>{{i.t(uiLabels, '订单号：')}}{{item.publicId}}</text><text wx:if="{{item.paidAtText}}">{{i.t(uiLabels, '付款时间：')}}{{i.t(uiLabels, item.paidAtText)}}</text><text wx:if="{{item.discountText && !item.pointsReceipt}}">{{i.t(uiLabels, '本单优惠：')}}{{i.t(uiLabels, item.discountText)}}</text><text wx:if="{{item.receivableReductionText}}">{{i.t(uiLabels, '退菜减额：')}}{{i.t(uiLabels, item.receivableReductionText)}}</text><text wx:if="{{!historyMode && item.paymentAccess !== 'status_review'}}">{{i.t(uiLabels, '待付余额：')}}{{i.t(uiLabels, item.payableText)}}</text></view>
           <view wx:for="{{item.items}}" wx:for-item="product" wx:key="key" class="list-row">
             <view class="list-row__main"><text class="list-row__title">{{i.product(uiProducts, uiNames, uiLabels, product)}}</text><text wx:if="{{product.componentsText}}" class="list-row__meta">{{i.parts(uiProducts, uiNames, uiLabels, product.components, product.componentsText)}}</text><view class="order-item-price"><text>{{i.t(uiLabels, product.pointsDiscount ? '原价' : '单价')}} {{i.t(uiLabels, product.unitPriceText)}} × {{product.quantity}}</text><text wx:if="{{product.pointsDiscount}}">{{i.t(uiLabels, '积分抵')}} {{product.pointsDiscount}}</text><text wx:else>{{i.t(uiLabels, '小计')}} {{i.t(uiLabels, product.totalText)}}</text></view><text wx:if="{{product.note}}" class="list-row__meta">{{i.t(uiLabels, '备注：')}}{{product.note}}</text><text class="list-row__meta">{{i.t(uiLabels, product.statusText)}}</text></view>
           </view>
+          </block>
         </view>
       </view>
       <state-panel wx:else type="empty" title="{{i.t(uiLabels, historyMode ? '暂无本人订单' : '当前暂无订单')}}" />

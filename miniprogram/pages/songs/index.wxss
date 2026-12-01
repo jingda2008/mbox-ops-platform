@@ -15,3 +15,6 @@
 @media (max-width: 390px) { .song-form, .picker-field { min-width: 0; box-sizing: border-box; } }
 @media (max-width: 360px) { .song-title { font-size: 36rpx; } .song-subtitle { font-size: 21rpx; } .picker-field { min-height: 88rpx; padding-right: 18rpx; padding-left: 18rpx; gap: 10rpx; font-size: 24rpx; } .picker-field view text:last-child { font-size: 19rpx; } .extension-row { gap: 12rpx; } }
 .song-note.song-note { height:auto; min-height:100rpx; max-height:300rpx; }
+
+.song-empty { margin-top:20rpx; padding:22rpx 24rpx; border:1rpx solid #ddd6cc; border-radius:16rpx; background:#fffdf8; color:#514a40; font-size:26rpx; }
+.song-retry { min-height:44px; margin:8rpx 0 0; padding:0 18rpx; color:#315d46; background:#fff; font-size:24rpx; }

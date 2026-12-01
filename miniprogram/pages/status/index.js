@@ -39,9 +39,7 @@ function normalizeTask(task) {
     publicId: task.publicId || task.taskPublicId || task.id,
     name: task.name || task.serviceName || task.requestTypeName || REQUEST_TYPE_NAMES[task.requestType] || '桌边服务',
     detail: task.detail || task.note || '',
-    ownerText: task.publicServiceName
-      ? `由 ${task.publicServiceName} 负责`
-      : '等待服务人员接单',
+    ownerText: task.publicServiceName ? `由 ${task.publicServiceName} 负责` : '',
     requestCountText: Number(task.requestCount || 1) > 1 ? `已合并 ${Number(task.requestCount)} 次同类请求` : '',
     status,
     statusText: guestConfirmed ? '已解决' : SERVICE_STATUS_NAMES[status] || TASK_STATUS[status] || '状态待确认',

@@ -7,7 +7,7 @@ const developmentBootstrap = {
   employees: [{ id: 'emp-lin', displayName: '林经理（开发数据）' }],
   config: {
     serviceTypes: [
-      { id: 'water', code: 'water', name: '加水', icon: 'water', enabled: true },
+      { id: 'clear_table', code: 'clear_table', name: '清理桌面', icon: 'table', enabled: true },
       { id: 'ice', code: 'ice', name: '冰块 / 柠檬', icon: 'ice', enabled: true },
       { id: 'order', code: 'order', name: '协助点单', icon: 'order', enabled: true },
       { id: 'bill', code: 'bill', name: '买单协助', icon: 'bill', enabled: true },

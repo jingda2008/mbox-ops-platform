@@ -365,7 +365,7 @@ function serviceSummaryView(response, serviceStaffName) {
       status,
       label: SERVICE_STATUS_NAMES[status] || '服务处理中',
       detail: latest.requestType === 'complaint' ? '负责人正在跟进' : latest.detail || '本桌请求已送达',
-      live: true,
+      live: true, hasActiveTask: true,
     }
   }
   return {

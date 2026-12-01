@@ -1,5 +1,7 @@
 module.exports = {
   labels: {
+    "请核对当前场次后重新提交": "Check the current performance before submitting again.",
+    "会员资料暂时无法读取": "Member details are temporarily unavailable.",
     "%，最多": "the maximum percentage.",
     "%，最多 ¥": "Percentage of maximum",
     "/ 桌": "The table",
@@ -265,7 +267,9 @@ module.exports = {
     "例如：流行、爵士": "For example: popularity, jazz",
     "例如：清爽、少甜": "For example: clean, less sweet",
     "例如：相对安静": "For example, relatively quiet.",
-    "例如：需要两杯温水、想调整上桌节奏": "For example: need two cups of warm water, to adjust the pace of the table.",
+    "例如：请再拿两个杯子": "For example, could we have two more glasses?",
+    "清理桌面": "Clear the table",
+    "请到桌收空杯、空瓶，清理桌面。": "Please collect the empty glasses and bottles and tidy the table.",
     "供应时间": "Time of supply",
     "依据不足": "Based in Not enough",
     "保存": "Save",
@@ -1051,7 +1055,7 @@ module.exports = {
     "支持此偏好": "Support this preference.",
     "收到，我们马上来照顾您。": "We will take care of you immediately.",
     "收费报名暂未开放": "Registration fee is not open.",
-    "收起": "to take",
+    "收起": "Collapse",
     "收起 −": "Take it –",
     "收起介绍，选择酒水": "Take a presentation, choose the drink.",
     "收起其他场次": "Take other occasions.",

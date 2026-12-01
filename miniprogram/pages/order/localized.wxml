@@ -121,7 +121,10 @@
         <navigator class="table-heading__account" url="/pages/account/index" aria-label="{{table.displayName}}{{i.label(uiLabels['，查看本桌账单'], '，查看本桌账单')}}">
           <text class="table-heading__number">{{table.displayName}}</text><text>{{i.label(uiLabels['本桌账单 ›'], '本桌账单 ›')}}</text>
         </navigator>
-        <button class="table-strip__service" bindtap="openStatus"><text class="table-strip__service-value">{{i.label(uiLabels[serviceSummary.label], serviceSummary.label)}}</text><text class="table-strip__service-link">{{i.label(uiLabels['查看进展 ›'], '查看进展 ›')}}</text></button>
+        <block wx:if="{{serviceSummary.hasActiveTask}}">
+          <button class="table-strip__service" bindtap="openStatus"><text class="table-strip__service-value">{{i.label(uiLabels[serviceSummary.label], serviceSummary.label)}}</text><text class="table-strip__service-link">{{i.label(uiLabels['查看进展 ›'], '查看进展 ›')}}</text></button>
+        </block>
+        <button wx:else class="table-strip__service" data-code="call" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><text class="table-strip__service-value">{{i.label(uiLabels[quickServiceBusy === 'call' ? '正在通知' : '呼叫服务员'], quickServiceBusy === 'call' ? '正在通知' : '呼叫服务员')}}</text></button>
         <button class="table-tools-toggle" aria-expanded="{{tableToolsExpanded}}" bindtap="toggleTableTools">{{i.label(uiLabels[tableToolsExpanded ? '收起' : '更多'], tableToolsExpanded ? '收起' : '更多')}} {{tableToolsExpanded ? '⌃' : '⌄'}}</button>
       </view>
       <view class="tonight-live">
@@ -138,8 +141,9 @@
       </view>
     </view>
     <template wx:if="{{tableToolsExpanded && connectionState === 'active'}}" is="intl_orderUtilities" data="{{uiLabels, uiProducts, uiNames, busy, orderReady, cartSyncing, checkoutLocked, cartWritesFrozen}}" />
-    <view class="quick-service" aria-label="{{i.label(uiLabels['本桌快捷服务'], '本桌快捷服务')}}">
-      <button data-code="call" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{i.label(uiLabels[quickServiceBusy === 'call' ? '正在通知' : '呼叫服务员'], quickServiceBusy === 'call' ? '正在通知' : '呼叫服务员')}}</text></view></button>
+    <view wx:if="{{tableToolsExpanded}}" class="quick-service" aria-label="{{i.label(uiLabels['本桌快捷服务'], '本桌快捷服务')}}">
+      <button wx:if="{{serviceSummary.hasActiveTask}}" data-code="call" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{i.label(uiLabels[quickServiceBusy === 'call' ? '正在通知' : '呼叫服务员'], quickServiceBusy === 'call' ? '正在通知' : '呼叫服务员')}}</text></view></button>
+      <button wx:else bindtap="openStatus"><view class="quick-service__surface"><text>{{i.label(uiLabels['查看进展 ›'], '查看进展 ›')}}</text></view></button>
       <button data-code="celebration" aria-label="{{i.label(uiLabels['生日或个性化需求'], '生日或个性化需求')}}" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{i.label(uiLabels[quickServiceBusy === 'celebration' ? '正在安排' : '生日/需求'], quickServiceBusy === 'celebration' ? '正在安排' : '生日/需求')}}</text></view></button>
       <button data-code="complaint" disabled="{{quickServiceBusy}}" bindtap="requestQuickService"><view class="quick-service__surface"><text class="quick-service__dot"></text><text>{{i.label(uiLabels[quickServiceBusy === 'complaint' ? '正在通知' : '投诉/不满意'], quickServiceBusy === 'complaint' ? '正在通知' : '投诉/不满意')}}</text></view></button>
     </view>

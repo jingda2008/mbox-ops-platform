@@ -57,6 +57,7 @@
 
       <view wx:elif="{{step === 2}}" class="flow-panel flow-panel--experience">
         <text class="flow-title">演出与位置偏好</text>
+        <view class="reservation-slot-summary"><text>{{reservationDate}} · {{reservationTime}}</text><text>{{partySize}}人</text></view>
         <view class="show-selection show-selection--mini">
           <view wx:if="{{performances.length && !loadingShows && !showsError}}" class="field-title"><text>当日演出</text><text>选填</text></view>
           <state-panel wx:if="{{loadingShows}}" type="loading" title="读取演出" />

@@ -1,5 +1,6 @@
 const { beijingDate, beijingDateTime } = require('../../utils/format')
 const { getMiniBootstrap, getMiniLoyaltyLedger } = require('../../utils/api')
+const { commandIdentityScope } = require('../../utils/recoverable-command')
 const { customerErrorMessage } = require('../../utils/customer-error')
 
 const POINT_TYPE_NAMES = {
@@ -44,33 +45,37 @@ Page({
   data: {
     loading: true,
     error: '',
-    ruleDisplay: null, membership: null,
+    ledgerLoading: false, ledgerError: '', ruleDisplay: null, membership: null,
     tab: 'points', rulesExpanded: false,
     points: [], hasPoints: false,
     growth: [], hasGrowth: false,
     processing: [],
   },
 
+  onLoad(query) { this.setData({ tab: query?.tab === 'growth' ? 'growth' : 'points' }) },
   onShow() {
     if (typeof getApp === 'function') getApp()?.language?.show(this);
      this.load() },
   onHide() { this.clearMemberRead() },
   onUnload() { this.clearMemberRead() },
   clearMemberRead() {
+    this.memberScope = null
     this.readGeneration = (this.readGeneration || 0) + 1
-    this.setData({ rulesExpanded: false, ruleDisplay: null, membership: null, points: [], hasPoints: false, growth: [], hasGrowth: false, processing: [], loading: false, error: '' })
+    this.setData({ rulesExpanded: false, ledgerLoading: false, ledgerError: '', ruleDisplay: null, membership: null, points: [], hasPoints: false, growth: [], hasGrowth: false, processing: [], loading: false, error: '' })
   },
 
   async load() {
     const generation = this.readGeneration = (this.readGeneration || 0) + 1
-    this.setData({ loading: true, error: '', ruleDisplay: null, membership: null, points: [], hasPoints: false, growth: [], hasGrowth: false, processing: [] })
+    this.setData({ loading: true, error: '', ledgerLoading: false, ledgerError: '', ruleDisplay: null, membership: null, points: [], hasPoints: false, growth: [], hasGrowth: false, processing: [] })
+    const ledgerRequest = this.readLedger()
     try {
-      const [bootstrap, ledger] = await Promise.all([getMiniBootstrap('points'), getMiniLoyaltyLedger()])
+      const bootstrap = await getMiniBootstrap('points')
       if (generation !== this.readGeneration) return
       const membership = bootstrap.membership || null
+      this.memberScope = commandIdentityScope()
       this.setData({
         loading: false,
-        ruleDisplay: ledger.ruleDisplay || null,
+        ledgerLoading: Boolean(membership),
         membership: membership && {
           pointsBalance: membership.pointsBalance,
           growthValue: membership.growthValue,
@@ -81,43 +86,76 @@ Page({
             ? `当前有 ${membership.pendingRecoveryPoints} 积分欠额；新到账积分会优先冲抵，期间暂不可兑换。`
             : '',
         },
-        hasPoints: (ledger.points || []).length > 0,
-        hasGrowth: (ledger.growth || []).length > 0,
-        points: (ledger.points || []).map((item) => ({
-          id: item.id,
-          title: POINT_TYPE_NAMES[item.entryType] || '积分变动',
-          description: item.description || '以门店记录为准',
-          metaText: ledgerMeta(item),
-          amountText: signed(item.pointsDelta),
-          balanceText: `余额 ${item.balanceAfter}`,
-          occurredAt: shortDate(item.occurredAt),
-          positive: Number(item.pointsDelta || 0) > 0,
-        })),
-        growth: (ledger.growth || []).map((item) => ({
-          id: item.id,
-          title: GROWTH_TYPE_NAMES[item.entryType] || '成长值变动',
-          description: item.description || '以门店记录为准',
-          metaText: ledgerMeta(item),
-          amountText: signed(item.growthDelta),
-          balanceText: `成长值 ${item.balanceAfter}`,
-          occurredAt: shortDate(item.occurredAt),
-          positive: Number(item.growthDelta || 0) > 0,
-        })),
-        processing: (ledger.processing || []).slice(0, 5).map((item) => ({
-          key: item.key,
-          title: item.title || '积分确认进展',
-          message: item.message || '门店正在确认本次记录。',
-          referenceText: shortReference(item.sourceReference)
-            ? `关联单号 ${shortReference(item.sourceReference)}`
-            : '',
-          updatedAt: shortDate(item.updatedAt),
-          active: Boolean(item.active),
-        })),
       })
+      if (membership) await this.showLedger(generation, ledgerRequest)
     } catch (error) {
       if (generation !== this.readGeneration) return
-      this.setData({ loading: false, error: customerErrorMessage(error, '积分明细暂时无法读取') })
+      this.setData({ loading: false, error: customerErrorMessage(error, '会员资料暂时无法读取') })
     }
+  },
+
+  async readLedger() {
+    try { return { ledger: await getMiniLoyaltyLedger(), owner: commandIdentityScope() } }
+    catch (error) { return { error } }
+  },
+
+  checkMemberScope(resultScope) {
+    if (this.memberScope === commandIdentityScope() && (resultScope === undefined || resultScope === this.memberScope)) return true
+    this.clearMemberRead()
+    this.setData({ error: '会员身份已变化，请重新读取当前状态；原请求结果仍需核对。' })
+    return false
+  },
+
+  retryLedger() {
+    if (this.data.membership && !this.data.ledgerLoading && this.checkMemberScope()) {
+      this.setData({ ledgerLoading: true, ledgerError: '' })
+      return this.showLedger(this.readGeneration, this.readLedger())
+    }
+  },
+
+  async showLedger(generation, request) {
+    const result = await request
+    if (generation !== this.readGeneration || !this.data.membership || !this.checkMemberScope(result.owner)) return
+    if (!Array.isArray(result.ledger?.points) || !Array.isArray(result.ledger?.growth)) {
+      this.setData({ ledgerLoading: false, ledgerError: customerErrorMessage(result.error, '积分明细暂时无法读取') })
+      return
+    }
+    const ledger = result.ledger
+    this.setData({
+      ledgerLoading: false, ledgerError: '', ruleDisplay: ledger.ruleDisplay || null,
+      hasPoints: (ledger.points || []).length > 0,
+      hasGrowth: (ledger.growth || []).length > 0,
+      points: (ledger.points || []).map((item) => ({
+        id: item.id,
+        title: POINT_TYPE_NAMES[item.entryType] || '积分变动',
+        description: item.description || '以门店记录为准',
+        metaText: ledgerMeta(item),
+        amountText: signed(item.pointsDelta),
+        balanceText: `余额 ${item.balanceAfter}`,
+        occurredAt: shortDate(item.occurredAt),
+        positive: Number(item.pointsDelta || 0) > 0,
+      })),
+      growth: (ledger.growth || []).map((item) => ({
+        id: item.id,
+        title: GROWTH_TYPE_NAMES[item.entryType] || '成长值变动',
+        description: item.description || '以门店记录为准',
+        metaText: ledgerMeta(item),
+        amountText: signed(item.growthDelta),
+        balanceText: `成长值 ${item.balanceAfter}`,
+        occurredAt: shortDate(item.occurredAt),
+        positive: Number(item.growthDelta || 0) > 0,
+      })),
+      processing: (ledger.processing || []).slice(0, 5).map((item) => ({
+        key: item.key,
+        title: item.title || '积分确认进展',
+        message: item.message || '门店正在确认本次记录。',
+        referenceText: shortReference(item.sourceReference)
+          ? `关联单号 ${shortReference(item.sourceReference)}`
+          : '',
+        updatedAt: shortDate(item.updatedAt),
+        active: Boolean(item.active),
+      })),
+    })
   },
 
   toggleRules() { this.setData({ rulesExpanded: !this.data.rulesExpanded }) },

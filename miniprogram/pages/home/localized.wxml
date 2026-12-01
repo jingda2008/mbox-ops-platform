@@ -9,6 +9,7 @@
     <view class="hero-content">
       <view class="home-arrival">
         <text class="hero-title">{{i.label(uiLabels[visitState === 'active' || visitState === 'waiting' ? table.displayName : '今晚，刚刚好'], visitState === 'active' || visitState === 'waiting' ? table.displayName : '今晚，刚刚好')}}</text>
+        <button wx:if="{{visitState === 'active'}}" class="home-table-order" data-url="/pages/order/index" bindtap="openTab"><text>{{i.label(uiLabels['点单'], '点单')}}</text><text aria-hidden="true"> ›</text></button>
       </view>
       <text wx:if="{{visitState === 'active'}}" class="hero-copy">{{i.label(uiLabels[guestCountText], guestCountText)}} · {{serviceOwner}}</text>
       <text wx:elif="{{visitState !== 'waiting'}}" class="hero-copy">{{i.label(uiLabels['现场音乐、精心酒水与刚好的相遇'], '现场音乐、精心酒水与刚好的相遇')}}</text>

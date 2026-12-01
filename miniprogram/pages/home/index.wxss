@@ -768,3 +768,8 @@
 .home-arrival .hero-title { min-width: 0; overflow-wrap: anywhere; }
 .home-calendar-link { display: flex; min-height: 44px; margin: 18rpx 0; padding: 12rpx 20rpx; align-items: center; justify-content: space-between; gap: 12rpx; border: 1rpx solid #dbd8cb; border-radius: 16rpx; background: #fffdf7; color: #3c5142; font-size: 24rpx; }
 .home-calendar-link text:last-child { flex: none; color: #375d46; }
+
+.home-arrival { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8rpx 18rpx; }
+.home-arrival .hero-title { min-width: 0; overflow-wrap: anywhere; }
+.home-arrival button.home-table-order { display: flex; width: auto; min-height: 44px; margin: 0; padding: 6rpx 22rpx; align-items: center; justify-content: center; border: 1rpx solid #dcd8bd; border-radius: 16rpx; background: #f9f4df; color: #234934; font-size: 26rpx; line-height: 1.4; font-weight: 650; }
+.home-table-order::after { border: 0; }

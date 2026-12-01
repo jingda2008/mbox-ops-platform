@@ -1033,9 +1033,9 @@ Page({
     if (!this.requireMembership('superhigh')) return
     wx.navigateTo({ url: '/pages/profile-activities/index' })
   },
-  openPoints() {
+  openPoints(event) {
     if (!this.requireMembership('points')) return
-    wx.navigateTo({ url: '/pages/points/index' })
+    wx.navigateTo({ url: event?.currentTarget?.dataset?.tab === 'growth' ? '/pages/points/index?tab=growth' : '/pages/points/index' })
   },
   openOrders() {
     if (!this.requireMembership('orders')) return

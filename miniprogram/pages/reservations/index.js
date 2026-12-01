@@ -107,7 +107,9 @@ Page({
   onLoad() {
     this.setData({ isDevelopment: getRuntimeConfig().isDevelopment, minimumDate: shanghaiDate(0), reservationDate: shanghaiDate(1) })
   },
-  onShow() { if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/reservations/index') } enablePublicShareMenu(); this.loadData(true) },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/reservations/index') } enablePublicShareMenu(); this.loadData(true) },
   onHide() { this.invalidateReservationReads() },
   onUnload() { this.invalidateReservationReads() },
   invalidateReservationReads() {
@@ -364,14 +366,14 @@ Page({
     const generation = this.pageGeneration || 0
     this.setData({ cancelBusyId: publicId })
     const confirmed = await new Promise((resolve) => {
-      wx.showModal({
+      ;(this.dialogs || wx).showModal({
         title: '取消预约',
         content: `确认取消 ${reservation.scheduledAtText} · ${reservation.partySize}人 的预约吗？`,
         confirmText: '确认取消',
         cancelText: '再想想',
         success: (result) => resolve(Boolean(result.confirm)),
         fail: () => {
-          wx.showToast({ title: '尚未取消预约，请稍后再试', icon: 'none' })
+          ;(this.dialogs || wx).showToast({ title: '尚未取消预约，请稍后再试', icon: 'none' })
           resolve(false)
         },
       })

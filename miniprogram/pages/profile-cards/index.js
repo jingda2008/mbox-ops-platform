@@ -10,7 +10,9 @@ function time(value) { return value === null ? '长期有效' : beijingDateTime(
 Page({
   data: { loading: true, loaded: false, busy: false, error: '', message: '', projects: [], cards: [], applications: [], nextCursors: {}, selectedProject: null, acknowledged: false, activeMember: false, giftJobs: [], giftLoaded: false, giftLoading: false, giftError: '', giftCursor: null },
   onLoad(options) { this.resumeProjectId = options && typeof options.projectId === 'string' && /^[0-9a-f-]{36}$/i.test(options.projectId) ? options.projectId : null },
-  onShow() { this._pageHidden = false; this.setData({ message: '' }); this.load(); this.loadGifts() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this._pageHidden = false; this.setData({ message: '' }); this.load(); this.loadGifts() },
   onHide() { this._pageHidden = true; invalidateMemberActions(this); this.setData({ busy: false }); this.generation = (this.generation || 0) + 1; this.giftGeneration = (this.giftGeneration || 0) + 1 },
   onUnload() { this._pageHidden = true; invalidateMemberActions(this); this.generation = (this.generation || 0) + 1; this.giftGeneration = (this.giftGeneration || 0) + 1 },
   async loadGifts(event) {

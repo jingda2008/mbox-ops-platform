@@ -55,7 +55,9 @@ function recoverWalletRows(error, checkOwner, rows) {
 
 Page({
   data: { channelCoupons: [], channelLoading: true, channelLoadingMore: false, channelError: '', channelNextCursor: null, loading: true, loadingMore: false, error: '', moreError: '', coupons: [], nextCursor: null },
-  onShow() { this.visible = true; return this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.visible = true; return this.load() },
   async onPullDownRefresh() {
     try { await this.load() } finally { wx.stopPullDownRefresh() }
   },

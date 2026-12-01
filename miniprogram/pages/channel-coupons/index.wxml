@@ -1,3 +1,8 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<import src="./localized.wxml"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page channel-page">
   <view wx:if="{{selectedCoupon}}" class="card featured selected-coupon">
     <text class="title">{{selectedCoupon.title}}</text><text class="offer">{{selectedCoupon.offerText}}</text>
@@ -52,7 +57,9 @@
   </block>
 </view>
 
-<template name="couponRules">
+
+<!-- End default language -->
+</block><template name="couponRules">
   <button class="coupon-rules-toggle" bindtap="toggleCouponRules" data-id="{{ruleId}}" aria-expanded="{{expandedRules === ruleId}}">用券说明 {{expandedRules === ruleId ? '⌃' : '⌄'}}</button>
   <view wx:if="{{expandedRules === ruleId}}" class="coupon-rule-copy">
     <text>{{coupon.stackingText}}</text>

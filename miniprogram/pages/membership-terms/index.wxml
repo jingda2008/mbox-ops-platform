@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page terms-page">
   <scroll-view scroll-y enhanced show-scrollbar="{{false}}" class="terms-scroll">
     <view class="terms-scroll__content">
@@ -38,3 +42,6 @@
     </view>
   </view>
 </view>
+
+<!-- End default language -->
+</block>

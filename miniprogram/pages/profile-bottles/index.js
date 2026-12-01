@@ -4,7 +4,9 @@ const { customerErrorMessage } = require('../../utils/customer-error')
 const { presentOrder } = require('../../utils/custody')
 Page({
   data: { items: [], loading: false, loaded: false, error: '', nextCursor: null },
-  onShow() { return this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     return this.load() },
   onHide() { this.generation = (this.generation || 0) + 1; this.setData({ items: [], loaded: false, loading: false, nextCursor: null, error: '' }) },
   onUnload() { this.generation = (this.generation || 0) + 1 },
   async onPullDownRefresh() { try { await this.load() } finally { wx.stopPullDownRefresh() } },

@@ -1758,10 +1758,10 @@
   height: auto;
   margin: 0;
   padding: 8rpx 6rpx;
-  border: 1rpx solid transparent;
-  border-radius: 22px;
-  background: #eeeee8;
-  color: #515c52;
+  border: 1rpx solid #e0dbcf;
+  border-radius: 18rpx;
+  background: #fbf9f3;
+  color: #48564c;
   font-size: 14px;
   font-weight: 500;
   line-height: 1.35;
@@ -1769,9 +1769,9 @@
   word-break: break-all;
 }
 .page.page .category-chip.is-active {
-  border-color: #a8c4b3;
-  background: #deebe1;
-  color: #214f3e;
+  border-color: #295640;
+  background: #295640;
+  color: #fffaf0;
   font-weight: 600;
 }
 .page.page .category-options { display: flex; flex-wrap: wrap; gap: 0 8px; margin-top: 4px; }
@@ -2061,7 +2061,7 @@
 .page.order-page .table-tools-toggle { display: flex; min-height: 44px; margin: 0; padding: 5rpx 9rpx; width: auto; max-width: 35%; align-items: center; justify-content: center; border: 0; background: transparent; color: #fff8e9; line-height: 1.35; }
 .table-heading .table-strip__service-value { color: #fff8e9; font-size: 23rpx; }
 .table-heading .table-strip__service-link { color: #e2e3cb; font-size: 19rpx; }
-.table-tools-toggle { font-size: 24rpx; }
+.table-tools-toggle { min-width: 44px; font-size: 24rpx; }
 .table-tools-toggle::after, .lineup-toggle::after { border: 0; }
 .tonight-live { display: flex; flex-wrap: wrap; align-items: center; gap: 4rpx 16rpx; padding: 0 18rpx; min-height: 44px; }
 .tonight-live__heading, .tonight-live__bill { display: flex; min-width: 0; flex-direction: column; gap: 3rpx; }

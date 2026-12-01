@@ -14,3 +14,6 @@
 .state--quiet { min-height: 0; align-items: flex-start; padding: 14rpx 18rpx; border-left: 4rpx solid #d0ddd1; text-align: left; }
 .state--quiet .state__title { color: #4d6054; font-size: 25rpx; }
 .state--quiet .state__message { margin-top: 3rpx; }
+
+.state--inline-loading { min-height: 44px; flex-direction: row; justify-content: flex-start; gap: 14rpx; padding: 14rpx 18rpx; text-align: left; }
+.state--inline-loading .state__mark { flex: none; width: 36rpx; height: 36rpx; margin: 0; background: #e6ede5; color: #365a43; }

@@ -1,4 +1,7 @@
 {
   "navigationBarTitleText": "M-BOX",
-  "enablePullDownRefresh": true
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "language-picker": "/components/language-picker/index"
+  }
 }

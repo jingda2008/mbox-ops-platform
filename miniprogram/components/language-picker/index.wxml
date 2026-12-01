@@ -1,0 +1,8 @@
+<picker mode="selector" range="{{options}}" range-key="name" value="{{selected}}" bindchange="choose" disabled="{{busy}}">
+  <view class="touch-target" role="button" aria-label="{{label}} / Language">
+    <view class="language-control">
+      <view class="globe" aria-hidden="true"><view class="meridian"></view><view class="equator"></view></view>
+      <text>{{busy ? '…' : label}}</text><view class="chevron" aria-hidden="true"></view>
+    </view>
+  </view>
+</picker>

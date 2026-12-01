@@ -55,7 +55,9 @@ Page({
   },
 
   onLoad() { this.load() },
-  onShow() { if (this.wasHidden) { this.wasHidden = false; if (!this.data.profile) this.load() } },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     if (this.wasHidden) { this.wasHidden = false; if (!this.data.profile) this.load() } },
   onHide() { this.invalidateProfile() },
   onUnload() { this.invalidateProfile() },
   invalidateProfile() {
@@ -166,7 +168,7 @@ Page({
       }
       if (!isCurrent()) return
       wx.setStorageSync('mbox.member.displayName', displayName || '')
-      wx.showToast({ title: '已保存', icon: 'success' })
+      ;(this.dialogs || wx).showToast({ title: '已保存', icon: 'success' })
       this.savedNavigationTimer = setTimeout(() => { if (isCurrent()) wx.navigateBack() }, 550)
     } catch (error) {
       if (!isCurrent()) return

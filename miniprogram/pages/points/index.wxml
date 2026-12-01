@@ -1,9 +1,13 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page points-page">
   <view class="points-head">
     <text class="eyebrow">M-BOX 会员</text>
     <view class="points-heading">
       <text class="points-title">积分与成长值</text>
-      <button wx:if="{{!loading && !error}}" class="rules-toggle" aria-expanded="{{rulesExpanded}}" bindtap="toggleRules">{{rulesExpanded ? '收起规则' : '积分规则'}} {{rulesExpanded ? '⌃' : '⌄'}}</button>
+      <button wx:if="{{ruleDisplay}}" class="rules-toggle" aria-expanded="{{rulesExpanded}}" bindtap="toggleRules">{{rulesExpanded ? '收起规则' : '积分规则'}} {{rulesExpanded ? '⌃' : '⌄'}}</button>
     </view>
     <text wx:if="{{ruleDisplay.redemption}}" class="points-copy">{{ruleDisplay.redemption}}</text>
     <view wx:if="{{rulesExpanded && !loading && !error}}" class="points-rules">
@@ -37,14 +41,16 @@
       <button class="ledger-tab {{tab === 'growth' ? 'is-active' : ''}}" data-tab="growth" bindtap="switchTab">成长值明细</button>
     </view>
 
-    <view wx:if="{{membership && tab === 'points'}}" class="ledger-list">
+    <view wx:if="{{membership && ledgerLoading}}" class="ledger-note" role="status"><text>正在读取明细</text></view>
+    <view wx:elif="{{membership && ledgerError}}" class="error-banner"><text>{{ledgerError}}</text><button bindtap="retryLedger">重新读取</button></view>
+    <view wx:if="{{membership && !ledgerLoading && !ledgerError && tab === 'points'}}" class="ledger-list">
       <block wx:if="{{hasPoints}}">
         <view wx:for="{{points}}" wx:key="id" class="ledger-row"><view><text>{{item.title}}</text><text>{{item.description}}</text><text wx:if="{{item.metaText}}">{{item.metaText}}</text><text>{{item.occurredAt}}</text></view><view><text class="{{item.positive ? 'positive' : 'negative'}}">{{item.amountText}}</text><text>{{item.balanceText}}</text></view></view>
       </block>
       <state-panel wx:else type="empty" title="还没有积分记录" />
     </view>
 
-    <view wx:if="{{membership && tab === 'growth'}}" class="ledger-list">
+    <view wx:if="{{membership && !ledgerLoading && !ledgerError && tab === 'growth'}}" class="ledger-list">
       <block wx:if="{{hasGrowth}}">
         <view wx:for="{{growth}}" wx:key="id" class="ledger-row"><view><text>{{item.title}}</text><text>{{item.description}}</text><text wx:if="{{item.metaText}}">{{item.metaText}}</text><text>{{item.occurredAt}}</text></view><view><text class="{{item.positive ? 'positive' : 'negative'}}">{{item.amountText}}</text><text>{{item.balanceText}}</text></view></view>
       </block>
@@ -54,3 +60,6 @@
     <view wx:if="{{membership && (tab === 'points' ? hasPoints : hasGrowth)}}" class="ledger-note"><text>记录说明</text><text>退款、到期、补发、调整和兑换返还会分别显示。如对积分有疑问，请联系门店协助核对。</text></view>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

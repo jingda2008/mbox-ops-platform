@@ -10,6 +10,7 @@ function activeIdentities(cards, now) {
 }
 
 Component({
+  properties: { uiLabels: Object, uiProducts: Object, uiNames: Object, },
   data: { identities: [], loading: true, failed: false },
   lifetimes: {
     attached() { this.reload() },

@@ -82,5 +82,31 @@
   "style": "v2",
   "sitemapLocation": "sitemap.json",
   "lazyCodeLoading": "requiredComponents",
-  "__usePrivacyCheck__": true
+  "__usePrivacyCheck__": true,
+  "subPackages": [
+    {
+      "root": "languages/en",
+      "pages": []
+    },
+    {
+      "root": "languages/ja",
+      "pages": []
+    },
+    {
+      "root": "languages/ko",
+      "pages": []
+    },
+    {
+      "root": "languages/fr",
+      "pages": []
+    },
+    {
+      "root": "languages/de",
+      "pages": []
+    },
+    {
+      "root": "languages/ru",
+      "pages": []
+    }
+  ]
 }

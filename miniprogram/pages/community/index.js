@@ -43,7 +43,9 @@ Page({
     membershipInviteVisible: false, membershipInviteAgreed: false, membershipInviteBusy: false,
     pendingActivityId: '',
   },
-  onShow() { if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/community/index') } enablePublicShareMenu(); this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/community/index') } enablePublicShareMenu(); this.load() },
   onPullDownRefresh() { this.load().finally(() => wx.stopPullDownRefresh()) },
   onHide() { this.clearMemberRead() },
   onUnload() { this.clearMemberRead() },
@@ -143,7 +145,7 @@ Page({
   },
 
   remindMembershipInviteAgreement() {
-    wx.showToast({ title: '请先勾选同意会员协议', icon: 'none' })
+    ;(this.dialogs || wx).showToast({ title: '请先勾选同意会员协议', icon: 'none' })
   },
 
   showMembershipTerms() {
@@ -157,12 +159,12 @@ Page({
     if (!this.data.membershipInviteAgreed) return this.remindMembershipInviteAgreement()
     const terms = this.data.membershipTerms
     if (!terms) {
-      wx.showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '当前会员协议暂时无法读取', icon: 'none' })
       return
     }
     const authorization = readWechatPhoneAuthorization(event)
     if (!authorization.code) {
-      wx.showToast({ title: authorization.message, icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: authorization.message, icon: 'none' })
       return
     }
     const generation = this.readGeneration
@@ -180,12 +182,12 @@ Page({
       if (!membership) throw new Error('会员状态暂时未刷新，请稍后重试')
       const activityId = this.data.pendingActivityId
       this.setData({ pendingActivityId: '' })
-      wx.showToast({ title: '入会成功', icon: 'success' })
+      ;(this.dialogs || wx).showToast({ title: '入会成功', icon: 'success' })
       if (activityId) this.navigateToActivity(activityId)
     } catch (error) {
       if (generation !== this.readGeneration) return
       this.setData({ membershipInviteBusy: false, error: customerErrorMessage(error, '入会暂时没有完成') })
-      wx.showToast({ title: customerErrorMessage(error, '入会未完成'), icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: customerErrorMessage(error, '入会未完成'), icon: 'none' })
     }
   },
 

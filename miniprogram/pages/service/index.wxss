@@ -1,8 +1,7 @@
 .service-page{padding-top:0}
 .service-head{margin:0 -28rpx 22rpx;padding:28rpx 28rpx;background:linear-gradient(145deg,#191715,#302a25);color:#fff}
-.service-title,.service-copy{display:block}
+.service-title{display:block}
 .service-title{margin-top:8rpx;font-family:"Songti SC","STSong",serif;font-size:43rpx;font-weight:600}
-.service-copy{margin-top:13rpx;color:#cbc3b8;font-size:23rpx;line-height:1.55}
 .service-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12rpx}
 .service-option.service-option{box-sizing:border-box;display:flex;width:100%;min-width:0;min-height:100rpx;margin:0;padding:16rpx 8rpx;flex-direction:column;justify-content:center;align-items:center;border:1rpx solid #ddd7cf;border-radius:16rpx;background:#fff;color:#2c2925;text-align:center;line-height:1.4;white-space:normal;gap:10rpx}
 .service-grid button::after{border:0}
@@ -23,3 +22,15 @@
 .status-link{margin-top:16rpx}
 @media(max-width:390px){.service-head{margin-right:-22rpx;margin-left:-22rpx;padding-right:22rpx;padding-left:22rpx}.manager-order{display:block}.manager-order picker{max-width:100%;margin-top:8rpx;text-align:left}}
 @media(max-width:360px){.service-head{margin-right:-18rpx;margin-left:-18rpx;padding-right:18rpx;padding-left:18rpx}.service-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.service-option.service-option{min-height:54px;flex-direction:row;padding:10rpx}.custom-panel{padding:20rpx}}
+.service-page .status-link,.custom-toggle {
+  box-sizing:border-box; display:flex; align-items:center; justify-content:space-between;
+  width:100%; min-height:44px; padding:12rpx 22rpx; text-align:left; line-height:1.4;
+}
+.service-page .status-link { border:1rpx solid #c8d8cc; background:#edf4ee; color:#315d46; }
+.service-page .custom-panel { padding:0; overflow:hidden; }
+.custom-toggle { margin:0; border:0; background:transparent; color:#302c27; font-size:26rpx; font-weight:650; }
+.custom-toggle::after { border:0; }
+.custom-fields { padding:0 22rpx 22rpx; }
+.custom-limit { display:block; margin-bottom:8rpx; color:#726a62; font-size:22rpx; }
+.custom-panel textarea { box-sizing:border-box; }
+.manager-entry:first-child { border-top:0; }

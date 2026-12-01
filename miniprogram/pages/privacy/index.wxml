@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page privacy-page">
   <view class="top-band">
     <text class="eyebrow">M-BOX 客户桌码服务</text>
@@ -47,3 +51,6 @@
     </view>
   </view>
 </view>
+
+<!-- End default language -->
+</block>

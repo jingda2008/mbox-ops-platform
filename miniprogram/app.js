@@ -22,6 +22,7 @@ function hasTableScanLaunch(options) {
 }
 
 App({
+  language: require('./utils/language'),
   globalData: {
     config: null,
     foregroundSequence: 0,
@@ -29,6 +30,7 @@ App({
   },
 
   onLaunch(options) {
+    this.language.restore()
     this.skipInitialShow = true;
     const config = getRuntimeConfig()
     this.globalData.config = config

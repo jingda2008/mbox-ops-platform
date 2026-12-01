@@ -18,7 +18,9 @@ const TITLE_NAMES = {
 
 Page({
   data: { loading: true, error: '', options: [], official: null, saving: false },
-  onShow() { this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.load() },
   onHide() { this.loadGeneration = (this.loadGeneration || 0) + 1 },
   onUnload() { this.loadGeneration = (this.loadGeneration || 0) + 1 },
 
@@ -51,7 +53,7 @@ Page({
           statusText: banned ? '当前微信暂不支持' : usable ? '已准备好' : item.decision === 'granted' ? '下次操作时会再次确认' : '',
         }
       })
-      this.setData({ loading: false, options, official, error: errors.join('；') })
+      this.setData({ loading: false, options, official, error: errors.length === 3 ? '提醒设置暂时无法读取' : errors.join('；') })
     } catch (error) {
       if (generation !== this.loadGeneration) return
       this.setData({ loading: false, options: [], official: null, error: customerErrorMessage(error, '提醒设置暂时无法读取') })

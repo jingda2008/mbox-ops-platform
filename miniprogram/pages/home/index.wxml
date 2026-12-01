@@ -1,13 +1,18 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<import src="./localized.wxml"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page home-page" style="padding-bottom: calc(98rpx + {{customTabBarHeight || 50}}px)">
   <view class="home-hero">
     <view class="brand-row">
       <view class="brand"><image class="brand-logo" src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" aria-label="M-BOX 标志" /><text>M-BOX</text></view>
-      <text class="hero-kicker">现场音乐 · 城市夜晚</text>
+      <language-picker id="home-language" />
     </view>
     <view class="hero-content">
       <view class="home-arrival">
         <text class="hero-title">{{visitState === 'active' || visitState === 'waiting' ? table.displayName : '今晚，刚刚好'}}</text>
-        <view wx:if="{{!loading && (visitState === 'prearrival' || visitState === 'waiting')}}" class="home-browse-menu" role="button" hover-class="button-hover" data-url="/pages/order/index" bindtap="openTab">浏览菜单 ›</view>
+        <button wx:if="{{visitState === 'active'}}" class="home-table-order" data-url="/pages/order/index" bindtap="openTab"><text>点单</text><text aria-hidden="true"> ›</text></button>
       </view>
       <text wx:if="{{visitState === 'active'}}" class="hero-copy">{{guestCountText}} · {{serviceOwner}}</text>
       <text wx:elif="{{visitState !== 'waiting'}}" class="hero-copy">现场音乐、精心酒水与刚好的相遇</text>
@@ -26,11 +31,6 @@
     </view>
 
     <block wx:elif="{{visitState === 'active'}}">
-      <view class="primary-experience" data-url="/pages/order/index" bindtap="openTab" hover-class="button-hover" role="button" aria-role="button" aria-label="打开今晚菜单与点单">
-        <view class="primary-experience__body"><text class="primary-experience__title">今晚菜单与点单</text><text class="primary-experience__copy">选菜品、酒水与套餐</text></view>
-        <view class="primary-experience__arrow" aria-hidden="true">→</view>
-      </view>
-
       <view class="section compact-section">
         <view class="section-title"><text>本桌快捷服务</text></view>
         <view class="action-grid">
@@ -165,7 +165,9 @@
 
 <launch-popup />
 
-<template name="homeLive">
+
+<!-- End default language -->
+</block><template name="homeLive">
   <view wx:if="{{!performance || (!performance.hasSchedule && !performance.schedules.length)}}" bindtap="openMonthlyPerformance" role="button" hover-class="button-hover" class="home-calendar-link">
     <text>{{performance ? '今晚暂无演出安排' : '今晚演出日历'}}</text><text>查看排期 ›</text>
   </view>

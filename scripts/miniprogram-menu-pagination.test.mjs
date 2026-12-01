@@ -193,3 +193,26 @@ test('customer copy distinguishes an incomplete menu from an expired table sessi
     '菜单正在更新，请稍后重新加载',
   )
 })
+
+test('first-page preview is emitted once, only for a validated multi-page menu', async () => {
+  const session = { tableCode: '' }
+  const fixture = await loadApi({ session }, async path => {
+    const offset = offsetOf(path)
+    return offset === 0
+      ? { data: page([1, 100]), meta: { totalCount: 101, nextOffset: 100 } }
+      : { data: [product(101)], meta: { totalCount: 101, nextOffset: null } }
+  })
+  const previews = []
+  const menu = await fixture.api.getPublicMenu({ onFirstPage(rows) {
+    previews.push(rows.length)
+    assert.equal(fixture.calls.length, 1)
+  } })
+  assert.deepEqual(previews, [100])
+  assert.equal(menu.length, 101)
+
+  const single = await loadApi({ session }, async () => ({ data: [product(1)], meta: { nextOffset: null } }))
+  const unexpectedPreview = () => assert.fail('a complete or invalid first page must not emit a preview')
+  assert.equal((await single.api.getMenu({ onFirstPage: unexpectedPreview })).length, 1)
+  const invalid = await loadApi({ session }, async () => ({ data: [product(1)], meta: { totalCount: 2, nextOffset: 0 } }))
+  await assert.rejects(invalid.api.getPublicMenu({ onFirstPage: unexpectedPreview }), { code: 'MENU_CATALOG_RESPONSE_INVALID' })
+})

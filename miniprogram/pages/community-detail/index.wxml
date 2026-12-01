@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page detail-page">
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取活动详情" />
   <view wx:elif="{{originalReadFailed}}">
@@ -198,3 +202,6 @@
     </scroll-view>
   </view>
 </view>
+
+<!-- End default language -->
+</block>

@@ -1,1 +1,26 @@
 @import "./custody.wxss";
+
+.custody-page button.custody-list-card {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin: 0 0 18rpx;
+  padding: 22rpx 26rpx 18rpx;
+  border: 1rpx solid #deded1;
+  border-radius: 22rpx;
+  background: #fffdf8;
+  color: #25392d;
+  text-align: left;
+}
+.custody-bottle-heading, .custody-bottle-footer { display: flex; align-items: center; gap: 16rpx; }
+.custody-bottle-label { flex: 1; min-width: 0; }
+.custody-bottle-label .custody-category, .custody-bottle-balance .custody-copy { display: block; color: #626e61; font-size: 22rpx; line-height: 1.4; }
+.custody-bottle-label .custody-item-name { margin: 5rpx 0 0; font-size: 33rpx; line-height: 1.35; }
+.custody-bottle-balance { max-width: 44%; text-align: right; }
+.custody-bottle-balance .custody-number { font-size: 40rpx; font-variant-numeric: tabular-nums; }
+.custody-bottle-balance .custody-unit { margin-left: 5rpx; font-size: 22rpx; }
+.custody-bottle-footer { flex-wrap: wrap; margin-top: 15rpx; padding-top: 13rpx; border-top: 1rpx solid #ece9df; }
+.custody-bottle-footer .custody-status { padding: 3rpx 12rpx; }
+.custody-expiry { flex: 1; color: #5e695f; font-size: 23rpx; }
+.custody-bottle-footer .custody-arrow { font-size: 32rpx; line-height: 1; }

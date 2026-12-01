@@ -41,7 +41,7 @@ const PAYMENT_STATUS = {
 
 Page({
   data: {
-    historyMode: false, readFailed: false,
+    historyMode: false, readFailed: false, expandedHistoryId: '',
     loading: true,
     error: '',
     isDevelopment: false,
@@ -52,6 +52,12 @@ Page({
     pendingBatch: false, originalAmountText: '', canResumeBatch: false, success: '',
   },
 
+  toggleHistoryDetails(event) {
+    const id = event.currentTarget.dataset.id
+    if (!this.data.historyMode || !this.data.orders.some(order => order.publicId === id && order.foldable)) return
+    this.setData({ expandedHistoryId: this.data.expandedHistoryId === id ? '' : id })
+  },
+
   onLoad(options) {
     this.historyMode = !!options && options.mode === 'history'
     this.setData({ historyMode: this.historyMode })
@@ -59,7 +65,9 @@ Page({
     this.setData({ tableCode: getTableSession().tableCode, isDevelopment: getRuntimeConfig().isDevelopment })
   },
 
-  onShow() { this.loadData() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.loadData() },
   onHide() {
     this.invalidateTableRequests()
   },
@@ -127,9 +135,9 @@ Page({
     try {
       await revokeOrderCallContact(id)
       this.setData({orders: this.data.orders.map(order => order.publicId === id ? Object.assign({}, order, {canRevokeCallContact:false}) : order)})
-      wx.showToast({title:'本单联系电话已删除',icon:'none'})
+      ;(this.dialogs || wx).showToast({title:'本单联系电话已删除',icon:'none'})
     } catch (error) {
-      wx.showToast({title:customerErrorMessage(error,'暂时无法撤回，请重试'),icon:'none'})
+      ;(this.dialogs || wx).showToast({title:customerErrorMessage(error,'暂时无法撤回，请重试'),icon:'none'})
     }
   },
   loadMoreHistory() {
@@ -148,6 +156,7 @@ Page({
     if (scopeChanged) { this.batchPaymentOperation = null; this.hasReadBill = false }
     if (!this.historyMode) this.clearForeignPendingPayment(paymentScope)
     this.setData(Object.assign({
+      ...(scopeChanged ? { expandedHistoryId: '' } : {}),
       loading: true, readFailed: false, error: '', tableCode: session.tableCode || '',
     }, scopeChanged ? {
       orders: [], outstandingText: '', settlementReviewCount: 0, busyOrderId: '',
@@ -175,6 +184,12 @@ Page({
       const orders = (rawOrders || []).map((order) => ({
         publicId: order.publicId,
         canRevokeCallContact: order.canRevokeCallContact === true,
+        foldable: this.historyMode && order.status === 'completed' && order.paymentStatus === 'paid'
+          && order.paymentAccess !== 'status_review' && !order.settlementReviewRequired
+          && order.payableAmountMinor === 0 && Boolean(order.items?.length)
+          && order.items.every(item => item.status === 'delivered'),
+        productSummary: (order.items || []).slice(0, 2).map(item => item.name + ' ×' + item.quantity).join(' · ')
+          + ((order.items || []).length > 2 ? ' …' : ''),
         roundText: this.historyMode ? (order.tableCode ? order.tableCode + '桌' : '原桌号未留存') : `第 ${order.round} 轮`,
         statusText: ORDER_STATUS[order.status] || '状态待确认',
         paymentText: order.receivableReductionMinor > 0 && order.paymentAccess === 'not_required' && order.paymentStatus === 'unpaid'
@@ -212,6 +227,8 @@ Page({
           ? order.sourceText.trim() : '点单来源待确认',
         items: (order.items || []).map((item, index) => ({
           key: item.id || `${order.publicId}:${item.productId}:${index}`,
+          productId: item.productId,
+          components: item.components,
           name: item.name,
           quantity: item.quantity,
           pointsDiscount: order.points?.state === 'consumed' && item.pointsDiscountMinor > 0 ? money(item.pointsDiscountMinor) : '',

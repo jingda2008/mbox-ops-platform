@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page member-cards-page">
   <text wx:if="{{message}}" class="cards-message">{{message}}</text>
   <view wx:if="{{error}}" class="cards-error"><text>{{error}}</text><button class="cards-button" bindtap="load" disabled="{{busy}}">刷新核对</button></view>
@@ -38,3 +42,6 @@
     <navigator url="/pages/profile-contact/index" class="cards-button">企业微信与客服</navigator>
   </view>
 </view>
+
+<!-- End default language -->
+</block>

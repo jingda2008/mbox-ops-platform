@@ -1,3 +1,7 @@
+<wxs module="i" src="../../utils/language-view.wxs"/>
+<block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
+<block wx:else>
+<!-- Default language -->
 <view class="page history-page">
   <state-panel wx:if="{{loading}}" type="loading" title="正在读取报名记录" />
   <block wx:else>
@@ -10,7 +14,6 @@
         <text wx:if="{{selected.location}}">{{selected.location}}</text>
         <navigator wx:if="{{selected.ticket}}" class="action registration-entry" url="/pages/table-tickets/index?view=mine">查看入场凭证 ›</navigator>
         <navigator wx:elif="{{selected.liveUrl}}" class="action registration-entry" url="{{selected.liveUrl}}">进入活动办理 ›</navigator>
-        <text wx:if="{{selected.description}}" class="description">{{selected.description}}</text>
       </view>
       <view class="record">
         <text class="heading">报名详情</text>
@@ -29,6 +32,7 @@
         <text wx:if="{{selected.total}}">报名金额　{{selected.total}}</text>
         <text wx:if="{{selected.paid}}">已付金额　{{selected.paid}}</text>
         <text wx:if="{{selected.refund}}" class="description">报名时的退款约定　{{selected.refund}}</text>
+        <text wx:if="{{selected.description}}" class="description">{{selected.description}}</text>
       </view>
     </block>
     <block wx:elif="{{!id}}">
@@ -41,3 +45,6 @@
     </block>
   </block>
 </view>
+
+<!-- End default language -->
+</block>

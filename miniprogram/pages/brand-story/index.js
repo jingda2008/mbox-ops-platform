@@ -34,7 +34,9 @@ const SECTIONS = Object.freeze([
 Page({
   data: { sections: SECTIONS },
 
-  onShow() { enablePublicShareMenu() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     enablePublicShareMenu() },
 
   onShareAppMessage() {
     return publicSharePayload({

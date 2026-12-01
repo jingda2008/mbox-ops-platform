@@ -45,10 +45,15 @@ function popupProducts(products) {
 }
 
 Component({
- data: { visible: false, popup: null, currentIndex: 0, posterWidth: 310, posterHeight: 232.5 },
+ properties: { uiLanguage: { type: String, observer: 'refreshLanguage' } },
+ data: { uiLabels: null, uiProducts: null, uiNames: null, visible: false, popup: null, currentIndex: 0, posterWidth: 310, posterHeight: 232.5 },
  pageLifetimes: { show() { this.loadPopup() }, resize(event) { this.updatePosterSize(event.size.windowWidth) }, hide() { this.setData({ visible: false }); this.generation = (this.generation || 0) + 1 } },
  lifetimes: { detached() { this.generation = (this.generation || 0) + 1 } },
  methods: {
+  refreshLanguage() {
+   const language = getApp()?.language
+   if (language && this.data.visible && this.data.popup) this.setData(language.popupPatch(this.data.uiLanguage, this.data.popup))
+  },
   updatePosterSize(windowWidth) {
    const width = Number(windowWidth)
    const posterWidth = Number.isFinite(width) && width > 0 ? Math.min(width * 620 / 750, 480) : (this.data.posterWidth || 310)
@@ -79,7 +84,9 @@ Component({
     if (!popupShouldDisplay(popup, { day, storedDay: stored && stored.day, sessionSeen: Boolean(state.session), foregroundSeen: state.foreground === app.globalData.foregroundSequence })) return
     app.globalData.launchPopupSeen = { session: true, foreground: app.globalData.foregroundSequence }
     try { wx.setStorageSync('mbox.launch-popup.daily.v1', { day }) } catch (_) {}
-    this.setData({ visible: true, currentIndex: 0, posterHeight: (this.data.posterWidth || 310) * .75, popup: Object.assign({},popup,{products:popupProducts(popup.products)}) })
+    const displayPopup = Object.assign({}, popup, { products: popupProducts(popup.products) })
+    const translations = app.language ? app.language.popupPatch(this.data.uiLanguage, displayPopup) : {}
+    this.setData({ ...translations, visible: true, currentIndex: 0, posterHeight: (this.data.posterWidth || 310) * .75, popup: displayPopup })
    } catch (_) { /* Optional promotion must not block the customer's primary task. */ }
   },
   imageFailed(event) { const index=Number(event.currentTarget.dataset.index), product=this.data.popup&&this.data.popup.products[index];if(!product)return;const patch={};patch[`popup.products[${index}]`]=Object.assign({},product,product.originalImageUrl&&product.imageUrl!==product.originalImageUrl?{imageUrl:product.originalImageUrl}:{imageFailed:true});this.setData(patch) },

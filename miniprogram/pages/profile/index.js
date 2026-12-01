@@ -291,6 +291,7 @@ Page({
   },
 
   onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this)
     this._pageHidden = false
     this.openLoginAfterRead = consumeMembershipLoginRedirect()
     if (typeof this.getTabBar === 'function') {
@@ -455,7 +456,7 @@ Page({
   async becomeMember() {
     if (this.data.busy) return
     if (this.data.membership) {
-      wx.showToast({ title: '您已经是会员', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '您已经是会员', icon: 'none' })
       return
     }
     this.openLoginSheet()
@@ -529,11 +530,11 @@ Page({
     const url = String(config.wecomCustomerServiceUrl || '').trim()
     const corpId = String(config.wecomCorpId || '').trim()
     if (!url) {
-      wx.showToast({ title: '客服暂时无法连接', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '客服暂时无法连接', icon: 'none' })
       return
     }
     if (!corpId) {
-      wx.showModal({
+      ;(this.dialogs || wx).showModal({
         title: '客服暂未开通',
         content: '客服暂时无法连接。你可以稍后再试，或使用门店公布的联系方式。',
         showCancel: false,
@@ -542,14 +543,14 @@ Page({
       return
     }
     if (typeof wx.openCustomerServiceChat !== 'function') {
-      wx.showToast({ title: '当前微信版本过低，请升级后重试', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '当前微信版本过低，请升级后重试', icon: 'none' })
       return
     }
     wx.openCustomerServiceChat({
       extInfo: { url },
       corpId,
       fail() {
-        wx.showModal({
+        ;(this.dialogs || wx).showModal({
           title: '暂时无法打开微信客服',
           content: '请稍后再试，或使用门店公布的联系方式。',
           showCancel: false,
@@ -565,7 +566,7 @@ Page({
   },
 
   remindAgreement() {
-    wx.showToast({ title: '请先勾选并同意会员协议', icon: 'none' })
+    ;(this.dialogs || wx).showToast({ title: '请先勾选并同意会员协议', icon: 'none' })
   },
 
   async logoutMember() {
@@ -573,7 +574,7 @@ Page({
     if (!action) return
     try {
       if (this.data.logoutBusy || !this.data.membership) return
-      const confirmed = await new Promise((resolve) => wx.showModal({
+      const confirmed = await new Promise((resolve) => (this.dialogs || wx).showModal({
         title: '退出登录',
         content: '退出后需重新授权手机号登录；同一手机号会回到已有的 6 位会员号',
         confirmText: '退出',
@@ -618,7 +619,7 @@ Page({
           productRestrictions: [],
           contentCards: [],
         })
-        wx.showToast({ title: '已退出登录', icon: 'success', duration: 1200 })
+        ;(this.dialogs || wx).showToast({ title: '已退出登录', icon: 'success', duration: 1200 })
         await this.load({ identityOnly: true })
       } finally {
         if (action.owned()) this.setData({ logoutBusy: false })
@@ -636,12 +637,12 @@ Page({
         return
       }
       if (this.data.membership) {
-        wx.showToast({ title: '您已经是会员', icon: 'none' })
+        ;(this.dialogs || wx).showToast({ title: '您已经是会员', icon: 'none' })
         return
       }
       const terms = this.data.membershipTerms
       if (!terms) {
-        wx.showModal({
+        ;(this.dialogs || wx).showModal({
           title: '暂时无法登录',
           content: '当前会员协议尚未发布，暂不能新加入会员。点单和找回原会员不受影响。',
           showCancel: false,
@@ -652,7 +653,7 @@ Page({
       const authorization = readWechatPhoneAuthorization(event)
       if (!authorization.code) {
         this.setData({ loginError: authorization.message, recoveryMessage: '' })
-        wx.showToast({ title: authorization.message, icon: 'none' })
+        ;(this.dialogs || wx).showToast({ title: authorization.message, icon: 'none' })
         return
       }
       this.invalidateMemberLoad()
@@ -665,7 +666,7 @@ Page({
         const membership = result && result.membership ? membershipView(result.membership) : null
         if (!membership) throw new Error('会员状态暂时未刷新，请再试一次')
         this.setData({ loginSheetVisible: false, error: '', membership })
-        wx.showToast({ title: '登录成功', icon: 'success', duration: 1200 })
+        ;(this.dialogs || wx).showToast({ title: '登录成功', icon: 'success', duration: 1200 })
         try {
           await this.load({ identityOnly: true })
         } catch (_error) {
@@ -679,7 +680,7 @@ Page({
         this.pendingMembershipAction = ''
         const friendly = customerErrorMessage(error, '登录暂时没有完成')
         this.setData({ loginError: friendly, loginSheetVisible: true })
-        wx.showToast({ title: friendly, icon: 'none', duration: 2800 })
+        ;(this.dialogs || wx).showToast({ title: friendly, icon: 'none', duration: 2800 })
       } finally {
         if (action.owned()) this.setData({ busy: false })
       }
@@ -728,11 +729,11 @@ Page({
         if (!['accept', 'reject', 'ban'].includes(platformResult)) return
         const recording = (result.recordingResults || [])[outcomeIndex]
         if (recording && recording.writebackError) {
-          wx.showToast({ title: '提醒设置保存失败，请重试', icon: 'none' })
+          ;(this.dialogs || wx).showToast({ title: '提醒设置保存失败，请重试', icon: 'none' })
           return
         }
         this.setData({ expiryNotificationOption: null })
-        wx.showToast({
+        ;(this.dialogs || wx).showToast({
           title: platformResult === 'accept' ? '到期提醒已申请' : '未开启到期提醒',
           icon: 'none',
         })
@@ -754,7 +755,7 @@ Page({
       const authorization = readWechatPhoneAuthorization(event)
       if (!authorization.code) {
         this.setData({ recoveryMessage: authorization.message, loginError: '' })
-        wx.showToast({ title: authorization.message, icon: 'none' })
+        ;(this.dialogs || wx).showToast({ title: authorization.message, icon: 'none' })
         return
       }
       this.invalidateMemberLoad()
@@ -775,7 +776,7 @@ Page({
             error: '',
             ...(membership ? { membership } : {}),
           })
-          wx.showToast({ title: '会员已找回', icon: 'success' })
+          ;(this.dialogs || wx).showToast({ title: '会员已找回', icon: 'success' })
           try {
             await this.load({ identityOnly: true })
           } catch (_error) {
@@ -794,7 +795,7 @@ Page({
             ? '会员找回服务暂时不可用。请稍后重试；若仍失败，请联系门店协助找回。'
             : customerErrorMessage(error, '历史会员找回暂时没有完成')
         this.setData({ recoveryMessage: friendly, loginSheetVisible: true })
-        wx.showToast({ title: friendly, icon: 'none', duration: 3500 })
+        ;(this.dialogs || wx).showToast({ title: friendly, icon: 'none', duration: 3500 })
       } finally {
         if (action.owned()) this.setData({ recoveryBusy: false })
       }
@@ -842,7 +843,7 @@ Page({
         if (!action.current()) return
         this.applyCustomerPreferenceSnapshot(snapshot)
         this.setData({ showPreferenceEditor: false, preferenceTextValue: '' })
-        wx.showToast({ title: '偏好已记录', icon: 'success' })
+        ;(this.dialogs || wx).showToast({ title: '偏好已记录', icon: 'success' })
       } catch (error) {
         if (!action.current()) return
         this.setData({ preferenceError: customerErrorMessage(error, '偏好暂时无法记录') })
@@ -859,7 +860,7 @@ Page({
       const key = event.currentTarget.dataset.key
       const value = event.currentTarget.dataset.value
       if (!key || !value || this.data.preferenceBusyId) return
-      const confirmed = await new Promise((resolve) => wx.showModal({
+      const confirmed = await new Promise((resolve) => (this.dialogs || wx).showModal({
         title: '纠正这项偏好？',
         content: `“${preferenceValueName(key, value)}”将标记为不符合；原记录保留为历史依据。`,
         confirmText: '确认纠正',
@@ -872,7 +873,7 @@ Page({
         const snapshot = await declareCustomerPreference({ key, value, polarity: 'contradicts' })
         if (!action.current()) return
         this.applyCustomerPreferenceSnapshot(snapshot)
-        wx.showToast({ title: '已记录纠正', icon: 'success' })
+        ;(this.dialogs || wx).showToast({ title: '已记录纠正', icon: 'success' })
       } catch (error) {
         if (!action.current()) return
         this.setData({ preferenceError: customerErrorMessage(error, '这项纠正暂时没有保存') })
@@ -889,7 +890,7 @@ Page({
       const publicId = event.currentTarget.dataset.id
       const source = this.data.preferenceSources.find((item) => item.publicId === publicId)
       if (!source || source.withdrawn || this.data.preferenceBusyId) return
-      const confirmed = await new Promise((resolve) => wx.showModal({
+      const confirmed = await new Promise((resolve) => (this.dialogs || wx).showModal({
         title: '撤回这条依据？',
         content: '撤回后它不再影响推荐，历史记录仍会保留。',
         confirmText: '确认撤回',
@@ -901,7 +902,7 @@ Page({
         const snapshot = await withdrawCustomerPreferenceSource(publicId, '顾客本人在我的页面撤回偏好依据')
         if (!action.current()) return
         this.applyCustomerPreferenceSnapshot(snapshot)
-        wx.showToast({ title: '已撤回', icon: 'success' })
+        ;(this.dialogs || wx).showToast({ title: '已撤回', icon: 'success' })
       } catch (error) {
         if (!action.current()) return
         this.setData({ preferenceError: customerErrorMessage(error, '这条依据暂时无法撤回') })
@@ -915,7 +916,7 @@ Page({
     const card = this.data.contentCards.find((item) => item.code === event.currentTarget.dataset.code)
     const targetPath = card && safeContentCardTarget(card.targetPath)
     if (!targetPath) {
-      wx.showToast({ title: '该内容暂不支持跳转', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '该内容暂不支持跳转', icon: 'none' })
       return
     }
     if (CONTENT_CARD_TAB_TARGETS.has(targetPath)) {
@@ -932,7 +933,7 @@ Page({
       const publicId = event.currentTarget.dataset.id
       const restriction = this.data.productRestrictions.find((item) => item.publicId === publicId)
       if (!restriction || this.data.restrictionBusyId) return
-      const confirmed = await new Promise((resolve) => wx.showModal({
+      const confirmed = await new Promise((resolve) => (this.dialogs || wx).showModal({
         title: '恢复这项推荐？',
         content: `撤回后，“${restriction.productName}”可以再次进入您的推荐结果。`,
         confirmText: '确认撤回',
@@ -946,7 +947,7 @@ Page({
         this.setData({
           productRestrictions: this.data.productRestrictions.filter((item) => item.publicId !== publicId),
         })
-        wx.showToast({ title: '已恢复推荐', icon: 'success' })
+        ;(this.dialogs || wx).showToast({ title: '已恢复推荐', icon: 'success' })
       } catch (error) {
         if (!action.current()) return
         this.setData({ error: customerErrorMessage(error, '暂时无法撤回，请稍后再试') })
@@ -963,12 +964,12 @@ Page({
       if (this.data.benefitBusyId) return
       if (!this.requireMembership()) return
       const id = event.currentTarget.dataset.id
-      if (!this.data.hasTableContext) return wx.showModal({ title: '到店后使用', content: '请入座并扫描桌码后申请使用，现场人员确认后才会核销。', showCancel: false })
+      if (!this.data.hasTableContext) return (this.dialogs || wx).showModal({ title: '到店后使用', content: '请入座并扫描桌码后申请使用，现场人员确认后才会核销。', showCancel: false })
       this.setData({ benefitBusyId: id, benefitError: '' })
       try {
         await reserveCustomerBenefit(id, 1)
         if (!action.current()) return
-        wx.showModal({ title: '已经申请使用', content: '权益已经为本桌暂留，需由服务人员完成实际交付和核销。', showCancel: false })
+        ;(this.dialogs || wx).showModal({ title: '已经申请使用', content: '权益已经为本桌暂留，需由服务人员完成实际交付和核销。', showCancel: false })
         await this.load({ identityOnly: true })
       } catch (error) { if (!action.current()) return; this.setData({ benefitError: customerErrorMessage(error, '权益暂时无法申请使用') }) }
       finally { if (action.owned()) this.setData({ benefitBusyId: '' }) }
@@ -984,9 +985,9 @@ Page({
       const item = this.data.redemptionItems.find((candidate) => candidate.publicId === id)
       if (!item || !item.eligible || this.data.redemptionBusyId) return
       if (item.requiresTableSession && !this.data.hasTableContext) {
-        return wx.showModal({ title: '请先扫码入座', content: '该兑换需要有效桌次，入座扫描桌码后才能确认。', showCancel: false })
+        return (this.dialogs || wx).showModal({ title: '请先扫码入座', content: '该兑换需要有效桌次，入座扫描桌码后才能确认。', showCancel: false })
       }
-      const confirmed = await new Promise((resolve) => wx.showModal({
+      const confirmed = await new Promise((resolve) => (this.dialogs || wx).showModal({
         title: `确认使用 ${item.pointsRequired} 积分`,
         content: `${item.name}\n${item.description}\n此处兑换完整商品或权益；结账抵扣请在确认订单时选择积分。`,
         confirmText: '确认兑换',
@@ -997,7 +998,7 @@ Page({
       try {
         await createRedemption(id)
         if (!action.current()) return
-        wx.showModal({ title: '兑换已确认', content: '积分已扣减并生成交付记录；需要制作的商品现已进入对应出品工位。', showCancel: false })
+        ;(this.dialogs || wx).showModal({ title: '兑换已确认', content: '积分已扣减并生成交付记录；需要制作的商品现已进入对应出品工位。', showCancel: false })
         await this.load({ identityOnly: true })
       } catch (error) { if (!action.current()) return; this.setData({ redemptionError: customerErrorMessage(error, '兑换没有完成') }) }
       finally { if (action.owned()) this.setData({ redemptionBusyId: '' }) }
@@ -1011,7 +1012,7 @@ Page({
       if (!this.requireMembership('member-center')) return
       const id = event.currentTarget.dataset.id
       if (!id || this.data.redemptionBusyId) return
-      const confirmed = await new Promise((resolve) => wx.showModal({
+      const confirmed = await new Promise((resolve) => (this.dialogs || wx).showModal({
         title: '取消这次兑换？',
         content: '只有商品尚未开始制作时才能取消；成功取消后按原积分批次返还。',
         confirmText: '确认取消', confirmColor: '#8b3d2f',
@@ -1032,9 +1033,9 @@ Page({
     if (!this.requireMembership('superhigh')) return
     wx.navigateTo({ url: '/pages/profile-activities/index' })
   },
-  openPoints() {
+  openPoints(event) {
     if (!this.requireMembership('points')) return
-    wx.navigateTo({ url: '/pages/points/index' })
+    wx.navigateTo({ url: event?.currentTarget?.dataset?.tab === 'growth' ? '/pages/points/index?tab=growth' : '/pages/points/index' })
   },
   openOrders() {
     if (!this.requireMembership('orders')) return

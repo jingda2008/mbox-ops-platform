@@ -6,7 +6,9 @@ const STORE_PHONE = '17621392152'
 Page({
   data: { loading: true, error: '', contact: null },
 
-  onShow() { this.load() },
+  onShow() {
+    if (typeof getApp === 'function') getApp()?.language?.show(this);
+     this.load() },
 
   async load() {
     this.setData({ loading: true, error: '' })
@@ -38,7 +40,7 @@ Page({
   callStore() {
     const phone = (this.data.contact && this.data.contact.phone) || STORE_PHONE
     wx.makePhoneCall({ phoneNumber: String(phone) }).catch(() => {
-      wx.showToast({ title: '暂时无法拨打', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '暂时无法拨打', icon: 'none' })
     })
   },
 
@@ -53,7 +55,7 @@ Page({
     const url = String(config.wecomCustomerServiceUrl || '').trim()
     const corpId = String(config.wecomCorpId || '').trim()
     if (!url || !corpId) {
-      wx.showModal({
+      ;(this.dialogs || wx).showModal({
         title: '客服暂未开通',
         content: '客服暂时无法连接。你可以稍后再试，或先拨打门店电话。',
         showCancel: false,
@@ -61,7 +63,7 @@ Page({
       return
     }
     if (typeof wx.openCustomerServiceChat !== 'function') {
-      wx.showToast({ title: '当前微信版本过低，请升级后重试', icon: 'none' })
+      ;(this.dialogs || wx).showToast({ title: '当前微信版本过低，请升级后重试', icon: 'none' })
       return
     }
     wx.openCustomerServiceChat({
@@ -69,7 +71,7 @@ Page({
       corpId,
       fail(error) {
         const raw = String((error && (error.errMsg || error.message)) || '')
-        wx.showModal({
+        ;(this.dialogs || wx).showModal({
           title: '暂时无法打开客服',
           content: /not\s*bind|未绑定/i.test(raw)
           ? '微信客服暂时无法连接。也可先拨打门店电话。'

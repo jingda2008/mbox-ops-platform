@@ -51,9 +51,8 @@ export function RemakePhysicalHandoverPanel({employeeId}:{employeeId:string}){
   }
   if(!data?.items.length&&!pendingItem&&!error&&!notice)return null
   const locked=busy||!!pendingItem||needsRefresh
-  return <section aria-label="离店重做实物" className="staff-item-after-sales-pending">
-    <header><h3>离店重做实物待处理</h3><button disabled={busy} onClick={()=>void refresh()}>刷新实物待办</button></header>
-    <p>原桌次已结束。这里只登记剩余实物的实际去向，原收款和退款另行处理。</p>
+  return <section aria-label="离店重做实物" className="staff-item-after-sales-pending staff-remake-handover">
+    <header><h3>离店重做实物待处理</h3><button disabled={busy} onClick={()=>void refresh()} aria-label="刷新实物待办">刷新</button></header>
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {pendingItem&&<p>上次实物登记结果待确认。<button disabled={busy} onClick={()=>void run(pendingItem,()=>api.recover(pendingItem))}>恢复上次实物登记</button></p>}
     {data?.items.map(row=>{
@@ -65,12 +64,15 @@ export function RemakePhysicalHandoverPanel({employeeId}:{employeeId:string}){
         reason:disposition==='returned_unopened'?'离店后本批实物已收回且未开封':'离店后本批实际已耗用或损耗，不退回原料',
       }))
       return <article key={row.batchId} aria-label="离店重做实物批次">
-        <strong>{row.tableCode} · {row.productName} · 待处理 {row.pendingQuantity} 份</strong>
-        <p>原订单 {row.orderPublicId}</p>
-        <label>本次实物份数 <input type="number" min="1" max={row.unitIds.length} value={counts[row.batchId]??'1'} disabled={locked} onChange={event=>setCounts(value=>({...value,[row.batchId]:event.target.value}))}/></label>
-        {row.canReceive&&!canReturn&&<p role="note">库存记录待核对：{blocked??'原包装证据尚未读回，请刷新或联系库存负责人核对；无需为清待办登记损耗。'}</p>}
-        {row.canReceive&&canReturn&&<><label><input type="checkbox" disabled={locked} checked={received[row.batchId]??false} onChange={event=>setReceived(value=>({...value,[row.batchId]:event.target.checked}))}/>本批实物已收回且未开封</label><button disabled={locked||!valid||!received[row.batchId]} onClick={()=>void act('returned_unopened')}>登记本批实物退回</button></>}
-        {row.canRecordUsed&&<button disabled={locked||!valid} onClick={()=>void act('used_loss')}>确认本批已耗用或损耗</button>}
+        <details className="staff-remake-batch">
+          <summary><strong>{row.tableCode} · {row.productName}</strong><span>待处理 {row.pendingQuantity} 份</span></summary>
+          <p>原桌次已结束。请核对实物去向，收退款另行处理。</p>
+          <p>原订单 {row.orderPublicId}</p>
+          <label>本次实物份数 <input type="number" min="1" max={row.unitIds.length} value={counts[row.batchId]??'1'} disabled={locked} onChange={event=>setCounts(value=>({...value,[row.batchId]:event.target.value}))}/></label>
+          {row.canReceive&&!canReturn&&<p role="note">库存记录待核对：{blocked??'原包装证据尚未读回，请刷新或联系库存负责人核对；无需为清待办登记损耗。'}</p>}
+          {row.canReceive&&canReturn&&<><label><input type="checkbox" disabled={locked} checked={received[row.batchId]??false} onChange={event=>setReceived(value=>({...value,[row.batchId]:event.target.checked}))}/>本批实物已收回且未开封</label><button disabled={locked||!valid||!received[row.batchId]} onClick={()=>void act('returned_unopened')}>登记本批实物退回</button></>}
+          {row.canRecordUsed&&<button disabled={locked||!valid} onClick={()=>void act('used_loss')}>确认本批已耗用或损耗</button>}
+        </details>
       </article>
     })}
     {originalItem&&<ItemAfterSalesPanel itemId={originalItem} employeeId={employeeId} onClose={()=>setOriginalItem(null)} onChanged={()=>void refresh()}/>}

@@ -109,8 +109,7 @@ export class ChannelPartnerRepository {
   }
   async webDashboard(promoter:{id:string;can_confirm_statement:boolean}) {
     const batches=await this.webHistory(promoter.id,'batches'),visits=await this.webHistory(promoter.id,'visits'),statements=await this.webHistory(promoter.id,'statements')
-    const finance=await new ChannelFinanceRepository(this.tx).overview(promoter.id)
-    const balance=finance.balances[0]
+    const [balance]=await new ChannelFinanceRepository(this.tx).balances(promoter.id)
     return {accountRef:createHash('sha256').update(promoter.id).digest('hex'),promoter:{canConfirmStatement:promoter.can_confirm_statement},batches:batches.items,visits:visits.items,statements:statements.items,
       balance:{accruedMinor:String(balance?.accruedMinor??'0'),paidMinor:String(balance?.paidMinor??'0'),balanceMinor:String(balance?.balanceMinor??'0')},
       nextCursors:{batches:batches.nextCursor,visits:visits.nextCursor,statements:statements.nextCursor}}

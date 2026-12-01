@@ -1,3 +1,4 @@
+import {canonicalCustomerFamilyCte} from './customer-family-sql.js'
 import type { ScopedTransaction } from './transaction-runner.js'
 import { CustomerRepository } from './customer-repository.js'
 import { StaffAccessRepository } from './staff-access-repository.js'
@@ -25,8 +26,8 @@ export class MemberCardRepository {
   }
   private async project(projectId:string){uuid(projectId);const result=await this.tx.query<ProjectRow>(`SELECT ${projectColumns} FROM mbox.member_card_projects WHERE tenant_id=$1 AND store_id=$2 AND id=$3 FOR UPDATE`,[...this.scope,projectId]);if(!result.rows[0])throw new MemberCardPolicyError('卡项目不存在');return result.rows[0]}
   private async member(customerId:string){
-    const result=await this.tx.query<{status:string}>(`SELECT status FROM mbox.customer_memberships WHERE tenant_id=$1 AND store_id=$2
-      AND mbox.canonical_customer_id(tenant_id,store_id,customer_id)=$3 ORDER BY (customer_id=$3) DESC,joined_at DESC,id LIMIT 1`,[...this.scope,customerId])
+    const result=await this.tx.query<{status:string}>(`${canonicalCustomerFamilyCte} SELECT status FROM mbox.customer_memberships WHERE tenant_id=$1 AND store_id=$2
+      AND customer_id IN (SELECT id FROM family) ORDER BY (customer_id=$3) DESC,joined_at DESC,id LIMIT 1`,[...this.scope,customerId])
     return result.rows[0]?.status==='active'
   }
   private async assertSocialConditions(projectId:string,customerId:string){
@@ -167,33 +168,42 @@ export class MemberCardRepository {
   async selfView(customerId:string,cursors:Partial<Record<'projects'|'cards'|'applications',string>>={}){
     for(const cursor of Object.values(cursors))uuid(cursor)
     uuid(customerId);const canonical=(await new CustomerRepository(this.tx).resolveCanonical(customerId)).id
-    const projects=await this.tx.query<{id:string}>(`SELECT p.id,p.code,p.name,p.kind,p.flow_mode,p.terms,p.version,p.artist_name,p.icon_url,p.require_social_conditions,p.service_account_id,p.wecom_account_id,(SELECT name FROM mbox.social_accounts sa WHERE sa.tenant_id=p.tenant_id AND sa.store_id=p.store_id AND sa.id=p.service_account_id) AS service_account_name,(SELECT name FROM mbox.social_accounts sa WHERE sa.tenant_id=p.tenant_id AND sa.store_id=p.store_id AND sa.id=p.wecom_account_id) AS wecom_account_name,mbox.card_social_conditions_met(p.tenant_id,p.store_id,p.id,$3) AS social_conditions_met,p.available_from,p.available_until,
+    const projects=await this.tx.query<{id:string}>(`${canonicalCustomerFamilyCte} SELECT p.id,p.code,p.name,p.kind,p.flow_mode,p.terms,p.version,p.artist_name,p.icon_url,p.require_social_conditions,p.service_account_id,p.wecom_account_id,(SELECT name FROM mbox.social_accounts sa WHERE sa.tenant_id=p.tenant_id AND sa.store_id=p.store_id AND sa.id=p.service_account_id) AS service_account_name,(SELECT name FROM mbox.social_accounts sa WHERE sa.tenant_id=p.tenant_id AND sa.store_id=p.store_id AND sa.id=p.wecom_account_id) AS wecom_account_name,mbox.card_social_conditions_met(p.tenant_id,p.store_id,p.id,$3) AS social_conditions_met,p.available_from,p.available_until,
       (p.available_from<=clock_timestamp() AND (p.kind='interest' OR (p.cooperation_confirmed AND p.cooperation_valid_until>clock_timestamp()))) AS accepting_applications,
-      EXISTS(SELECT 1 FROM mbox.member_cards c WHERE c.tenant_id=p.tenant_id AND c.store_id=p.store_id AND c.project_id=p.id AND mbox.canonical_customer_id(c.tenant_id,c.store_id,c.customer_id)=$3 AND c.status IN('active','suspended') AND (c.valid_until IS NULL OR c.valid_until>clock_timestamp())) AS has_current_card,
-      EXISTS(SELECT 1 FROM mbox.member_card_applications a WHERE a.tenant_id=p.tenant_id AND a.store_id=p.store_id AND a.project_id=p.id AND mbox.canonical_customer_id(a.tenant_id,a.store_id,a.customer_id)=$3 AND a.status='pending') AS has_pending_application
+      EXISTS(SELECT 1 FROM mbox.member_cards c WHERE c.tenant_id=p.tenant_id AND c.store_id=p.store_id AND c.project_id=p.id AND c.customer_id IN (SELECT id FROM family) AND c.status IN('active','suspended') AND (c.valid_until IS NULL OR c.valid_until>clock_timestamp())) AS has_current_card,
+      EXISTS(SELECT 1 FROM mbox.member_card_applications a WHERE a.tenant_id=p.tenant_id AND a.store_id=p.store_id AND a.project_id=p.id AND a.customer_id IN (SELECT id FROM family) AND a.status='pending') AS has_pending_application
       FROM mbox.member_card_projects p WHERE p.tenant_id=$1 AND p.store_id=$2 AND p.status='open' AND (p.available_until IS NULL OR p.available_until>clock_timestamp()) AND ($4::uuid IS NULL OR p.id>$4::uuid) ORDER BY p.id LIMIT 51`,[...this.scope,canonical,cursors.projects??null])
-    const cards=await this.tx.query<{id:string}>(`SELECT c.id,c.project_id,p.name,p.kind,p.flow_mode,p.artist_name,p.icon_url,p.require_social_conditions,c.social_suspended,mbox.card_social_conditions_met(c.tenant_id,c.store_id,c.project_id,c.customer_id) AS social_conditions_met,c.status,c.valid_from,c.valid_until,(c.valid_until IS NOT NULL AND c.valid_until<=clock_timestamp()) AS expired
+    const cards=await this.tx.query<{id:string}>(`${canonicalCustomerFamilyCte} SELECT c.id,c.project_id,p.name,p.kind,p.flow_mode,p.artist_name,p.icon_url,p.require_social_conditions,c.social_suspended,mbox.card_social_conditions_met(c.tenant_id,c.store_id,c.project_id,c.customer_id) AS social_conditions_met,c.status,c.valid_from,c.valid_until,(c.valid_until IS NOT NULL AND c.valid_until<=clock_timestamp()) AS expired
       FROM mbox.member_cards c JOIN mbox.member_card_projects p ON p.tenant_id=c.tenant_id AND p.store_id=c.store_id AND p.id=c.project_id
-      WHERE c.tenant_id=$1 AND c.store_id=$2 AND mbox.canonical_customer_id(c.tenant_id,c.store_id,c.customer_id)=$3 AND ($4::uuid IS NULL OR c.id>$4::uuid) ORDER BY c.id LIMIT 51`,[...this.scope,canonical,cursors.cards??null])
-    const applications=await this.tx.query<{id:string}>(`SELECT a.id,a.project_id,p.name,a.status,a.requested_at,a.resolved_at,a.review_reason
+      WHERE c.tenant_id=$1 AND c.store_id=$2 AND c.customer_id IN (SELECT id FROM family) AND ($4::uuid IS NULL OR c.id>$4::uuid) ORDER BY c.id LIMIT 51`,[...this.scope,canonical,cursors.cards??null])
+    const applications=await this.tx.query<{id:string}>(`${canonicalCustomerFamilyCte} SELECT a.id,a.project_id,p.name,a.status,a.requested_at,a.resolved_at,a.review_reason
       FROM mbox.member_card_applications a JOIN mbox.member_card_projects p ON p.tenant_id=a.tenant_id AND p.store_id=a.store_id AND p.id=a.project_id
-      WHERE a.tenant_id=$1 AND a.store_id=$2 AND mbox.canonical_customer_id(a.tenant_id,a.store_id,a.customer_id)=$3 AND ($4::uuid IS NULL OR a.id>$4::uuid) ORDER BY a.id LIMIT 51`,[...this.scope,canonical,cursors.applications??null])
+      WHERE a.tenant_id=$1 AND a.store_id=$2 AND a.customer_id IN (SELECT id FROM family) AND ($4::uuid IS NULL OR a.id>$4::uuid) ORDER BY a.id LIMIT 51`,[...this.scope,canonical,cursors.applications??null])
     return{projects:projects.rows.slice(0,50),cards:cards.rows.slice(0,50),applications:applications.rows.slice(0,50),activeMember:await this.member(canonical),
       nextCursors:{projects:projects.rows.length>50?projects.rows[49]!.id:null,cards:cards.rows.length>50?cards.rows[49]!.id:null,applications:applications.rows.length>50?applications.rows[49]!.id:null}}
   }
   async reviewQueue(employeeId:string,cursor:string|null=null){
     await new StaffAccessRepository(this.tx).assertPermission(employeeId,'member.card.review')
     if(cursor!==null)uuid(cursor)
-    const result=await this.tx.query<{id:string}>(`SELECT a.id,a.project_id,p.name AS project_name,a.status,a.requested_at,c.public_id AS customer_reference,
+    const result=await this.tx.query<{id:string}>(`WITH RECURSIVE pending AS MATERIALIZED (
+        SELECT a.*,c.public_id AS customer_reference,CASE WHEN c.merged_into_customer_id IS NULL THEN c.id
+          ELSE mbox.canonical_customer_id(c.tenant_id,c.store_id,c.id) END AS root
+        FROM mbox.member_card_applications a JOIN mbox.customers c ON (c.tenant_id,c.store_id,c.id)=(a.tenant_id,a.store_id,a.customer_id)
+        WHERE a.tenant_id=$1 AND a.store_id=$2 AND a.status='pending' AND ($3::uuid IS NULL OR a.id>$3::uuid)
+        ORDER BY a.id LIMIT 51
+      ), family(id,root,depth) AS (
+        SELECT DISTINCT root,root,0 FROM pending WHERE root IS NOT NULL
+        UNION ALL SELECT c.id,f.root,f.depth+1 FROM family f JOIN mbox.customers c ON c.merged_into_customer_id=f.id
+        WHERE c.tenant_id=$1 AND c.store_id=$2 AND f.depth<32
+      ) SELECT a.id,a.project_id,p.name AS project_name,a.status,a.requested_at,a.customer_reference,
       membership.member_no,membership.level AS member_level,previous.status AS previous_card_status,
       (SELECT e.reason FROM mbox.audit_events e WHERE e.tenant_id=a.tenant_id AND e.store_id=a.store_id AND e.object_type='member_card' AND e.object_id=previous.id::text AND e.action IN('member_card.revoke','member_card.suspend','member_card.withdraw') ORDER BY e.occurred_at DESC,e.id DESC LIMIT 1) AS previous_card_reason
-      FROM mbox.member_card_applications a JOIN mbox.member_card_projects p ON p.tenant_id=a.tenant_id AND p.store_id=a.store_id AND p.id=a.project_id
-      JOIN mbox.customers c ON c.tenant_id=a.tenant_id AND c.store_id=a.store_id AND c.id=a.customer_id
+      FROM pending a JOIN mbox.member_card_projects p ON p.tenant_id=a.tenant_id AND p.store_id=a.store_id AND p.id=a.project_id
       LEFT JOIN LATERAL(SELECT m.member_no,m.level FROM mbox.customer_memberships m WHERE m.tenant_id=a.tenant_id AND m.store_id=a.store_id
-        AND mbox.canonical_customer_id(m.tenant_id,m.store_id,m.customer_id)=mbox.canonical_customer_id(a.tenant_id,a.store_id,a.customer_id)
-        ORDER BY (m.customer_id=mbox.canonical_customer_id(a.tenant_id,a.store_id,a.customer_id)) DESC,m.joined_at DESC LIMIT 1) membership ON true
-      LEFT JOIN LATERAL(SELECT c.id,c.status FROM mbox.member_cards c WHERE c.tenant_id=a.tenant_id AND c.store_id=a.store_id AND c.project_id=a.project_id AND mbox.canonical_customer_id(c.tenant_id,c.store_id,c.customer_id)=mbox.canonical_customer_id(a.tenant_id,a.store_id,a.customer_id) ORDER BY c.created_at DESC,c.id DESC LIMIT 1) previous ON true
-      WHERE a.tenant_id=$1 AND a.store_id=$2 AND a.status='pending' AND ($3::uuid IS NULL OR a.id>$3::uuid) ORDER BY a.id LIMIT 51`,[...this.scope,cursor])
+        AND m.customer_id IN (SELECT id FROM family WHERE root=a.root)
+        ORDER BY (m.customer_id=a.root) DESC,m.joined_at DESC LIMIT 1) membership ON true
+      LEFT JOIN LATERAL(SELECT c.id,c.status FROM mbox.member_cards c WHERE c.tenant_id=a.tenant_id AND c.store_id=a.store_id AND c.project_id=a.project_id AND c.customer_id IN (SELECT id FROM family WHERE root=a.root) ORDER BY c.created_at DESC,c.id DESC LIMIT 1) previous ON true
+      ORDER BY a.id`,[...this.scope,cursor])
     return{items:result.rows.slice(0,50),nextCursor:result.rows.length>50?result.rows[49]!.id:null}
   }
   async projects(employeeId:string,cursor:string|null=null,allowPublisher=false){

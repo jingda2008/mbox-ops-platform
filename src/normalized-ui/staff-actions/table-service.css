@@ -6,3 +6,12 @@
 .normalized-topbar .table-service-launcher,.normalized-staff-action-shell>header .table-service-launcher{border-color:#6c7b70;background:#243b2d;color:#fff}
 
 .staff-credit-panel{min-width:0;overflow-wrap:anywhere}.staff-credit-panel fieldset{min-width:0;max-width:100%;box-sizing:border-box}.staff-credit-panel input[type=checkbox]{display:inline-block;width:18px;min-height:18px;height:18px;margin-right:8px;vertical-align:middle}.staff-credit-panel button{max-width:100%;white-space:normal}.staff-credit-panel [role=group]{padding:12px;border:1px solid #bdcdbf;border-radius:10px}
+
+.table-service-panel .table-service-transfer {
+  padding-inline: 12px;
+  border: 1px solid #c7d7cb;
+  border-radius: 10px;
+  background: #f4f8f3;
+  color: #294e39;
+}
+.table-service-transfer fieldset { min-width: 0; margin-bottom: 12px; }

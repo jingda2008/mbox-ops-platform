@@ -26,7 +26,9 @@ export function PrintIncidentPanelView(props: ViewProps) {
       <button type="button" aria-label="刷新故障" disabled={props.busy} onClick={props.onRefresh}>刷新</button></header>
     {(props.rows.length > 0 || props.pending) && <>
     <p className="staff-module-footnote">Windows 已接收不代表实际出纸。结果不明时禁止自动补打，请先核对实体纸票；这里的确认不会触发打印。</p>
+    <details className="print-verification-help"><summary>现场核验与补打说明</summary>
     <p className="staff-module-footnote">本页打开时定时刷新，最多显示100项未解决故障。微信、短信等外发通知尚未接通；关闭页面后不能保证及时收到提醒。</p>
+    </details>
     </>}
     {props.error && <p role="alert">{props.error}</p>}
     {props.notice && <p role="status">{props.notice}</p>}
@@ -34,8 +36,8 @@ export function PrintIncidentPanelView(props: ViewProps) {
     {props.pending && !props.rows.some(row => row.id === props.pending!.id) && <p>原请求仍需确认。<button type="button" disabled={props.busy || !props.fresh || !permission.claim} onClick={() => props.onAction(props.pending!.id, props.pending!.action)}>核对原请求结果</button></p>}
     {props.rows.map(row => <article key={row.id}>
       <div>
-        <strong>{row.status === 'resolved' ? '已处理' : escalationLabels[row.escalation]}</strong>
-        <span>故障 {row.id.slice(0, 8)} · 桥 {row.bridgeId.slice(0, 8)}{row.jobId ? ` · 任务 ${row.jobId.slice(0, 8)}` : ''}</span>
+        <strong><b>{row.status === 'resolved' ? '已处理' : escalationLabels[row.escalation]}</b>{row.jobId && <small> · 原任务 {row.jobId.slice(0, 8)}</small>}</strong>
+        <span>故障 {row.id.slice(0, 8)} · 桥 {row.bridgeId.slice(0, 8)}</span>
         <span>首次 {new Date(row.firstSeenAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })} · 记录 {row.occurrences} 次</span>
         <p>{row.failureCode ? printFailureReason(row.failureCode) : '设备健康异常，请检查打印桥与现场设备。'}</p>
         <span>{row.status === 'open' ? '尚未认领' : row.status === 'resolved' ? resolutionLabels[row.resolution!] || '已记录处理结果' : row.claimedBy === props.employeeId ? '由你处理中' : '已由其他员工认领'}</span>

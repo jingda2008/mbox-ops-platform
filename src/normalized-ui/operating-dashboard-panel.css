@@ -110,3 +110,17 @@
 .operating-source-list dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0 0 10px; border-radius: 8px; background: #f2f5ef; padding: 10px; }
 .operating-source-list dd { margin: 0; overflow-wrap: anywhere; }
 .operating-source-list dt { color: #56635a; }
+
+.operating-source-disclosure > summary {
+  min-height: 44px;
+  padding: 0 14px;
+  align-content: center;
+  cursor: pointer;
+  color: #254f3c;
+  font-weight: 650;
+  background: #f4f7f2;
+  border: 1px solid #d6e1d7;
+  border-radius: 12px;
+}
+.operating-source-disclosure > summary small { float: right; font-weight: 500; }
+.operating-source-disclosure[open] > summary { margin-bottom: 6px; }

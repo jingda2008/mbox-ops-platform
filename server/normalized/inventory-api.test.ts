@@ -78,6 +78,17 @@ integration("normalized inventory API PostgreSQL integration", () => {
     await app.ready();
   });
 
+  it("returns only the recipe selector fields in the same order and checks live inventory permissions", async () => {
+    const full = await app.inject({method:"GET",url:"/api/inventory",headers:{"x-employee-id":managerId}});
+    const recipe = await app.inject({method:"GET",url:"/api/inventory?view=recipe-items",headers:{"x-employee-id":managerId}});
+    expect(full.statusCode).toBe(200);
+    expect(recipe.statusCode).toBe(200);
+    const items = full.json().data.items.map(({id,sku,name,baseUnit,categoryCode,packageVolumeMl}: Record<string,unknown>) =>
+      ({id,sku,name,baseUnit,categoryCode,packageVolumeMl}));
+    expect(recipe.json().data).toEqual({items});
+    expect((await app.inject({method:"GET",url:"/api/inventory?view=recipe-items",headers:{"x-employee-id":viewerId}})).statusCode).toBe(403);
+  });
+
   afterAll(async () => {
     await app?.close();
     await pool?.end();
@@ -1510,6 +1521,16 @@ integration("normalized inventory API PostgreSQL integration", () => {
     });
     expect(stored.statusCode).toBe(201);
     const bottleId = stored.json().data.id as string;
+    for (const employee of [managerId, viewerId]) {
+      const request = { method: "GET" as const, headers: { "x-employee-id": employee } };
+      const full = await app.inject({ ...request, url: "/api/inventory" });
+      const overview = await app.inject({ ...request, url: "/api/inventory?view=overview" });
+      expect(full.statusCode).toBe(200);
+      expect(overview.statusCode).toBe(200);
+      const dashboard = full.json().data;
+      expect(dashboard.storedBottles.some((bottle: {id: string}) => bottle.id === bottleId)).toBe(employee === managerId);
+      expect(overview.json().data).toEqual({ ...dashboard, storedBottles: [], storedBottleCount: dashboard.storedBottles.length });
+    }
     const used = await app.inject({
       method: "POST",
       url: `/api/inventory/stored-bottles/${bottleId}/use`,

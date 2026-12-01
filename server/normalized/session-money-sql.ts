@@ -1,3 +1,5 @@
+import { orderCollectionBalancesSql } from './order-collection-balances-sql.js'
+
 // Expects an order payment fact with alias p. The count and drill-down share this definition.
 export const pendingTablePaymentSql = `p.status IN ('created','pending')
       AND p.provider IN ('wechat','postar','simulation') AND p.retry_released_at IS NULL
@@ -22,27 +24,18 @@ export const sessionMoneySql = `
     WHERE r.tenant_id=$1 AND r.store_id=$2 AND r.status='succeeded' GROUP BY r.order_id
   ), captured AS MATERIALIZED (
     SELECT * FROM receipts WHERE status IN ('succeeded','partially_refunded','refunded')
-  ), paid_by_order AS (
-    SELECT order_id,sum(amount_minor) AS amount FROM captured GROUP BY order_id
-  ), adjustments AS (
-    SELECT a.order_id,sum(a.amount_minor) AS amount FROM originals o JOIN mbox.item_receivable_adjustment_facts a
-      ON (a.tenant_id,a.store_id,a.order_id)=(o.tenant_id,o.store_id,o.id)
-    WHERE a.tenant_id=$1 AND a.store_id=$2 GROUP BY a.order_id
-  ), due AS MATERIALIZED (
-    -- The same upper bound used by the cashier queue. A covered, unrefunded
-    -- ordinary sale cannot owe money. All other candidates use the DB authority.
-    SELECT CASE WHEN r.order_id IS NULL AND debt.order_id IS NULL
-        AND o.total_amount_minor-COALESCE(adj.amount,0)<=COALESCE(paid.amount,0) THEN 0
-      WHEN r.order_id IS NULL THEN mbox.order_collection_due_amount(o.tenant_id,o.store_id,o.id)
+  ), lookup_orders AS (SELECT id FROM originals WHERE status NOT IN ('draft','cancelled')),
+  ${orderCollectionBalancesSql('lookup')}, due AS MATERIALIZED (
+    -- Preserve the session's covered-invoice rule and its explicit authorization for recollection.
+    SELECT CASE WHEN r.order_id IS NULL AND o.carryover_eligibility IS NULL
+        AND o.total_amount_minor-COALESCE(a.amount,0)<=o.received_minor THEN 0
+      WHEN r.order_id IS NULL THEN o.amount
       ELSE COALESCE((SELECT a.amount_minor FROM mbox.order_recollection_authorizations a
         WHERE (a.tenant_id,a.store_id,a.order_id)=(o.tenant_id,o.store_id,o.id)
         AND a.status='active' AND a.expires_at>statement_timestamp()
         AND a.amount_minor=mbox.order_collection_due_amount_for_mode(o.tenant_id,o.store_id,o.id,true) LIMIT 1),0)
-      END AS amount FROM originals o LEFT JOIN returned r ON r.order_id=o.id
-    LEFT JOIN paid_by_order paid ON paid.order_id=o.id
-    LEFT JOIN adjustments adj ON adj.order_id=o.id
-    LEFT JOIN mbox.order_carryover_debts debt ON (debt.tenant_id,debt.store_id,debt.order_id)=(o.tenant_id,o.store_id,o.id)
-    WHERE o.status NOT IN ('draft','cancelled')
+      END AS amount FROM collection_balances o LEFT JOIN returned r ON r.order_id=o.id
+    LEFT JOIN collection_adjustments a ON a.order_id=o.id
   ), prepaid AS (
     SELECT p.amount_minor,CASE WHEN NOT EXISTS (SELECT 1 FROM mbox.table_prepayment_revocations v
       WHERE (v.tenant_id,v.store_id,v.payment_id)=(p.tenant_id,p.store_id,p.id))

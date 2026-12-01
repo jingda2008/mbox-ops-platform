@@ -4,7 +4,7 @@ import {sessionMoneySql} from './session-money-sql.js'
 import {readRefundApprovalLimits} from './refund-approval-limits.js'
 import {pendingTabReviewSql} from './carryover-tab-review.js'
 import {carryoverDebtSql} from './carryover-debt.js'
-import { bulkOrderNeedsCollectionSql, bulkOrderFinancialAttentionSql, orderCollectionBalancesCtesSql } from './order-collection-balances-sql.js'
+import { bulkOrderNeedsCollectionSql, bulkOrderFinancialAttentionSql, orderCollectionBalancesSql } from './order-collection-balances-sql.js'
 import {readCheckoutPoints,type CheckoutPointsView} from './checkout-points-view.js'
 import {closedDebtEligibilitySql,localUnpresentedPaymentSql} from './closed-debt-recovery.js'
 import {canonicalTableCode} from '../../src/shared/table-code-alias.js'
@@ -295,14 +295,56 @@ export class PostgresCashierWorkbenchQuery {
       const directCollectionSchema=schema?.direct===true
       const pendingReview=reviewSchema?pendingTabReviewSql('orders'):'false'
       const tabReviewBasis=reviewSchema ? "CASE WHEN session.status='closed' AND orders.status='cancelled' AND orders.channel='staff_assisted' AND orders.settlement_mode='table_tab' THEN mbox.carryover_tab_review_basis(orders.tenant_id,orders.store_id,orders.id) END" : 'NULL::jsonb'
+      const scopedLookup = Boolean(normalizedQuery || input.areaId || input.fromDate || input.toDate)
+      const lookupOrders = `
+        table_filter AS (SELECT ${historyTableIdSql('$4','$11')} AS id),
+        lookup_orders AS MATERIALIZED (
+          SELECT orders.id FROM mbox.orders orders
+          JOIN mbox.table_sessions session ON (session.tenant_id,session.store_id,session.id)=(orders.tenant_id,orders.store_id,orders.table_session_id)
+          JOIN mbox.tables table_row ON (table_row.tenant_id,table_row.store_id,table_row.id)=(session.tenant_id,session.store_id,session.table_id)
+          JOIN mbox.areas area ON (area.tenant_id,area.store_id,area.id)=(table_row.tenant_id,table_row.store_id,table_row.area_id)
+          CROSS JOIN table_filter
+          WHERE orders.tenant_id=$1 AND orders.store_id=$2 AND orders.status<>'draft'
+            AND ($8::uuid IS NULL OR area.id=$8::uuid)
+            AND ($15::date IS NULL OR orders.business_date >= $15::date)
+            AND ($16::date IS NULL OR orders.business_date <= $16::date)
+            AND ($4::text = '' OR CASE WHEN table_filter.id IS NOT NULL THEN table_row.id=table_filter.id
+            ELSE orders.public_id ILIKE '%' || $4 || '%'
+            OR table_row.code ILIKE '%' || $4 || '%'
+            OR area.name ILIKE '%' || $4 || '%'
+            OR ($10::bigint IS NOT NULL AND orders.total_amount_minor=$10::bigint)
+            OR orders.id IN (
+              SELECT searched_payment.order_id FROM mbox.order_payment_facts AS searched_payment
+              WHERE searched_payment.tenant_id = $1 AND searched_payment.store_id = $2
+                AND (
+                  searched_payment.public_id ILIKE '%' || $4 || '%'
+                  OR searched_payment.provider_transaction_id ILIKE '%' || $4 || '%'
+                )
+            )
+            OR orders.id IN (
+              SELECT searched_refund_payment.order_id
+              FROM mbox.refunds AS searched_refund
+              JOIN mbox.order_payment_facts AS searched_refund_payment
+                ON searched_refund_payment.tenant_id = searched_refund.tenant_id
+               AND searched_refund_payment.store_id = searched_refund.store_id
+               AND searched_refund_payment.id = searched_refund.payment_id AND (searched_refund.order_id=searched_refund_payment.order_id OR (searched_refund.order_id IS NULL AND searched_refund_payment.payable_kind='order'))
+              WHERE searched_refund.tenant_id = $1 AND searched_refund.store_id = $2
+                AND (
+                  searched_refund.public_id ILIKE '%' || $4 || '%'
+                  OR searched_refund.provider_refund_id ILIKE '%' || $4 || '%'
+                )
+            )
+            END)
+        ),`
       const orderQuery = `
-        WITH ${orderCollectionBalancesCtesSql}, cashier_recent_captured_orders AS MATERIALIZED (
+        WITH ${lookupOrders} ${orderCollectionBalancesSql(scopedLookup ? 'lookup' : 'store')}, cashier_recent_captured_orders AS MATERIALIZED (
           -- Read the shared payment facts once. Repeating this union for every
           -- settled historical order makes queue reads grow with old receipts.
           SELECT DISTINCT recent_captured.order_id FROM mbox.order_payment_facts recent_captured
           WHERE recent_captured.tenant_id=$1::uuid AND recent_captured.store_id=$2::uuid
             AND recent_captured.status IN ('succeeded','partially_refunded','refunded')
             AND recent_captured.succeeded_at>=clock_timestamp()-INTERVAL '6 hours'
+            ${scopedLookup ? 'AND recent_captured.order_id IN (SELECT id FROM lookup_orders)' : ''}
         ), cashier_pending_refund_orders AS MATERIALIZED (
           SELECT DISTINCT carryover_payment.order_id FROM mbox.refunds carryover_refund
           JOIN LATERAL (
@@ -318,7 +360,7 @@ export class PostgresCashierWorkbenchQuery {
             FROM mbox.ticket_dining_collection_attention($1,$2,NULL)
             ORDER BY order_id,CASE step WHEN 'details_missing' THEN 0 WHEN 'amount_changed' THEN 1 ELSE 2 END,case_id`
           : 'SELECT NULL::uuid AS order_id,NULL::jsonb AS review WHERE false'}
-        ), table_filter AS (SELECT ${historyTableIdSql('$4','$11')} AS id)
+        )
         SELECT orders.id, orders.public_id, table_row.code AS table_code,
           area.id AS area_id,area.name AS area_name,
           session.id AS table_session_id, session.status AS table_session_status,
@@ -330,9 +372,9 @@ export class PostgresCashierWorkbenchQuery {
           count(*) OVER()::text AS matched_count,sum(CASE WHEN dr.order_id IS NULL THEN orders.amount ELSE 0 END) OVER()::text AS matched_due_minor,
           (SELECT jsonb_build_object('eligibility',mbox.carryover_collection_eligibility(d.tenant_id,d.store_id,d.order_id),'receivableMinor',d.receivable_minor,'reviewReason',COALESCE(d.review_reason,'存在退款或关桌后金额调整，请核对原单及实收后处理')) FROM mbox.order_carryover_debts d WHERE (d.tenant_id,d.store_id,d.order_id)=(orders.tenant_id,orders.store_id,orders.id)) AS carryover_debt,
           CASE WHEN session.status='closed' THEN ${closedDebtEligibilitySql()} ELSE false END AS closed_debt_eligible,
-          ARRAY(SELECT payment.id FROM mbox.order_payment_facts payment WHERE (payment.tenant_id,payment.store_id,payment.order_id)=(orders.tenant_id,orders.store_id,orders.id)
+          CASE WHEN session.status='closed' THEN ARRAY(SELECT payment.id FROM mbox.order_payment_facts payment WHERE (payment.tenant_id,payment.store_id,payment.order_id)=(orders.tenant_id,orders.store_id,orders.id)
             AND (payment.status IN ('created','pending') OR EXISTS(SELECT 1 FROM mbox.verified_provider_observations observation WHERE (observation.tenant_id,observation.store_id,observation.payment_id)=(payment.tenant_id,payment.store_id,payment.id)
-              AND observation.observed_status='payment_succeeded' AND observation.consumed_at IS NULL))) AS closed_debt_pending_payment_ids,
+              AND observation.observed_status='payment_succeeded' AND observation.consumed_at IS NULL))) END AS closed_debt_pending_payment_ids,
           COALESCE((SELECT jsonb_agg(jsonb_build_object(
             'paymentId',payment.id,'payableKind',payment.payable_kind,
             'totalAmountMinor',payment.amount_minor,'currency',payment.currency,
@@ -363,20 +405,23 @@ export class PostgresCashierWorkbenchQuery {
             ELSE mbox.order_collection_due_amount_for_mode(orders.tenant_id,orders.store_id,orders.id,true) END AS collection_due_minor,
           orders.submitted_at::text, orders.created_at::text,
           orders.business_date::text,${cashierCouponRefundReviewCountSql} AS coupon_refund_review_count
-        FROM collection_balances AS orders CROSS JOIN table_filter
+        FROM collection_balances AS orders
         LEFT JOIN dining_reviews dr ON dr.order_id=orders.id
         LEFT JOIN LATERAL ${ticketDiningAvailable?'mbox.ticket_pending_dining(orders.tenant_id,orders.store_id,orders.id)':'(SELECT NULL::uuid AS id,NULL::bigint AS amount_minor WHERE false)'} dining ON true
-        JOIN mbox.table_sessions AS session
-          ON session.tenant_id = orders.tenant_id
-         AND session.store_id = orders.store_id
-         AND session.id = orders.table_session_id
-        JOIN mbox.tables AS table_row
-          ON table_row.tenant_id = session.tenant_id
-         AND table_row.store_id = session.store_id
-         AND table_row.id = session.table_id
-        JOIN mbox.areas AS area
-          ON area.tenant_id=table_row.tenant_id AND area.store_id=table_row.store_id
-         AND area.id=table_row.area_id
+        -- Materialized balances can have very different cardinality across stores.
+        -- Keep the visit lookup keyed so an underestimated queue cannot rescan
+        -- every table and visit for each matching order.
+        JOIN LATERAL (
+          SELECT visit.id, visit.status, visit.table_id, visit.closed_at
+          FROM mbox.table_sessions visit
+          WHERE (visit.tenant_id,visit.store_id,visit.id)=($1,$2,orders.table_session_id)
+          OFFSET 0
+        ) session ON true
+        JOIN LATERAL (
+          SELECT t.id,t.code,t.area_id FROM mbox.tables t
+          WHERE (t.tenant_id,t.store_id,t.id)=($1,$2,session.table_id) OFFSET 0
+        ) table_row ON true
+        JOIN mbox.areas area ON (area.tenant_id,area.store_id,area.id)=($1,$2,table_row.area_id)
         WHERE orders.tenant_id = $1::uuid
           AND orders.store_id = $2::uuid
           AND (
@@ -418,61 +463,26 @@ export class PostgresCashierWorkbenchQuery {
           )
           AND EXISTS (
             SELECT 1 FROM mbox.employees AS workbench_employee
-            WHERE workbench_employee.tenant_id=orders.tenant_id
-              AND workbench_employee.store_id=orders.store_id
+            WHERE workbench_employee.tenant_id=$1
+              AND workbench_employee.store_id=$2
               AND workbench_employee.id=$6::uuid
               AND workbench_employee.status='active'
-              AND (
-                $7::boolean
-                OR ($12::boolean AND (${carryoverDebtSql('orders')} OR (${tabReviewBasis}) IS NOT NULL))
-                OR EXISTS (
-                  SELECT 1 FROM mbox.table_assignments AS workbench_assignment
-                  WHERE workbench_assignment.tenant_id=session.tenant_id
-                    AND workbench_assignment.store_id=session.store_id
-                    AND workbench_assignment.table_id=session.table_id
-                    AND workbench_assignment.employee_id=workbench_employee.id
-                    AND workbench_assignment.assignment_type IN ('primary','backup')
-                    AND workbench_assignment.starts_at<=clock_timestamp()
-                    AND (workbench_assignment.ends_at IS NULL
-                      OR workbench_assignment.ends_at>clock_timestamp())
-                )
-              )
           )
           AND (
-            $4::text = ''
-            OR CASE WHEN table_filter.id IS NOT NULL THEN table_row.id=table_filter.id
-            ELSE orders.public_id ILIKE '%' || $4 || '%'
-            OR table_row.code ILIKE '%' || $4 || '%'
-            OR area.name ILIKE '%' || $4 || '%'
-            OR ($10::bigint IS NOT NULL AND orders.total_amount_minor=$10::bigint)
+            $7::boolean
+            OR ($12::boolean AND (${carryoverDebtSql('orders')} OR (${tabReviewBasis}) IS NOT NULL))
             OR EXISTS (
-              SELECT 1 FROM mbox.order_payment_facts AS searched_payment
-              WHERE searched_payment.tenant_id = orders.tenant_id
-                AND searched_payment.store_id = orders.store_id
-                AND searched_payment.order_id = orders.id
-                AND (
-                  searched_payment.public_id ILIKE '%' || $4 || '%'
-                  OR searched_payment.provider_transaction_id ILIKE '%' || $4 || '%'
-                )
+              SELECT 1 FROM mbox.table_assignments AS workbench_assignment
+              WHERE workbench_assignment.tenant_id=$1
+                AND workbench_assignment.store_id=$2
+                AND workbench_assignment.table_id=session.table_id
+                AND workbench_assignment.employee_id=$6::uuid
+                AND workbench_assignment.assignment_type IN ('primary','backup')
+                AND workbench_assignment.starts_at<=clock_timestamp()
+                AND (workbench_assignment.ends_at IS NULL
+                  OR workbench_assignment.ends_at>clock_timestamp())
             )
-            OR EXISTS (
-              SELECT 1
-              FROM mbox.refunds AS searched_refund
-              JOIN mbox.order_payment_facts AS searched_refund_payment
-                ON searched_refund_payment.tenant_id = searched_refund.tenant_id
-               AND searched_refund_payment.store_id = searched_refund.store_id
-               AND searched_refund_payment.id = searched_refund.payment_id AND (searched_refund.order_id=searched_refund_payment.order_id OR (searched_refund.order_id IS NULL AND searched_refund_payment.payable_kind='order'))
-              WHERE searched_refund.tenant_id = orders.tenant_id
-                AND searched_refund.store_id = orders.store_id
-                AND searched_refund_payment.order_id = orders.id
-                AND (
-                  searched_refund.public_id ILIKE '%' || $4 || '%'
-                  OR searched_refund.provider_refund_id ILIKE '%' || $4 || '%'
-                )
-            )
-            END
           )
-          AND ($8::uuid IS NULL OR area.id=$8::uuid)
           AND (
             $9::text IS NULL
             OR ($9='unpaid' AND (${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview} OR (${tabReviewBasis}) IS NOT NULL))
@@ -485,8 +495,6 @@ export class PostgresCashierWorkbenchQuery {
             OR ($9='refunded' AND orders.payment_status IN ('partially_refunded','refunded'))
           )
           AND ($13::text<>'unsettled' OR dr.order_id IS NOT NULL OR ${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview})
-          AND ($15::date IS NULL OR orders.business_date >= $15::date)
-          AND ($16::date IS NULL OR orders.business_date <= $16::date)
         ORDER BY ${bulkOrderNeedsCollectionSql('orders')} DESC,
           (orders.id IN (SELECT order_id FROM cashier_recent_captured_orders)) DESC,
           (orders.business_date = $3::date) DESC,

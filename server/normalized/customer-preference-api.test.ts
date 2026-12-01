@@ -1,4 +1,5 @@
 import { IdempotencyConflictError, IdempotencyInProgressError, IdempotencyRecordError } from './command-executor.js'
+import { CustomerPreferencePolicyUnavailableError } from './customer-preference-repository.js'
 import Fastify from 'fastify'
 import { describe,expect,it } from 'vitest'
 import { customerPreferenceApiPlugin } from './customer-preference-api.js'
@@ -61,6 +62,20 @@ describe('customer preference public API',()=>{
     expect(JSON.stringify(withdrawn.json().data)).not.toMatch(/canonicalCustomerId|confidence|supportScore|contraryScore|netScore|calculatedAt/)
     expect(calls[2]).toMatchObject({kind:'withdraw',input:{sourcePublicId:'preference-source-001'}})
     await app.close()
+  })
+
+  it('lets a member retry when their store has no published preference policy',async()=>{
+    const app=Fastify()
+    try {
+      await app.register(customerPreferenceApiPlugin,{
+        service:{list:async()=>{throw new CustomerPreferencePolicyUnavailableError('private configuration')}} as unknown as CustomerPreferenceService,
+        resolvePublicContext:()=>({scope:{tenantId:'local',storeId:'local'},customerId:'local',actorRef:'local',businessDate:'2026-11-06'}),
+      })
+      const response=await app.inject({method:'GET',url:'/public/mini/preferences'})
+      expect(response.statusCode).toBe(503)
+      expect(response.json().error.code).toBe('CUSTOMER_PREFERENCE_UNAVAILABLE')
+      expect(response.body).not.toContain('private configuration')
+    } finally {await app.close()}
   })
 
   it('rejects unsupported runtime keys and malformed beverage values before the service',async()=>{

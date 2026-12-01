@@ -28,6 +28,7 @@ test('manager must select a primary, can open, then hand over with durable visib
  const options=await primary.locator('option').evaluateAll(nodes=>nodes.map(n=>({value:(n as HTMLOptionElement).value,text:n.textContent??''})).filter(n=>n.value))
  const first=options.find(o=>o.text.includes('仅查看员工'))!;await primary.selectOption(first.value);await page.getByRole('button',{name:'确认开台',exact:true}).click()
  await expect(page.getByText('当前主服务员：仅查看员工',{exact:true})).toBeVisible();await page.getByText('查看交接与实际服务记录',{exact:true}).click();await expect(page.getByText('开台确认主服务员',{exact:true})).toBeVisible()
+ await page.getByText(`交接本桌 · ${tableCode}`, {exact:true}).click()
  const next=options.find(o=>o.value!==first.value)!;await page.getByLabel('接手员工',{exact:true}).selectOption(next.value);await page.getByLabel('交接原因',{exact:true}).fill('本次现场换班')
  await page.getByRole('button',{name:'确认交接',exact:true}).click();await expect(page.getByText(`当前主服务员：${next.text.split(' · ')[0]}`,{exact:true})).toBeVisible();await page.getByText('查看交接与实际服务记录',{exact:true}).click();await expect(page.getByText('本次现场换班',{exact:true})).toBeVisible()
  const directory=await (await page.request.get('/api/table-service/tables')).json();const table=directory.data.find((t:{code:string})=>t.code===tableCode)

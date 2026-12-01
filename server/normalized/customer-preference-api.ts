@@ -2,6 +2,7 @@ import { IdempotencyConflictError, IdempotencyInProgressError, IdempotencyRecord
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import {
   CustomerPreferenceNotFoundError,
+  CustomerPreferencePolicyUnavailableError,
   type CustomerPreferenceSnapshot,
   type PreferencePolarity,
 } from './customer-preference-repository.js'
@@ -82,6 +83,7 @@ function publicPreferenceSnapshot(snapshot:CustomerPreferenceSnapshot){
 
 async function handle(reply:FastifyReply,action:()=>Promise<unknown>){
   try{return await action()}catch(error){
+    if(error instanceof CustomerPreferencePolicyUnavailableError)return reply.code(503).send({error:{code:'CUSTOMER_PREFERENCE_UNAVAILABLE',message:'偏好服务暂未就绪，请稍后再试'}})
     if(error instanceof IdempotencyConflictError)return reply.code(409).send({error:{code:'CUSTOMER_PREFERENCE_CONFLICT',message:'原请求内容不一致，请核对当前偏好，不要更换请求键重试'}})
     if(error instanceof IdempotencyInProgressError)return reply.code(425).send({error:{code:'CUSTOMER_PREFERENCE_IN_PROGRESS',message:'原请求仍在处理，请保留原请求稍后恢复'}})
     if(error instanceof IdempotencyRecordError)return reply.code(503).send({error:{code:'CUSTOMER_PREFERENCE_UNAVAILABLE',message:'暂时无法核对原请求，请保留原记录稍后恢复'}})

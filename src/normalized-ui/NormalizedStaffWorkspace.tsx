@@ -390,7 +390,6 @@ export function StaffBottomNavigation({
       <aside className="normalized-mobile-menu" role="dialog" aria-modal="true" aria-labelledby="mobile-menu-title">
         <header><div><small>当前岗位</small><h2 id="mobile-menu-title">全部工作入口</h2></div><button type="button" aria-label="关闭" onClick={() => setMobileMenuOpen(false)}><X size={20} /></button></header>
         <div className="staff-work-mode" aria-label="兼岗快捷入口">{staffWorkModes.map(mode=><button key={mode.id} type="button" aria-pressed={mode.id===workMode} onClick={()=>setWorkMode(mode.id)}>{mode.label}</button>)}</div>
-        <p>快捷入口按工作内容排序，实际操作权限由当前账号决定。</p>
         <NavigationGroups entries={entries} onNavigate={route=>{setMobileMenuOpen(false);onNavigate?.(route)}}/>
 
       </aside>
@@ -416,10 +415,39 @@ function RoleNavigation({
   </aside>
 }
 
-function NavigationGroups({entries,onNavigate}:{entries:StaffBootstrapView['navigation'];onNavigate?: (route:string)=>void}) {
-  const members=entries.filter(entry=>entry.code.startsWith('member-'))
-  const item=(entry:StaffBootstrapView['navigation'][number])=><button type="button" key={entry.code} onClick={()=>onNavigate?.(entry.route)} disabled={!onNavigate}><span className="normalized-nav-icon"><StaffNavigationIcon code={entry.code} size={19}/></span><strong>{entry.label}</strong><ChevronRight size={17}/></button>
-  return <div className="normalized-role-nav-list">{entries.filter(entry=>!entry.code.startsWith('member-')).map(item)}{members.length>0&&<button type="button" className="staff-member-navigation" onClick={()=>onNavigate?.((members.find(entry=>entry.code==='member-report')??members.find(entry=>entry.code==='member-accounts')??members[0]).route)} disabled={!onNavigate}><span className="normalized-nav-icon"><Gift size={19}/></span><strong>会员服务与管理</strong><ChevronRight size={17}/></button>}</div>
+const workAreas = [
+  { title: '桌边与接待', codes: ['live', 'tasks', 'reservations', 'scan'] },
+  { title: '出品与备货', codes: ['commerce', 'inventory'] },
+  { title: '订单与收款', codes: ['orders', 'payments'] },
+  { title: '活动与经营', codes: ['performance', 'experience', 'channel-partners', 'operations'] },
+  { title: '门店设置', codes: ['devices', 'settings'] },
+]
+
+function NavigationGroups({ entries, onNavigate }: {
+  entries: StaffBootstrapView['navigation']
+  onNavigate?: (route: string) => void
+}) {
+  const members = entries.filter(entry => entry.code.startsWith('member-'))
+  const memberHome = members.find(entry => entry.code === 'member-report')
+    ?? members.find(entry => entry.code === 'member-accounts') ?? members[0]
+  const groups = workAreas.map(area => ({
+    title: area.title,
+    entries: entries.filter(entry => area.codes.includes(entry.code)),
+  }))
+  if (memberHome) groups.push({ title: '会员', entries: [{ ...memberHome, label: '会员服务与管理' }] })
+  const other = entries.filter(entry => !entry.code.startsWith('member-') && !workAreas.some(area => area.codes.includes(entry.code)))
+  if (other.length) groups.push({ title: '其他工作', entries: other })
+  return <div className="normalized-role-nav-list">
+    {groups.filter(group => group.entries.length > 0).map(group => <section className="staff-nav-area" key={group.title} aria-label={group.title}>
+      <h3>{group.title}</h3>
+      {group.entries.map(entry => <button type="button" key={entry.code}
+        className={entry.code === memberHome?.code ? 'staff-member-navigation' : undefined}
+        onClick={() => onNavigate?.(entry.route)} disabled={!onNavigate}>
+        <span className="normalized-nav-icon"><StaffNavigationIcon code={entry.code} size={19} /></span>
+        <strong>{entry.label}</strong><ChevronRight size={17} />
+      </button>)}
+    </section>)}
+  </div>
 }
 
 function WorkspaceGate({

@@ -447,9 +447,12 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
             onClick={() => setSettlementMode('immediate_payment')}
           >立即结算</button>
         </div>
-        <p className="staff-order-payment-note">挂桌账会立即送制作，未收齐须跟进。跨日时，已确认消费的欠款保留，未确认消费的挂账须由授权员工核对金额后再收款。立即结算须本单收齐才送制作。</p>
+        <details className="staff-order-rules">
+          <summary>{settlementMode === 'table_tab' ? '挂桌账 · 下单即送制作，未收齐须跟进' : '立即结算 · 本单收齐后送制作'}</summary>
+          <p>跨日时，已确认消费的欠款保留，未确认消费的挂账须由授权员工核对金额后再收款。</p>
+          {access?.canReleaseMinimumSpend && paymentOrder === null && <p>员工协助点单按本桌生效规则结算，系统记录经办员工、本单应付及已用预收款。</p>}
+        </details>
         {immediatePaymentMessage !== null && <p className="staff-order-payment-note">{immediatePaymentMessage}{canImmediateSettle ? '；仍可使用下单后显示的已授权现场收款方式。' : ''}</p>}
-        {access?.canReleaseMinimumSpend&&paymentOrder===null&&<p className="staff-order-payment-note">员工协助点单按本桌生效规则结算，系统记录经办员工、本单应付及已用预收款。</p>}
         {error !== null && <p className="staff-order-error" role="alert">{error}</p>}
         {paymentOrder!==null&&<StaffTableCreditPanel sessionId={table.activeSession.id} initialOrderId={paymentOrder.paymentNextStep.orderId} staffSessionId={staffSessionId} permissions={permissions} onUpdated={remaining=>{if(remaining!==undefined){setPaymentOrder(current=>current?{...current,paymentNextStep:{...current.paymentNextStep,amountMinor:remaining}}:null);setPaymentAction(null);setPaymentStatus(remaining===0?'succeeded':'pending')}}}/>}
         {paymentOrder !== null ? <StaffPaymentChoice
@@ -484,7 +487,7 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
             compactCart
             deemphasizeCollapsedTotal
             guestSalesMode
-            includeNonGuestProducts
+            staffAssisted
             partySize={table.activeSession.guestCount}
             recommendationScene={recommendationScene(table.activeSession.guestProfileSnapshot ?? {})}
             onStaffPoints={!replacementCaseId && settlementMode==='immediate_payment'?staffPoints:undefined}
@@ -609,9 +612,19 @@ function StaffPaymentChoice({ action, amountMinor, currency, busy, queryBusy, st
   const qrValue = action?.presentation === 'qr' && typeof action.payload?.qrCodeUrl === 'string'
     ? action.payload.qrCodeUrl
     : null
+  const waitingForPayment = status === 'pending' && action?.payload?.presentation !== 'simulation' && (qrValue !== null || action?.presentation === 'barcode')
+  const pendingControls = <>
+    {canQuery
+      ? <button type="button" className="staff-payment-done" disabled={queryBusy} onClick={onQuery}><RefreshCcw size={18} />{queryBusy ? '正在查询原付款…' : '查原付款'}</button>
+      : <p>如需查询这笔付款，请联系收银员。</p>}
+    <button type="button" className="staff-payment-close" onClick={onDone}>暂时收起</button>
+  </>
   return <section className="staff-payment-choice" aria-label={`${tableCode}收款`}>
-    <div className="staff-payment-summary"><small>{tableCode} · 订单已同步本桌</small><strong>{money(amountMinor, currency)}</strong><span>只有确认足额到账才停止再次收款；未知结果不会锁住桌台。</span></div>
-    {action !== null && status === 'pending' && <button type="button" className="staff-payment-query is-attention" disabled={busy} onClick={onRelease}>保留旧单待核对，继续收款</button>}
+    <div className="staff-payment-summary">
+      <small>{tableCode} · {waitingForPayment ? '本单应收' : '订单已同步本桌'}</small>
+      <strong>{money(amountMinor, currency)}</strong>
+      {!waitingForPayment && <span>只有确认足额到账才停止再次收款；未知结果不会锁住桌台。</span>}
+    </div>
     {status === 'succeeded' ? <>
       <span className="staff-payment-result is-succeeded"><Check /><strong>{manualPaymentRecorded ? '现场收款已登记' : '支付成功'}</strong></span>
       <p>请在本桌点单明细查看制作状态。本单收齐后送制作。</p>
@@ -632,17 +645,15 @@ function StaffPaymentChoice({ action, amountMinor, currency, busy, queryBusy, st
       <StaffPaymentQr value={qrValue} />
       <h3>请客人扫码付款</h3>
       <p>{waitingLong
-        ? '仍在等待支付机构回传；可保留本次待核对并重新收款。'
+        ? '等待时间较长，请先核对原付款。'
         : '支付成功后页面会自动更新；客人也可以打开桌码中的“本桌已点”，从自己的手机继续这笔付款。'}</p>
-      {canQuery && <button type="button" className="staff-payment-query" disabled={queryBusy} onClick={onQuery}><RefreshCcw size={18} />{queryBusy ? '正在查询，可继续其他操作' : '查询结果'}</button>}
-      <button type="button" className="staff-payment-done" onClick={onDone}><Check size={18} />暂时收起</button>
+      {pendingControls}
     </> : action?.presentation === 'barcode' ? <>
-      <span className="staff-payment-result"><LoaderCircle className="is-spinning" /><strong>付款已受理，正在确认到账</strong></span>
+      <span className="staff-payment-result is-pending"><LoaderCircle className="is-spinning" /><strong>付款已受理，正在确认到账</strong></span>
       <p>{waitingLong
-        ? '仍在等待支付机构回传；可保留旧单待核对并重新收款。'
-        : '支付成功后自动同步；若需另收一笔，请先保留旧单待核对。'}</p>
-      {canQuery && <button type="button" className="staff-payment-query" disabled={queryBusy} onClick={onQuery}><RefreshCcw size={18} />{queryBusy ? '正在查询，可继续其他操作' : '查询结果'}</button>}
-      <button type="button" className="staff-payment-done" onClick={onDone}><Check size={18} />完成</button>
+        ? '等待时间较长，请先核对原付款。'
+        : '到账后会自动更新，收起后仍可查这笔付款。'}</p>
+      {pendingControls}
     </> : <>
       <div className="staff-payment-methods">
         <button type="button" disabled={busy || !canInitiatePayment} title={paymentInitiationMessage ?? undefined} onClick={onCreateQr}><QrCode /><strong>客人扫二维码</strong><small>平板显示付款码</small></button>
@@ -651,6 +662,7 @@ function StaffPaymentChoice({ action, amountMinor, currency, busy, queryBusy, st
       <ManualCollectionChoice access={manualCollection} amountMinor={amountMinor} currency={currency} busy={busy} onSubmit={onManual} />
       <p>这笔订单已经出现在桌码“本桌已点”中，客人可直接用自己的手机付款。</p>
     </>}
+    {action !== null && status === 'pending' && <button type="button" className="staff-payment-release" disabled={busy} onClick={onRelease}>保留旧单待核对，继续收款</button>}
     {paymentInitiationMessage !== null && <p className="staff-order-payment-note">{paymentInitiationMessage}</p>}
     {busy && <span className="staff-payment-busy"><LoaderCircle className="is-spinning" />正在安全发起，请勿重复操作</span>}
   </section>

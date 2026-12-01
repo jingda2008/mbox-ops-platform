@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {TableServiceApi,TableServiceApiError} from './table-service-api'
 import type {ServiceDetail,ServiceOptions,ServiceSession,ServiceTable} from '../../shared/table-service'
@@ -23,7 +23,15 @@ export function TableServiceDirectory({staffSessionId,canHandover,onClose}:{staf
 function ServiceDirectory({staffSessionId,canHandover,onClose}:{staffSessionId:string;canHandover:boolean;onClose:()=>void}) {
  const api=useMemo(()=>new TableServiceApi(staffSessionId),[staffSessionId]),[tables,setTables]=useState<ServiceTable[]>([]),[selected,setSelected]=useState<string|null>(null),[error,setError]=useState(''),[search,setSearch]=useState(''),[refresh,setRefresh]=useState(0)
  const dialog=useRef<HTMLDialogElement>(null)
- useEffect(()=>{const el=dialog.current;el?.showModal();return()=>el?.close()},[])
+ useLayoutEffect(()=>{
+   const el=dialog.current
+   const opener=document.activeElement
+   el?.showModal()
+   return ()=>{
+     el?.close()
+     if(opener instanceof HTMLElement && opener.isConnected) opener.focus({preventScroll:true})
+   }
+ },[])
  useEffect(()=>{const ac=new AbortController();setError('');void api.tables(ac.signal).then(setTables).catch(e=>{if(!ac.signal.aborted)setError(message(e))});return()=>ac.abort()},[api,refresh])
  return <dialog ref={dialog} className="table-service-dialog" aria-label="全店桌台服务记录" onCancel={onClose}><header><h2>全店桌台服务记录</h2><button type="button" autoFocus onClick={onClose}>关闭</button></header><p>本门店员工均可查看；仅有责任分配权限的员工可交接。</p><input aria-label="搜索服务记录桌台" placeholder="搜索桌号或区域" value={search} onChange={e=>setSearch(e.target.value)}/><button type="button" onClick={()=>setRefresh(v=>v+1)}>刷新桌台</button>{error&&<p role="alert">{error}</p>}<div className="table-service-grid">{tables.filter(t=>`${t.code} ${t.name} ${t.area}`.toLowerCase().includes(search.toLowerCase())).map(t=><button key={t.id} type="button" aria-pressed={selected===t.id} onClick={()=>setSelected(t.id)}><strong>{t.code} · {t.area}</strong><span>{t.sessionId?`主服务：${t.primaryName??'待确认'}`:'空闲 · 查看往期'}</span></button>)}</div>{selected&&<TableServicePanel key={selected} tableId={selected} staffSessionId={staffSessionId} canHandover={canHandover} onChanged={()=>setRefresh(v=>v+1)}/>}</dialog>
 }
@@ -47,9 +55,14 @@ function ServiceSessionDetail({api,sessionId,staffSessionId,canHandover,onChange
  const handover=async()=>{if(!data||busy)return;const input=pending??{employeeId:target,expectedRevision:data.session.revision,reason:reason.trim()};setPending(input);setBusy(true);setError('');try{sessionStorage.setItem(storageKey,JSON.stringify(input))}catch{/* Same-view retry remains available. */}
   try{await api.handover(sessionId,input);sessionStorage.removeItem(storageKey);setPending(null);setReason('');setTarget('');setRefresh(v=>v+1);onChanged?.()}catch(e){if(e instanceof TableServiceApiError&&e.notCommitted){sessionStorage.removeItem(storageKey);setPending(null);setRefresh(v=>v+1)}setError(`${message(e)}。请核对当前负责人${e instanceof TableServiceApiError&&e.notCommitted?'后重新选择':'，并使用原请求重试'}。`)}finally{setBusy(false)}
  }
- return <div aria-busy={busy}>{error&&<p role="alert">{error}</p>}{!data?<p>正在读取服务历史…</p>:<><p><strong>{data.session.status==='open'||data.session.status==='closing'?'当前主服务员':'本次最后主服务员'}：{data.session.primaryName??'待确认（旧记录未保存）'}</strong>{data.session.primaryCode&&<small> · 员工账号：{data.session.primaryCode}</small>}{data.session.primaryStatus&&data.session.primaryStatus!=='active'&&' · 账号已停用，请交接'}</p><p>开台操作人：{data.session.openedBy??'未记录'} · {time(data.session.openedAt)}</p><p>当前候补／支援安排：{data.helpers.map(h=>`${h.name}（${h.type==='backup'?'候补':'临时支援'}）`).join('、')||'无'}；安排不代表已实际服务。</p>
- <details open={!compact}><summary>查看交接与实际服务记录</summary>{canHandover&&data.session.status==='open'&&<fieldset disabled={busy||pending!==null}><legend>{data.session.primaryId?'交接主服务员':'确认本次主服务员'}</legend><label>接手员工<select aria-label="接手员工" value={target} onChange={e=>setTarget(e.target.value)}><option value="">请选择接手员工</option>{options?.employees.filter(e=>e.id!==data.session.primaryId).map(e=><option key={e.id} value={e.id}>{e.name} · {e.code}</option>)}</select></label><label>交接原因<input aria-label="交接原因" value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label><button type="button" disabled={!target||reason.trim().length<2} onClick={()=>void handover()}>确认交接</button></fieldset>}
+ return <div aria-busy={busy}>{error&&<p role="alert">{error}</p>}{!data?<p>正在读取服务历史…</p>:<><p><strong>{data.session.status==='open'||data.session.status==='closing'?'当前主服务员':'本次最后主服务员'}：{data.session.primaryName??'待确认（旧记录未保存）'}</strong>{data.session.primaryCode&&<small> · 员工账号：{data.session.primaryCode}</small>}{data.session.primaryStatus&&data.session.primaryStatus!=='active'&&' · 账号已停用，请交接'}</p>
+ {canHandover && data.session.status === 'open' && <details className="table-service-transfer" open={!compact}>
+   <summary>{data.session.primaryId ? '交接本桌' : '指定本桌主服务员'} · {data.session.tableCode}</summary>
+   <fieldset disabled={busy||pending!==null}><legend>{data.session.primaryId?'交接主服务员':'确认本次主服务员'}</legend><label>接手员工<select aria-label="接手员工" value={target} onChange={e=>setTarget(e.target.value)}><option value="">请选择接手员工</option>{options?.employees.filter(e=>e.id!==data.session.primaryId).map(e=><option key={e.id} value={e.id}>{e.name} · {e.code}</option>)}</select></label><label>交接原因<input aria-label="交接原因" value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label><button type="button" disabled={!target||reason.trim().length<2} onClick={()=>void handover()}>确认交接</button></fieldset>
+ </details>}
  {pending&&<p role="status">有一笔交接结果待核对。<button type="button" disabled={busy||!canHandover} onClick={()=>void handover()}>原请求重试</button></p>}
+<p>开台操作人：{data.session.openedBy??'未记录'} · {time(data.session.openedAt)}</p><p>当前候补／支援安排：{data.helpers.map(h=>`${h.name}（${h.type==='backup'?'候补':'临时支援'}）`).join('、')||'无'}；安排不代表已实际服务。</p>
+ <details open={!compact}><summary>查看交接与实际服务记录</summary>
  <h4>负责人及交接历史</h4>{!data.changes.length&&<p>暂无负责人记录；不会按当前排班补写历史。</p>}<ol>{data.changes.map(c=><li key={c.id}><strong>{c.fromName??(c.revision===0?'开台确认':'原负责人未记录')} → {c.toName}</strong><span>{time(c.occurredAt)} · 操作人：{c.actorName}（{c.actorCode}）</span><span>服务账号：{c.fromCode??'未记录'} → {c.toCode}</span><span>{c.reason}</span></li>)}</ol>{(changesPage > 0 || data.changesHasMore) && <nav aria-label="交接翻页"><button type="button" disabled={!changesPage} onClick={()=>setChangesPage(p=>p-1)}>较新交接</button><button type="button" disabled={!data.changesHasMore} onClick={()=>setChangesPage(p=>p+1)}>更早交接</button></nav>}
  <h4>实际服务操作记录</h4>{data.activities.length > 0 && <p>仅展示系统记录的操作；共享取餐屏显示授权账号，不能据此确认现场取餐者身份。</p>}{!data.activities.length&&<p>本次桌次暂无已记录的服务操作。</p>}<ol>{data.activities.map(a=><li key={a.id}><strong>{a.actorName??(a.actorId?'员工姓名不可用':'系统／顾客触发')} · {eventLabel(a.event)}</strong><span>{serviceTitle(a.title)} · {time(a.occurredAt)}{a.actorCode&&` · 员工账号：${a.actorCode}`}</span></li>)}</ol>{(activitiesPage > 0 || data.activitiesHasMore) && <nav aria-label="服务操作翻页"><button type="button" disabled={!activitiesPage} onClick={()=>setActivitiesPage(p=>p-1)}>较新操作</button><button type="button" disabled={!data.activitiesHasMore} onClick={()=>setActivitiesPage(p=>p+1)}>更早操作</button></nav>}</details></>}</div>
 }

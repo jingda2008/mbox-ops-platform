@@ -939,7 +939,7 @@
   display: grid; grid-template-columns: auto minmax(0, 1fr) 44px auto; gap: 2px;
   box-sizing: border-box; min-height: 48px; width: 100%; margin: 0; padding: 1px max(6px, calc((100% - 920px) / 2));
   border: 0; border-bottom: 1px solid #cfdbd2; border-radius: 0;
-  background: #fff; color: #254a37; box-shadow: none;
+  background: linear-gradient(110deg, #f3f6ef, #fffdf8 72%); color: #254a37; box-shadow: 0 1px 3px rgb(38 59 44 / 5%);
 }
 .staff-module-panel > .staff-module-bar h1 { color: #203c2b; font-size: 17px; line-height: 1.25; }
 .staff-module-panel > .staff-module-bar > button {
@@ -1013,3 +1013,5 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.inventory-lookup { display:flex; align-items:center; gap:8px; padding-inline:12px; border:1px solid #c7d4c9; border-radius:9px; background:white; color:#43624e; }
+.inventory-lookup input { flex:1; min-width:0; min-height:44px; border:0; background:transparent; color:#23362a; font:inherit; }

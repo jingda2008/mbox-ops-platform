@@ -220,6 +220,9 @@ export class OperationsQueryService {
       const clock = await transaction.query<{business_date:string}>(
         'SELECT mbox.current_operating_business_date($1::uuid,$2::uuid)::text AS business_date', [scope.tenantId,scope.storeId])
       if (!clock.rows[0]) throw new Error('门店营业日暂不可用')
+      // For interactive pages the compilation cost can exceed the actual indexed reads.
+      // SET LOCAL ends with this read-only transaction, including on failure.
+      if (!filter.exportAll && filter.view !== 'summary') await transaction.query('SET LOCAL jit = off')
       const stations=resolveFulfillmentAllowedStations(access.dataScopes)
       return readOperatingHistory(transaction,{...filter,...orderHistoryAccess(access.permissions,clock.rows[0].business_date),includeCallContact:!filter.workKind && !filter.exportAll && access.permissions.includes('order.history.all') && access.permissions.includes('refund.request'),
         includeStockReturnWork:access.permissions.includes('inventory.receive')&&!filter.workKind,

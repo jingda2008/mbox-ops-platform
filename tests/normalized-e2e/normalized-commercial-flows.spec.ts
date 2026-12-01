@@ -289,7 +289,7 @@ test('narrow mobile guest keeps mood and service controls compact above the menu
     expect(undersizedMoodTargets).toBe(0)
     await page.getByRole('button', { name: /记录今晚心情/ }).click()
     expect((await page.locator('.guest-service-strip').boundingBox())?.height ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(58)
-    expect((await page.locator('.guest-recommendation-entries').boundingBox())?.height ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(60)
+    await expect(page.locator('.guest-recommendation-entries')).toHaveCount(0)
     expect((await page.locator('.menu-recommendation-option').first().boundingBox())?.y ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(480)
     if (width === 320) {
       const quickAdd = page.getByRole('button', { name: /快速加入/ }).first()
@@ -1154,3 +1154,55 @@ function cashierWorkbenchFixture(actions: {
     }],
   }
 }
+
+test('the cashier can use ordinary orders while the activity totals load, fail and retry', async ({ page }) => {
+  const data = await fixture()
+  const ordinary = cashierWorkbenchFixture()
+  await page.route('**/api/payments/workbench?*', route => route.fulfill({
+    json: {data: {...ordinary, activityRegistrations: [], actions: {...ordinary.actions, canUseActivityCashier: true}}},
+  }))
+  await page.goto(data.staffUrl)
+  await verifyStaffDevice(page, data.dailyCredential)
+  await page.getByLabel('员工账号').fill(data.employeeCode)
+  await page.getByLabel('四位 PIN').fill(data.employeePin)
+  await page.getByRole('button', {name:/进入工作台/}).click()
+  await expect(page.getByTestId('normalized-workspace')).toBeVisible()
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let attempts = 0
+  await page.route('**/api/payments/workbench/todo-summary', async route => {
+    if (++attempts === 1) {
+      await pending
+      await route.fulfill({ status: 503, json: { error: { code: 'UNAVAILABLE', message: '汇总暂时不可用' } } })
+      return
+    }
+    await route.fulfill({ json: { data: { asOf: new Date().toISOString(), activities: {
+      pendingPayment: 0, requestedRefund: 2, processingRefund: 0,
+    } } } })
+  })
+  try {
+    await page.clock.install()
+    await page.goto('/staff/payments')
+    const order = page.locator('[data-cashier-order-id]').first()
+    await expect(order).toBeVisible()
+    await expect(page.getByText('正在读取活动收银待办…')).toBeVisible()
+    release()
+    await page.getByRole('button', {name: '重读完整活动待办'}).click()
+    await expect(page.getByRole('button', {name: /2.*活动待复核/})).toBeVisible()
+    await expect(order).toBeVisible()
+    await page.clock.pauseAt(new Date(Date.now()+250))
+    const filtered = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/payments/workbench'
+      && new URL(response.url()).searchParams.get('paymentState') === 'unpaid')
+    await page.locator('.cashier-workbench-filters').getByLabel('支付状态').selectOption('unpaid')
+    expect((await filtered).status()).toBe(200)
+    expect(attempts).toBe(2)
+    const nextSummary = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/payments/workbench/todo-summary')
+    await page.clock.fastForward(15_000)
+    expect((await nextSummary).status()).toBe(200)
+  } finally {
+    release()
+    await page.unrouteAll({ behavior: 'wait' })
+  }
+})

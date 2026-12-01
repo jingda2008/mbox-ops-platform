@@ -14,12 +14,27 @@ export const paymentFinanceApiPlugin:FastifyPluginAsync<Options>=async(app,optio
   if(!Number.isSafeInteger(page)||page<0||page>100000)return reply.code(400).send({error:{code:'REQUEST_INVALID',message:'查询页码无效'}})
   const data=await options.transactions.run(context.scope,async tx=>{
    await new StaffAccessRepository(tx).assertPermission(context.employeeId,'reconciliation.view')
-   // Compute the store-wide monitoring view once, before associating it with payments.
-   // A correlated expansion repeats the historical ledger scan for every payment.
+   // Associate each signal with its original payment or batch allocations once.
+   // Urgent counts still cover the entire store before pagination.
    return (await tx.query(`WITH monitoring_signals AS MATERIALIZED (
     SELECT tenant_id,store_id,subject_id,signal FROM mbox.payment_financial_monitoring_signals
     WHERE tenant_id=$1 AND store_id=$2
       AND signal IN ('order_overcollected','cancelled_order_captured','succeeded_payment_missing_reconciliation')
+   ), payment_signals AS (
+    SELECT subject_id AS payment_id,signal FROM monitoring_signals WHERE signal='succeeded_payment_missing_reconciliation'
+    UNION ALL
+    SELECT fact.id,signal.signal FROM monitoring_signals signal
+    JOIN mbox.order_payment_facts fact ON (fact.tenant_id,fact.store_id,fact.order_id)=(signal.tenant_id,signal.store_id,signal.subject_id)
+    JOIN mbox.payments captured ON (captured.tenant_id,captured.store_id,captured.id)=(fact.tenant_id,fact.store_id,fact.id)
+    WHERE signal.signal IN ('order_overcollected','cancelled_order_captured')
+      AND captured.status IN ('succeeded','partially_refunded','refunded') AND captured.succeeded_at IS NOT NULL
+    UNION ALL
+    SELECT v.payment_id,'confirmed_payment_not_applied' FROM mbox.verified_provider_observations v
+    JOIN mbox.payments p ON (p.tenant_id,p.store_id,p.id)=(v.tenant_id,v.store_id,v.payment_id)
+    WHERE v.tenant_id=$1 AND v.store_id=$2 AND v.observed_status='payment_succeeded'
+      AND v.consumed_at IS NULL AND p.status NOT IN ('succeeded','partially_refunded','refunded')
+   ), financial AS (
+    SELECT payment_id,array_agg(DISTINCT signal ORDER BY signal) AS signals FROM payment_signals GROUP BY payment_id
    ), page_rows AS MATERIALIZED (
     SELECT p.order_id, p.order_batch_id, p.id,p.public_id AS "publicId",p.amount_minor::text AS "amountMinor",p.status,p.created_at::text AS "createdAt",
     s.phase,s.stop_reason AS "stopReason",s.next_query_at::text AS "nextQueryAt",s.total_query_count AS "queryCount",
@@ -35,17 +50,7 @@ export const paymentFinanceApiPlugin:FastifyPluginAsync<Options>=async(app,optio
     LEFT JOIN mbox.order_payment_batches batch ON batch.tenant_id=p.tenant_id AND batch.store_id=p.store_id AND batch.id=p.order_batch_id
     LEFT JOIN mbox.table_sessions visit ON visit.tenant_id=p.tenant_id AND visit.store_id=p.store_id AND visit.id=COALESCE(o.table_session_id,batch.table_session_id)
     LEFT JOIN mbox.tables t ON t.tenant_id=visit.tenant_id AND t.store_id=visit.store_id AND t.id=visit.table_id
-    LEFT JOIN LATERAL(SELECT array_agg(DISTINCT signal.signal) AS signals FROM (SELECT signal FROM monitoring_signals signal
-      WHERE signal.tenant_id=p.tenant_id AND signal.store_id=p.store_id AND (
-        (signal.signal='succeeded_payment_missing_reconciliation' AND signal.subject_id=p.id)
-        OR (signal.signal IN ('order_overcollected','cancelled_order_captured')
-          AND p.status IN ('succeeded','partially_refunded','refunded') AND p.succeeded_at IS NOT NULL
-          AND EXISTS(SELECT 1 FROM mbox.order_payment_facts fact
-            WHERE (fact.tenant_id,fact.store_id,fact.id,fact.order_id)=(p.tenant_id,p.store_id,p.id,signal.subject_id))))
-      UNION ALL SELECT 'confirmed_payment_not_applied' WHERE p.status NOT IN ('succeeded','partially_refunded','refunded') AND EXISTS(
-        SELECT 1 FROM mbox.verified_provider_observations v WHERE v.tenant_id=p.tenant_id AND v.store_id=p.store_id AND v.payment_id=p.id
-          AND v.observed_status='payment_succeeded' AND v.consumed_at IS NULL)
-      ) signal) financial ON true
+    LEFT JOIN financial ON financial.payment_id=p.id
     WHERE p.tenant_id=$1 AND p.store_id=$2 AND (financial.signals IS NOT NULL OR p.status IN ('created','pending') OR c.status='reviewing')
     ORDER BY (financial.signals IS NOT NULL) DESC,
       (s.stop_reason IS NOT DISTINCT FROM 'historical_system_attempt_review'),p.created_at,p.id LIMIT 101 OFFSET $3

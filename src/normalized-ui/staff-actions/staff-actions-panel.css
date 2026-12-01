@@ -642,6 +642,10 @@
 .staff-payment-result { display: flex; align-items: center; gap: 9px; padding: 16px; color: #176647; }
 .staff-payment-done { width: min(100%, 360px); min-height: 48px !important; color: #fff; border-color: #197b56; background: #197b56; display: flex; align-items: center; justify-content: center; gap: 7px; }
 .staff-payment-query { width: min(100%, 360px); min-height: 46px !important; color: #4d421f; border-color: #c9ad54; background: #fff9e7; display: flex; align-items: center; justify-content: center; gap: 7px; }
+.staff-payment-choice button.staff-payment-done { border: 1px solid #25553e; border-radius: 10px; background: #295b43; color: #fff; font-weight: 650; }
+.staff-payment-result.is-pending { color: #795921; }
+.staff-payment-choice .staff-payment-close { width: min(100%, 360px); min-height: 44px; border: 1px solid #cbd5cb; border-radius: 10px; background: #fff; color: #314c3c; }
+.staff-payment-choice .staff-payment-release { max-width: 100%; min-height: 44px; padding: 6px 14px; border: 0; background: transparent; color: #536258; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 .staff-payment-reload { width: min(calc(100% - 24px), 420px); min-height: 46px !important; margin: 8px auto 12px; color: #155c46; border-color: #81ad9d; background: #fff; display: flex; align-items: center; justify-content: center; gap: 7px; }
 .staff-payment-busy { display: flex; align-items: center; gap: 7px; color: #705a20; }
 .staff-participant-mask { position: fixed; inset: 0; z-index: 80; display: grid; place-items: end center; padding: 12px; background: rgb(17 27 21 / 48%); }
@@ -824,3 +828,16 @@
 .staff-member-benefit-tasks > header { min-height: 28px; }
 
 .staff-reservations > p.staff-reservation-empty { min-height:44px; justify-content:flex-start; padding-inline:12px; }
+
+.staff-floor-tools { display: grid; min-width: 0; gap: 8px; scroll-margin-block: 76px; }
+.staff-actions-panel button.staff-floor-jump { justify-self: start; min-height: 44px; padding: 4px 10px; border: 0; background: transparent; color: #365943; font-size: 14px; font-weight: 650; }
+
+.staff-order-rules { padding: 0 12px; background: #f5f6f0; border-bottom: 1px solid #d8dcd5; color: #435649; font-size: 13px; }
+.staff-order-rules > summary { padding: 10px 0; cursor: pointer; }
+.staff-order-rules p { margin: 0 0 8px; }
+.staff-order-sheet.is-shared-menu > header .staff-cash-ticket-trigger { width: auto; padding-inline: 10px; white-space: nowrap; }
+.staff-transfer-targets input[type=search] { width:100%; min-height:44px; margin-top:8px; border-color:var(--staff-line); }
+.staff-transfer-targets > .staff-transfer-options { display:block; max-height:30vh; overflow:auto; }
+.staff-transfer-options section + section { margin-top:10px; }
+.staff-transfer-options h4 { margin:3px 0; color:var(--staff-muted); }
+.staff-transfer-options section > div { display:grid; grid-template-columns:repeat(auto-fill,minmax(56px,1fr)); gap:6px; }

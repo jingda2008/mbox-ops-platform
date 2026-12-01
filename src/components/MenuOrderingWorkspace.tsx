@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { parseInstant } from '../shared/instant-time'
 import { AlertTriangle, Check, CheckCircle2, ChevronRight, Clock3, Gift, MessageSquareWarning, Minus, Plus, Search, ShoppingCart, Sparkles, ThumbsUp, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -117,6 +118,14 @@ const guestMenuViews = [
   { id: 'search', name: '搜索' },
 ] as const
 
+const assistedMenuViews = [
+  { id: 'search', name: '全部' },
+  { id: 'drinks', name: '酒水' },
+  { id: 'food', name: '小食' },
+  { id: 'bundles', name: '套餐' },
+  { id: 'recommend', name: '帮客人选' },
+] as const
+
 const beverageFamilies = [
   { id: 'all', name: '全部酒水' },
   { id: 'cocktail', name: '鸡尾酒' },
@@ -150,6 +159,7 @@ const recommendationSceneLabels: Partial<Record<MenuRecommendationScene, string>
 interface MenuOrderingWorkspaceProps {
   products: MenuProduct[]
   tableLabel: string
+  renderGuestTools?: (tools: ReactNode) => ReactNode
   tableControl?: ReactNode
   submitLabel: string
   submitHint: string
@@ -165,7 +175,7 @@ interface MenuOrderingWorkspaceProps {
   /** Only customer checkout requires the repeated-quantity review. */
   confirmRepeatedQuantities?: boolean
   /** The staff-assisted endpoint has already enforced staff_assisted eligibility. */
-  includeNonGuestProducts?: boolean
+  staffAssisted?: boolean
   partySize?: number
   recommendationScene?: MenuRecommendationScene
   cartStorageKey?: string
@@ -223,8 +233,9 @@ export function MenuOrderingWorkspace({
   submitDisabled = false,
   complimentaryMode = false,
   guestSalesMode = false,
+  renderGuestTools,
   confirmRepeatedQuantities = false,
-  includeNonGuestProducts = false,
+  staffAssisted = false,
   partySize = 1,
   recommendationScene,
   cartStorageKey,
@@ -247,6 +258,7 @@ export function MenuOrderingWorkspace({
   const cart = controlledCart ?? persistedCart
   const cartBundleSelections=controlledBundleSelections??localBundleSelections
   const [categoryId, setCategoryId] = useState('all')
+  const searchInput = useRef<HTMLInputElement>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [clock, setClock] = useState(() => Date.now() + clockOffsetMs)
   const [confirmation, setConfirmation] = useState<'submit' | 'duplicate' | 'continue' | 'quantity' | null>(null)
@@ -262,7 +274,7 @@ export function MenuOrderingWorkspace({
   const [cartOpen, setCartOpen] = useState(false)
   const [fulfillmentNote, setFulfillmentNote] = useState(initialDraft.note)
   const [itemNotes, setItemNotes] = useState<Record<string, string>>(initialDraft.notes)
-  const [guestMenuView, setGuestMenuView] = useState<'recommend' | 'bundles' | 'drinks' | 'food' | 'search'>('recommend')
+  const [guestMenuView, setGuestMenuView] = useState<'recommend' | 'bundles' | 'drinks' | 'food' | 'search'>(staffAssisted ? 'search' : 'recommend')
   const [beverageFamily, setBeverageFamily] = useState('all')
   const [recommendationContext, setRecommendationContext] = useState<GuestRecommendationContext>({})
   const [recommendationFeedback, setRecommendationFeedback] = useState('')
@@ -343,9 +355,9 @@ export function MenuOrderingWorkspace({
       ...recommendationContext,
     } as MenuRecommendationContext,
     (product) => recommendationProductIsOrderable(
-      product, availability, guestSalesMode && !includeNonGuestProducts,
+      product, availability, guestSalesMode && !staffAssisted,
     ),
-  ), [availability, guestSalesMode, includeNonGuestProducts, orderedProducts, partySize, recommendationContext, recommendationScene])
+  ), [availability, guestSalesMode, staffAssisted, orderedProducts, partySize, recommendationContext, recommendationScene])
   const recommendationSlots = useMemo(
     () => selectMenuRecommendationSlots(rankedRecommendations),
     [rankedRecommendations],
@@ -356,7 +368,7 @@ export function MenuOrderingWorkspace({
   )
   const guestVisibleProducts = useMemo(() => {
     const guestEligible = (product: MenuProduct) => (
-      isEligibleForGuestStyleMenu(product, includeNonGuestProducts)
+      isEligibleForGuestStyleMenu(product, staffAssisted)
     )
     if (searchQuery.trim()) {
       return filterMenuProducts(
@@ -388,7 +400,7 @@ export function MenuOrderingWorkspace({
   }, [
     beverageFamily,
     guestMenuView,
-    includeNonGuestProducts,
+    staffAssisted,
     orderedProducts,
     searchQuery,
   ])
@@ -396,7 +408,7 @@ export function MenuOrderingWorkspace({
     ? guestVisibleProducts
     : filterMenuProducts(orderedProducts, categoryId, searchQuery)
   const guestSearchableProductCount = guestSalesMode
-    ? orderedProducts.filter((product) => isEligibleForGuestStyleMenu(product, includeNonGuestProducts)).length
+    ? orderedProducts.filter((product) => isEligibleForGuestStyleMenu(product, staffAssisted)).length
     : visibleProducts.length
   const cartProducts = orderedProducts.filter((product) => (
     (cart[product.id] ?? 0) > 0 && availability.get(product.id)?.orderable
@@ -530,8 +542,13 @@ export function MenuOrderingWorkspace({
   }
 
   function changeGuestMenuView(view: typeof guestMenuViews[number]['id']) {
-    setGuestMenuView(view)
-    if (view !== 'search') setSearchQuery('')
+    if (view === 'search') {
+      flushSync(() => setGuestMenuView(view))
+      searchInput.current?.focus()
+    } else {
+      setGuestMenuView(view)
+      setSearchQuery('')
+    }
     emitInteraction('category_viewed', { categoryId: view })
   }
 
@@ -998,20 +1015,7 @@ export function MenuOrderingWorkspace({
   const upgradeProduct = orderedProducts.find((product) => product.id === upgradePromptProductId) ?? null
   const upgradeSourceProduct = orderedProducts.find((product) => product.id === upgradeSourceProductId) ?? null
 
-  return (
-    <section className={`menu-ordering-workspace${compactCart && itemCount > 0 ? ' has-compact-cart' : ''}${deemphasizeCollapsedTotal ? ' has-gentle-cart-summary' : ''}${guestSalesMode ? ' is-guest-sales' : ''}${cartReadOnly ? ' is-cart-read-only' : ''}`}>
-      <header className="menu-workspace-header">
-        <div>
-          <span>当前桌台</span>
-          <strong>{tableLabel}</strong>
-        </div>
-        {tableControl}
-      </header>
-
-      {cartAdjustmentError && (!compactCart || !cartOpen) && <div className="menu-confirm-error" role="alert">{cartAdjustmentError}</div>}
-      {cartReadOnly && <div className="menu-confirm-error" role="status">{cartReadOnlyMessage}</div>}
-
-      {guestSalesMode && <GuestRecommendationTools
+  const recommendationTools = <GuestRecommendationTools
         context={recommendationContext}
         onContextChange={updateRecommendationContext}
         shakeProduct={orderedProducts.find((product) => product.id === shakeProductId) ?? null}
@@ -1021,18 +1025,32 @@ export function MenuOrderingWorkspace({
         onOpenProduct={openProductDetail}
         onChooseProduct={chooseRecommendedProduct}
         onInteraction={trackRecommendationTool}
-      />}
+      />
+
+  return (
+    <section className={`menu-ordering-workspace${compactCart && itemCount > 0 ? ' has-compact-cart' : ''}${deemphasizeCollapsedTotal ? ' has-gentle-cart-summary' : ''}${guestSalesMode ? ' is-guest-sales' : ''}${cartReadOnly ? ' is-cart-read-only' : ''}`}>
+      {(!staffAssisted || tableControl) && <header className="menu-workspace-header">
+        <div>
+          <span>当前桌台</span>
+          <strong>{tableLabel}</strong>
+        </div>
+        {tableControl}
+      </header>}
+
+      {cartAdjustmentError && (!compactCart || !cartOpen) && <div className="menu-confirm-error" role="alert">{cartAdjustmentError}</div>}
+      {cartReadOnly && <div className="menu-confirm-error" role="status">{cartReadOnlyMessage}</div>}
+
 
       <div className="menu-workspace-body">
         <div className="menu-catalog">
           <nav className="menu-categories" aria-label="菜单分类">
-            {(guestSalesMode ? guestMenuViews : staffCategories).map((category) => (
+            {(staffAssisted ? assistedMenuViews : guestSalesMode ? guestMenuViews : staffCategories).map((category) => (
               <button
                 key={category.id}
                 data-testid={guestSalesMode ? `guest-menu-view-${category.id}` : undefined}
                 className={[
                   (guestSalesMode ? guestMenuView === category.id : categoryId === category.id) ? 'is-active' : '',
-                  guestSalesMode && category.id === 'search' ? 'is-search-shortcut' : '',
+                  guestSalesMode && !staffAssisted && category.id === 'search' ? 'is-search-shortcut' : '',
                 ].filter(Boolean).join(' ')}
                 onClick={() => {
                 if (guestSalesMode) changeGuestMenuView(category.id as typeof guestMenuViews[number]['id'])
@@ -1056,6 +1074,8 @@ export function MenuOrderingWorkspace({
               }}
             >{family.name}</button>)}
           </nav>}
+          {guestSalesMode && !staffAssisted && (renderGuestTools ? renderGuestTools(recommendationTools) : recommendationTools)}
+          {staffAssisted && guestMenuView === 'recommend' && !searchQuery.trim() && recommendationTools}
           {guestSalesMode && guestMenuView === 'recommend' && !searchQuery.trim() && <header className="menu-recommendation-heading">
             <div><strong>今夜甄选</strong></div>
             <span className="menu-recommendation-heading-meta">
@@ -1140,6 +1160,7 @@ export function MenuOrderingWorkspace({
             <label className="menu-search-control">
               <Search size={18} aria-hidden="true" />
               <input
+                ref={searchInput}
                 aria-label="搜索菜单商品"
                 autoComplete="off"
                 enterKeyHint="search"

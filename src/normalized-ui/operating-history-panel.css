@@ -16,3 +16,16 @@
 .operating-history-panel select { box-sizing:border-box; min-width:0; width:100%; max-width:100%; min-height:44px; padding:8px; border:1px solid #b9c8bd; border-radius:8px; background:#fff; color:#252d28; font:inherit; }
 .operating-history-panel h4 { overflow-wrap:anywhere; }
 @media(max-width:380px) { .operating-history-panel form { grid-template-columns:minmax(0,1fr); } }
+
+.is-order-center .history-order-filters { grid-template-columns: minmax(0,1fr) auto; align-items: end; }
+.is-order-center .history-order-filters > button { background: #285540; color: #fff; }
+.is-order-center .history-order-filters > details { grid-column: 1 / -1; }
+.is-order-center .history-store-totals { background: #f0f4ed; padding-inline: 10px; border-radius: 8px; }
+.is-order-center .history-store-totals > summary { min-height: 44px; box-sizing: border-box; padding-block: 12px; color: #315442; }
+.is-order-center h4 { margin: 12px 0 4px; }
+.is-order-center .history-session-meta { margin: 3px 0 7px; color: #59665f; }
+
+.history-session-heading { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 4px 8px; }
+.history-session-heading > h4 { margin: 0; }
+.history-session-heading > div { display: contents; }
+.history-session-heading > div > :is(p,details) { grid-column: 1 / -1; }

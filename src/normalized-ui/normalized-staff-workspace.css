@@ -430,9 +430,9 @@
 .normalized-mobile-menu > header h2 { margin: 2px 0 0; font-size: 19px; }
 .normalized-mobile-menu > header > button { width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid #c5cbc4; border-radius: 6px; background: #fff; }
 .normalized-mobile-menu > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px; }
-.normalized-mobile-menu > div > button { min-width: 0; min-height: 54px; display: grid; grid-template-columns: 28px minmax(0, 1fr) 18px; align-items: center; gap: 7px; padding: 8px 9px; border: 1px solid #cbd1ca; border-radius: 6px; background: #f8faf7; color: var(--nw-ink); text-align: left; }
-.normalized-mobile-menu > div > button > span { overflow: hidden; color: #806721; text-align: center; }
-.normalized-mobile-menu > div > button > strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.normalized-mobile-menu .staff-nav-area > button { min-width: 0; min-height: 54px; display: grid; grid-template-columns: 28px minmax(0, 1fr) 18px; align-items: center; gap: 7px; padding: 8px 9px; border: 1px solid #cbd1ca; border-radius: 6px; background: #f8faf7; color: var(--nw-ink); text-align: left; }
+.normalized-mobile-menu .staff-nav-area > button > span { overflow: hidden; color: #806721; text-align: center; }
+.normalized-mobile-menu .staff-nav-area > button > strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 
 .normalized-mobile-nav button .normalized-nav-icon {
   width: 38px;
@@ -782,7 +782,7 @@
 
 .normalized-icon-button,
 .normalized-mobile-menu > header > button,
-.normalized-mobile-menu > div > button {
+.normalized-mobile-menu .staff-nav-area > button {
   border-radius: 11px;
 }
 
@@ -828,7 +828,7 @@
   backdrop-filter: blur(18px);
 }
 
-.normalized-mobile-menu > div > button {
+.normalized-mobile-menu .staff-nav-area > button {
   border-color: #ddd5c9;
   background: linear-gradient(145deg, #fff, #faf6ef);
   box-shadow: 0 7px 18px rgb(44 33 23 / 7%);
@@ -925,3 +925,16 @@
 .staff-todos-clear h2 { margin:0; font-size:16px; }
 .staff-todos-clear small { margin-left:auto; color:#546358; }
 .staff-todos-clear button { width:44px; min-height:44px; border:0; background:transparent; color:#315d46; }
+
+.normalized-role-nav-list .staff-nav-area { display: grid; align-content: start; gap: 3px; min-width: 0; }
+.staff-nav-area h3 { margin: 9px 6px 2px; color: #59675c; font-size: 12px; font-weight: 650; }
+.normalized-mobile-menu .normalized-role-nav-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.normalized-mobile-menu .staff-nav-area button { min-height: 44px; height: auto; width: 100%; text-align: start; }
+.normalized-mobile-menu .staff-nav-area strong { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 350px) { .normalized-mobile-menu .normalized-role-nav-list { column-gap: 6px; } }
+
+.normalized-mobile-menu > .staff-work-mode { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 0; }
+.normalized-mobile-menu .staff-work-mode > button { flex: 1 1 auto; display: block; min-height: 44px; padding: 6px 10px; white-space: normal; }
+.normalized-mobile-menu .staff-nav-area > button { grid-template-columns: 20px minmax(0, 1fr) 14px; gap: 5px; background: #fffefa; border-color: #d6dcd0; }
+.normalized-mobile-menu .staff-nav-area > button > strong { white-space: normal; overflow: visible; }
+.normalized-mobile-menu .staff-nav-area > button > svg { width: 14px; }

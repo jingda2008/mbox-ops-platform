@@ -531,3 +531,6 @@
   .reservation-booking *, .reservation-booking *::before, .reservation-booking *::after { scroll-behavior: auto !important; transition: none !important; }
   .is-spinning { animation-duration: 1.5s; }
 }
+
+.reservation-progress li[aria-current="step"] { color: #204b34; font-weight: 750; }
+.reservation-progress li[aria-current="step"] span { box-shadow: 0 0 0 3px #e2eade; }

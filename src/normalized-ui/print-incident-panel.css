@@ -12,3 +12,5 @@
 .print-incident-heading h2 { margin:0; font-size:16px; }
 .print-incident-heading small { margin-left:auto; color:#526257; }
 .print-incident-heading button { min-width:44px; min-height:44px; border:0; border-radius:8px; background:transparent; color:#28543f; }
+
+.print-verification-help summary { min-height: 44px; align-content: center; cursor: pointer; color: #365943; }

@@ -63,12 +63,13 @@ export async function readOperatingDashboard(tx: ScopedTransaction, period: stri
     if(row.kind==='refund')bucket.actualNetReceiptsMinor-=row.amountMinor??0
     if(row.missingCount)bucket.provisional=true
   }
-  const filtered=sourceRowsForDisplay(rows).filter(r=>(r.kind!=='cost'||filter.includeCostDetails===true)&&(!filter.kind||r.kind===filter.kind)&&(!filter.category||r.category===filter.category))
+  const displayRows=sourceRowsForDisplay(rows)
+  const filtered=displayRows.filter(r=>(r.kind!=='cost'||filter.includeCostDetails===true)&&(!filter.kind||r.kind===filter.kind)&&(!filter.category||r.category===filter.category))
   const page=filter.page??0,pageSize=50
   return {
     dashboard:{incomeMinor,totalCostMinor,operatingProfitMinor:money(incomeMinor-totalCostMinor),actualReceiptsMinor,successfulRefundsMinor,
       actualNetReceiptsMinor:money(actualReceiptsMinor-successfulRefundsMinor),periodOutstandingMinor:money(periodOutstandingMinor),currentAllOutstandingMinor:money(currentAllOutstandingMinor),validOrderCount,paidOrderCount},
-    trend:[...trend.values()],incomeBreakdown:breakdown(rows,'income'),costBreakdown:breakdown(rows,'cost'),
+    trend:[...trend.values()],incomeBreakdown:breakdown(displayRows,'income'),costBreakdown:breakdown(displayRows,'cost'),
     coverage:['普通订单及合并支付','活动报名、加餐和单点按各自购买记录归属','按已入账数据计算；未录费用无法量化','历史成本不按当前成本回填；未知调整保留为待核对'],
     currentBusinessDate:range.currentBusinessDate,effectiveEndDate:range.endDate,requestedEndDate:range.requestedEndDate,incomeBasis:'purchase_business_date',
     missingSaleMovementCostCount:stockCoverage.rows[0]!.missing,
@@ -97,7 +98,8 @@ function sourceRowsForDisplay(rows:OperatingDashboardSource[]):OperatingDashboar
 }
 function breakdown(rows:OperatingDashboardSource[],kind:'income'|'cost'):OperatingDashboardBreakdown[]{
   const groups=new Map<string,OperatingDashboardBreakdown>()
-  for(const row of sourceRowsForDisplay(rows).filter(r=>r.kind===kind)) {
+  for(const row of rows) {
+    if(row.kind!==kind)continue
     const group=groups.get(row.category)??{code:row.category,label:labels[row.category]??row.category,amountMinor:0,count:0,missingCount:0}
     group.amountMinor=money(group.amountMinor+(row.amountMinor??0));group.count++;group.missingCount+=row.missingCount;groups.set(row.category,group)
   }

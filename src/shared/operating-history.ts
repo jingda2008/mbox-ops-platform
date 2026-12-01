@@ -6,6 +6,7 @@ export interface SharedDeliveryHistory {
   items:Array<{itemId:string;name:string;quantity:number;specification:string;itemNote:string;orderNote:string;kind:'original'|'remake'}>
 }
 export interface OperatingHistory {
+  financialSummaryDeferred?:boolean
   financialSummaryVisible?:boolean
   financialStartDate?:string
   summary?: OperatingDaySummary

@@ -29,3 +29,14 @@
 .staff-product-task-action { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .staff-product-todos .staff-product-task-action > button { flex: none; background: #28543f; color: white; border: 0; border-radius: 8px; }
 .staff-product-todos summary { cursor: pointer; padding: 12px 0; color: #425a4c; }
+
+.staff-remake-handover { padding: 6px 12px; }
+.staff-remake-handover > header { display: flex; flex-direction: row; align-items: center; justify-content: space-between; margin: 0; padding: 0; }
+.staff-remake-handover > header h3 { margin: 0; font-size: 15px; }
+.staff-remake-handover > header button { width: auto; padding: 6px 10px; }
+.staff-remake-handover > article { padding: 0; }
+.staff-remake-batch > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 10px; color: #244b37; }
+.staff-remake-batch > summary strong { flex: 1; min-width: 0; }
+.staff-remake-batch > summary span { white-space: nowrap; font-size: 13px; font-weight: 650; }
+.staff-remake-batch > summary::after { content: '›'; font-size: 19px; }
+.staff-remake-batch[open] > summary::after { transform: rotate(90deg); }

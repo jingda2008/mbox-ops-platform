@@ -361,10 +361,12 @@ export class CustomerPreferenceRepository {
       FOR KEY SHARE
     `, [this.transaction.scope.tenantId,this.transaction.scope.storeId])
     const row = result.rows[0]
-    if (!row) throw new Error('Published recommendation policy is missing')
+    if (!row) throw new CustomerPreferencePolicyUnavailableError('Published recommendation policy is missing')
     return row
   }
 }
+
+export class CustomerPreferencePolicyUnavailableError extends Error {}
 
 export class CustomerPreferenceNotFoundError extends Error {
   readonly code='CUSTOMER_PREFERENCE_SOURCE_NOT_FOUND'

@@ -58,7 +58,7 @@ export interface InventoryApiOptions {
   nativeProtocol?: boolean;
   transactions: Pick<ScopedPostgresTransactionRunner, 'run'>;
   commands: Pick<NormalizedCommandExecutor, "execute">;
-  query: Pick<InventoryQueryService, "getDashboard" | "getActiveRecipe" | "getRecipeCostPreview" | "getStockCounts" | "getWasteRequests">;
+  query: Pick<InventoryQueryService, "getDashboard" | "getRecipeItems" | "getActiveRecipe" | "getRecipeCostPreview" | "getStockCounts" | "getWasteRequests">;
   resolveContext(
     request: FastifyRequest,
   ):
@@ -232,6 +232,9 @@ export const inventoryApiPlugin: FastifyPluginAsync<
   app.get("/inventory", { compress: options.nativeProtocol ? false : { threshold: 2048, encodings: ['gzip'] } }, async (request, reply) =>
     handleRoute(reply, async () => {
       const context = await options.resolveContext(request);
+      if (!options.nativeProtocol && (request.query as {view?: string}).view === 'recipe-items') {
+        return reply.send({data: await options.query.getRecipeItems(context.scope, context.employeeId)});
+      }
       const observedAt = options.nativeProtocol ? await options.transactions.run(context.scope,async tx => {
         const r=await tx.query<{at:string}>('SELECT clock_timestamp()::text AS at');return r.rows[0]!.at;
       },{readOnly:true}) : undefined;
@@ -243,6 +246,7 @@ export const inventoryApiPlugin: FastifyPluginAsync<
         context.scope,
         context.employeeId,
         filters?{page:filters.receiptsPage,status:filters.receiptStatus,search:filters.receiptSearch,from:filters.receiptFrom??null,to:filters.receiptTo??null}:undefined,
+        !options.nativeProtocol && (request.query as {view?: string}).view === 'overview' ? 'overview' : 'full',
       );
       return reply.send({ data: options.nativeProtocol ? {...data, inventoryObservedAt: observedAt, nativeCostCorrections:true, nativeCommands: true, currentEmployeeId: context.employeeId} : data });
     }),

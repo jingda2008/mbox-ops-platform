@@ -1,3 +1,4 @@
+import { orderCollectionBalancesSql } from './order-collection-balances-sql.js'
 import type { ScopedTransaction } from './transaction-runner.js'
 import type { OrderProductionNotice } from '../../src/shared/print-alerts.js'
 
@@ -13,12 +14,12 @@ export async function readOrderProductionNotices(tx: ScopedTransaction, employee
       WHERE s.tenant_id=$1 AND s.store_id=$2 AND s.status IN ('open','closing')
         AND o.status NOT IN ('draft','cancelled') AND o.fulfillment_state<>'cancelled'
         AND ($4 OR $6 OR ($5 AND s.primary_service_employee_id IS NOT DISTINCT FROM $3) OR cardinality($7::text[])>0)
-    ), evidence AS MATERIALIZED (
+    ), lookup_orders AS (SELECT id FROM originals), ${orderCollectionBalancesSql('lookup')}, evidence AS MATERIALIZED (
       SELECT o.*, needs.stations,needs.live,needs.missing,
-        mbox.order_collection_due_amount(o.tenant_id,o.store_id,o.id) AS due,
-        mbox.order_production_allowed(o.tenant_id,o.store_id,o.id) AS allowed,
-        mbox.order_consumption_settled(o.tenant_id,o.store_id,o.id) AS settled
-      FROM originals o CROSS JOIN LATERAL (
+        balance.amount AS due,
+        CASE WHEN needs.stations IS NOT NULL THEN mbox.order_production_allowed(o.tenant_id,o.store_id,o.id) ELSE false END AS allowed,
+        CASE WHEN balance.received_minor>0 THEN mbox.order_consumption_settled(o.tenant_id,o.store_id,o.id) ELSE false END AS settled
+      FROM originals o JOIN collection_balances balance ON balance.id=o.id CROSS JOIN LATERAL (
         SELECT array_agg(DISTINCT i.fulfillment_station) AS stations,
           array_agg(DISTINCT i.fulfillment_station) FILTER(WHERE k.status IN ('pending','accepted','preparing','ready','failed')) AS live,
           array_agg(DISTINCT i.fulfillment_station) FILTER(WHERE k.id IS NULL AND i.status='submitted') AS missing

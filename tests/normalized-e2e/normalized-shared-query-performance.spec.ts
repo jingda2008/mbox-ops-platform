@@ -20,6 +20,23 @@ for(const account of ['chenfangyu','hugu','sanmu','ajin']){
     const initial=await query(page,'/api/operations/history',()=>page.goto('/staff/orders'))
     const panel=page.getByLabel('营业日账务与历史订单',{exact:true})
     await expect(panel).toBeVisible()
+    expect(initial.financialSummaryDeferred).toBe(initial.financialSummaryVisible)
+    if(account==='sanmu'){
+      const disclosure=panel.locator('.history-store-totals > summary')
+      const summaryRequest=/\/api\/operations\/history\?view=summary&/
+      await page.route(summaryRequest,route=>route.fulfill({status:503,json:{error:{message:'暂时无法读取资金汇总'}}}),{times:1})
+      await disclosure.click()
+      const retry=panel.getByRole('button',{name:'重读全店资金'})
+      await expect(retry).toBeVisible()
+      await expect(panel.getByText('历史订单与送达状态',{exact:true})).toBeVisible()
+      const response=page.waitForResponse(r=>summaryRequest.test(r.url()))
+      await retry.click()
+      const result=await response
+      expect(result.status()).toBe(200)
+      expect((await result.json()).data.businessDate).toBe(initial.businessDate)
+      await expect(panel.getByText(`${initial.businessDate} 全店已入账资金`,{exact:true})).toBeVisible()
+      await disclosure.click()
+    }
     await query(page,'/api/operations/history',()=>panel.getByRole('button',{name:'上一营业日',exact:true}).click())
     await query(page,'/api/operations/history',()=>panel.getByRole('button',{name:'当前营业日',exact:true}).click())
     await panel.getByText('日期与更多筛选',{exact:true}).click()

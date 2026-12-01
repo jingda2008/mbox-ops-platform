@@ -131,3 +131,21 @@ test('后厨只有在制批次时直接展示制作中，整页刷新保留份�
   await expect(page.getByRole('button',{name:'刷新',exact:true})).toBeDisabled()
   expect(writes).toBe(1)
 })
+
+for (const [screen, employeeCode] of [['bar', 'lengyanzhi'], ['kitchen', 'shenliangliang']]) {
+  test(`${screen}岗位能查服务记录并返回原筛选`, async ({ page }) => {
+    await login(page, employeeCode)
+    await page.setViewportSize({ width: 360, height: 740 })
+    await page.goto(`/staff/fulfillment?screen=${screen}`)
+    const query = page.getByPlaceholder('桌号、品名或订单')
+    await query.fill('TS20')
+    await page.getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('button', { name: '全店桌台服务记录', exact: true }).click()
+    const directory = page.getByRole('dialog', { name: '全店桌台服务记录' })
+    await expect(directory).toBeVisible()
+    await directory.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(directory).toHaveCount(0)
+    await expect(query).toHaveValue('TS20')
+    await expect(page.getByRole('button', { name: '更多', exact: true })).toBeFocused()
+  })
+}

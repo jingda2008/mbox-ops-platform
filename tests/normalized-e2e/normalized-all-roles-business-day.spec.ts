@@ -307,7 +307,7 @@ test('one business-day order and guest requests flow through bartender, kitchen,
   const cashier = await staffPage(browser, data, 'sanmu')
   await cashier.page.goto('/staff/live')
   await expect(cashier.page.getByRole('heading', { name: '找到桌台，直接处理' })).toBeVisible()
-  await expect(cashier.page.getByRole('alert')).toContainText('1 张桌待收款')
+  await expect(cashier.page.getByRole('group', { name: '桌台显示范围' }).getByLabel('1桌待支付')).toBeVisible()
   const cashierTable = cashier.page.getByRole('button', { name: /^W1 \d+人 · / })
   await expect(cashierTable).toContainText(/待支付|支付确认中|支付异常/)
   await cashierTable.click()
@@ -389,7 +389,7 @@ test('manager completes a walk-in table lifecycle without leaving the mobile ope
 
   await manager.page.locator('.staff-table-more > summary').click()
   await manager.page.getByRole('button', { name: '转桌', exact: true }).click()
-  const target = manager.page.locator('.staff-transfer-targets > div > button').first()
+  const target = manager.page.getByRole('group', { name: '可转入的空桌' }).getByRole('button').first()
   await expect(target).toBeVisible()
   const targetCode = await target.evaluate((element) => element.childNodes[0]?.textContent?.trim() ?? '')
   expect(targetCode).not.toBe('')
@@ -1550,6 +1550,7 @@ test('离店重做实物分份登记，最后一份丢回执仍可刷新恢复',
   await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'任务',exact:true}).first().click()
   const panel=page.getByRole('region',{name:'离店重做实物',exact:true}),row=panel.getByRole('article',{name:'离店重做实物批次'})
   await expect(row).toHaveCount(1);await expect(row).toContainText('待处理 2 份')
+  await expect(row.getByLabel('本次实物份数')).toBeHidden();await row.locator('summary').click()
   await row.getByLabel('本次实物份数').fill('1');await row.getByRole('button',{name:'确认本批已耗用或损耗'}).click()
   await expect(row).toContainText('待处理 1 份')
   const url=`**/api/commerce/item-after-sales/remakes/${original.batchId}/after-visit-physical`

@@ -1,7 +1,7 @@
 {
   "name": "@mbox/ops-platform",
   "private": true,
-  "version": "1.0.0-rc.328",
+  "version": "1.0.0-rc.329",
   "type": "module",
   "packageManager": "npm@11.12.1",
   "engines": {
@@ -146,6 +146,9 @@
       "shell-quote": "1.11.0"
     },
     "glob": "14.0.7",
-    "picomatch": "$picomatch"
+    "picomatch": "$picomatch",
+    "@capacitor/cli": {
+      "tar": "8.0.5"
+    }
   }
 }

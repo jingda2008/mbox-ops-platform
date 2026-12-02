@@ -536,6 +536,8 @@ previous_ready_file=$(mktemp "${release_dir}/.previous-ready.XXXXXX")
 fetch_active_ready_response "${previous_release_sha}" "${previous_release_digest}" \
   "" "${previous_deployment_tier}" "${previous_ready_file}" 12
 previous_public_extended_identity=1
+web_assets=$(release_prepare_web_assets "${release_dir}" "${previous_platform_image_digest}" "${expected_platform_image_digest}")
+web_assets_mount="type=bind,src=${web_assets},dst=/app/dist/assets,readonly"
 
 current_migration_digest=
 if [ -f "${current_link}/release-manifest.json" ]; then
@@ -1361,6 +1363,7 @@ if [ "${#worker_adapter_mount_args[@]}" -gt 0 ]; then
   candidate_docker_args+=("${worker_adapter_mount_args[@]}")
 fi
 candidate_docker_args+=(
+  --mount "${web_assets_mount}"
   "${native_update_mount_args[@]}"
   "${native_push_mount_args[@]}"
   --network "${network}"
@@ -1431,6 +1434,7 @@ if [ "${contract_migration}" = 1 ]; then
     full_candidate_docker_args+=("${worker_adapter_mount_args[@]}")
   fi
   full_candidate_docker_args+=(
+    --mount "${web_assets_mount}"
     "${native_update_mount_args[@]}"
   "${native_push_mount_args[@]}"
     --network "${network}"

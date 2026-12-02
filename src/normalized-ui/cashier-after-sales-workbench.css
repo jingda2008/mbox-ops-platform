@@ -124,6 +124,26 @@
 .cashier-form-total strong { font-size: 17px; }
 .cashier-action-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .cashier-action-row button { min-width: 0; min-height: 44px; touch-action: manipulation; padding-inline: 8px; gap: 4px; white-space: normal; overflow-wrap: anywhere; }
+.cashier-list-footer { margin: 8px; }
+.cashier-list-footer p { margin: 0; color: #58655c; font-size: 12px; line-height: 1.5; }
+.cashier-balance-note summary { padding-block: 6px; color: #526258; font-size: 12px; cursor: pointer; }
+.cashier-workbench-summary[hidden] { display: none; }
+.cashier-count-new { margin-left: 4px; color: #6d5005; font-style: normal; }
+.cashier-empty-result, .cashier-order-action { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cashier-empty-result button, .cashier-order-action button { flex: none; min-height: 44px; }
+.cashier-order-action { margin: 0 10px; padding: 5px 0 7px; border-top: 1px solid #e0e5dd; color: #41534a; font-size: 13px; }
+.cashier-review-action strong { color: #294a36; font-variant-numeric: tabular-nums; }
+.cashier-pager {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  max-width: 420px;
+  margin: 8px auto 0;
+}
+.cashier-pager span { color: #526258; font-size: 13px; font-variant-numeric: tabular-nums; }
+.cashier-pager button { min-width: 0; min-height: 44px; color: #294f3a; box-shadow: none; touch-action: manipulation; }
+.cashier-pager button:disabled { color: #737b73; border-color: #d5d9d1; background: #f2f3ed; }
 .cashier-inline-error { margin: 0; color: #a32e36; font-size: 13px; font-weight: 750; }
 .cashier-refund-row { display: grid; gap: 7px; padding: 9px; border: 1px solid #d7dbd4; border-left: 4px solid #a6ada4; border-radius: 5px; background: #f8f8f4; }
 .cashier-refund-row.is-requested { border-left-color: #cc9d28; }
@@ -137,7 +157,6 @@
 .cashier-refund-row > p { margin: 0; font-size: 11px; line-height: 1.45; }
 .cashier-guidance, .cashier-channel-pending { padding: 8px 9px; border-left: 3px solid #d0aa40; background: #fff9e9; color: #65571f; }
 .cashier-channel-pending { border-left-color: #3c7892; background: #edf5f8; color: #28556a; }
-.cashier-workbench-boundary { margin: 0; padding: 9px 10px; border-left: 3px solid #c9aa43; background: #fff9e9; color: #625b46; font-size: 12px; line-height: 1.5; }
 .cashier-workbench-state { min-height: 128px; display: grid; place-items: center; align-content: center; gap: 7px; padding: 18px; border: 1px dashed #c8cdc6; border-radius: 7px; background: #fbfaf6; color: #657067; text-align: center; }
 .cashier-workbench-state strong { color: #2d342e; font-size: 13px; }
 .cashier-workbench-state p { margin: 0; font-size: 13px; line-height: 1.6; }
@@ -172,7 +191,39 @@
   .cashier-business-day-close > button { width: 100%; }
 }
 
-.cashier-day-summary{padding:20px;border:1px solid #c6d9cf;border-radius:16px;background:#f4fbf7;margin-bottom:16px}.cashier-day-summary header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.cashier-day-net{display:flex;align-items:baseline;gap:16px;margin:16px 0}.cashier-day-net strong{font-size:clamp(30px,5vw,46px);overflow-wrap:anywhere}.cashier-day-metrics{display:flex;gap:20px;flex-wrap:wrap}.cashier-day-metrics span{display:flex;flex-direction:column;gap:6px}.cashier-day-summary details{margin-top:12px}
+.cashier-day-summary {
+  margin: 8px 8px 16px; padding: 14px 14px 6px; min-width: 0;
+  border: 1px solid #cbdacf; border-radius: 14px; color: #203b2c;
+  background: linear-gradient(120deg, #f6faf3, #edf5ee);
+  font-variant-numeric: tabular-nums;
+}
+.cashier-day-summary header, .cashier-day-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.cashier-day-summary header strong { font-size: 14px; }
+.cashier-day-summary header small, .cashier-day-basis, .day-report-estimate { color: #506457; font-size: 12px; }
+.cashier-day-net { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.cashier-day-net span, .cashier-day-metrics span { font-size: 13px; color: #475d4d; }
+.cashier-day-net strong { font-size: clamp(28px, 5vw, 36px); line-height: 1.2; overflow-wrap: anywhere; }
+.cashier-day-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 5px 0 13px; }
+.cashier-day-metrics span { display: grid; gap: 4px; min-width: 0; }
+.cashier-day-metrics span + span { padding-left: 12px; border-left: 1px solid #d2dfd4; }
+.cashier-day-metrics b { font-size: 16px; color: #263c2e; overflow-wrap: anywhere; }
+.cashier-day-tools { border-top: 1px solid #d0ded3; padding-top: 4px; }
+.cashier-day-tools button, .cashier-day-print button { min-height: 44px; border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer; }
+.cashier-day-tools button { display: inline-flex; align-items: center; gap: 5px; padding: 0 5px; color: #3e5d48; background: none; border: 0; }
+.cashier-day-tools .cashier-day-print-toggle { font-weight: 650; color: #225137; }
+.cashier-day-tools button[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.cashier-day-basis { padding: 7px 0 12px; line-height: 1.6; }
+.cashier-day-print { border-top: 1px solid #d0ded3; padding: 12px 0 7px; }
+.cashier-day-print .day-report-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.cashier-day-print label { display: grid; gap: 5px; min-width: 0; color: #405747; font-size: 12px; }
+.cashier-day-print select { width: 100%; min-width: 0; min-height: 44px; padding: 0 6px; border: 1px solid #c5d3c7; border-radius: 7px; background: #fff; color: #253d2e; font: inherit; font-size: 14px; }
+.cashier-day-print summary { width: fit-content; min-height: 44px; padding-block: 12px; font-size: 13px; cursor: pointer; }
+.cashier-day-print button { padding-inline: 12px; border: 1px solid #abbdae; background: #fcfdfa; color: #31563b; }
+.cashier-day-print section > div:last-child > button:first-child { width: 100%; background: #315d46; color: #fff; font-weight: 650; }
+.cashier-day-print button:disabled { cursor: default; opacity: .65; }
+.cashier-day-print p { overflow-wrap: anywhere; }
+.cashier-day-print .day-report-estimate { margin: 12px 0 0; }
+
 
 .payment-finance-review { padding: 12px; margin-block: 12px; border: 1px solid #d2dfd9; border-radius: 12px; }
 .payment-finance-review article { padding: 12px 0; border-bottom: 1px solid #d2dfd9; }

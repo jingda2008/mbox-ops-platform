@@ -51,20 +51,33 @@ describe('CashierAfterSalesWorkbenchView', () => {
     expect(html).toContain('净收 ¥68.00')
   })
 
+  it('keeps a different actual receipt visible on a collapsed paid order', () => {
+    const entry = payment('cash', [])
+    entry.amountMinor = 4_800
+    const view = workbench([entry])
+    const html = render(view, auth().permissions, null)
+    expect(html).toContain('本单已收 ¥48.00')
+    expect(html).not.toContain('class="cashier-order-detail"')
+  })
+
   it.each([undefined, {}, {CNY: 0}, {CNY: 999}, {USD: 50000}])('does not offer approval or rejection when the current currency limit cannot cover the refund: %j', limits => {
     const view=workbench([payment('cash',[refund('requested-other','requested',otherEmployeeId)])])
     view.actions.refundApprovalLimits=limits
     const html=render(view)
     expect(html).not.toContain('>复核通过</button>')
     expect(html).not.toContain('>复核驳回</button>')
+    expect(html).not.toContain('去复核')
     expect(html).toContain('复核额度')
   })
   it('offers a refund exactly at the live approval limit, but never self approval',()=>{
     const view=workbench([payment('cash',[refund('requested-other','requested',otherEmployeeId)])])
     view.actions.refundApprovalLimits={CNY:view.orders[0]!.payments[0]!.refunds[0]!.amountMinor}
     expect(render(view)).toContain('复核通过')
+    expect(render(view)).toContain('去复核')
     view.orders[0]!.payments[0]!.refunds[0]!.requestedByEmployeeId=employeeId
     expect(render(view)).not.toContain('>复核通过</button>')
+    expect(render(view)).not.toContain('去复核')
+    expect(render(view)).toContain('待其他员工复核')
   })
 
   it.each(['pending','accepted','preparing'] as const)('offers collection before production finishes: %s',status=>{
@@ -382,8 +395,8 @@ describe('CashierAfterSalesWorkbenchView', () => {
     const source = readFileSync(new URL('./CashierAfterSalesWorkbench.tsx', import.meta.url), 'utf8')
     expect(css).toMatch(/\.cashier-workbench-filters select \{[^}]*min-height:\s*44px/)
     expect(source).toContain("new URLSearchParams({ limit: '100',collectionScope,page:String(debtPage) })")
-    expect(source).toContain("const isGlobalView = searchQuery.trim() === '' && areaId === 'all' && paymentState === 'all'")
-    expect(source).toContain('attentionCount - previousAttentionCount')
+    expect(html).toContain('待复核')
+    expect(html).not.toContain('请及时复核或执行')
   })
 
   it('allows direct cash for an ordinary unpaid order and an unpresented online record', () => {
@@ -789,7 +802,7 @@ describe('CashierAfterSalesWorkbenchView', () => {
   })
 })
 
-function render(view: CashierWorkbenchView, permissions = auth().permissions): string {
+function render(view: CashierWorkbenchView, permissions = auth().permissions, expandedOrderId: string | null = 'order-1'): string {
   return renderToStaticMarkup(createElement(CashierAfterSalesWorkbenchView, {
     auth: { ...auth(), permissions },
     view,
@@ -797,7 +810,7 @@ function render(view: CashierWorkbenchView, permissions = auth().permissions): s
     message: null,
     busyKey: null,
     notice: null,
-    initialExpandedOrderId: 'order-1',
+    initialExpandedOrderId: expandedOrderId,
     onSearch: vi.fn(),
     onReload: vi.fn(),
     onMutation: vi.fn(async () => true),

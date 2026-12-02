@@ -80,3 +80,26 @@ echo '{"migration":{"count":372}}' > "${contract_dir}/release-manifest.json"
 if release_assert_application_rollback_safe "${contract_dir}" 367; then exit 1; fi
 jq -e '.contractBoundary==372 and .targetSchema==367 and .writerDrainVerified and .status=="blocked"' \
   "${contract_dir}/application-contract-rollback-guard.json" >/dev/null
+
+# Reopening a previous entry must also resolve its lazy chunks. Stable names
+# are owned by the current image and old private files never join its assets.
+previous="${contract_dir}/previous-assets"
+current="${contract_dir}/current-assets"
+mkdir "${previous}" "${current}"
+printf 'current' > "${current}/index-NEW12345.js"
+printf 'previous' > "${previous}/index-OLD12345.js"
+printf 'lazy' > "${previous}/Cashier-OLD12345.js"
+printf 'css' > "${previous}/Cashier-SAME1234.css"
+cp "${previous}/Cashier-SAME1234.css" "${current}/"
+printf 'private' > "${previous}/index.html"
+ln -s index.html "${previous}/linked-OLD12345.js"
+release_include_previous_assets "${previous}" "${current}"
+cmp "${previous}/index-OLD12345.js" "${current}/index-OLD12345.js"
+cmp "${previous}/Cashier-OLD12345.js" "${current}/Cashier-OLD12345.js"
+test ! -e "${current}/index.html"
+test ! -e "${current}/linked-OLD12345.js"
+printf 'collision' > "${previous}/Cashier-SAME1234.css"
+if release_include_previous_assets "${previous}" "${current}"; then exit 1; fi
+test "$(cat "${current}/Cashier-SAME1234.css")" = css
+mkdir "${contract_dir}/empty"
+if release_include_previous_assets "${contract_dir}/empty" "${current}"; then exit 1; fi

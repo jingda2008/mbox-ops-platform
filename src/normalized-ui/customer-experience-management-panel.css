@@ -259,3 +259,12 @@
 
 .membership-rule-link { margin: 0; }
 .membership-rule-link a { display: inline-flex; align-items: center; min-height: 44px; color: #315d46; font-weight: 600; text-underline-offset: 3px; }
+
+.member-page-context {
+  margin: 0;
+  padding: 5px 10px;
+  border-inline-start: 3px solid #b9cdbb;
+  color: #4d6254;
+  font-size: 13px;
+  line-height: 1.55;
+}

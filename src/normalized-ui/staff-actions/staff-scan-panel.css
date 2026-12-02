@@ -8,3 +8,27 @@
 .staff-scan-panel .activity-number{display:grid;gap:8px;padding:20px;text-align:center;background:#edf5ee;color:#173b25;border-radius:12px}
 .activity-number strong{font-size:64px;line-height:1.2;font-variant-numeric:tabular-nums}.staff-scan-panel [role=alert]{color:#a32323}
 .staff-scan-panel footer>button:first-child{flex:1;background:#173b25;color:white;border:0;border-radius:8px}.staff-scan-panel details{padding-top:16px}
+
+.staff-scan-panel { width: min(100%, 640px); box-sizing: border-box; gap: 12px; }
+.staff-scan-panel .scan-entry-heading {
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid #b8cdbd;
+  border-radius: 14px;
+  background: linear-gradient(115deg, #ecf4ec, #f9f8ee);
+  color: #214432;
+}
+.scan-entry-heading > div { flex: 1 1 190px; }
+.scan-entry-heading h1 { font-size: 21px; line-height: 1.25; }
+.scan-entry-heading p { margin: 5px 0 0; color: #4d6255; font-size: 13px; line-height: 1.5; }
+.staff-scan-panel .scan-entry-heading > button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 1px solid #315d46; border-radius: 9px; background: #315d46; color: white;
+}
+.staff-scan-panel .scan-code-lookup {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px;
+  padding: 14px; border: 1px solid #d5dfd5; border-radius: 12px; background: #fff;
+}
+.staff-scan-panel .scan-code-lookup label { display: grid; gap: 6px; min-width: 0; font-size: 14px; font-weight: 650; }
+.staff-scan-panel .scan-code-lookup input { padding-inline: 10px; border: 1px solid #a7bbad; border-radius: 8px; font: inherit; }
+.staff-scan-panel .scan-code-lookup > button { border: 1px solid #bacbbf; border-radius: 8px; }

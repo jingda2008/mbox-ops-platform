@@ -1,0 +1,79 @@
+/* Defaults for staff tools which do not supply their own component styles. */
+@layer staffFormDefaults {
+  :where(.normalized-workspace, .normalized-staff-action-shell:not(.three-screen-shell)) {
+    --staff-field-border: #bac9be;
+    --staff-field-ink: #213b2e;
+  }
+
+  :where(.normalized-workspace, .normalized-staff-action-shell:not(.three-screen-shell))
+  :where(input:not([type]), input:is([type=text], [type=search], [type=date], [type=month], [type=time], [type=number], [type=email], [type=tel], [type=url], [type=password]), select, textarea) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 1px solid var(--staff-field-border);
+    border-radius: 8px;
+    background-color: white;
+    color: var(--staff-field-ink);
+    font: inherit;
+    line-height: 1.35;
+  }
+
+  :where(.normalized-workspace, .normalized-staff-action-shell:not(.three-screen-shell)) :where(button) {
+    box-sizing: border-box;
+    min-height: 44px;
+    max-width: 100%;
+    padding: 7px 12px;
+    border: 1px solid var(--staff-field-border);
+    border-radius: 8px;
+    background: #f5f8f4;
+    color: var(--staff-field-ink);
+    font: inherit;
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  :where(.normalized-workspace, .normalized-staff-action-shell:not(.three-screen-shell)) :where(button:disabled, input:disabled, select:disabled) {
+    color: #67756b;
+    background-color: #edf1ed;
+    cursor: default;
+  }
+
+  :where(.normalized-workspace, .normalized-staff-action-shell) :where(button, a, input, select, textarea, summary):focus-visible {
+    outline: 2px solid #327653;
+    outline-offset: 2px;
+  }
+}
+
+.staff-control-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.staff-control-heading > :is(h2, h3, strong) {
+  margin: 0;
+  color: #244633;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.staff-control-heading > button {
+  min-height: 44px;
+  padding-inline: 10px;
+  border: 0;
+  background: transparent;
+  color: #315e45;
+  font: inherit;
+  font-weight: 650;
+}
+.staff-control-notes > summary {
+  min-height: 44px;
+  align-content: center;
+  color: #3d644c;
+  cursor: pointer;
+}
+.staff-control-notes > p { margin: 4px 0 10px; line-height: 1.55; }

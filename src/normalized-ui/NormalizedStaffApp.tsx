@@ -21,6 +21,7 @@ import { bootstrapForAuthenticatedStaff, staffWorkspaceIdentityKey } from './sta
 import { clearDeviceLease, getOrCreateDeviceKey, hasUsableDeviceLease, saveDeviceLease } from './staff-device'
 import staffLogo from './assets/mbox-logo-badge.png'
 import './normalized-staff-login.css'
+import './staff-form-layout.css'
 
 const StaffActionsPanel = lazy(() => import('./staff-actions').then((module) => ({
   default: module.StaffActionsPanel,

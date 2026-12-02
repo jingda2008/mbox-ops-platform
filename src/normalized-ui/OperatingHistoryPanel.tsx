@@ -130,8 +130,18 @@ export function OperatingHistoryPanel({api,businessDate,standalone=false,initial
       </details>)}
 
       </section>)}
-      <nav><button disabled={busy||data.page===0} onClick={()=>void read(data.page-1)}>上一页</button><span>第{data.page+1}页</span><button disabled={busy||!data.hasMore} onClick={()=>void read(data.page+1)}>下一页</button><button disabled={busy||data.orders.length===0} onClick={()=>download()}>导出本页明细</button><button disabled={busy||data.orders.length===0} onClick={()=>void exportAll()}>导出全部筛选结果</button></nav>
-      <p>本次导出按同一查询时点统计；最多5000单，超出请缩小范围。</p>
+      {(data.page > 0 || data.hasMore) && <nav className="history-result-pages" aria-label="订单结果翻页">
+        <button type="button" disabled={busy || data.page === 0} onClick={() => void read(data.page - 1)}>上一页</button>
+        <span>第{data.page + 1}页</span>
+        <button type="button" disabled={busy || !data.hasMore} onClick={() => void read(data.page + 1)}>下一页</button>
+      </nav>}
+      {data.orders.length > 0 && <div className="history-export-tools">
+        <div role="group" aria-label="导出订单">
+          <button type="button" disabled={busy} onClick={() => download()}>导出本页明细</button>
+          <button type="button" disabled={busy} onClick={() => void exportAll()}>导出全部筛选结果</button>
+        </div>
+        <small>导出按同一查询时点统计，最多 5000 单。</small>
+      </div>}
     </>}
   </details>
 }

@@ -8,7 +8,7 @@ test('会员报表：登录、筛选、消费明细、刷新和读取失败恢�
  await page.getByLabel('员工账号').fill('chenfangyu');await page.getByLabel('四位 PIN').fill(fixture.employeePin);await page.getByRole('button',{name:/进入工作台/}).click()
  await expect(page.getByTestId('normalized-workspace')).toBeVisible()
  await page.goto('/staff/member-accounts')
- await page.getByText('更多会员功能',{exact:true}).click()
+ await page.getByRole('button',{name:'更多会员功能',exact:true}).click()
  await page.getByRole('navigation',{name:'会员工作台'}).getByRole('button',{name:'会员报表',exact:true}).click()
  const panel=page.locator('.member-report')
  const reportRequests:string[]=[];page.on('request',r=>{if(r.url().includes('/api/staff/member-report'))reportRequests.push(r.url())})

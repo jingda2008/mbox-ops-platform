@@ -124,3 +124,21 @@
 }
 .operating-source-disclosure > summary small { float: right; font-weight: 500; }
 .operating-source-disclosure[open] > summary { margin-bottom: 6px; }
+
+.operating-dashboard .operating-period {
+  display: grid;
+  grid-template-columns: auto minmax(95px, 0.65fr) minmax(155px, 1fr) auto;
+  align-items: end; gap: 10px 14px;
+  padding: 12px 14px; border: 1px solid #d3ded3; border-radius: 12px;
+  background: #fffdf8;
+}
+.operating-period > [role="group"] { align-self: end; }
+.operating-period > label { display: grid; min-width: 0; }
+.operating-period > label :is(input, select) { width: 100%; box-sizing: border-box; }
+@media (max-width: 700px) {
+  .operating-dashboard .operating-period { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .operating-period > [role="group"] { grid-column: 1; grid-row: 1; }
+  .operating-period > button { grid-column: 2; grid-row: 1; }
+  .operating-period-date { grid-column: 1; grid-row: 2; }
+  .operating-period-granularity { grid-column: 2; grid-row: 2; }
+}

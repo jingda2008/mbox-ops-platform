@@ -215,12 +215,12 @@ export function CustomerExperienceManagementPanel({ api, auth, dashboard, mode =
   mode?: CustomerExperiencePanelMode
 }) {
   if (mode === 'member-fulfillment') return <div className="staff-module-body customer-experience-management">
-    <section className="customer-experience-publishing-intro"><strong>当前桌次会员权益待办</strong><small>办理当前岗位负责的赠送、核销与交付事项；完成后可在对应记录中核对。</small></section>
+    <p className="member-page-context">办理当前岗位负责的赠送、核销与交付事项；完成后可在对应记录中核对。</p>
     <LoyaltyTierAndRedemptionPanel viewMode="fulfillment" api={api} auth={auth} />
     <AnnualBenefitManagementPanel viewMode="fulfillment" api={api} auth={auth} />
   </div>
   if (mode === 'member-exceptions') return <div className="staff-module-body customer-experience-management">
-    <section className="customer-experience-publishing-intro"><strong>会员权益异常</strong><small>处理过期、缺货、结果未知和已制作后的补偿；已完成或已取消的记录不能直接恢复使用。</small></section>
+    <p className="member-page-context">处理过期、缺货、结果未知和已制作后的补偿；已完成或已取消的记录不能直接恢复使用。</p>
     <LoyaltyTierAndRedemptionPanel viewMode="exceptions" api={api} auth={auth} />
     <AnnualBenefitManagementPanel viewMode="exceptions" api={api} auth={auth} />
     <LoyaltyPolicyPanel key={`${auth.employee.id}:${auth.session.id}`} viewMode="exceptions" api={api} auth={auth} />
@@ -229,19 +229,14 @@ export function CustomerExperienceManagementPanel({ api, auth, dashboard, mode =
     <OrderFinancialRecoveryPanel api={api} auth={auth} />
   </div>
   if (mode === 'member-overview') return <div className="staff-module-body customer-experience-management">
-    <section className="customer-experience-publishing-intro"><strong>会员等级与权益</strong><small>只读查看当前已发布的积分、成长值、等级与等级权益规则；本入口不能起草、审批或发布。</small></section>
+    <p className="member-page-context">只读查看当前已发布的积分、成长值、等级与等级权益规则；本入口不能起草、审批或发布。</p>
     <LoyaltyPolicyPanel viewMode="overview" api={api} auth={auth} />
     <LoyaltyTierAndRedemptionPanel viewMode="overview" api={api} auth={auth} />
     <TierBenefitPolicyPanel viewMode="overview" api={api} auth={auth} />
   </div>
   if (mode === 'member-rule-drafts' || mode === 'member-rule-approvals' || mode === 'member-rule-publish') {
-    const presentation = mode === 'member-rule-drafts'
-      ? ['会员规则草稿', '建立规则草稿并查看修改影响；保存不会直接生效。']
-      : mode === 'member-rule-approvals'
-        ? ['待审批会员规则', '复核他人起草且影响预览仍有效的会员规则；审批人与起草人必须不同。']
-        : ['会员规则发布', '为已独立审批的规则安排生效时间；发布人与起草、审批人员必须不同。']
     return <div className="staff-module-body customer-experience-management">
-      {mode === 'member-rule-drafts' && <section className="customer-experience-publishing-intro"><strong>{presentation[0]}</strong><small>{presentation[1]}</small></section>}
+      {mode === 'member-rule-drafts' && <p className="member-page-context">建立规则草稿并查看修改影响，保存后仍需审批和发布。</p>}
       {mode==='member-rule-drafts'&&auth.permissions.includes('loyalty.configuration.view')&&<p className="membership-rule-link"><a href="/staff/member-management#work=member-rules">优惠叠加、券日历与会员赠礼规则</a></p>}
       {mode === 'member-rule-drafts' ? <TaskSections label="选择规则类型" sections={[
         { id: 'configuration', label: '会员配置', visible: auth.permissions.includes('loyalty.configuration.view'), content: <MembershipConfigurationCenterPanel api={api} auth={auth} mode="drafts" /> },
@@ -1066,10 +1061,12 @@ function LoyaltyPolicyPanel({ api, auth, viewMode='all' }: { api: NormalizedApiC
 
   return <section className="staff-module-summary loyalty-policy-panel">
     <div>
-      <strong>{viewMode==='exceptions'?'积分对账与漏发':'积分与成长值规则'}</strong>
+      <header className="staff-control-heading">
+        <strong>{viewMode==='exceptions'?'积分对账与漏发':'积分与成长值规则'}</strong>
+        <button type="button" aria-label="重新读取积分对账" disabled={Boolean(busy)} onClick={()=>void load()}>刷新</button>
+      </header>
       <small>{viewMode==='exceptions'?'按原订单及原规则核对差额，申请人与复核人必须不同。':'积分与成长值分账；起草、审批、发布由不同人员完成，未来排期不会让当前规则提前失效。'}</small>
       {!loaded&&<p>积分数据尚未确认，请重新读取后处理。</p>}
-      <button type="button" disabled={Boolean(busy)} onClick={()=>void load()}>重新读取积分对账</button>
       {(readNotice||notice) && <p className="staff-module-notice" role="status">{readNotice||notice}</p>}
       {canManage && <form className="staff-module-form" onSubmit={(event) => void draft(event)}>
         <BusinessRatioFields content={{pointsNumerator:Number(form.pointsNumerator),pointsDenominatorMinor:Number(form.pointsDenominatorMinor),growthNumerator:Number(form.growthNumerator),growthDenominatorMinor:Number(form.growthDenominatorMinor)}} onChange={next=>setForm(current=>({...current,pointsNumerator:String(next.pointsNumerator),pointsDenominatorMinor:String(next.pointsDenominatorMinor),growthNumerator:String(next.growthNumerator),growthDenominatorMinor:String(next.growthDenominatorMinor)}))}/>

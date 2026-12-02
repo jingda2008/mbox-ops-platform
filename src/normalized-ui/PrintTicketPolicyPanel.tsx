@@ -29,11 +29,17 @@ export function PrintTicketPolicyPanel({api}:{api:NormalizedApiClient}) {
     } catch {setNotice('保存结果未确认，请点击重试；保持原操作编号，不会重复修改。')}
     finally {setBusy(false)}
   }
-  return <section className="staff-song-requests print-source-recovery print-ticket-policies"><h2>自动打印单据</h2>
-    <p className="staff-module-footnote">后厨制作单走后厨；酒水制作走吧台；汇总、配送与收银单据走收银路由（请绑定吧台打印机）。关闭不补打历史；份数未配置时沿用路由。</p>
+  return <section className="staff-song-requests print-source-recovery print-ticket-policies"><header className="staff-control-heading">
+      <h2>自动打印单据</h2>
+      <details className="staff-control-notes"><summary>打印路由说明</summary>
+        <p>后厨制作单走后厨，酒水制作单走吧台。汇总、配送与收银单据走收银路由，请绑定吧台打印机。</p>
+      </details>
+    </header>
+    <p className="staff-module-footnote">关闭后不会补打历史单据。份数留空时沿用路由设置。</p>
     {notice&&<p role="status">{notice}</p>}
-    <button type="button" disabled={busy||pending.current!==null} onClick={()=>setRefresh(v=>v+1)}>重新读取规则（放弃未保存选择）</button>
-    <label>修改原因<input value={reason} disabled={busy||pending.current!==null} maxLength={1000} onChange={e=>setReason(e.target.value)} placeholder="至少3个字，例如调整出单份数" /></label>
+    <div className="print-policy-tools"><label>修改原因<input value={reason} disabled={busy||pending.current!==null} maxLength={1000} onChange={e=>setReason(e.target.value)} placeholder="至少3个字，例如调整出单份数" /></label>
+      <button type="button" disabled={busy||pending.current!==null} onClick={()=>setRefresh(v=>v+1)}>重新读取规则（放弃未保存选择）</button>
+    </div>
     {rows.map(row=><article key={row.ticketKind}><strong>{PRINT_TICKET_LABELS[row.ticketKind]}</strong>
       <label><input type="checkbox" checked={row.enabled} disabled={busy||pending.current!==null} onChange={e=>setRows(rows.map(r=>r.ticketKind===row.ticketKind?{...r,enabled:e.target.checked}:r))}/>自动打印</label>
       <label>份数<select value={row.copies??''} disabled={busy||pending.current!==null} onChange={e=>setRows(rows.map(r=>r.ticketKind===row.ticketKind?{...r,copies:e.target.value===''?null:Number(e.target.value)}:r))}>

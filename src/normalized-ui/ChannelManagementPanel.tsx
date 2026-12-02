@@ -141,13 +141,16 @@ export function ChannelManagementPanel({ api, auth }: { api: NormalizedApiClient
   const latestSent=data?.followups.find(f=>f.batchId===selectedBatchId&&f.promoterId===promoterId&&f.kind==='sent')
   if (!auth.permissions.includes('channel.view')) return null
   const disabled = busy || pending || !canManage || !directoryFresh
-  return <section key={auth.session.id} className="member-gift-panel" aria-label="周边店合作"><h3>周边店合作</h3>
+  return <section key={auth.session.id} className="member-gift-panel" aria-label="周边店合作">
+    <header className="staff-control-heading"><h3>周边店合作</h3><button type="button" disabled={busy} onClick={() => void reload().catch(e => setError(message(e)))}>刷新周边店合作记录</button></header>
+    <details className="staff-control-notes"><summary>发券流程与分工</summary>
     <p className="channel-flow-heading">选商家 → 配优惠 → 核对并生成 → 独立审批 → 下载发图 → 登记发送</p>
     <p>日常发券沿下方顺序操作；首次配置收在页末，生成后自动保留本批次。审批由另一管理员在自己的账号完成。</p>
     <p>每个推广批次共用二维码和优惠号码。图片可由店长自行下载，也可下载后逐一发给对方并记录跟进。</p>
+    </details>
     {!directoryFresh&&data&&<p role="alert">当前状态尚未刷新成功，请刷新核对后继续，暂不生成或下载。</p>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    <button type="button" disabled={busy} onClick={() => void reload().catch(e => setError(message(e)))}>刷新周边店合作记录</button>
+
     {pending && <button type="button" disabled={busy} onClick={() => void mutate()}>恢复上次操作并核对</button>}
     {invitation && <p>官网合作账号邀请链接（请单独交给对应店长，72 小时有效；再次开通将重置原账号并退出旧登录）：<a href={`https://www.shmbox.com/cooperation/#invite=${encodeURIComponent(invitation)}`} target="_blank" rel="noreferrer">{`https://www.shmbox.com/cooperation/#invite=${invitation}`}</a></p>}
     {canManage && <>

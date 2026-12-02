@@ -9,3 +9,26 @@
 
 .monthly-schedule-panel>summary{min-height:44px;align-content:center;padding:8px 0;box-sizing:border-box;cursor:pointer}
 .monthly-schedule-panel>summary:focus-visible{outline:2px solid #315d46;outline-offset:3px}
+
+.monthly-schedule-panel { margin-block: 8px; background: #fffdf8; }
+.monthly-schedule-panel legend { padding-inline: 4px; color: #355942; font-weight: 650; }
+.monthly-schedule-panel .monthly-rule, .monthly-schedule-days fieldset {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px;
+  background: #f6f8f3;
+}
+.monthly-rule > label, .monthly-schedule-days fieldset > label {
+  display: grid; min-width: 0; gap: 4px; margin: 0; font-size: 14px;
+}
+.monthly-rule > label :is(input, select), .monthly-schedule-days fieldset > label :is(input, select) {
+  width: 100%; box-sizing: border-box;
+}
+.monthly-weekdays { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); gap: 3px; }
+.monthly-weekdays > label {
+  display: flex; justify-content: center; gap: 4px; min-height: 44px; margin: 0;
+  border: 1px solid #d4ddd3; border-radius: 7px; background: white; color: #36523e; font-size: 13px;
+}
+.monthly-weekdays > label:has(input:checked) { border-color: #91af99; background: #e1eee1; }
+.monthly-weekdays input[type=checkbox] { margin: 0; min-height: 0; accent-color: #315d46; }
+.monthly-rule-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.monthly-rule-actions button:last-child:enabled { background: #315d46; border-color: #315d46; color: white; }
+.monthly-schedule-days fieldset > label:first-of-type { grid-column: 1 / -1; }

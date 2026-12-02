@@ -29,3 +29,11 @@
 .history-session-heading > h4 { margin: 0; }
 .history-session-heading > div { display: contents; }
 .history-session-heading > div > :is(p,details) { grid-column: 1 / -1; }
+
+.operating-history-panel nav.history-result-pages {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center; gap: 10px; text-align: center;
+}
+.history-export-tools { display: grid; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #dae1d8; }
+.history-export-tools > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.history-export-tools > small { color: #58675d; line-height: 1.45; }

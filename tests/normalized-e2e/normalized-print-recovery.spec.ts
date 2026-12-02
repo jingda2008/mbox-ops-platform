@@ -62,13 +62,19 @@ for (const width of [320, 390, 1280]) test(`printer recovery is isolated and rea
   await page.goto('/staff/payments')
   const history=page.locator('[aria-label="营业日账务与历史订单"]')
   await history.getByText('营业日账务与历史订单',{exact:true}).click()
-  const historyResponse=page.waitForResponse(response=>response.url().includes('/api/operations/history?'))
+  const historyResponse=page.waitForResponse(response=>{
+    const url=new URL(response.url())
+    return url.pathname==='/api/operations/history' && url.searchParams.get('page')==='0' && !url.searchParams.has('view')
+  })
   await history.getByRole('button',{name:'查找订单'}).click()
-  expect((await historyResponse).status()).toBe(200)
+  const historyResult=await historyResponse
+  expect(historyResult.status()).toBe(200)
+  const historyOrders=(await historyResult.json()).data.orders
   await expect(history.getByRole('heading',{name:/全店已入账资金/})).toBeVisible()
   const exportButton=history.getByRole('button',{name:'导出全部筛选结果'})
   // The complete business-day suite has real fixture orders; an isolated empty day must not export fictional rows.
-  if(await exportButton.isEnabled()){
+  if(historyOrders.length > 0){
+    await expect(exportButton).toBeEnabled()
     const exported=page.waitForEvent('download')
     const exportResponse=page.waitForResponse(response=>response.url().includes('exportAll=true'))
     await exportButton.click()
@@ -81,7 +87,11 @@ for (const width of [320, 390, 1280]) test(`printer recovery is isolated and rea
     const csv=Buffer.concat(chunks).toString('utf8')
     expect(csv).toContain('送达员工');expect(csv).toContain('送达时间')
     expect(csv.split('\r\n').length).toBeGreaterThan(1)
-  }else await expect(history.getByText('没有符合筛选条件的订单。')).toBeVisible()
+  }else{
+    await expect(history.getByText('没有符合筛选条件的订单。')).toBeVisible()
+    await expect(exportButton).toHaveCount(0)
+    await expect(history.getByRole('navigation',{name:'订单结果翻页'})).toHaveCount(0)
+  }
   const historyWidth=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,content:document.documentElement.scrollWidth}))
   expect(historyWidth.content).toBeLessThanOrEqual(historyWidth.viewport+1)
   await page.screenshot({path:testInfo.outputPath('operating-history.png'),fullPage:true})
@@ -217,4 +227,39 @@ test('cashier daily card defers its preview and reopens an unconfirmed print', a
   await expect.poll(() => keys.length).toBe(2)
   expect(keys[0]).toBeTruthy()
   expect(keys[1]).toBe(keys[0])
+})
+
+test('order center can advance to the last page and return to the same orders', async ({ page }) => {
+  const fixture = JSON.parse(await readFile('artifacts/normalized-browser/fixture.json', 'utf8'))
+  const cashier = fixture.employees.find((employee: {roleNames: string[]}) => employee.roleNames.includes('收银员'))
+  await page.route('**/api/operations/history?*', async route => {
+    const response = await route.fetch()
+    if (!response.ok()) return route.fulfill({ response })
+    const { data } = await response.json()
+    const index = Number(new URL(route.request().url()).searchParams.get('page') ?? 0)
+    const order = {
+      id: `order-page-${index}`, publicId: `PAGE-RESULT-${index + 1}`, tableCode: 'A01', employeeName: null,
+      submittedAt: '2026-12-02T12:00:00Z', status: 'submitted', paymentStatus: 'unpaid', totalMinor: 1000, items: [],
+    }
+    return route.fulfill({ json: { data: { ...data, page: index, hasMore: index < 2, orders: [order] } } })
+  })
+  await page.goto('/staff/orders')
+  await page.getByLabel('门店口令').fill(fixture.dailyCredential)
+  await page.getByRole('button', { name: /验证设备/ }).click()
+  await page.getByLabel('员工账号').fill(cashier.code)
+  await page.getByLabel('四位 PIN').fill(fixture.employeePin)
+  await page.getByRole('button', { name: /进入工作台/ }).click()
+
+  const pages = page.getByRole('navigation', { name: '订单结果翻页' })
+  const previous = pages.getByRole('button', { name: '上一页' })
+  const next = pages.getByRole('button', { name: '下一页' })
+  await expect(previous).toBeDisabled()
+  for (const [button, number] of [[next, 2], [next, 3], [previous, 2], [previous, 1]] as const) {
+    await button.click()
+    await expect(pages).toContainText(`第${number}页`)
+    await expect(page.getByText(`PAGE-RESULT-${number}`, { exact: false })).toBeVisible()
+    if (number === 3) await expect(next).toBeDisabled()
+  }
+  await expect(previous).toBeDisabled()
+  await expect(next).toBeEnabled()
 })

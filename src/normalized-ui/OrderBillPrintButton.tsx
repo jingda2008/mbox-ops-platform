@@ -1,12 +1,12 @@
 import {useEffect,useRef,useState} from 'react'
 import type {NormalizedApiClient} from '../normalized-api'
 
-type BillProps={api:NormalizedApiClient;orderId:string;employeeId:string;businessDate?:string;endDate?:string;tableSessionId?:string;legacyReport?:boolean;reportMode?:'summary'|'details'|'both';reportGrouping?:'none'|'products'|'categories'|'bundles';recovering?:boolean;pendingPrintKey?:string;onRequestStateChange?:(unknown:boolean,requestKey:string)=>void}
+type BillProps={api:NormalizedApiClient;orderId:string;employeeId:string;businessDate?:string;endDate?:string;tableSessionId?:string;compactDailyReport?:boolean;legacyReport?:boolean;reportMode?:'summary'|'details'|'both';reportGrouping?:'none'|'products'|'categories'|'bundles';recovering?:boolean;pendingPrintKey?:string;onRequestStateChange?:(unknown:boolean,requestKey:string)=>void}
 export function OrderBillPrintButton(props:BillProps) {
   if(props.businessDate)return <DailyReportPrintChoices key={`${props.employeeId}:${props.businessDate}:${props.endDate??''}`} {...props}/>
   return <BillPrintAction key={`${props.employeeId}:${props.businessDate??props.tableSessionId??props.orderId}:${props.endDate??''}`} {...props}/>
 }
-function BillPrintAction({api,orderId,employeeId,businessDate,endDate,tableSessionId,legacyReport=false,reportMode='summary',reportGrouping='none',recovering=false,pendingPrintKey,onRequestStateChange}:BillProps) {
+function BillPrintAction({api,orderId,employeeId,businessDate,endDate,tableSessionId,compactDailyReport=false,legacyReport=false,reportMode='summary',reportGrouping='none',recovering=false,pendingPrintKey,onRequestStateChange}:BillProps) {
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(recovering?'上次打印回执尚未确认，核对时沿用原格式和请求编号。':''),[queued,setQueued]=useState(false)
   const [receipt,setReceipt]=useState<{requestId:string;jobIds?:string[]}|null>(null)
   const storageKey=`mbox-manual-bill:${employeeId}:${businessDate??tableSessionId??orderId}${endDate&&endDate!==businessDate?`:${endDate}`:''}${businessDate&&!legacyReport?`:v2:${reportMode}:${reportGrouping}`:''}`
@@ -39,7 +39,7 @@ function BillPrintAction({api,orderId,employeeId,businessDate,endDate,tableSessi
     finally{active.current=false;setBusy(false)}
   }
   return <div><button type="button" disabled={busy||queued} aria-busy={busy} onClick={()=>void request()}>
-    {queued?'已生成打印任务':busy?'正在确认打印任务':message?'核对本次打印请求':tableSessionId?'打印结账单（整桌）':businessDate?'扎账 · 打印所选期间全店账单':'手动打印本单账单'}
+    {queued?'已生成打印任务':busy?'正在确认打印任务':message?'核对本次打印请求':tableSessionId?'打印结账单（整桌）':businessDate?(compactDailyReport?'确认打印':'扎账 · 打印所选期间全店账单'):'手动打印本单账单'}
   </button>{message&&<p role="status">{message}</p>}{receipt&&<details><summary>本次打印任务</summary><p>打印记录编号：{receipt.requestId}</p><button type="button" onClick={()=>void navigator.clipboard.writeText(receipt.requestId).then(()=>setMessage('记录编号已复制')).catch(()=>setMessage('复制未成功，请在详情中选择编号复制'))}>复制记录编号</button>{receipt.jobIds?.map(id=><p key={id}>{id}</p>)}<button type="button" disabled={busy} onClick={()=>void checkProgress()}>核对任务进度</button></details>}{queued&&<button type="button" disabled={busy} onClick={()=>{if(active.current)return;key.current=null;try{sessionStorage.removeItem(storageKey)}catch{/* Optional storage. */}setReceipt(null);setQueued(false);setMessage('再次打印会按最新金额生成新票，请先确认上一张结果。')}}>按最新金额生成新账单</button>}</div>
 }
 
@@ -101,11 +101,12 @@ function DailyReportPrintChoices(props: BillProps) {
   return <section aria-label="扎账打印内容">
     {!legacyChecked&&<div><p>这个期间保留了一次旧版打印请求。先核对原任务和出纸情况，再生成新版票据。</p><BillPrintAction {...props} legacyReport/><button type="button" onClick={()=>setLegacyChecked(true)}>已核对旧票，准备新版打印</button></div>}
     {pending&&<p role="status">尚未确认上一张是否打印，先核对这一次；原格式已保留，不影响其他日期或订单打印。</p>}
-    <label>打印内容<select value={mode} disabled={pending!==null} onChange={event=>{if(!pendingRef.current)setMode(event.target.value as typeof mode)}}><option value="summary">紧凑汇总（默认）</option><option value="details">逐单明细</option><option value="both">汇总和明细</option></select></label>
-    <label>附加汇总<select value={grouping} disabled={pending!==null} onChange={event=>{if(!pendingRef.current)setGrouping(event.target.value as typeof grouping)}}><option value="none">不附加</option><option value="categories">分类</option><option value="products">商品</option><option value="bundles">套餐与套餐内出品</option></select></label>
+    <div className="day-report-fields"><label>打印内容<select value={mode} disabled={pending!==null} onChange={event=>{if(!pendingRef.current)setMode(event.target.value as typeof mode)}}><option value="summary">{props.compactDailyReport ? '营业汇总' : '紧凑汇总（默认）'}</option><option value="details">逐单明细</option><option value="both">汇总和明细</option></select></label>
+    <label>附加汇总<select value={grouping} disabled={pending!==null} onChange={event=>{if(!pendingRef.current)setGrouping(event.target.value as typeof grouping)}}><option value="none">不附加</option><option value="categories">分类</option><option value="products">商品</option><option value="bundles">套餐与套餐内出品</option></select></label></div>
     {error?<p role="alert">{error}<button type="button" onClick={()=>setRevision(value=>value+1)}>重试预览</button></p>:!preview||preview.selection!==selection?<p role="status">正在准备打印预览</p>:<>
-      <p>{props.businessDate} 至 {props.endDate??props.businessDate}，共{preview.orderCount}单，{preview.logicalRows}条内容，预计至少{preview.estimatedPages}页。实际长度随备注和换行变化；打印时重新取数。</p>
-      <details><summary>查看票据内容</summary>{preview.lines.map((line,index)=><p key={index}>{line.name}{line.quantity!==1?` ×${line.quantity}`:''}{line.totalAmountMinor!=null?` ¥${(line.totalAmountMinor/100).toFixed(2)}`:''} {line.note}</p>)}</details>
+      {props.compactDailyReport ? <p className="day-report-estimate">{preview.orderCount} 单 · {preview.logicalRows} 行 · 预计至少 {preview.estimatedPages} 页</p>
+        : <p>{props.businessDate} 至 {props.endDate??props.businessDate}，共{preview.orderCount}单，{preview.logicalRows}条内容，预计至少{preview.estimatedPages}页。实际长度随备注和换行变化；打印时重新取数。</p>}
+      <details><summary>查看票据内容</summary>{props.compactDailyReport && <p>页数随换行变化，打印时按最新数据生成。</p>}{preview.lines.map((line,index)=><p key={index}>{line.name}{line.quantity!==1?` ×${line.quantity}`:''}{line.totalAmountMinor!=null?` ¥${(line.totalAmountMinor/100).toFixed(2)}`:''} {line.note}</p>)}</details>
     </>}
     {legacyChecked&&(actionSelection===selection||preview?.selection===selection)&&<BillPrintAction key={selection} {...props} reportMode={mode} reportGrouping={grouping} recovering={pending!==null} pendingPrintKey={pending?.key} onRequestStateChange={requestStateChanged}/>}
   </section>

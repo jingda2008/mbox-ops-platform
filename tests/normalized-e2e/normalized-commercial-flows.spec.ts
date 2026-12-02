@@ -702,6 +702,79 @@ test('mobile manager completes device verification and reaches role-scoped works
   await expect(page.getByText('规范化改造中')).toHaveCount(0)
 })
 
+test('cashier pagination stays aligned as results and page boundaries change', async ({ page }, testInfo) => {
+  const data = await fixture()
+  const workbench = cashierWorkbenchFixture()
+  const records = Array.from({ length: 5 }, (_, i) => ({
+    ...workbench.orders[0], id: `order-${i}`, publicId: `ORDER-${i}`, tableCode: `VIP${i + 1}`,
+  }))
+  let count = records.length
+  let failRead = false
+  const pageSize = 2
+  await page.route('**/api/payments/workbench?*', route => {
+    if (failRead) return route.fulfill({ status: 503, json: { error: { message: '查询失败' } } })
+    const index = Number(new URL(route.request().url()).searchParams.get('page'))
+    return route.fulfill({ json: { data: {
+      ...workbench, orders: records.slice(0, count).slice(index * pageSize, (index + 1) * pageSize),
+      summary: { ...workbench.summary, orderCount: count, capturedPaymentCount: count, requestedRefundCount: count },
+      pagination: { page: index, pageSize, totalCount: count, totalOutstandingMinor: 0 },
+    } } })
+  })
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.goto('/staff/payments')
+  await verifyStaffDevice(page, data.dailyCredential)
+  await page.getByLabel('员工账号').fill('sanmu')
+  await page.getByLabel('四位 PIN').fill(data.employeePin)
+  await page.getByRole('button', { name: /进入工作台/ }).click()
+
+  const footer = page.getByRole('region', { name: '账款查询汇总' })
+  const pager = footer.getByRole('navigation', { name: '账款分页' })
+  const previous = pager.getByRole('button', { name: '上一页' })
+  const next = pager.getByRole('button', { name: '下一页' })
+  for (const number of [1, 2, 3]) {
+    await expect(pager).toContainText(`第 ${number} / 3 页`)
+    if (number === 1) await expect(previous).toBeDisabled()
+    else await expect(previous).toBeEnabled()
+    if (number === 3) await expect(next).toBeDisabled()
+    else await expect(next).toBeEnabled()
+    for (const width of [320, 390, 1440, 360]) {
+      await page.setViewportSize({ width, height: 800 })
+      await footer.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
+      const [left, right] = await Promise.all([previous.boundingBox(), next.boundingBox()])
+      expect(left!.y).toBe(right!.y)
+      expect(left!.height).toBe(right!.height)
+      expect(left!.height).toBeGreaterThanOrEqual(44)
+      expect(Math.abs(left!.width - right!.width)).toBeLessThan(0.1)
+      expect(left!.x + left!.width).toBeLessThan(right!.x)
+      expect(await pager.locator('button').evaluateAll(buttons => buttons.every(button => {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      }))).toBe(true)
+      await expectNoHorizontalOverflow(page)
+    }
+    await page.screenshot({ path: testInfo.outputPath(`cashier-page-${number}-360.png`) })
+    if (number < 3) await next.click()
+  }
+  await previous.click()
+  await expect(pager).toContainText('第 2 / 3 页')
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('mbox:after-sales-changed')))
+  failRead = true
+  await refresh()
+  const retry = page.getByRole('button', { name: '重新读取订单' })
+  await expect(retry).toBeVisible()
+  await expect(next).toBeDisabled()
+  failRead = false
+  count = pageSize
+  await retry.click()
+  await expect(footer).toContainText('筛选结果 2 单')
+  await expect(pager).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /VIP1.*¥88\.00/ })).toBeVisible()
+  count = 0
+  await refresh()
+  await expect(footer).toHaveCount(0)
+  await expect(page.getByText('本营业日暂无可处理订单')).toBeVisible()
+})
+
 test('mobile manager can initiate but cannot review cashier refund work', async ({ page }) => {
   const data = await fixture()
   await page.setViewportSize({ width: 320, height: 800 })
@@ -1097,6 +1170,7 @@ function cashierWorkbenchFixture(actions: {
       channel: 'staff_assisted',
       status: 'completed',
       paymentStatus: 'paid',
+      outstandingAmountMinor: 0,
       totalAmountMinor: 8_800,
       currency: 'CNY',
       submittedAt: '2026-08-13T12:00:00.000Z',

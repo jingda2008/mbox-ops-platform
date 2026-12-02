@@ -62,7 +62,10 @@ for (const width of [320, 390, 1280]) test(`printer recovery is isolated and rea
   await page.goto('/staff/payments')
   const history=page.locator('[aria-label="营业日账务与历史订单"]')
   await history.getByText('营业日账务与历史订单',{exact:true}).click()
-  const historyResponse=page.waitForResponse(response=>response.url().includes('/api/operations/history?'))
+  const historyResponse=page.waitForResponse(response=>{
+    const url=new URL(response.url())
+    return url.pathname==='/api/operations/history' && url.searchParams.get('page')==='0' && !url.searchParams.has('view')
+  })
   await history.getByRole('button',{name:'查找订单'}).click()
   const historyResult=await historyResponse
   expect(historyResult.status()).toBe(200)

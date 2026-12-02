@@ -118,9 +118,9 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
   }
 
   return <section className="staff-scan-panel" aria-label="扫码与套餐餐饮">
-    <header><div><h1>扫码与套餐餐饮</h1><p>套餐服务码用于出餐和领牌。</p></div>
+    <header className="scan-entry-heading"><div><h1>扫码与套餐餐饮</h1><p>扫会员码查会员，扫套餐码办理出餐和领牌。</p></div>
       <button type="button" disabled={busy} onClick={() => setCamera(true)}><ScanLine size={20}/>扫码</button></header>
-    <form onSubmit={event => { event.preventDefault(); void lookup(input) }}>
+    <form className="scan-code-lookup" onSubmit={event => { event.preventDefault(); void lookup(input) }}>
       <label>会员号或套餐码<input value={input} maxLength={280} disabled={busy} autoComplete="off" onChange={event => setInput(event.target.value)}/></label>
       <button disabled={busy || !input.trim()}>{busy ? '正在核对…' : '查询'}</button>
     </form>
@@ -161,12 +161,12 @@ export function StaffScanPanel({ api, auth }: { api: NormalizedApiClient; auth: 
         </details>}
       </>}
     </article>}
-    <footer><button type="button" disabled={busy || !!pending || recoveryBlocked || (service?.meal?.plaqueState === 'pending' && !canHandle)} onClick={() => {
+    {(service || memberCode || input || pending || recoveryBlocked || notice || error) && <footer><button type="button" disabled={busy || !!pending || recoveryBlocked || (service?.meal?.plaqueState === 'pending' && !canHandle)} onClick={() => {
       if (service?.meal?.plaqueState === 'pending') void command({ action: 'plaque_issued' }, true)
       else reset(true)
     }}>下一位</button>
       {(pending || recoveryBlocked) && <button type="button" disabled={busy} onClick={() => reset(true)}>交领班处理，继续下一位</button>}
-    </footer>
+    </footer>}
     {camera && <InventoryBarcodeScanner title="扫描会员码或套餐码" cameraLabel="连续核销扫码画面" maxCodeLength={280} autoAccept onClose={() => setCamera(false)} onDetected={code => void lookup(code)}/>}
   </section>
 }

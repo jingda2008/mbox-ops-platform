@@ -938,3 +938,12 @@
 .normalized-mobile-menu .staff-nav-area > button { grid-template-columns: 20px minmax(0, 1fr) 14px; gap: 5px; background: #fffefa; border-color: #d6dcd0; }
 .normalized-mobile-menu .staff-nav-area > button > strong { white-space: normal; overflow: visible; }
 .normalized-mobile-menu .staff-nav-area > button > svg { width: 14px; }
+
+.staff-member-workspace > button.staff-member-more {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px; flex: 0 1 auto;
+}
+.staff-member-more[aria-expanded=true] svg { transform: rotate(180deg); }
+@media (max-width: 600px) {
+  .staff-member-workspace { gap: 2px; padding-inline: 3px; }
+  .staff-member-workspace > button { flex: 1 1 min-content; min-width: 0; }
+}

@@ -44,3 +44,19 @@
   gap: 6px;
   align-content: start;
 }
+
+.print-ticket-policies > .staff-control-heading {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
+}
+.print-ticket-policies .staff-control-notes[open] { flex-basis: 100%; }
+.print-ticket-policies .print-policy-tools {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px 12px;
+  padding-block: 8px; border-bottom: 1px solid #dae1d8;
+}
+.print-policy-tools > label { display: grid; gap: 5px; min-width: 0; }
+.print-policy-tools input { width: 100%; box-sizing: border-box; }
+.print-policy-tools > button { max-width: 15em; }
+@media (max-width: 600px) {
+  .print-ticket-policies .print-policy-tools { grid-template-columns: minmax(0, 1fr); }
+  .print-policy-tools > button { justify-self: start; }
+}

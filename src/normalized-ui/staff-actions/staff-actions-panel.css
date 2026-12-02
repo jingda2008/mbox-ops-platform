@@ -841,3 +841,22 @@
 .staff-transfer-options section + section { margin-top:10px; }
 .staff-transfer-options h4 { margin:3px 0; color:var(--staff-muted); }
 .staff-transfer-options section > div { display:grid; grid-template-columns:repeat(auto-fill,minmax(56px,1fr)); gap:6px; }
+
+.staff-member-benefit-tools {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: 8px;
+  margin: 8px 12px; padding: 10px;
+  border: 1px solid #d2ddd3; border-radius: 12px; background: #fffdf8;
+}
+.staff-member-benefit-tools > button { justify-content: center; }
+.staff-member-benefit-tools > button[type=submit]:enabled { background: #315d46; border-color: #315d46; color: #fff; }
+@media (max-width: 640px) {
+  .staff-member-benefit-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .staff-member-benefit-tools > label { grid-column: 1 / -1; }
+}
+nav.staff-history-tabs[aria-label="出品队列"] {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+  padding: 4px; border: 1px solid #d4ded4; border-radius: 11px; background: #eef3ec;
+}
+nav.staff-history-tabs[aria-label="出品队列"] button { flex: 1 1 auto; min-height: 44px; border: 0; border-radius: 7px; color: #375840; background: transparent; }
+nav.staff-history-tabs[aria-label="出品队列"] button[aria-pressed=true] { color: #fff; background: #315d46; }

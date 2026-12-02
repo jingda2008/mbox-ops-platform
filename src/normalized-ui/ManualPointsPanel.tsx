@@ -43,10 +43,16 @@ function Workspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
  }
  const disabled=busy||!ready||!!pending||!!storageError
  return <section className="staff-module-summary loyalty-policy-panel manual-points-panel" aria-label="人工积分申请与审核"><div>
-  <h3>人工积分申请与审核</h3><p>用于有依据的关怀补发或余额纠错；原消费漏发请走订单对账。每积分按1元核对审批额度，申请人与审核人必须不同。正数补发优先抵扣历史欠分，有效期沿当前已发布规则；不增加成长值。</p>
-  <p>审核需人工积分权限、积分复核权限，以及管理员在权限管理中明确配置的“人工积分调整审批”人民币额度。</p>
+  <header className="staff-control-heading">
+    <h3>人工积分申请与审核</h3>
+    <button type="button" aria-label="重新读取" disabled={busy} onClick={()=>void load(board?.page??0).catch(e=>setNotice(message(e)))}>刷新</button>
+  </header>
+  <p>关怀补发或余额纠错从这里申请，原消费漏发请走订单对账。</p>
+  <details className="staff-control-notes"><summary>积分及审核规则</summary>
+    <p>每积分按1元核对审批额度，申请人与审核人必须不同。正数补发优先抵扣历史欠分，有效期沿当前已发布规则；不增加成长值。</p>
+    <p>审核需人工积分权限、积分复核权限，以及管理员在权限管理中明确配置的“人工积分调整审批”人民币额度。</p>
+  </details>
   {notice&&<p role="status">{notice}</p>}{storageError&&<p role="alert">{storageError}</p>}
-  <button type="button" disabled={busy} onClick={()=>void load(board?.page??0).catch(e=>setNotice(message(e)))}>重新读取</button>
   {pending&&<div><p>原{pending.kind==='request'?`会员 ${pending.body.memberNo} 的 ${pending.body.pointsDelta} 分申请`:'审核操作'}等待核对，不能另建请求。</p><button type="button" disabled={busy||!ready||!!storageError} onClick={()=>void execute(null)}>恢复原积分操作</button></div>}
   <fieldset disabled={disabled}><legend>按会员号申请</legend>
    <label>会员号<input value={memberNo} maxLength={64} onChange={e=>setMemberNo(e.target.value)}/></label>

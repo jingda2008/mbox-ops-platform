@@ -64,11 +64,14 @@ for (const width of [320, 390, 1280]) test(`printer recovery is isolated and rea
   await history.getByText('营业日账务与历史订单',{exact:true}).click()
   const historyResponse=page.waitForResponse(response=>response.url().includes('/api/operations/history?'))
   await history.getByRole('button',{name:'查找订单'}).click()
-  expect((await historyResponse).status()).toBe(200)
+  const historyResult=await historyResponse
+  expect(historyResult.status()).toBe(200)
+  const historyOrders=(await historyResult.json()).data.orders
   await expect(history.getByRole('heading',{name:/全店已入账资金/})).toBeVisible()
   const exportButton=history.getByRole('button',{name:'导出全部筛选结果'})
   // The complete business-day suite has real fixture orders; an isolated empty day must not export fictional rows.
-  if(await exportButton.isEnabled()){
+  if(historyOrders.length > 0){
+    await expect(exportButton).toBeEnabled()
     const exported=page.waitForEvent('download')
     const exportResponse=page.waitForResponse(response=>response.url().includes('exportAll=true'))
     await exportButton.click()
@@ -81,7 +84,11 @@ for (const width of [320, 390, 1280]) test(`printer recovery is isolated and rea
     const csv=Buffer.concat(chunks).toString('utf8')
     expect(csv).toContain('送达员工');expect(csv).toContain('送达时间')
     expect(csv.split('\r\n').length).toBeGreaterThan(1)
-  }else await expect(history.getByText('没有符合筛选条件的订单。')).toBeVisible()
+  }else{
+    await expect(history.getByText('没有符合筛选条件的订单。')).toBeVisible()
+    await expect(exportButton).toHaveCount(0)
+    await expect(history.getByRole('navigation',{name:'订单结果翻页'})).toHaveCount(0)
+  }
   const historyWidth=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,content:document.documentElement.scrollWidth}))
   expect(historyWidth.content).toBeLessThanOrEqual(historyWidth.viewport+1)
   await page.screenshot({path:testInfo.outputPath('operating-history.png'),fullPage:true})

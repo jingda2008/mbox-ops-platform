@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 import type { StaffBootstrapView } from '../shared/normalized-contracts'
 
@@ -16,7 +17,7 @@ export function StaffMemberNavigation({ entries, activeRoute, onNavigate }: {
 }) {
   const [expanded, setExpanded] = useState(false)
   const button = (entry: StaffBootstrapView['navigation'][number]) => <button type="button" key={entry.code}
-    aria-current={entry.route === activeRoute ? 'page' : undefined} onClick={() => onNavigate(entry.route)}>{labels[entry.code]}</button>
+    aria-current={entry.route === activeRoute ? 'page' : undefined} onClick={() => onNavigate(entry.route)} aria-label={labels[entry.code]}>{entry.code === 'member-management' ? '办理与活动' : labels[entry.code]}</button>
   const primary = ['member-accounts', 'member-management'].flatMap(code => entries.filter(entry => entry.code === code))
   const current = entries.find(entry => entry.code.startsWith('member-') && entry.route === activeRoute && !primary.some(item => item.code === entry.code))
   if (current) primary.push(current)
@@ -24,7 +25,7 @@ export function StaffMemberNavigation({ entries, activeRoute, onNavigate }: {
     .filter(group => group.entries.length > 0)
   return <nav className="staff-member-workspace" aria-label="会员工作台">
     {primary.map(button)}
-    {availableGroups.length > 0 && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>更多会员功能</button>}
+    {availableGroups.length > 0 && <button type="button" className="staff-member-more" aria-label="更多会员功能" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>更多<ChevronDown size={14} aria-hidden="true" /></button>}
     {expanded && availableGroups.map(group => <div key={group.label} role="group" aria-label={group.label}>
       <small>{group.label}</small>{group.entries.map(button)}
     </div>)}

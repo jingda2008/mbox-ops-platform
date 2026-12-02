@@ -81,7 +81,7 @@ test('failed todo refresh preserves the last complete successful time and an ini
   await expect(panel.locator('.normalized-section-heading small')).toContainText('尚未完整读取各业务待办')
 })
 
-test('activity cashier keeps its grouping at narrow and wide widths and payment guidance stays readable',async({page},info)=>{
+test('activity cashier keeps its grouping at narrow and wide widths and its scope stays readable',async({page},info)=>{
   await login(page,'sanmu')
   await page.goto('/staff/payments')
   const empty = page.locator('.cashier-activity-empty')
@@ -105,6 +105,6 @@ test('activity cashier keeps its grouping at narrow and wide widths and payment 
     expect(await activity.locator('header').evaluate(e=>getComputedStyle(e).display)).toBe('flex')
   }
   await page.setViewportSize({width:390,height:844})
-  expect(await page.locator('.cashier-workbench-boundary').evaluate(e=>parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(12)
+  expect(await page.getByRole('region',{name:'活动完整范围待办'}).getByText(/不受上方普通订单筛选影响/).evaluate(e=>parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(12)
   await activity.screenshot({path:info.outputPath('activity-grouping-fixed.png')})
 })

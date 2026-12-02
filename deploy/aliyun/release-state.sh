@@ -1,6 +1,58 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Vite imports the entry and lazy chunks by fingerprint. Keep the previous
+# image's imports available when a tab straddles a release.
+release_include_previous_assets() {
+  local previous=$1 current=$2 file name
+  local fingerprint='^.+-[A-Za-z0-9_-]{8}\.(js|css|woff2?|ttf|otf|png|jpe?g|webp|gif|svg|avif|ico|wasm)$'
+  local entry='^index-[A-Za-z0-9_-]{8}\.js$'
+  local previous_entry=0 current_entry=0
+  for file in "${current}"/index-*.js; do
+    if [[ -f "${file}" && ! -L "${file}" && ${file##*/} =~ ${entry} ]]; then current_entry=1; fi
+  done
+  for file in "${previous}"/*; do
+    name=${file##*/}
+    [[ -f "${file}" && ! -L "${file}" && ${name} =~ ${fingerprint} ]] || continue
+    if [[ ${name} =~ ${entry} ]]; then previous_entry=1; fi
+    if [[ -e "${current}/${name}" || -L "${current}/${name}" ]]; then
+      if [[ ! -f "${current}/${name}" || -L "${current}/${name}" ]] || ! cmp -s "${file}" "${current}/${name}"; then
+        echo "Conflicting web asset fingerprint: ${name}" >&2
+        return 1
+      fi
+    else
+      install -m 0644 "${file}" "${current}/${name}" || return 1
+    fi
+  done
+  [[ ${current_entry} == 1 && ${previous_entry} == 1 ]] || {
+    echo 'Missing fingerprinted web entry in a release image' >&2
+    return 1
+  }
+}
+
+release_prepare_web_assets() (
+  set -e
+  local directory=$1 previous_image=$2 current_image=$3 previous_container='' current_container=''
+  local staging
+  staging=$(mktemp -d "${directory}/web-assets.XXXXXXXX")
+  cleanup_web_assets() {
+    local status=$?
+    if [[ -n "${previous_container}" ]]; then docker rm -v "${previous_container}" >/dev/null || true; fi
+    if [[ -n "${current_container}" ]]; then docker rm -v "${current_container}" >/dev/null || true; fi
+    if [[ ${status} != 0 ]]; then rm -rf -- "${staging}"; fi
+  }
+  trap cleanup_web_assets EXIT
+  mkdir "${staging}/previous" "${staging}/current"
+  previous_container=$(docker create --network none "${previous_image}")
+  current_container=$(docker create --network none "${current_image}")
+  docker cp "${previous_container}:/app/dist/assets/." "${staging}/previous/"
+  docker cp "${current_container}:/app/dist/assets/." "${staging}/current/"
+  release_include_previous_assets "${staging}/previous" "${staging}/current"
+  rm -rf -- "${staging}/previous"
+  chmod 0755 "${staging}/current"
+  printf '%s\n' "${staging}/current"
+)
+
 release_lock_acquire() {
   local install_root=$1 expected_uid=$2 lock_dir lock_file
   lock_dir=${install_root}/locks

@@ -146,6 +146,9 @@
       "shell-quote": "1.11.0"
     },
     "glob": "14.0.7",
-    "picomatch": "$picomatch"
+    "picomatch": "$picomatch",
+    "@capacitor/cli": {
+      "tar": "8.0.5"
+    }
   }
 }

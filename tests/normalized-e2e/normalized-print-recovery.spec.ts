@@ -225,3 +225,38 @@ test('cashier daily card defers its preview and reopens an unconfirmed print', a
   expect(keys[0]).toBeTruthy()
   expect(keys[1]).toBe(keys[0])
 })
+
+test('order center can advance to the last page and return to the same orders', async ({ page }) => {
+  const fixture = JSON.parse(await readFile('artifacts/normalized-browser/fixture.json', 'utf8'))
+  const cashier = fixture.employees.find((employee: {roleNames: string[]}) => employee.roleNames.includes('收银员'))
+  await page.route('**/api/operations/history?*', async route => {
+    const response = await route.fetch()
+    if (!response.ok()) return route.fulfill({ response })
+    const { data } = await response.json()
+    const index = Number(new URL(route.request().url()).searchParams.get('page') ?? 0)
+    const order = {
+      id: `order-page-${index}`, publicId: `PAGE-RESULT-${index + 1}`, tableCode: 'A01', employeeName: null,
+      submittedAt: '2026-12-02T12:00:00Z', status: 'submitted', paymentStatus: 'unpaid', totalMinor: 1000, items: [],
+    }
+    return route.fulfill({ json: { data: { ...data, page: index, hasMore: index < 2, orders: [order] } } })
+  })
+  await page.goto('/staff/orders')
+  await page.getByLabel('门店口令').fill(fixture.dailyCredential)
+  await page.getByRole('button', { name: /验证设备/ }).click()
+  await page.getByLabel('员工账号').fill(cashier.code)
+  await page.getByLabel('四位 PIN').fill(fixture.employeePin)
+  await page.getByRole('button', { name: /进入工作台/ }).click()
+
+  const pages = page.getByRole('navigation', { name: '订单结果翻页' })
+  const previous = pages.getByRole('button', { name: '上一页' })
+  const next = pages.getByRole('button', { name: '下一页' })
+  await expect(previous).toBeDisabled()
+  for (const [button, number] of [[next, 2], [next, 3], [previous, 2], [previous, 1]] as const) {
+    await button.click()
+    await expect(pages).toContainText(`第${number}页`)
+    await expect(page.getByText(`PAGE-RESULT-${number}`, { exact: false })).toBeVisible()
+    if (number === 3) await expect(next).toBeDisabled()
+  }
+  await expect(previous).toBeDisabled()
+  await expect(next).toBeEnabled()
+})

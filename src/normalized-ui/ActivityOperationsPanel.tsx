@@ -743,7 +743,8 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
           {canManage && detail.registrations.length > 0 && <label className="activity-operation-reason">办理原因<input minLength={2} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="办理取消、未到或退款时填写" /></label>}
           {canManage && detail.activity.waitlistedSeats > 0 && <button type="button" disabled={busy === 'waitlist-retry'} onClick={() => void retryWaitlistPromotion(detail.activity)}>重试系统候补任务</button>}
           {detail.registrations.length === 0 && <p className="activity-inline-empty">暂无报名</p>}
-          {detail.registrations.some(row => row.serviceVersion === 3) && <small>领牌与出餐在「扫码与套餐餐饮」办理，退款在「活动收银」办理。</small>}
+          {detail.activity.waitlistedSeats > 0 && <small>收费候补不预扣款。</small>}
+          {detail.registrations.some(row => row.serviceVersion === 3) && <small>领牌和出餐在「扫码与套餐餐饮」办理。退款统一到“收银与退款 → 活动收银”核对原申请。</small>}
           {scanTarget.registration && <label><input type="checkbox" checked={scanOnly} onChange={event=>setScanOnly(event.target.checked)}/>仅显示本次扫码报名</label>}
           {scanOnly && !detail.registrations.some(item=>item.publicId===scanTarget.registration) && <p>当前活动未找到这条报名，请重新查询，或取消筛选查看完整名单。</p>}
           <div className="activity-registration-list">{detail.registrations.filter(item=>!scanOnly || item.publicId===scanTarget.registration).map((registration) => <article key={registration.publicId} className={`status-${registration.status}`}>

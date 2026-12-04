@@ -1,3 +1,4 @@
+import { staffPaymentResult, watchStaffPaymentStatus } from './staff-actions/staff-payment-status'
 import {providerLabel} from '../shared/payment-provider-label'
 import {TicketReceiptButton} from './TicketReceiptButton'
 import {TicketRefundReviewQueue} from './TicketRefundReviewQueue'
@@ -348,30 +349,62 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     }
   }, [api, onLoginRequired, refreshQueue, summaryQueue])
 
+  const [pendingBarcode, setPendingBarcode] = useState<string | null>(null)
+  useEffect(() => {
+    if (!pendingBarcode) return
+    return watchStaffPaymentStatus(async signal => {
+      const { data } = await api.getEndpoint<{ data: { id: string; status: string } }>(
+        `/api/payments/${encodeURIComponent(pendingBarcode)}/status`, { signal })
+      if (data.id !== pendingBarcode) return 'pending'
+      return data.status === 'succeeded' || data.status === 'failed' || data.status === 'closed' ? data.status : 'pending'
+    }, status => {
+      setPendingBarcode(null)
+      setNotice(status === 'succeeded' ? { kind: 'success', text: '本笔已确认到账。' } : { kind: 'error', text: '原付款未成功，请核对原单。' })
+      void refreshQueue.request(true)
+      void summaryQueue.request(true)
+    }, true)
+  }, [api, pendingBarcode, refreshQueue, summaryQueue])
+
   const createOnlinePayment = useCallback(async (
     input: Readonly<CashierOnlinePaymentInput>,
   ): Promise<OnlinePaymentAction | null> => {
     const key = `cashier-online-payment-${input.method}-${input.orderId}`
     setBusyKey(key)
     setNotice(null)
+    let receipt: WorkbenchNotice | undefined
     try {
       const result = await mutationCoordinator.current.execute(key, input,
-        attempt => api.postEndpoint<{ providerAction: OnlinePaymentAction }>(
-          '/api/payments', attempt.body, { idempotencyKey: attempt.idempotencyKey }),
+        async attempt => {
+          const payment = await api.postEndpoint<{ providerAction: OnlinePaymentAction }>(
+            '/api/payments', attempt.body, { idempotencyKey: attempt.idempotencyKey })
+          const terminal = staffPaymentResult(payment.providerAction)
+          if (terminal) {
+            receipt = { kind: terminal.status === 'succeeded' ? 'success' : 'error', text: terminal.message }
+            setNotice(receipt)
+          }
+          return payment
+        },
         () => refreshQueue.requestConfirmed())
       void summaryQueue.request(true)
+      const terminal = staffPaymentResult(result.providerAction)
+      setPendingBarcode(input.method === 'auth_code' && !terminal && result.providerAction.status !== 'failed'
+        ? result.providerAction.paymentId : null)
       setNotice({
-        kind: result.providerAction.status === 'failed' ? 'error' : 'success',
-        text: result.providerAction.status === 'failed'
+        kind: receipt?.kind ?? (result.providerAction.status === 'failed' ? 'error' : result.providerAction.status === 'unknown' ? 'attention' : 'success'),
+        text: terminal?.message ?? (result.providerAction.status === 'unknown' ? '正在核对原付款，请勿重复收款。' : result.providerAction.status === 'failed'
           ? '付款没有发起成功，请核对渠道或改用其他收款方式。'
           : input.method === 'native_qr'
             ? '付款二维码已生成，到账前请勿重复收款。'
-            : '顾客付款码已受理，到账结果以支付渠道回传为准。',
+            : '顾客付款码已受理，到账结果以支付渠道回传为准。'),
       })
       return result.providerAction
     } catch (error) {
       if (error instanceof NormalizedApiError && error.recovery === 'login') {
         onLoginRequired()
+        return null
+      }
+      if (receipt) {
+        setNotice({kind: 'attention', text: `${receipt.text}。账单刷新失败，请重新读取原单。`})
         return null
       }
       setNotice({ kind: 'error', text: `${error instanceof Error ? error.message : '收款结果暂未确认'}；请先核对原付款，重试将沿用原请求。` })
@@ -1410,10 +1443,10 @@ function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutatio
       ...(customerAuthCode === undefined ? {} : { customerAuthCode }),
     })
     if (action === null) {
-      setOnlineError('收款没有发起成功，请核对上方提示。')
+      setOnlineError('请核对上方的原付款结果。')
       return false
     }
-    setOnlineAction(action)
+    setOnlineAction(action.status === 'resolved' ? null : action)
     setShowScanner(false)
     return true
   }
@@ -1466,7 +1499,7 @@ function ManualCollectionPanel({ order: sourceOrder, actions, busyKey, onMutatio
     {consumptionDebt&&<label className="cashier-field"><span>本次收款金额（元，留空收取全部剩余欠款）</span><input inputMode="decimal" value={collectionAmount} placeholder={formatAmount(order.outstandingAmountMinor)} onChange={event=>{setCollectionAmount(event.target.value);setConfirmed(false);setOnlineAction(null)}}/>{!validAmount&&<small role="alert">请输入不超过剩余欠款的正数金额</small>}</label>}
     {(!closedTableSession||consumptionDebt) && onlineAction !== null && onlineAction.status !== 'failed' ? <div className="cashier-manual-result" aria-live="polite">
       {qrValue !== null ? <><CashierPaymentQr value={qrValue} /><strong>请顾客扫码付款</strong><p>实际到账以渠道回传为准；长时间无结果时可保留本次待核对并重新收款。</p></>
-        : <><strong>顾客付款码已受理</strong><p>实际到账以支付渠道回传为准；长时间无结果时可放开新的收款尝试。</p></>}
+        : <><strong>{onlineAction.status === 'unknown' ? '正在核对原付款' : '顾客付款码已受理'}</strong><p>实际到账以支付渠道回传为准；长时间无结果时可放开新的收款尝试。</p></>}
       <button type="button" className="cashier-quiet-action" onClick={() => setOnlineAction(null)}>暂时收起</button>
     </div> : null}
     {(!closedTableSession||consumptionDebt) && activeOnlinePayment !== undefined && <p className="cashier-guidance">原支付结果尚未确认，请先查询原付款。结果未知时改用其他方式可能重复到账；原记录会保留，多收须核对处理。</p>}

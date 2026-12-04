@@ -1,3 +1,4 @@
+import { staffPaymentResult, watchStaffPaymentStatus } from './staff-payment-status'
 import {AssistedCashTicketForm} from './AssistedCashTicketForm'
 import { STAFF_SESSION_BINDING_HEADER } from '../../shared/staff-session-binding'
 import {StaffTableCreditPanel} from './StaffTableCreditPanel'
@@ -138,33 +139,17 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
 
   useEffect(() => {
     if (paymentAction === null || paymentStatus !== 'pending') return
-    const controller = new AbortController()
-    let active = true
     const generation = paymentGeneration.current
-    const synchronize = async () => {
-      try {
-        const status = await api.loadOnlinePaymentStatus(paymentAction.paymentId, controller.signal)
-        if (!active || generation !== paymentGeneration.current || status === 'pending') return
-        setPaymentStatus(status)
-        if (status === 'succeeded' && announcedPaymentId.current !== paymentAction.paymentId) {
-          announcedPaymentId.current = paymentAction.paymentId
-          onSubmitted(`${table.code} 本笔到账已确认，请在本桌点单明细查看原单制作状态`)
-        }
-        if (status === 'failed' || status === 'closed') {
-          setError('支付机构已确认本次未成功，可以重新发起收款。')
-        }
-      } catch {
-        if (!active || controller.signal.aborted) return
-        // A transient read failure must not turn a confirmed payment into a failed payment.
+    return watchStaffPaymentStatus(signal => api.loadOnlinePaymentStatus(paymentAction.paymentId, signal), status => {
+      if (generation !== paymentGeneration.current) return
+      setPaymentStatus(status)
+      if (status === 'succeeded' && announcedPaymentId.current !== paymentAction.paymentId) {
+        announcedPaymentId.current = paymentAction.paymentId
+        onSubmitted(`${table.code} 本笔到账已确认，请在本桌点单明细查看原单制作状态`)
+      } else if (status !== 'succeeded') {
+        setError('支付机构已确认本次未成功，可以重新发起收款。')
       }
-    }
-    void synchronize()
-    const interval = window.setInterval(() => { void synchronize() }, 10_000)
-    return () => {
-      active = false
-      controller.abort()
-      window.clearInterval(interval)
-    }
+    }, paymentAction.presentation === 'barcode')
   }, [api, onSubmitted, paymentAction, paymentStatus, paymentEpoch, table.code])
 
   useEffect(() => {
@@ -332,7 +317,18 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
       setPaymentStatus(action.status === 'failed' ? 'failed' : 'pending')
       setPaymentWaitingLong(false)
       setShowPaymentScanner(false)
-      onSubmitted(method === 'native_qr'
+      const result = staffPaymentResult(action)
+      if (result) {
+        setPaymentStatus(result.status)
+        if (result.status === 'succeeded') {
+          announcedPaymentId.current = action.paymentId
+          onSubmitted(`${table.code} ${result.message}`)
+        } else {
+          setError(result.message)
+        }
+        return true
+      }
+      onSubmitted(action.status === 'unknown' ? `${table.code} 正在核对原付款，请勿重复收款。` : method === 'native_qr'
         ? `${table.code} 付款码已生成，请客人扫码；结果未知时先查原付款，勿重复收款`
         : `${table.code} 付款已受理，到账结果以支付通知为准`)
       return true
@@ -353,8 +349,9 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
     setError(null)
     try {
       const status = await api.queryOnlinePayment(paymentAction.paymentId)
-      if (generation !== paymentGeneration.current) return
+      if (generation !== paymentGeneration.current || announcedPaymentId.current === paymentAction.paymentId) return
       if (status === 'succeeded') {
+        announcedPaymentId.current = paymentAction.paymentId
         setPaymentStatus('succeeded')
         onSubmitted(`${table.code} 已确认到账，订单和收银状态已同步`)
         return
@@ -366,7 +363,7 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
       }
       onSubmitted(`${table.code} 到账尚未确认，请先查原付款，勿重复收款`)
     } catch (reason) {
-      if (generation !== paymentGeneration.current) return
+      if (generation !== paymentGeneration.current || announcedPaymentId.current === paymentAction.paymentId) return
       setError(reason instanceof Error ? reason.message : '暂时无法核对到账，请到收银页面查看')
     } finally {
       if (generation === paymentGeneration.current) setPaymentQueryBusy(false)
@@ -626,7 +623,7 @@ function StaffPaymentChoice({ action, amountMinor, currency, busy, queryBusy, st
       {!waitingForPayment && <span>只有确认足额到账才停止再次收款；未知结果不会锁住桌台。</span>}
     </div>
     {status === 'succeeded' ? <>
-      <span className="staff-payment-result is-succeeded"><Check /><strong>{manualPaymentRecorded ? '现场收款已登记' : '支付成功'}</strong></span>
+      <span className="staff-payment-result is-succeeded"><Check /><strong>{manualPaymentRecorded ? '现场收款已登记' : (action && staffPaymentResult(action)?.message) || '支付成功'}</strong></span>
       <p>请在本桌点单明细查看制作状态。本单收齐后送制作。</p>
       <button type="button" className="staff-payment-done" onClick={onDone}><Check size={18} />完成</button>
     </> : status === 'failed' || status === 'closed' ? <>

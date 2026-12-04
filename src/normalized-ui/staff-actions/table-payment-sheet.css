@@ -1,0 +1,86 @@
+.staff-order-overlay.table-tender-overlay {
+  align-items: flex-end;
+  justify-content: center;
+  background: rgb(17 29 23 / 54%);
+}
+.table-tender-sheet {
+  box-sizing: border-box;
+  width: min(100%, 480px);
+  max-height: 94dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 9px 18px max(24px, env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0;
+  background: #fffdfa;
+  color: #202e25;
+  box-shadow: 0 -8px 36px rgb(19 42 29 / 15%);
+}
+.table-tender-sheet::before {
+  content: ''; display: block; width: 34px; height: 4px; margin: 0 auto 10px;
+  background: #d6d9d2; border-radius: 4px;
+}
+.table-tender-heading, .table-tender-heading h2, .table-tender-adjust,
+.table-tender-adjust b, .table-tender-details label, .table-tender-wait {
+  display: flex; align-items: center; gap: 8px;
+}
+.table-tender-heading { justify-content: space-between; margin-bottom: 12px; }
+.table-tender-heading h2 { margin: 0; color: #202d24; font-size: 21px; }
+.table-tender-heading h2 span {
+  padding: 5px 8px; border-radius: 7px; font-size: 16px; background: #e5eee6; color: #245640;
+}
+.table-tender-heading button {
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: 50%; background: #f0f1ed; color: #526358;
+}
+.table-tender-card {
+  border: 1px solid #d0dfd3; border-radius: 13px; background: linear-gradient(110deg,#f4f7f1,#eaf2ec); color: #234936;
+}
+.table-tender-card > summary { padding: 15px 16px 0; cursor: pointer; list-style: none; }
+.table-tender-card > summary::-webkit-details-marker { display: none; }
+.table-tender-total { display: grid; gap: 5px; font-size: 14px; }
+.table-tender-total strong {
+  color: #153c2b; font-size: clamp(30px, 9vw, 43px); line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.table-tender-adjust { justify-content: space-between; min-height: 44px; margin-top: 9px; border-top: 1px solid #d6e2d8; font-size: 13px; }
+.table-tender-adjust b { gap: 3px; }
+.table-tender-card[open] .table-tender-adjust svg { transform: rotate(180deg); }
+.table-tender-details { padding: 0 14px 10px; background: #fffdfa; border-radius: 0 0 13px 13px; }
+.table-tender-orders { max-height: 28dvh; overflow-y: auto; }
+.table-tender-orders button {
+  display: grid; grid-template-columns: 16px minmax(0,1fr) auto; align-items: center; gap: 8px; width: 100%;
+  min-height: 44px; padding: 6px 0; border: 0; border-bottom: 1px solid #e2e7e0; border-radius: 0; background: transparent;
+  color: #26392d; text-align: left; overflow-wrap: anywhere; font-size: 13px;
+}
+.table-tender-orders small { display: block; color: #785524; }
+.table-tender-check { display: grid; place-items: center; height: 16px; border: 1px solid #819888; border-radius: 3px; }
+.table-tender-orders [aria-pressed=true] .table-tender-check { background: #2a6147; color: white; border-color: #2a6147; }
+.table-tender-details label { justify-content: space-between; margin-top: 8px; font-size: 14px; }
+.table-tender-details input { width: 96px; min-height: 44px; padding: 0 8px; border: 1px solid #c3d2c8; border-radius: 7px; background: white; font-size: 16px; text-align: right; }
+.table-tender-rules, .table-tender-alternatives, .table-tender-actions .staff-payment-history { font-size: 13px; color: #4b6354; }
+.table-tender-sheet summary { cursor: pointer; }
+.table-tender-rules summary, .table-tender-alternatives summary, .table-tender-actions .staff-payment-history summary { padding-block: 12px; }
+.table-tender-actions { display: grid; gap: 8px; padding-top: 12px; }
+.table-tender-methods { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+.table-tender-methods button {
+  position: relative; display: flex; justify-content: center; align-items: center; gap: 6px;
+  min-width: 0; min-height: 46px; padding: 6px; color: #254936; background: #fffdfa;
+  border: 1px solid #c4d0c6; border-radius: 10px; font-size: 15px;
+}
+.table-tender-methods button svg { width: 19px; flex-shrink: 0; }
+.table-tender-methods .table-tender-primary { grid-column: 1 / -1; min-height: 53px; background: #25573e; color: white; border-color: #25573e; font-size: 17px; }
+.table-tender-primary svg:last-child { position: absolute; right: 14px; }
+.table-tender-methods button:last-child:nth-child(2) { grid-column: 1 / -1; }
+.table-tender-sheet button:disabled { opacity: .52; }
+.table-tender-wait { margin: 0; padding: 12px; border-radius: 9px; background: #f9f1df; color: #6c5025; }
+.table-tender-sheet .staff-payment-result { margin: 0; background: #edf5ee; border-radius: 12px; }
+.table-tender-sheet .staff-payment-qr { justify-self: center; }
+.table-tender-sheet .staff-actions-empty, .table-tender-sheet .staff-order-loading { margin: 12px 0 0; min-height: 0; padding: 10px; }
+.table-tender-original {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px;
+  padding: 14px; border-radius: 13px; border: 1px solid #d0dfd3; background: #f2f6f1;
+}
+.table-tender-original > :is(div,small,p) { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.table-tender-original small { color: #526358; }
+.table-tender-original button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border-radius: 9px; background: #fffdfa; color: #254936; border: 1px solid #c4d0c6; }
+.table-tender-original button:first-of-type { background: #25573e; color: white; }
+.table-tender-original p { margin: 0; font-size: 13px; color: #526358; }

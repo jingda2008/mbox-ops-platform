@@ -256,6 +256,7 @@ export interface StaffTablePaymentOrderView {
   outstandingAmountMinor: number
   hasOnlinePaymentInProgress: boolean
   unresolvedOnlinePaymentId: string | null
+  unresolvedPayment?: {id: string; publicId: string; amountMinor: number; currency: string}
 }
 
 export type StaffTableOrderItemFulfillmentStatus =
@@ -476,12 +477,14 @@ export async function listTablePaymentOrdersForSession(
     outstanding_amount_minor: string | number
     has_online_payment_in_progress: boolean | null
     unresolved_online_payment_id: string | null
+    pending_public_id: string | null
+    pending_amount: string | null
   }>(`
     SELECT order_header.id,order_header.public_id,order_header.currency,order_header.payment_status,
       mbox.order_collection_due_amount_for_mode(order_header.tenant_id,order_header.store_id,order_header.id,true)
         AS outstanding_amount_minor,
       pending.has_online_payment_in_progress,
-      pending.unresolved_online_payment_id
+      pending.unresolved_online_payment_id, pending.pending_public_id, pending.pending_amount
     FROM mbox.orders order_header
     LEFT JOIN LATERAL (
       SELECT COALESCE(SUM(refund_row.amount_minor) FILTER (WHERE refund_row.status='succeeded'),0)::bigint
@@ -491,9 +494,10 @@ export async function listTablePaymentOrdersForSession(
         AND refund_row.order_id=order_header.id
     ) refund ON true
     LEFT JOIN LATERAL (
-      SELECT payment.id AS unresolved_online_payment_id,
+      SELECT payment.id AS unresolved_online_payment_id, original.public_id AS pending_public_id, original.amount_minor::text AS pending_amount,
         true AS has_online_payment_in_progress
       FROM mbox.order_payment_facts payment
+      JOIN mbox.payments original ON (original.tenant_id,original.store_id,original.id)=(payment.tenant_id,payment.store_id,payment.id)
       WHERE payment.tenant_id=order_header.tenant_id AND payment.store_id=order_header.store_id
         AND payment.order_id=order_header.id AND payment.status='pending'
         AND payment.provider IN ('wechat','postar','simulation')
@@ -530,6 +534,9 @@ export async function listTablePaymentOrdersForSession(
     outstandingAmountMinor: Number(row.outstanding_amount_minor),
     hasOnlinePaymentInProgress: row.has_online_payment_in_progress === true,
     unresolvedOnlinePaymentId: row.unresolved_online_payment_id,
+    ...(row.unresolved_online_payment_id && row.pending_public_id && row.pending_amount ? {unresolvedPayment:{
+      id:row.unresolved_online_payment_id, publicId:row.pending_public_id, amountMinor:Number(row.pending_amount), currency:row.currency,
+    }} : {}),
   }))
 }
 

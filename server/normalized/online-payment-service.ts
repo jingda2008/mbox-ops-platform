@@ -1,4 +1,4 @@
-import { PaymentCapturePendingError } from './payment-repository.js'
+import { PaymentCapturePendingError, PaymentRepository } from './payment-repository.js'
 import {lockCarryoverPaymentAdmission} from './carryover-payment-admission.js'
 import { validateProductPaymentWindow } from './product-payment-window.js'
 import { IdempotencyConflictError } from './command-executor.js'
@@ -255,6 +255,53 @@ export class OnlinePaymentService {
       new PaymentProviderActionRepository(transaction, this.secret)
         .resolveInitiatedPaymentStatus(input.paymentId, input.principal)
     ), { readOnly: true })
+  }
+
+  /** A lost HTTP response is recovered by reading the original command, never by issuing a collection. */
+  async lookupStaffBarcode(scope: Readonly<StoreScope>, sessionId: string, employeeId: string, key: string, publicId: string) {
+    return this.transactions.run(scope, async tx => {
+      const result = await tx.query<{id: string}>(`
+        WITH command AS (
+          SELECT (response_snapshot #>> '{result,id}')::uuid AS payment_id
+          FROM mbox.idempotency_records
+          WHERE tenant_id = $1 AND store_id = $2 AND operation_scope = 'payment.initiate'
+            AND idempotency_key = $4 AND status = 'completed'
+        )
+        SELECT p.id FROM mbox.payments p
+        JOIN mbox.payment_provider_actions a
+          ON (a.tenant_id, a.store_id, a.payment_id) = (p.tenant_id, p.store_id, p.id)
+        WHERE p.tenant_id = $1 AND p.store_id = $2 AND p.method = 'auth_code'
+          AND a.initiated_by_type = 'employee' AND a.initiated_by_ref = $3
+          AND p.id = COALESCE((SELECT payment_id FROM command), (
+            SELECT id FROM mbox.payments WHERE tenant_id = $1 AND store_id = $2 AND public_id = $5
+          ))
+          AND (EXISTS (SELECT 1 FROM command) OR a.request_idempotency_key = $4)
+        LIMIT 1
+      `, [scope.tenantId, scope.storeId, employeeId, key, publicId])
+      if (!result.rows[0]) return null
+      const payment = await new PaymentProviderActionRepository(tx, this.secret)
+        .resolveInitiatedPaymentStatus(result.rows[0].id, {type:'employee', employeeId})
+      if (payment.tableSessionId !== sessionId) return null
+      return {id:payment.id, publicId:payment.publicId, amountMinor:payment.amountMinor, currency:payment.currency,
+        status:payment.captureAwaitingPosting ? 'pending' : payment.status}
+    }, {readOnly:true})
+  }
+
+  async recoverStaffBarcodeReceipt(scope: Readonly<StoreScope>, paymentId: string, employeeId: string, requestKey: string) {
+    return this.transactions.run(scope, async transaction => {
+      const payment = await new PaymentRepository(transaction).readStaffBarcodeReceipt(paymentId, employeeId, requestKey)
+      if (!payment) return null
+      const context = await new PaymentProviderActionRepository(transaction, this.secret)
+        .resolvePaymentContext(paymentId, { type: 'employee', employeeId }, { lock: false })
+      if (context.captureAwaitingPosting) return null
+      const terminal = payment.status !== 'created' && payment.status !== 'pending' ? payment.status : undefined
+      const action: OnlinePaymentAction = {
+        paymentId, paymentPublicId: payment.publicId, orderPublicId: context.orderPublicId,
+        payableKind: payment.payableKind, presentation: 'barcode', payload: null, expiresAt: payment.createdAt,
+        status: terminal ? 'resolved' : 'unknown', terminalPaymentStatus: terminal,
+      }
+      return { payment, action }
+    }, { readOnly: true })
   }
 
   async isGuestJsapiReady(

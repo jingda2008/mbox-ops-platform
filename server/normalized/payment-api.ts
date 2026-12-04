@@ -243,7 +243,7 @@ export interface PaymentApiOptions {
     OnlinePaymentService,
     'create' | 'query' | 'querySystem' | 'assertAvailable' | 'resolveActivePayment'
     | 'requestRefund' | 'queryRefund' | 'listStalePendingPostarPaymentIds' | 'close'
-  > & Partial<Pick<OnlinePaymentService, 'readInitiatedPaymentStatus'>>
+  > & Partial<Pick<OnlinePaymentService, 'readInitiatedPaymentStatus' | 'recoverStaffBarcodeReceipt' | 'lookupStaffBarcode'>>
   resolveOnlinePaymentAvailable?: (scope: Readonly<StoreScope>) => Promise<boolean>
   onlinePaymentProvider?: 'postar' | 'simulation' | null
   resolveActorContext(request: FastifyRequest): Promise<PaymentApiActorContext> | PaymentApiActorContext
@@ -357,18 +357,30 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
         providerSnapshot,
         principal,
       })
-    const action = options.onlinePayments === undefined ? null : await options.onlinePayments.create({
-      scope: context.scope,
-      paymentId: execution.value.id,
-      principal,
-      clientIp: request.ip,
-      operatorId: context.actor.type === 'employee' ? context.actor.employeeId : 'MBOXGUEST',
-      idempotencyKey,
-      ...(customerAuthCode === undefined ? {} : { customerAuthCode }),
-    })
+    let payment = execution.value
+    let action: OnlinePaymentAction | null = null
+    if (options.onlinePayments) {
+      try {
+        action = await options.onlinePayments.create({
+          scope: context.scope, paymentId: payment.id, principal, clientIp: request.ip,
+          operatorId: context.actor.type === 'employee' ? context.actor.employeeId : 'MBOXGUEST',
+          idempotencyKey, ...(customerAuthCode === undefined ? {} : { customerAuthCode }),
+        })
+      } catch (error) {
+        if (principal.type !== 'employee' || method !== 'auth_code' || !options.onlinePayments.recoverStaffBarcodeReceipt
+          || !(error instanceof OnlinePaymentAlreadyResolvedError || error instanceof OnlinePaymentUnknownError
+            || error instanceof ProviderPaymentUnknownError || error instanceof ProviderPaymentInProgressError)) throw error
+        // A signed callback can commit before the synchronous submission returns.
+        // Read only the original employee's bound attempt. Never resubmit to the provider.
+        const receipt = await options.onlinePayments.recoverStaffBarcodeReceipt(context.scope, payment.id, principal.employeeId, idempotencyKey)
+        if (!receipt) throw error
+        payment = receipt.payment
+        action = receipt.action
+      }
+    }
     // This association is returned only after the original command fingerprint and
     // the locked, immutable payment allocations have been checked by initiate.
-    const response=paymentExecutionResponse(execution,action)
+    const response=paymentExecutionResponse({...execution, value: payment},action)
     return reply.code(execution.replayed ? 200 : 201).send({...response,meta:{...response.meta,requestBinding:{
       protocol:1,idempotencyKey,requestedPublicId:publicId,paymentId:execution.value.id,
       paymentPublicId:execution.value.publicId,orderIds:orderIds??[orderId],amountMinor:execution.value.amountMinor,
@@ -662,6 +674,16 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
       })
     }),
   )
+
+  app.get<{Querystring: {sessionId: string; publicId: string}}>('/payments/staff-barcode-receipt', async (request, reply) => handleRoute(reply, async () => {
+    const ctx = await resolveStaffContext(options, request)
+    if (!ctx.capabilities.includes('payment.initiate.staff')) throw new PaymentAuthorizationError('无权核对本次收款')
+    if (!options.onlinePayments?.lookupStaffBarcode) throw new OnlinePaymentUnavailableError()
+    const receipt = await options.onlinePayments.lookupStaffBarcode(ctx.scope, readUuid(request.query.sessionId, 'sessionId'),
+      ctx.employeeId, readIdempotencyKey(request), readString(request.query.publicId, 'publicId', 128, 8))
+    reply.header('cache-control', 'private, no-store')
+    return reply.send({data:receipt})
+  }))
 
   app.get<{ Params: { paymentId: string } }>(
     '/payments/:paymentId/status',

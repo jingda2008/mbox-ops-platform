@@ -394,6 +394,11 @@ export function StaffActionsPanel({
     return refreshQueue.request(!polling)
   }, [refreshQueue])
 
+  const reportTablePayment = useCallback((message: string) => {
+    showNotice({ kind: 'success', message })
+    void load(true)
+  }, [load, showNotice])
+
   const loadReservations = useCallback(async () => {
     reservationRequestRef.current?.abort()
     const controller = new AbortController()
@@ -1227,7 +1232,7 @@ export function StaffActionsPanel({
       </header>
       {(permissions.includes('reconciliation.view')||((permissions.includes('refund.request')||permissions.includes('table.minimum_spend.adjust'))&&permissions.includes('table.view_all')))&&<TablePrepaymentDirectory staffSessionId={staffSessionId} permissions={permissions}/>}
 
-      <div ref={noticeRef} className={`staff-actions-notice ${notice === null ? 'is-hidden' : `is-${notice.kind}`}`} role="status" aria-label="操作结果" data-action-reveal={tab === 'fulfillment' ? 'off' : undefined}>
+      <div ref={noticeRef} className={`staff-actions-notice ${notice === null || tablePaymentOpen ? 'is-hidden' : `is-${notice.kind}`}`} role="status" aria-label="操作结果" data-action-reveal={tab === 'fulfillment' ? 'off' : undefined}>
         {notice?.kind === 'error' || notice?.kind === 'attention' ? <CircleAlert size={18} /> : notice?.kind === 'guidance' ? <AlertTriangle size={18} /> : <Check size={18} />}
         <span>{notice?.message}</span>
         {notice !== null && <button type="button" aria-label="关闭提示" onClick={() => noticeController.clear()}>×</button>}
@@ -1655,10 +1660,7 @@ export function StaffActionsPanel({
           permissions={permissions}
           table={{ code: selectedTable.code, activeSession: selectedTable.activeSession }}
           onClose={() => returnToTableActionDialog(() => setOrderSheetMode(null))}
-          onSubmitted={(message) => {
-            showNotice({ kind: 'success', message })
-            void load(true)
-          }}
+          onSubmitted={reportTablePayment}
         />
       )}
       {cardRead && selectedTable?.activeSession?.id === cardRead.sessionId && <TableCardReadSheet
@@ -1675,10 +1677,7 @@ export function StaffActionsPanel({
             setTablePaymentOpen(false)
             setCardRead({sessionId: selectedTable.activeSession!.id, mode: 'review'})
           }} employeeId={operations.actor.id} table={{ code: selectedTable.code, activeSession: selectedTable.activeSession }}
-          onClose={() => returnToTableActionDialog(() => setTablePaymentOpen(false))} onUpdated={(message) => {
-            showNotice({ kind: 'success', message })
-            void load(true)
-          }} />
+          onClose={() => returnToTableActionDialog(() => setTablePaymentOpen(false))} onUpdated={reportTablePayment} />
       )}
       {observationOpen && selectedTable?.activeSession !== null && selectedTable !== null && (
         <TableObservationSheet

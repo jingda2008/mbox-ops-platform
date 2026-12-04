@@ -363,7 +363,8 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
   onLoginRequired(): void
   onNavigate?(route: string, context?: BusinessDayNavigationContext): void
 }) {
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
+  const ticketReception = module === 'experience' && new URLSearchParams(window.location.search).get('ticketReception') === '1'
+  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>(ticketReception ? 'ready' : 'loading')
   const [message, setMessage] = useState<string | null>(null)
   const [data, setData] = useState<ModuleData>(emptyData)
   const [paymentRefreshToken, setPaymentRefreshToken] = useState(0)
@@ -372,6 +373,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
   const loadGeneration = useRef(0)
 
   const load = useCallback(async (quiet = false) => {
+    if (ticketReception) return
     const generation = ++loadGeneration.current
     if (!quiet) setPhase('loading')
     setMessage(null)
@@ -464,7 +466,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
       setMessage(error instanceof Error ? error.message : '岗位数据暂时无法读取')
       setPhase('error')
     }
-  }, [api, auth.permissions, module, onLoginRequired])
+  }, [api, auth.permissions, module, onLoginRequired, ticketReception])
 
   const refresh = useCallback(() => load(true), [load])
 
@@ -521,7 +523,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
   } satisfies Record<Exclude<StaffModule, 'operations' | 'member-accounts'>, { title: string; icon: typeof Settings2 }>
   const { title, icon: Icon } = modulePresentation[module]
 
-  return <StaffModuleFrame toolbar={toolbar} title={title} icon={Icon} initialBlockerFact={initialBlockerFact} loading={phase === 'loading'} onRefresh={() => {
+  return <StaffModuleFrame toolbar={toolbar} title={ticketReception ? '门票接待' : title} icon={Icon} initialBlockerFact={initialBlockerFact} loading={phase === 'loading'} onRefresh={ticketReception ? undefined : () => {
     if (module === 'payments') setPaymentRefreshToken(value => value + 1)
     else if (module === 'orders') setOrderRefreshToken(value => value + 1)
     else void load()

@@ -1,0 +1,125 @@
+.activity-operations-panel.activity-reception-workspace {
+  margin-top: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #223d31;
+}
+.activity-reception-navigation, .activity-reception-inbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.activity-reception-navigation { justify-content: space-between; }
+.activity-reception-link, .activity-reception-navigation > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #c4d5c9;
+  border-radius: 8px;
+  background: #f3f8f3;
+  color: #214a38;
+  text-decoration: none;
+  font-weight: 750;
+}
+.activity-reception-picker, .ticket-reception-card, .ticket-reception-finance {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d3ddd4;
+  border-radius: 12px;
+  background: #fffefa;
+}
+.ticket-reception { display: grid; min-width: 0; gap: 10px; }
+.ticket-reception-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: clamp(13px, 3vw, 22px);
+  border-radius: 13px;
+  background: linear-gradient(112deg, #153c30, #2c5845);
+  color: #fffefa;
+}
+.ticket-reception-heading h2 { margin: 3px 0; font-size: clamp(17px, 4vw, 24px); overflow-wrap: anywhere; }
+.ticket-reception-heading small { color: #dce9da; }
+.activity-operations-panel .ticket-reception-refresh {
+  flex-shrink: 0;
+  color: #fffefa;
+  background: #ffffff18;
+  border-color: #ffffff60;
+}
+.ticket-reception-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-inline: 11px;
+  border: 1px solid #bfcfc2;
+  border-radius: 9px;
+  background: #fff;
+}
+.ticket-reception-search > svg { flex-shrink: 0; }
+.activity-operations-panel .ticket-reception-search > input {
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #203c30;
+  font-size: 16px;
+}
+.ticket-reception-filters, .ticket-reception-pagination { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-items: center; }
+.ticket-reception-pagination { text-align: center; }
+.activity-operations-panel .ticket-reception-filters > button { gap: 4px; padding-inline: 3px; white-space: nowrap; }
+.activity-operations-panel .ticket-reception-primary,
+.activity-operations-panel .ticket-reception-filters > button[aria-pressed='true'] { background: #23533f; border-color: #23533f; color: #fffefa; }
+.ticket-reception-list { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); align-items: start; }
+.ticket-reception-card { display: grid; gap: 10px; }
+.ticket-reception-card > header, .ticket-reception-contact { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ticket-reception-card > header div { min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.ticket-reception-card > header strong { font: 750 21px/1.25 ui-monospace, monospace; letter-spacing: .035em; }
+.ticket-reception-card > header small, .ticket-reception-context { color: #51665a; }
+.ticket-reception-card > header > span {
+  flex: none;
+  max-width: 48%;
+  overflow-wrap: anywhere;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: #e7efe8;
+  color: #224a38;
+  font-size: 12px;
+  font-weight: 750;
+}
+.ticket-reception-card > header > .is-waiting { background: #f5ecd2; color: #6b4c1e; }
+.ticket-reception-context { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: center; overflow-wrap: anywhere; font-size: 12px; }
+.ticket-reception-contact { flex-wrap: wrap; }
+.ticket-reception-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.ticket-reception-form label, .activity-reception-picker label, .ticket-reception-more form label { display: grid; min-width: 0; gap: 4px; }
+.ticket-reception-form select, .ticket-reception-form input, .activity-reception-picker select, .ticket-reception-more form input, .ticket-reception-more form select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid #b6c8bb;
+  border-radius: 8px;
+  background: #fff;
+  color: #203c30;
+  font: inherit;
+  font-size: 16px;
+}
+.ticket-reception-print { display: flex; }
+.ticket-reception-reservation, .ticket-reception-urgent, .ticket-reception-form > .activity-inline-empty { grid-column: 1 / -1; }
+.ticket-reception-urgent { margin: 0; color: #75501a; }
+.ticket-reception-more { border-top: 1px solid #dfE5db; }
+.ticket-reception-more > summary, .ticket-reception-finance > summary, .ticket-reception-reservation > summary {
+  display: flex; min-height: 44px; justify-content: space-between; align-items: center; cursor: pointer; font-weight: 700;
+}
+.ticket-reception-more[open] > summary svg, .ticket-reception-finance[open] > summary svg { transform: rotate(180deg); }
+.ticket-reception-more-body, .ticket-reception-more form { display: grid; gap: 8px; }
+.ticket-reception-more-body { padding-top: 5px; overflow-wrap: anywhere; }
+.ticket-reception-more-body p { margin: 0; }
+.ticket-reception-more details { padding: 8px; border: 1px solid #dce4da; border-radius: 8px; }
+.ticket-reception-more details > summary { cursor: pointer; min-height: 30px; }
+.ticket-reception-message { margin: 0; padding: 8px 11px; border-radius: 8px; background: #e7f1e8; color: #234b37; }
+.ticket-reception-message.is-error { background: #f9eee1; color: #743f1c; }

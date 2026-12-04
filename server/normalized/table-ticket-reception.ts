@@ -7,6 +7,9 @@ import type {ScopedTransaction} from './transaction-runner.js'
 
 export async function ticketReception(tx:ScopedTransaction,activityPublicId:string) {
   const scope=[tx.scope.tenantId,tx.scope.storeId,activityPublicId]
+  const activity=(await tx.query<{title:string;startsAt:Date}>(`
+    SELECT title, starts_at AS "startsAt" FROM mbox.community_activities
+    WHERE tenant_id=$1 AND store_id=$2 AND public_id=$3`,scope)).rows[0] ?? null
   const orders=(await tx.query(`
     SELECT payment.id AS "paymentId",r.public_id AS "orderId",r.status AS "registrationStatus",
       (SELECT v.public_id FROM mbox.community_activity_registration_contact_versions v
@@ -43,7 +46,7 @@ export async function ticketReception(tx:ScopedTransaction,activityPublicId:stri
     WHERE k.tenant_id=$1 AND k.store_id=$2 AND (a.public_id=$3 OR effective.public_id=$3) ORDER BY k.paid_at DESC,k.registration_id,k.ordinal`,scope)).rows
   const tables=(await tx.query(`SELECT id,display_name AS name,area_id AS "areaId" FROM mbox.tables
     WHERE tenant_id=$1 AND store_id=$2 AND status='available' ORDER BY code`,scope.slice(0,2))).rows
-  return {orders,tables,shows:(await publicTableTickets(tx)).map(({id,activityPublicId,title,areaId,priceMinor,startsAt})=>({id,activityPublicId,title,areaId,priceMinor,startsAt}))}
+  return {activity,orders,tables,shows:(await publicTableTickets(tx)).map(({id,activityPublicId,title,areaId,priceMinor,startsAt})=>({id,activityPublicId,title,areaId,priceMinor,startsAt}))}
 }
 
 export async function assignTicketTable(tx:ScopedTransaction,id:string,tableId:string,employee:string,reservationPublicId:string|null) {

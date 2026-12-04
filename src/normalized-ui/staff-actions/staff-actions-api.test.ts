@@ -350,6 +350,21 @@ describe('StaffActionsApi', () => {
     expect(new Headers(send.mock.calls[2]![1]!.headers).get('idempotency-key')).toBe('manual-same-operation')
   })
 
+  it('accepts confirmed barcode receipts only for the matching root payment and status', async () => {
+    const action = { paymentId:'batch', paymentPublicId:'BATCH-RECEIPT', payableKind:'order_batch', orderPublicId:null,
+      status:'resolved', terminalPaymentStatus:'succeeded', presentation:'barcode', expiresAt:'2026-12-03T12:00:00Z', payload:null }
+    const data = { id:action.paymentId, publicId:action.paymentPublicId, status:'succeeded', providerAction:action }
+    const send = vi.fn<typeof fetch>()
+    const api = new StaffActionsApi({fetch:send})
+    const input = {orderId:'order', provider:'postar' as const, method:'auth_code' as const, customerAuthCode:'250000000000000000'}
+    send.mockResolvedValueOnce(Response.json({data}))
+    await expect(api.createOnlinePayment(input)).resolves.toEqual(action)
+    for (const different of [{id:'other'}, {publicId:'other'}, {status:'pending'}]) {
+      send.mockResolvedValueOnce(Response.json({data:{...data, ...different}}))
+      await expect(api.createOnlinePayment(input)).rejects.toThrow('回执不匹配')
+    }
+  })
+
   it('starts exactly the staff-selected payment path for the assisted order', async () => {
     const providerAction = {
       paymentId: '11111111-1111-4111-8111-111111111111',

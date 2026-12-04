@@ -251,6 +251,18 @@ export class PaymentRepository {
 
   constructor(private readonly transaction: ScopedTransaction) {}
 
+  async readStaffBarcodeReceipt(paymentId: string, employeeId: string, requestKey: string): Promise<Payment | null> {
+    const result = await this.transaction.query<PaymentRow>(`
+      SELECT ${paymentColumns()} FROM mbox.payments
+      WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND method='auth_code' AND provider='postar'
+        AND EXISTS (SELECT 1 FROM mbox.payment_provider_actions action
+          WHERE (action.tenant_id,action.store_id,action.payment_id)=(payments.tenant_id,payments.store_id,payments.id)
+            AND action.initiated_by_type='employee' AND action.initiated_by_ref=$4
+            AND action.presentation='barcode' AND action.request_idempotency_key=$5)
+    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, paymentId, employeeId, requestKey])
+    return result.rows[0] ? mapPayment(result.rows[0]) : null
+  }
+
   private async hasVerifiedReceipt(paymentId: string): Promise<boolean> {
     const result = await this.transaction.query(`SELECT 1 FROM mbox.payments payment
       WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND ${verifiedCaptureSql}`,

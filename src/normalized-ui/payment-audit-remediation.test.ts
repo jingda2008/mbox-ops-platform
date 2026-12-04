@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { staffPaymentResult } from './staff-actions/staff-payment-status'
 import { StaffActionsApi } from './staff-actions/staff-actions-api'
 
 // Execute the real handlers with persistent hook slots; no channel or production calls.
@@ -19,7 +20,9 @@ function mount(seed: unknown[]) {
         useEffect() {}, useCallback: (fn: unknown) => fn,
       }
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
+      if (name.includes('use-table-barcode')) return { useTableBarcode: () => ({ attempt:null, storageError:false }) }
       if (name.includes('ConfirmationDialog')) return { useConfirmationDialog: () => ({ confirmAction: async () => true }) }
+      if (name.includes('staff-payment-status')) return { staffPaymentResult }
       if (name.includes('table-payment-model')) return { shortPaymentOrderLabel: (id: string) => id }
       return new Proxy({}, { get: (_, key) => String(key) })
     },
@@ -35,7 +38,7 @@ describe('payment audit remediation', () => {
   it('keeps a new QR with its order, exposes release immediately, and ignores a query returning after switching orders', async () => {
     const access = { canInitiatePayment: true, canQueryOnlinePayment: true, onlinePaymentProvider: 'simulation', manualCollection: { canRecordCash: true } }
     const orders = ['A', 'B'].map(id => ({ id, publicId: id, outstandingAmountMinor: 1000, currency: 'CNY', unresolvedOnlinePaymentId: null, paymentStatus: 'unpaid' }))
-    const render = mount([access, orders, 'A', ['A'], '', null, 'pending', false, false, false, false, null, 0])
+    const render = mount([access, orders, 'A', ['A'], '', null, null, 'pending', false, false, false, false, null, 0])
     let completeCreate!: (value: unknown) => void, completeQuery!: (value: string) => void
     const props = { api: { createOnlinePayment: () => new Promise(resolve => { completeCreate = resolve }), queryOnlinePayment: () => new Promise(resolve => { completeQuery = resolve }) }, table: { code: 'W01', activeSession: { id: 'isolated' } }, onClose() {}, onUpdated() {} }
     let nodes = elements(render(props))
@@ -46,15 +49,16 @@ describe('payment audit remediation', () => {
     switchDuringWrite.props!.onClick() // stale event must also be guarded, not only CSS-disabled.
     completeCreate({ paymentId: 'payment-A', presentation: 'qr', status: 'pending', payload: { qrCodeUrl: 'isolated-qr-A' } })
     await settle(); nodes = elements(render(props))
-    expect(text(nodes.find(node => node.props?.className === 'staff-payment-summary'))).toMatch(/已选\s+1\s+单/)
+    expect(text(nodes.find(node => node.props?.className === 'table-tender-adjust'))).toMatch(/已选\s+1\s+笔订单/)
     expect(nodes.find(node => typeof node.type === 'function' && (node.type as {name:string}).name==='PaymentButtons')!.props!.busy).toBe(false)
+    expect(nodes.some(node => node.props?.value === 'isolated-qr-A')).toBe(true)
     nodes.find(node => node.type === 'button' && node.props?.className === 'staff-payment-query')!.props!.onClick()
     nodes = elements(render(props))
     const switchDuringQuery = nodes.find(node => node.type === 'button' && text(node).includes('B '))!
     expect(switchDuringQuery.props!.disabled).toBe(false)
     switchDuringQuery.props!.onClick()
     completeQuery('succeeded'); await settle(); nodes = elements(render(props))
-    expect(text(nodes.find(node => node.props?.className === 'staff-payment-summary'))).toMatch(/已选\s+2\s+单/)
+    expect(text(nodes.find(node => node.props?.className === 'table-tender-adjust'))).toMatch(/已选\s+2\s+笔订单/)
     expect(nodes.some(node => node.props?.value === 'isolated-qr-A')).toBe(false)
     expect(text(nodes)).not.toContain('支付成功，订单余额已刷新')
   })

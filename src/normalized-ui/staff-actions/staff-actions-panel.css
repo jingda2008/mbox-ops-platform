@@ -616,17 +616,6 @@
 .staff-order-sheet .menu-cart-drawer-footer > .menu-submit-button:hover:not(:disabled) { background: #06ad56; }
 .staff-order-sheet .menu-cart-drawer-footer > .menu-submit-button:active:not(:disabled) { background: #06ad56; box-shadow: none; transform: none; }
 .staff-order-error { margin: 0; color: #a32d35; font-size: 13px; }
-.staff-table-payment-sheet { display: flex; flex-direction: column; }
-.staff-table-payment-sheet > .staff-order-payment-note { margin: 0; padding: 9px 12px; border-bottom: 1px solid #d8dcd5; color: #626a63; background: #f8f7f2; font-size: 12px; line-height: 1.55; }
-.staff-table-payment-sheet > .staff-order-error { margin: 0; padding: 9px 12px; border-bottom: 1px solid #e6c8c9; background: #fff2f2; }
-.staff-table-payment-sheet > .staff-order-loading { min-height: 160px; margin: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: #626a63; }
-.staff-payment-order-list { flex: 0 0 auto; max-height: 190px; padding: 10px 12px; overflow-y: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; border-bottom: 1px solid #d8dcd5; background: #fff; }
-.staff-payment-order-list button { min-width: 0; min-height: 62px !important; padding: 9px 10px; border-radius: 7px; background: #fff; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
-.staff-payment-order-list button.is-active { border-color: #267356; background: #edf7f2; box-shadow: inset 0 0 0 1px #267356; }
-.staff-payment-order-list button span { min-width: 0; display: grid; gap: 3px; }
-.staff-payment-order-list button strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.staff-payment-order-list button small { color: #687068; font-size: 12px; line-height: 1.25; }
-.staff-payment-order-list button b { flex: 0 0 auto; font-size: 17px; }
 .staff-payment-choice { min-height: 0; padding: 22px 16px max(18px, env(safe-area-inset-bottom)); overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; background: #f5f6f2; }
 .staff-payment-summary { width: min(100%, 540px); padding: 14px; border: 1px solid #c9cec7; border-radius: 7px; background: #fff; display: grid; gap: 3px; }
 .staff-payment-summary small, .staff-payment-summary span, .staff-payment-choice > p { color: #687068; }
@@ -736,7 +725,6 @@
   .staff-gift-boundary { grid-template-columns: 1fr; gap: 2px; }
   .staff-order-sheet > footer label { grid-template-columns: 1fr; gap: 4px; }
   .staff-order-submit-row { grid-template-columns: minmax(0, .8fr) minmax(180px, 1.2fr); }
-  .staff-payment-order-list { grid-template-columns: 1fr; max-height: 154px; }
   .staff-payment-methods { grid-template-columns: 1fr; }
   .staff-observation-classification { grid-template-columns: 1fr; }
   .staff-observation-sheet { max-height: 96dvh; }
@@ -748,8 +736,6 @@
 .staff-table-tile.is-financial-refunded, .staff-table-tile.is-financial-cancelled { border-color: #8b9891; background: #edf1ee; }
 .staff-table-tile.is-financial-partially_refunded { border-color: #4c956f; background: #eef5ef; }
 
-.staff-payment-pinned-total { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px; background: #fff; border-bottom: 2px solid #07c160; }
-.staff-payment-pinned-total strong { font-size: 20px; overflow-wrap: anywhere; }
 
 .staff-fulfillment-field { display: grid; gap: 5px; min-width: 0; }
 .staff-fulfillment-field input { min-width: 44px; min-height: 44px; max-width: 100%; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--staff-line); border-radius: 6px; font: inherit; }

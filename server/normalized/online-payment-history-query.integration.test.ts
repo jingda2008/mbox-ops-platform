@@ -54,7 +54,7 @@ const meta=(f:Fx,employeeId=f.cashier)=>({scope:f.scope,actor:{type:'employee' a
   const manual=(f:Fx,phase='fixture',provider='cash')=>post(f,'/payments/manual',{orderId:f.order,provider,method:provider==='cash'?'cash':provider==='physical_pos'?'card':'manual',...(provider==='cash'?{}:{receiptReference:randomUUID()}),...(provider==='external_manual'?{externalMethodCode:'bank_transfer',collectionNote:'独立验收银行回执'}:{})},phase)
   async function unusedView(f:Fx){const effective=await permissions(f);return (await new PostgresCashierWorkbenchQuery(runner).get({scope:f.scope,employeeId:f.cashier,businessDate:f.date,capabilities:effective.filter(r=>r.allowed).map(r=>r.code),query:f.order,limit:20})).orders.find(r=>r.id===f.order)!}
   async function revoke(f:Fx,code:string){await pool.query(`DELETE FROM mbox.role_permission_assignments assignment USING mbox.staff_permission_definitions permission WHERE assignment.permission_id=permission.id AND assignment.tenant_id=permission.tenant_id AND assignment.store_id=permission.store_id AND assignment.role_id=$1 AND permission.code=$2`,[f.role,code]);expect((await permissions(f)).find(r=>r.code===code)?.allowed).toBe(false)}
-  async function fresh(withSecondAttempt=false,singlePayment=false):Promise<Fx>{
+  async function openOrders():Promise<Fx>{
     const scope={tenantId:randomUUID(),storeId:randomUUID()},area=randomUUID(),product=randomUUID(),inventory=randomUUID(),recipe=randomUUID()
     const f:Fx={scope,cashier:randomUUID(),requester:randomUUID(),role:randomUUID(),date:'',table:randomUUID(),session:randomUUID(),order:'',item:'',orders:[],items:[]}
     await pool.query("INSERT INTO mbox.tenants(id,code,name) VALUES($1,$2,'independent batch query synthetic')",[scope.tenantId,scope.tenantId])
@@ -90,6 +90,12 @@ const meta=(f:Fx,employeeId=f.cashier)=>({scope:f.scope,actor:{type:'employee' a
       await new PaymentFulfillmentRepository(tx).prepareSubmittedOrder(submitted,{priorityByOrderItemId:new Map(submitted.items.map(item=>[item.id,100])),dueAtByOrderItemId:new Map(submitted.items.map(item=>[item.id,null]))})
     })
     f.order=f.orders[0]!;f.item=f.items[0]!
+    return f
+  }
+
+  async function fresh(withSecondAttempt=false,singlePayment=false):Promise<Fx>{
+    const f=await openOrders()
+    const {scope}=f
     const paid=await post(f,'/payments/manual',{orderId:f.order,orderIds:f.orders,provider:'cash',method:'cash'});expect(paid.statusCode,paid.body).toBe(201)
     for(let i=0;i<2;i++){
       const refund=(await money.requestRefund({...meta(f,f.requester),paymentId:paid.json().data.id,publicId:randomUUID(),purpose:'price_adjustment',reason:'独立夹具原始普通调价退款',allocations:[{orderItemId:f.items[i]!,amountMinor:2000}]})).value
@@ -152,6 +158,67 @@ const meta=(f:Fx,employeeId=f.cashier)=>({scope:f.scope,actor:{type:'employee' a
     return new OnlinePaymentService(runner,'independent-query-ephemeral-fixture-secret',config,adapter,new VerifiedProviderObservationService(runner))
   }
   const query=(f:Fx,online:OnlinePaymentService,phase:string,key=randomUUID())=>post(f,`/payments/${f.pending!.id}/provider-query`,{},phase,key,online)
+  it.each(['callback-first', 'sync-first', 'unknown', 'partial'] as const)('returns the bound staff barcode receipt with %s', async ordering => {
+    const f = await openOrders()
+    const key = randomUUID()
+    const publicId = randomUUID().replaceAll('-', '')
+    const providerId = `SYN${publicId}`
+    const amountMinor = ordering === 'partial' ? 2000 : 8000
+    const payload = { publicId, orderId: f.order, orderIds: f.orders, amountMinor, provider: 'postar', method: 'auth_code', customerAuthCode: '200000000000000001' }
+    const at = new Date(Date.now() + 8 * 3600000).toISOString().replace(/[-:T]/g, '').slice(0,14)
+    const fields = { AGET_ID:config.agencyId, CUST_ID:config.merchantId, THREE_ORDER_NO:publicId, ORDER_NO:providerId,
+      TXAMT:String(amountMinor), ORDER_TIME:at, NOTIFY_TYPE:'00', ORDER_STATUS:'1', PAY_CHANNEL:'2' }
+    const sign = privateEncrypt({key:privateKey, padding:constants.RSA_PKCS1_PADDING}, Buffer.from(hashPostarPayload(fields))).toString('base64')
+    const callback = () => post(f, '/payments/providers/postar/callback', {...fields, sign})
+    let calls = 0
+    const unused = async (): Promise<never> => { throw new Error('unexpected provider operation') }
+    const payments = new OnlinePaymentService(runner, 'staff-barcode-local-fixture-secret', config, {
+      createPayment: async input => {
+        calls++
+        if (ordering === 'callback-first' || ordering === 'partial') {
+          const receipt = await callback()
+          expect(receipt.statusCode, receipt.body).toBe(200)
+        }
+        if (ordering === 'unknown') throw new Error('synthetic transport timeout')
+        return {paymentIntentId:publicId, providerTransactionId:providerId, status:'processing', amount:input.amount,
+          currency:input.currency, merchantId:config.merchantId, occurredAt:new Date().toISOString(),
+          paymentPayload:{presentation:'barcode', providerState:'accepted'}}
+      },
+      queryPayment:unused, closePayment:unused, queryRefund:unused, requestRefund:unused,
+    })
+    const submit = () => post(f, '/payments', payload, 'fixture', key, payments)
+    const first = await submit()
+    expect(first.statusCode, first.body).toBe(201)
+    const {id, providerAction} = first.json().data
+    expect(providerAction).toMatchObject({paymentId:id, status:ordering === 'callback-first' || ordering === 'partial' ? 'resolved' : ordering === 'sync-first' ? 'pending' : 'unknown'})
+    if (ordering === 'callback-first' || ordering === 'partial') expect(first.json().data).toMatchObject({status:'succeeded', providerAction:{terminalPaymentStatus:'succeeded', payload:null}})
+    else expect((await snapshot(f)).ledger).toHaveLength(0)
+    const lookup = () => payments.lookupStaffBarcode(f.scope, f.session, f.cashier, key, publicId)
+    expect(await lookup()).toMatchObject({id, publicId, amountMinor, currency:'CNY'})
+    expect(await payments.lookupStaffBarcode(f.scope, randomUUID(), f.cashier, key, publicId)).toBeNull()
+    expect(await payments.lookupStaffBarcode(f.scope, f.session, f.requester, key, publicId)).toBeNull()
+    expect(await payments.lookupStaffBarcode(f.scope, f.session, f.cashier, randomUUID(), publicId)).toBeNull()
+    expect(await payments.recoverStaffBarcodeReceipt(f.scope, id, f.requester, key)).toBeNull()
+    expect(await payments.recoverStaffBarcodeReceipt(f.scope, id, f.cashier, randomUUID())).toBeNull()
+    if (ordering !== 'unknown') {
+      const receipt = await callback()
+      expect(receipt.statusCode, receipt.body).toBe(200)
+    }
+    const replay = await submit()
+    expect(replay.statusCode, replay.body).toBe(200)
+    expect(replay.json()).toMatchObject({data:{id, providerAction:{status:ordering==='unknown'?'unknown':'resolved'}},meta:{replayed:true}})
+    const {ledger, facts} = await snapshot(f)
+    if (ordering === 'unknown') {
+      expect(ledger).toHaveLength(0)
+      expect(facts.every(row => row.due === '4000')).toBe(true)
+    } else {
+      expect(ledger).toEqual([expect.objectContaining({payment_id:id, amount_minor:String(amountMinor), entry_type:'payment'})])
+      expect(facts.reduce((sum, row) => sum + Number(row.due), 0)).toBe(8000 - amountMinor)
+      expect(await lookup()).toMatchObject({id, status:'succeeded', amountMinor})
+    }
+    expect(calls).toBe(1)
+  })
+
   it('BQ01 local-closed original batch remains queryable for a trusted late success',async()=>{
     const f=await fresh(),calls:unknown[]=[],online=onlineFor(f,'success',calls)
     const closed=await closeLocal(f,'BQ01:local-close');expect(closed.statusCode,closed.body).toBe(201);expect(closed.json().data.status).toBe('closed')

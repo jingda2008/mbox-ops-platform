@@ -1,3 +1,5 @@
+import type { BarcodeReceipt, TableBarcodeAttempt } from './table-barcode-recovery'
+import { isTerminalStatus } from './staff-payment-status'
 import {ParticipantMovementRecovery,type ParticipantMovementInput,type MovementRecoverySummary} from './participant-movement-recovery'
 import type {ParticipantMovementHistory} from '../../shared/participant-movement-history'
 import {parseInstant} from '../../shared/instant-time'
@@ -99,6 +101,7 @@ export interface StaffTablePaymentOrder {
   hasOnlinePaymentInProgress: boolean
   /** A presented online attempt that staff may query and safely close before changing collection method. */
   unresolvedOnlinePaymentId: string | null
+  unresolvedPayment?: Omit<BarcodeReceipt, "status">
 }
 
 export interface AssistedOrderCatalogProduct {
@@ -402,6 +405,7 @@ export interface StaffActionsApiPort {
     giftReason?: string
     settlementMode: 'immediate_payment' | 'table_tab'
   }>): Promise<AssistedOrderResult>
+  lookupBarcodeReceipt?(attempt: TableBarcodeAttempt, signal?: AbortSignal): Promise<BarcodeReceipt | null>
   createOnlinePayment(input: Readonly<{
     orderId: string
     orderIds?:string[]
@@ -409,6 +413,7 @@ export interface StaffActionsApiPort {
     provider: 'postar' | 'simulation'
     method: 'native_qr' | 'auth_code'
     customerAuthCode?: string
+    barcodeAttempt?: TableBarcodeAttempt
   }>): Promise<OnlinePaymentAction>
   recordManualPayment(input: Readonly<{
     orderId: string
@@ -1110,6 +1115,22 @@ export class StaffActionsApi implements StaffActionsApiPort {
     })
   }
 
+  async lookupBarcodeReceipt(attempt: TableBarcodeAttempt, signal?: AbortSignal): Promise<BarcodeReceipt | null> {
+    const query = new URLSearchParams({sessionId:attempt.sessionId, publicId:attempt.publicId})
+    const response = await this.request('/api/payments/staff-barcode-receipt?' + query, {
+      method:'GET', signal, headers:{'idempotency-key':attempt.key},
+    })
+    const body = await readJson(response)
+    if (isObject(body) && body.data === null) return null
+    const row = isObject(body) ? body.data : null
+    if (!isObject(row) || typeof row.id !== 'string' || typeof row.publicId !== 'string' ||
+      row.amountMinor !== attempt.amountMinor || row.currency !== attempt.currency ||
+      !(row.status === 'pending' || row.status === 'created' || isTerminalStatus(row.status))) {
+      throw new StaffActionsApiError('原付款回执不匹配，请核对原单', 'INVALID_PAYMENT_RESPONSE', response.status)
+    }
+    return {id:row.id, publicId:row.publicId, amountMinor:attempt.amountMinor, currency:attempt.currency, status:row.status}
+  }
+
   async createOnlinePayment(input: Readonly<{
     orderId: string
     orderIds?:string[]
@@ -1117,16 +1138,18 @@ export class StaffActionsApi implements StaffActionsApiPort {
     provider: 'postar' | 'simulation'
     method: 'native_qr' | 'auth_code'
     customerAuthCode?: string
+    barcodeAttempt?: TableBarcodeAttempt
   }>): Promise<OnlinePaymentAction> {
     const headers = new Headers({
       accept: 'application/json',
       'content-type': 'application/json',
-      'idempotency-key': `staff-payment-${this.createIdempotencyKey()}`,
+      'idempotency-key': input.barcodeAttempt?.key ?? `staff-payment-${this.createIdempotencyKey()}`,
     })
     const response = await this.request('/api/payments', {
       method: 'POST',
       headers,
       body: JSON.stringify({
+        ...(input.barcodeAttempt ? {publicId:input.barcodeAttempt.publicId} : {}),
         orderId: input.orderId,
         ...(input.orderIds?{orderIds:input.orderIds}:{}),
         ...(input.amountMinor===undefined?{}:{amountMinor:input.amountMinor}),
@@ -1139,7 +1162,22 @@ export class StaffActionsApi implements StaffActionsApiPort {
     if (!isObject(body) || !isObject(body.data) || !isOnlinePaymentAction(body.data.providerAction)) {
       throw new StaffActionsApiError('支付结果无法识别，请到收银页面核对', 'INVALID_PAYMENT_RESPONSE', response.status)
     }
-    return body.data.providerAction
+    const action = body.data.providerAction
+    if (input.barcodeAttempt) {
+      const a=input.barcodeAttempt
+      const binding=isObject(body.meta) ? body.meta.requestBinding : null
+      if (!isObject(binding) || binding.protocol!==1 || binding.idempotencyKey!==a.key || binding.employeeId!==a.employeeId
+        || binding.requestedPublicId!==a.publicId || binding.paymentId!==action.paymentId || binding.paymentPublicId!==action.paymentPublicId
+        || binding.method!=='auth_code' || binding.provider!==a.provider || binding.amountMinor!==a.amountMinor
+        || JSON.stringify(binding.orderIds)!==JSON.stringify(a.orderIds)) {
+        throw new StaffActionsApiError('请查询原付款回执', 'INVALID_PAYMENT_RESPONSE', response.status)
+      }
+    }
+    if (action.status === 'resolved' && (body.data.id !== action.paymentId || body.data.publicId !== action.paymentPublicId
+      || body.data.status !== action.terminalPaymentStatus)) {
+      throw new StaffActionsApiError('原付款回执不匹配，请到收银页面核对', 'INVALID_PAYMENT_RESPONSE', response.status)
+    }
+    return action
   }
 
   async recordManualPayment(input: Readonly<{
@@ -1211,8 +1249,8 @@ export class StaffActionsApi implements StaffActionsApiPort {
       `/api/payments/${encodeURIComponent(paymentId)}/status`,
       signal,
     )
-    if (body.status !== 'pending' && body.status !== 'succeeded'
-      && body.status !== 'failed' && body.status !== 'closed') {
+    if (body.id !== paymentId || (body.status !== 'pending' && body.status !== 'succeeded'
+      && body.status !== 'failed' && body.status !== 'closed')) {
       throw new StaffActionsApiError('支付状态无法识别，请到收银页面核对', 'INVALID_PAYMENT_STATUS_RESPONSE', null)
     }
     return body.status
@@ -1622,6 +1660,11 @@ function tablePaymentOrder(value: unknown): StaffTablePaymentOrder {
     paymentStatus: value.paymentStatus,
     outstandingAmountMinor: value.outstandingAmountMinor,
     hasOnlinePaymentInProgress: value.hasOnlinePaymentInProgress,
+    ...(isObject(value.unresolvedPayment) && typeof value.unresolvedPayment.id === 'string' &&
+      value.unresolvedPayment.id === value.unresolvedOnlinePaymentId && typeof value.unresolvedPayment.publicId === 'string' &&
+      typeof value.unresolvedPayment.amountMinor === 'number' && typeof value.unresolvedPayment.currency === 'string'
+      ? {unresolvedPayment:{id:value.unresolvedPayment.id, publicId:value.unresolvedPayment.publicId,
+        amountMinor:value.unresolvedPayment.amountMinor, currency:value.unresolvedPayment.currency}} : {}),
     unresolvedOnlinePaymentId: value.unresolvedOnlinePaymentId,
   }
 }
@@ -1682,7 +1725,8 @@ function isOnlinePaymentAction(value: unknown): value is OnlinePaymentAction {
     && typeof value.paymentId === 'string'
     && typeof value.paymentPublicId === 'string'
     && (typeof value.orderPublicId === 'string' || value.payableKind === 'order_batch' && value.orderPublicId === null)
-    && (value.status === 'pending' || value.status === 'unknown' || value.status === 'failed')
+    && (value.status === 'pending' || value.status === 'unknown' || value.status === 'failed'
+      || value.status === 'resolved' && isTerminalStatus(value.terminalPaymentStatus) && value.payload === null)
     && (value.presentation === 'jsapi' || value.presentation === 'qr' || value.presentation === 'barcode')
     && typeof value.expiresAt === 'string'
     && (value.payload === null || isObject(value.payload))

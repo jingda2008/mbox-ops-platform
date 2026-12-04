@@ -6,6 +6,18 @@ function bootstrap(permissions: string[], codes: string[]) {
   return { staff: { id: 'operator' }, access: { permissions }, navigation: codes.map(code => ({ code })) } as StaffBootstrapView
 }
 describe('shared staff todo queue', () => {
+  it('opens the original collection order only for a role with cashier navigation', () => {
+    const data = { tasks: [{ id: 'task', tableCode: 'VIP1', title: '请店员收款',
+      assignedEmployeeId: null, collectionOrder: { id: 'original', publicId: 'ORD-123' } }] }
+    const item = (codes: string[]) => staffTodoSources(bootstrap(['service.execute'], codes))[0]!.map(data)[0]!
+    const cashier = item(['tasks','payments'])
+    const link = new URL(cashier.route, 'https://example.test')
+    expect(cashier.next).toBe('查看原单收款')
+    expect(link.pathname).toBe('/staff/payments')
+    expect(link.searchParams.get('orderId')).toBe('original')
+    expect(link.searchParams.get('query')).toBe('ORD-123')
+    expect(item(['tasks']).route).toMatch(/^\/staff\/tasks\?/)
+  })
   it('does not request unrelated modules or turn a read-only hardware role into a print reader', () => {
     expect(staffTodoSources(bootstrap(['hardware.view'], ['devices']))).toEqual([])
     expect(staffTodoSources(bootstrap(['service.execute'], ['tasks'])).map(source => source.id)).toEqual(['service'])

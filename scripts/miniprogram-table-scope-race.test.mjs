@@ -802,6 +802,32 @@ test('Account clears an unscoped legacy pending-payment record before showing a 
   await load
 })
 
+test('微信桌账保留未决原单，旧读回不能清除同一原单的新收款尝试', async () => {
+  const session = { tableCode: 'A01', tableToken: 'token', cartScope: 'active' }
+  const pending = { orderPublicId: 'original', retryIdempotencyKey: 'first', tableScope: 'cache.' + scope(session) }
+  const state = { session, storage: new Map([[PENDING_PAYMENT_KEY, pending]]), orderReads: [] }
+  const page = await loadAccountPage(state)
+  page.onLoad()
+  const original = { publicId: 'original', status: 'submitted', paymentAccess: 'not_required',
+    totalAmountMinor: 9800, payableAmountMinor: 0, items: [] }
+  for (const status of [{ paymentStatus: 'pending' }, { paymentStatus: 'unpaid' }, { paymentStatus: 'paid', settlementReviewRequired: true }]) {
+    state.orderReads.push({ promise: Promise.resolve([{ ...original, ...status }]) })
+    await page.loadData()
+    assert.equal(state.storage.get(PENDING_PAYMENT_KEY), pending)
+  }
+  const delayed = deferred()
+  state.orderReads.push(delayed)
+  const read = page.loadData()
+  const newer = { ...pending, retryIdempotencyKey: 'second' }
+  state.storage.set(PENDING_PAYMENT_KEY, newer)
+  delayed.resolve([{ ...original, paymentStatus: 'paid' }])
+  await read
+  assert.equal(state.storage.get(PENDING_PAYMENT_KEY), newer)
+  state.orderReads.push({ promise: Promise.resolve([{ ...original, status: 'cancelled', paymentStatus: 'unpaid' }]) })
+  await page.loadData()
+  assert.equal(state.storage.has(PENDING_PAYMENT_KEY), false)
+})
+
 test('Account permits an explicit batch payment for a current-table unpaid order', async () => {
   const state = {
     session: { tableCode: 'VIP1', tableToken: 'fixed-token', cartScope: 'cart-scope-for-turn-b-000000002' },

@@ -1,5 +1,5 @@
 import {beijingDateTimeIso,beijingDateTimeInput} from './membership-workflow'
-import {TableTicketReception} from './TableTicketReception'
+import {TableTicketReception,type TicketContact} from './TableTicketReception'
 import {TableTicketOffers} from './TableTicketOffers'
 import {ActivityRefundReviewActions} from './ActivityRefundReviewActions'
 import type {ActivityPackageChoiceGroup} from '../shared/activity-service'
@@ -111,23 +111,26 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
     const query = new URLSearchParams(window.location.search)
     return { activity: query.get('activity'), registration: query.get('registration'), reception: query.get('ticketReception') === '1' }
   })
+  const canReceiveTickets=canManage || auth.permissions.includes('community.activity.verify')
+  const receptionMode = !ticketCatalog && scanTarget.reception
+  const receptionActivity = scanTarget.activity ?? ''
+  const [choosingShow, setChoosingShow] = useState(!scanTarget.activity)
   const [ticketInbox,setTicketInbox]=useState<{activityId:string;title:string;waiting:number}[]>([])
   const [reviewInbox,setReviewInbox]=useState<{activityId:string;title:string}[]>([])
   useEffect(()=>{
-    if(!canPublish)return
+    if(!canPublish || receptionMode)return
     let active=true
     const read=()=>api.getEndpoint<{data:typeof reviewInbox}>('/api/staff/activity-operations/ticket-review-inbox')
       .then(r=>{if(active && Array.isArray(r.data))setReviewInbox(r.data)}).catch(()=>{})
     void read()
     const timer=window.setInterval(()=>void read(),20000)
     return ()=>{active=false;window.clearInterval(timer)}
-  },[api,canPublish])
+  },[api,canPublish,receptionMode])
   const [ticketAreas,setTicketAreas]=useState<{id:string;name:string}[]>([])
   const [areasError,setAreasError]=useState('')
   const [areaRetry,setAreaRetry]=useState(0)
-  const canReceiveTickets=canManage || auth.permissions.includes('community.activity.verify')
   useEffect(()=>{
-    if(!canReceiveTickets)return
+    if(!canReceiveTickets || ticketCatalog || (receptionMode && !choosingShow))return
     let active=true
     const load=async()=>{
       try{const reply=await api.getEndpoint<{data:typeof ticketInbox}>('/api/staff/activity-operations/ticket-reception-inbox')
@@ -137,7 +140,7 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
     void load()
     const timer=window.setInterval(()=>void load(),20000)
     return ()=>{active=false;window.clearInterval(timer)}
-  },[api,canReceiveTickets])
+  },[api,canReceiveTickets,choosingShow,receptionMode,ticketCatalog])
   const [expanded, setExpanded] = useState(ticketCatalog || !!scanTarget.activity || scanTarget.reception)
   const [scanOnly, setScanOnly] = useState(!!scanTarget.registration)
   const listEndpoint='/api/staff/activity-operations'+(ticketCatalog?'?catalog=tickets':'')
@@ -190,7 +193,7 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
   },[revealedContacts])
 
   useEffect(() => {
-    if (!expanded) return
+    if (!expanded || (receptionMode && (!choosingShow || !canReceiveTickets))) return
     let current = true
     setPhase('loading')
     setNotice('')
@@ -204,9 +207,9 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
       setPhase('error')
     })
     return () => { current = false }
-  }, [api, expanded,listEndpoint])
+  }, [api, expanded,listEndpoint,canReceiveTickets,choosingShow,receptionMode])
   useEffect(() => {
-    if (!expanded || !canManage || ticketCatalog) return
+    if (!expanded || !canManage || ticketCatalog || receptionMode) return
     let current = true
     setComponentCatalogState('loading')
     void api.getEndpoint<{ data: unknown }>('/api/staff/activity-operations/component-catalog').then((response) => {
@@ -218,15 +221,15 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
       setComponentCatalogState('error')
     })
     return () => { current = false }
-  }, [api, canManage, expanded,ticketCatalog])
+  }, [api, canManage, expanded,ticketCatalog,receptionMode])
   useEffect(()=>{
-    if(!expanded||!canManage||ticketCatalog)return
+    if(!expanded||!canManage||ticketCatalog||receptionMode)return
     let current=true
     void api.getEndpoint<{data:Array<{id:string;name:string;station:string}>}>('/api/staff/activity-operations/product-catalog')
       .then(response=>{if(current){setProductCatalog(response.data);setProductCatalogError(false)}})
       .catch(()=>{if(current)setProductCatalogError(true)})
     return()=>{current=false}
-  },[api,canManage,expanded,ticketCatalog])
+  },[api,canManage,expanded,ticketCatalog,receptionMode])
 
   async function loadActivities(detailToReload=selected) {
     setPhase('loading'); setNotice('')
@@ -257,8 +260,8 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
   }, [api])
 
   useEffect(() => {
-    if (canView && scanTarget.activity) void loadDetail(scanTarget.activity)
-  }, [loadDetail, canView, scanTarget.activity])
+    if (canView && scanTarget.activity && !receptionMode) void loadDetail(scanTarget.activity)
+  }, [loadDetail, canView, scanTarget.activity, receptionMode])
   if (!canView) return null
 
   async function saveDraft(event: FormEvent) {
@@ -401,9 +404,9 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
       if(new Date(expiresAt).getTime()<=Date.now()) throw new Error('联系方式显示时限已过，请重新查看')
       setContactClock(Date.now())
       setRevealedContacts((contacts)=>({...contacts,[registration.publicId]:{value:contactValue,expiresAt}}))
-      setNotice('联系方式仅在当前页面短暂显示，离开或到期后自动清除。')
-    }catch(error){setNotice(message(error,'联系方式未能安全读取'))}
-    finally{setBusy('')}
+      if (!receptionMode) setNotice('联系方式已显示，60 秒后隐藏')
+    }catch(error){if(generation===detailGeneration.current)setNotice(message(error,'联系方式未能安全读取'))}
+    finally{if(generation===detailGeneration.current)setBusy('')}
   }
 
   function startCreate(ticketOnly=false,copied?:DraftForm) {
@@ -552,12 +555,57 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
     ...current, packages: current.packages.filter((_, currentIndex) => currentIndex !== index),
   })
 
+  function receptionLink(activityId?: string) {
+    return '/staff/customer-experience?' + new URLSearchParams({
+      ticketReception: '1', ...(activityId ? { activity: activityId } : {}),
+    }) + '#work=activities'
+  }
+
+  function renderTicketContact(contact: TicketContact) {
+    const shown = revealedContacts[contact.orderId]
+    if (shown) return <a href={'tel:' + shown.value}>{shown.value}（{Math.max(0, Math.ceil((Date.parse(shown.expiresAt) - contactClock) / 1000))} 秒后隐藏）</a>
+    const version = contact.contactVersionPublicId
+    const status = contact.registrationStatus
+    return <>{contact.maskedPhone} {canRevealContact && version && (status === 'confirmed' || status === 'checked_in') &&
+      <button type="button" disabled={Boolean(busy)} onClick={() => void revealContact({
+        publicId: contact.orderId, contactVersionPublicId: version, status, maskedContact: contact.maskedPhone,
+      })}>查看号码 · 60秒</button>}</>
+  }
+
+  if (receptionMode) {
+    if (!canReceiveTickets) return <p className="activity-operations-notice">当前岗位没有门票接待权限。</p>
+    const options = new Map(ticketInbox.map(item => [item.activityId, item.title + ' · ' + item.waiting + ' 笔待跟进']))
+    for (const item of activities) if (!options.has(item.publicId)) options.set(item.publicId, item.title + ' · ' + dateText(item.startsAt))
+    return <section className="activity-operations-panel activity-reception-workspace" aria-label="门票接待工作台">
+      <nav className="activity-reception-navigation" aria-label="门票工作入口">
+        <button type="button" aria-expanded={choosingShow} onClick={() => setChoosingShow(value => !value)}>{choosingShow && receptionActivity ? '收起场次' : '选择场次'}</button>
+        <a href="/staff/customer-experience#work=activities">活动报名运营</a>
+      </nav>
+      {choosingShow && <div className="activity-reception-picker">
+        <label>接待场次<select value={options.has(receptionActivity) ? receptionActivity : ''}
+          onChange={event => { if (event.target.value) window.location.assign(receptionLink(event.target.value)) }}>
+          <option value="" disabled>{phase === 'loading' ? '正在读取场次' : '选择要接待的场次'}</option>
+          {[...options].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select></label>
+        {phase === 'error' && <button type="button" onClick={() => void loadActivities()}>重新读取场次</button>}
+        {phase === 'ready' && !options.size && <p>暂无可查看的活动场次。</p>}
+      </div>}
+      {notice && <p className="activity-operations-notice" role="status">{notice}</p>}
+      {receptionActivity && <TableTicketReception key={receptionActivity} api={api} activityId={receptionActivity}
+        canPrint={auth.permissions.includes('order.bill.print')} canManage={canManage} renderContact={renderTicketContact}
+        canRefund={auth.permissions.includes('refund.request')} canApproveRefund={canApproveRefund}
+        canCorrect={auth.permissions.includes('loyalty.adjust.manual')} canApproveCorrection={auth.permissions.includes('loyalty.accrual.approve')} />}
+    </section>
+  }
+
   return <section className="activity-operations-panel" aria-label="活动报名运营工作台">
     {reviewInbox.length>0 && <aside aria-label="门票上架待复核">{reviewInbox.map(r=><button key={r.activityId} onClick={()=>{setExpanded(true);void loadDetail(r.activityId)}}>{r.title} · 复核门票上架</button>)}</aside>}
-    {!ticketCatalog && ticketInbox.length>0 && <aside aria-live="polite">{ticketInbox.map(t=><button key={t.activityId} onClick={()=>{setExpanded(true);void loadDetail(t.activityId)}}>{t.title} · {t.waiting} 笔购票待跟进</button>)}</aside>}
+    {!ticketCatalog && ticketInbox.length>0 && <aside className="activity-reception-inbox" aria-label="待跟进接待">{ticketInbox.map(t=>
+      <a className="activity-reception-link" key={t.activityId} href={receptionLink(t.activityId)}>{t.title} · {t.waiting} 笔待跟进</a>)}</aside>}
     <header>
-      <div><strong>{ticketCatalog?'菜单门票上架':'活动报名运营'}</strong>{!ticketCatalog && <small>名单、候补、签到、取消与退款状态集中处理；不在此页面伪造支付结果。</small>}</div>
-      <button type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => {if(value)setRevealedContacts({});return !value})}>{expanded ? '收起' : '打开工作台'}<ChevronDown size={17} /></button>
+      <div><strong>{ticketCatalog?'菜单门票上架':'活动报名运营'}</strong></div>
+      <nav className="activity-panel-actions">{!ticketCatalog && canReceiveTickets && <a className="activity-reception-link" href={receptionLink()}>门票接待</a>}
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => {if(value)setRevealedContacts({});return !value})}>{expanded ? '收起' : '打开工作台'}<ChevronDown size={17} /></button></nav>
     </header>
     {expanded && <>
       {notice && <p className="activity-operations-notice" role="status">{notice}</p>}
@@ -577,14 +625,8 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
           setDetail(current=>current?.activity.publicId===id?{...current,activity:{...current.activity,status:'published'}}:current)
           setDraft(null)
         }} key={detail.activity.publicId} api={api} activityId={detail.activity.publicId} canManage={canManage} canPublish={canPublish} canAssist={canReceiveTickets}/>}
-        {!ticketCatalog && detail.activity.publicId && (canManage || auth.permissions.includes('community.activity.verify')) && <TableTicketReception key={'reception:'+detail.activity.publicId} initiallyOpen={scanTarget.reception} canPrint={auth.permissions.includes('order.bill.print')} api={api} activityId={detail.activity.publicId} renderContact={contact=>{
-          const shown=revealedContacts[contact.orderId]
-          if(shown)return <a href={'tel:'+shown.value}>{shown.value}（{Math.max(0,Math.ceil((Date.parse(shown.expiresAt)-contactClock)/1000))} 秒后隐藏）</a>
-          const version=contact.contactVersionPublicId
-          return <>{contact.maskedPhone} {canRevealContact && version && ['confirmed','checked_in'].includes(contact.registrationStatus) &&
-            <button type="button" disabled={Boolean(busy)} onClick={()=>void revealContact({publicId:contact.orderId,contactVersionPublicId:version,
-              status:contact.registrationStatus==='checked_in'?'checked_in':'confirmed',maskedContact:contact.maskedPhone})}>联系购票人 · 查看60秒</button>}</>
-        }} canRefund={auth.permissions.includes('refund.request')} canManage={canManage} canApproveRefund={canApproveRefund} canCorrect={auth.permissions.includes('loyalty.adjust.manual')} canApproveCorrection={auth.permissions.includes('loyalty.accrual.approve')}/>}
+        {!ticketCatalog && detail.activity.publicId && canReceiveTickets &&
+          <a className="activity-reception-link" href={receptionLink(detail.activity.publicId)}>打开本场门票接待</a>}
         <div className="activity-operations-metrics"><span><strong>{detail.activity.occupiedSeats}</strong>已占名额</span><span><strong>{detail.activity.waitlistedSeats}</strong>候补人数</span><span><strong>{detail.activity.capacity}</strong>人数上限</span></div>
         {detail.activity.pointsReward > 0 && <p className="activity-operations-warning">历史活动配置了未版本化积分奖励，当前不会自动发放或对顾客展示；发布前必须改为0。</p>}
         {draft && canManage && <details className="activity-draft-editor" open={detail.activity.publicId === ''}><summary>{detail.activity.publicId === '' ? '填写活动草稿' : '编辑草稿'}（发布后修改需重新确认）</summary><form onSubmit={(event) => void saveDraft(event)}>
@@ -691,24 +733,18 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
           </fieldset>}
           <button type="submit" disabled={busy === 'draft'}>{busy === 'draft' ? '保存中' : detail.activity.publicId === '' ? createUncertain ? '核对上次建立结果' : draft.ticketRows?.length?'提交本场票档复核':'建立草稿并读回' : '保存草稿并读回'}</button>
         </form></details>}
-        {canManage && detail.activity.publicId !== '' && !['cancelled','completed'].includes(detail.activity.status) && <section aria-label="活动结束处理">
-          {detail.activity.registrationClosedAt?<p>已停止新报名和候补递补；原名单与收退款继续处理。</p>:<button type="button" disabled={!!busy||detail.activity.status==='draft'} onClick={()=>void stopRegistration(detail.activity)}>先停止新报名</button>}
-          <label>活动结束原因<input value={reason} maxLength={500} onChange={event=>setReason(event.target.value)} /></label>
-          <button type="button" disabled={!!busy} onClick={()=>void closeActivity(detail.activity,'completed')}>检查并结束活动</button>
-          <button type="button" disabled={!!busy} onClick={()=>void closeActivity(detail.activity,'cancelled')}>取消活动</button>
-          <p>待报名、待交付和收退款未处理时会说明原因；不会自动退款或删除历史。</p>
-        </section>}
-        {detail.activity.publicId !== '' && <section className="activity-package-status-list"><header><div><strong>套餐状态</strong><small>暂停只影响新购买，已购套餐的价格、入场和菜品承诺不变。</small></div><span>{detail.activity.packages.length} 档</span></header>
-          {detail.activity.packages.length === 0 && <p>本活动没有配置加购套餐。</p>}
+        {detail.activity.publicId !== '' && detail.activity.packages.length > 0 && <section className="activity-package-status-list"><header><div><strong>套餐状态</strong><small>暂停后停止新购买</small></div><span>{detail.activity.packages.length} 档</span></header>
           {detail.activity.packages.map((activityPackage) => <article key={activityPackage.publicId}>
             <div><strong>{activityPackage.name}</strong><small>{packageStatusLabel(activityPackage.status)} · {money(activityPackage.feeAmountMinor)}{activityPackage.maxParticipants?'每份':'加购'} · 每会员限购 {activityPackage.memberPurchaseLimit} 份</small><small>{activityPackage.maxParticipants?`${activityPackage.includesAdmission?`每份最多 ${activityPackage.maxParticipants} 人入场`:'纯加餐，不含入场'} · ${activityPackage.products.length} 项固定菜品`:activityPackage.components.length > 0 ? `库存履约：${activityPackage.components.length} 项物料，报名只暂留，实际交付才出库。` : '纯票务/非实物套餐：不产生库存暂留或扣减。'}</small></div>
             {canManage && ['published','paused'].includes(activityPackage.status) && <button type="button" disabled={busy===`package:${activityPackage.publicId}:${activityPackage.status === 'published' ? 'pause' : 'resume'}`} onClick={() => void setPackageAvailability(detail.activity,activityPackage)}>{activityPackage.status === 'published' ? '暂停套餐' : '恢复套餐'}</button>}
           </article>)}
         </section>}
-        {detail.activity.publicId !== '' && <section className="activity-registration-roster"><header><div><strong>报名与候补名单</strong><small>免费报名自动确认；收费报名须支付确认。候补按报名时间排序，收费候补不预扣款。</small></div><span>{detail.registrations.length} 条</span></header>
-          {canManage && <label className="activity-operation-reason">本次操作原因<input minLength={2} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="例如：顾客来电取消 / 现场确认未到" /></label>}
+        {detail.activity.publicId !== '' && <section className="activity-registration-roster"><header><div><strong>报名与候补名单</strong></div><span>{detail.registrations.length} 条</span></header>
+          {canManage && detail.registrations.length > 0 && <label className="activity-operation-reason">办理原因<input minLength={2} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="办理取消、未到或退款时填写" /></label>}
           {canManage && detail.activity.waitlistedSeats > 0 && <button type="button" disabled={busy === 'waitlist-retry'} onClick={() => void retryWaitlistPromotion(detail.activity)}>重试系统候补任务</button>}
-          {detail.registrations.length === 0 && <p>当前还没有报名。</p>}
+          {detail.registrations.length === 0 && <p className="activity-inline-empty">暂无报名</p>}
+          {detail.activity.waitlistedSeats > 0 && <small>收费候补不预扣款。</small>}
+          {detail.registrations.some(row => row.serviceVersion === 3) && <small>领牌和出餐在「扫码与套餐餐饮」办理。退款统一到“收银与退款 → 活动收银”核对原申请。</small>}
           {scanTarget.registration && <label><input type="checkbox" checked={scanOnly} onChange={event=>setScanOnly(event.target.checked)}/>仅显示本次扫码报名</label>}
           {scanOnly && !detail.registrations.some(item=>item.publicId===scanTarget.registration) && <p>当前活动未找到这条报名，请重新查询，或取消筛选查看完整名单。</p>}
           <div className="activity-registration-list">{detail.registrations.filter(item=>!scanOnly || item.publicId===scanTarget.registration).map((registration) => <article key={registration.publicId} className={`status-${registration.status}`}>
@@ -723,7 +759,7 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
             {registration.packageFulfillmentStatus === 'pending' && <p className="activity-package-fulfillment-state">套餐库存已暂留；{registration.status === 'checked_in' ? '请在实际交付时登记出库。' : '签到后将进入待交付。'}</p>}
             {registration.packageFulfillmentStatus === 'delivered' && <p className="activity-package-fulfillment-state">套餐已实际交付，库存流水已完成。</p>}
             {registration.refund && <p className="activity-refund-state">退款 {money(registration.refund.amountMinor)} · {refundStatusLabel(registration.refund.status)}</p>}
-            {registration.serviceVersion===3&&<p>到店后由现场员工引导入座。领牌和出餐请从“全部 → 扫码与套餐餐饮”办理；退款统一到“收银与退款 → 活动收银”核对原申请，需要补偿时由授权收银核定金额和剩余内容安排。</p>}
+
             <div className="activity-registration-actions">
               {canManage && registration.serviceVersion!==3 && registration.serviceVersion!==4 && registration.status === 'confirmed' && <><button type="button" onClick={() => void registrationAction(registration,'check-in')}><UserCheck size={16} />签到</button><button type="button" onClick={() => void registrationAction(registration,'no-show')}><XCircle size={16} />未到</button></>}
               {canManage && registration.serviceVersion!==3 && registration.serviceVersion!==4 && registration.status === 'checked_in' && registration.packageFulfillmentStatus === 'pending' && <button type="button" disabled={busy===`${registration.publicId}:fulfill-package`} onClick={() => void registrationAction(registration,'fulfill-package')}>登记套餐交付</button>}
@@ -736,6 +772,13 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
             </div>
           </article>)}</div>
         </section>}
+        {canManage && detail.activity.publicId !== '' && !['cancelled','completed'].includes(detail.activity.status) && <details className="activity-close-controls"><summary>结束或取消活动</summary><div>
+          {detail.activity.registrationClosedAt?<p>已停止新报名和候补递补；原名单与收退款继续处理。</p>:<button type="button" disabled={!!busy||detail.activity.status==='draft'} onClick={()=>void stopRegistration(detail.activity)}>先停止新报名</button>}
+          <label>活动结束原因<input value={reason} maxLength={500} onChange={event=>setReason(event.target.value)} /></label>
+          <button type="button" disabled={!!busy} onClick={()=>void closeActivity(detail.activity,'completed')}>检查并结束活动</button>
+          <button type="button" disabled={!!busy} onClick={()=>void closeActivity(detail.activity,'cancelled')}>取消活动</button>
+          <p>待报名、待交付和收退款未处理时会说明原因；不会自动退款或删除历史。</p>
+        </div></details>}
       </div>}
       {busy === 'detail' && <p>正在读取活动详情…</p>}
     </>}

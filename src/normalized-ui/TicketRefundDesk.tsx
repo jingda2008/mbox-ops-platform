@@ -106,14 +106,14 @@ export function TicketRefundDesk({api,auth,reference,onClose,searchRevision=0}:{
           <div><dt>本票实付</dt><dd><small>¥</small>{yuan(ticket.priceMinor)}</dd></div>
           <div><dt>{ticket.ticketClosed ? '本票还能退' : ticket.refundId ? '本票可再申请' : '原支付可退上限'}</dt><dd><small>¥</small>{yuan(ticket.refundLimit)}</dd></div>
         </dl>
-        {!!ticket.otherTickets?.length && <div className="ticket-refund-siblings">
-          <b>同单其他票</b>
+        {!!ticket.otherTickets?.length && <details className="ticket-refund-siblings">
+          <summary>同单其他票 · {ticket.otherTickets.length} 张</summary>
           <ul>{ticket.otherTickets.map(other => <li key={other.ticketNo}>
             <span>第 {other.ordinal} 张 · <strong>{other.ticketNo}</strong></span>
             <span>{other.returned ? '已退票' : other.underReview ? '退票办理中' : '未退票'}</span>
           </li>)}</ul>
-        </div>}
-        <div className="ticket-refund-terms"><b>购票时约定</b><span>{ticket.refundSchedule || '原单未保存可计算条款，需人工核实'}</span></div>
+        </details>}
+        <details className="ticket-refund-terms"><summary>查看购票时约定</summary><span>{ticket.refundSchedule || '原单未保存可计算条款，需人工核实'}</span></details>
       </div>
       {ticket.cashStatus==='failed' && !ticket.ticketClosed && ticket.caseId && ticket.refundId &&
         <FailedRefundCheck key={ticket.refundId} ticket={ticket} canRequest={canRequest} busy={busy}

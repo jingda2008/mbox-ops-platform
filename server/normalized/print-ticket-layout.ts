@@ -1,6 +1,8 @@
+import { stationTicketRows } from './print-station-rows.js'
 import type { JsonObject, JsonValue } from './command-executor.js'
 
 export const PRINT_TICKET_SCHEMA_VERSION = 1
+export const MAX_PRINT_LINE_QUANTITY = 999
 
 export type PrintTicketKind = 'cashier_settlement' | 'cashier_payment' | 'cashier_refund' | 'bar_production' | 'kitchen_production' | 'order_summary' | 'delivery' | 'table_settlement' | 'daily_settlement' | 'production_notice'
 export type PrintTicketPaper = '58mm' | '80mm' | 'a4'
@@ -207,10 +209,23 @@ export function renderPrintTicketHtml(
   requestedProfile: Readonly<PrintTicketOutputProfile> = DEFAULT_PRINT_TICKET_OUTPUT_PROFILE,
 ): string {
   const profile = normalizePrintTicketOutputProfile(requestedProfile)
-  const production = ticket.kind === 'bar_production' || ticket.kind === 'kitchen_production' || ticket.kind === 'production_notice' || ticket.kind === 'delivery'
+  const stationRows = stationTicketRows(ticket, undefined, ticket.payment ? paymentLabel(ticket.payment) : undefined)
+  if (stationRows) {
+    const rows = stationRows.map((row) => row.type === 'rule' ? '<hr>' :
+      `<div class="s${row.size}${row.bold ? ' bold' : ''}">${escapeHtml(row.text)}</div>`).join('')
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+      @page { size: ${profile.paper === 'a4' ? 'A4' : profile.paper + ' auto'}; margin: 0; }
+      * { box-sizing:border-box; } body { margin:0; color:#000; font:10pt/1.3 "PingFang SC","Microsoft YaHei",sans-serif; }
+      main { width:${profile.paper === 'a4' ? '80mm' : profile.paper}; padding:3mm 3mm 5mm; margin:0 auto; }
+      .brand { font-size:8pt; text-align:center; margin:0 0 2mm; }
+      .s34 { font-size:${profile.paper === '58mm' ? 23 : 29}pt; }
+      .s17 { font-size:${profile.paper === '58mm' ? 15 : 18}pt; margin:.7mm 0; }
+      .bold { font-weight:750; } main div { overflow-wrap:anywhere; } hr { border:0; border-top:.3mm dashed #000; margin:2mm 0; }
+    </style></head><body><main><div class="brand">M-BOX · SHANGHAI</div>${rows}</main></body></html>`
+  }
   const amount = ticket.totalAmountMinor === null ? '' : `<section class="total"><span>${ticket.totalLabel ?? (ticket.checkoutState === undefined ? '合计' : '应付合计')}</span><strong>${escapeHtml(formatCny(ticket.totalAmountMinor))}</strong></section>`
   const table = ticket.tableCode === null ? '' : `<section class="table-hero"><span>桌台</span><strong>${escapeHtml(ticket.tableCode)}</strong></section>`
-  const guest = production || ticket.guestCount === null ? '' : `<p class="guest-count"><span>消费人数</span><strong>${ticket.guestCount} 位</strong></p>`
+  const guest = ticket.guestCount === null ? '' : `<p class="guest-count"><span>消费人数</span><strong>${ticket.guestCount} 位</strong></p>`
   const operator = ticket.operatorLabel === null ? '' : `<span>${escapeHtml(ticket.operatorLabel)}</span>`
   const payment = ticket.payment === null
     ? (ticket.kind === 'cashier_settlement' ? `<section class="payment"><span>支付方式</span><strong>待选择</strong></section>` : '')
@@ -238,8 +253,8 @@ export function renderPrintTicketHtml(
     .note, li small { white-space:pre-line; overflow-wrap:anywhere; } .note { margin-top: 3mm; padding: 2.5mm 3mm; border-left: 1.2mm solid #d8a846; background:#fffaf0; color:#66512a; font-size:8pt; line-height:1.5; } .note b { display:block; margin-bottom:.5mm; }
     .total { display:flex; align-items:end; justify-content:space-between; margin-top:4mm; padding-top:3mm; border-top:.6mm solid var(--brand); color:#244936; } .total strong { color:var(--brand); font-size:18pt; line-height:1; }
     footer { margin-top:5mm; color:#829287; font-size:7pt; line-height:1.5; text-align:center; } .dash { margin:4mm 0 0; border-top:.35mm dashed #8da99a; }
-    main.production .table-hero { margin-top:0; border-width:.65mm; background:#eaf5ef; } main.production .table-hero strong { font-size:30pt; } main.production ul { margin-top:4mm; } main.production li { padding:3.5mm 0; font-size:12pt; } main.production li b { font-size:16pt; line-height:1.25; } main.production li small { font-size:9pt; } main.production li strong { font-size:14pt; }
-    main.paper-58 .venue { font-size:10.5pt; } main.paper-58 .brand { font-size:7.5pt; } main.paper-58 h1 { font-size:15pt; } main.paper-58 .subtitle { font-size:7.5pt; } main.paper-58 .table-hero strong { font-size:20pt; } main.paper-58 .meta, main.paper-58 .payment, main.paper-58 .note { font-size:7pt; } main.paper-58 li { grid-template-columns:minmax(0,1fr) auto; font-size:9pt; } main.paper-58 li em { grid-column:2; min-width:0; } main.paper-58 li b { font-size:10pt; } main.paper-58 .total strong { font-size:16pt; } main.paper-58.production .table-hero strong { font-size:25pt; } main.paper-58.production li b { font-size:13pt; } main.paper-58.production li { font-size:10pt; }
+
+    main.paper-58 .venue { font-size:10.5pt; } main.paper-58 .brand { font-size:7.5pt; } main.paper-58 h1 { font-size:15pt; } main.paper-58 .subtitle { font-size:7.5pt; } main.paper-58 .table-hero strong { font-size:20pt; } main.paper-58 .meta, main.paper-58 .payment, main.paper-58 .note { font-size:7pt; } main.paper-58 li { grid-template-columns:minmax(0,1fr) auto; font-size:9pt; } main.paper-58 li em { grid-column:2; min-width:0; } main.paper-58 li b { font-size:10pt; } main.paper-58 .total strong { font-size:16pt; }
 
     /* High contrast receipt layout: hierarchy comes from type, not backgrounds. */
     main { min-height:0; padding-bottom:5mm; }
@@ -262,12 +277,12 @@ export function renderPrintTicketHtml(
     .note { padding:2mm 0; border-left:0; border-top:.3mm dashed #000; font-size:10pt; overflow-wrap:anywhere; }
     .total { align-items:baseline; gap:2mm; margin-top:3mm; border-top:.5mm solid #000; }
     .total span { flex-shrink:0; font-size:13pt; font-weight:700; } .total strong { font-size:26pt; line-height:1.2; overflow-wrap:anywhere; min-width:0; }
-    main.production li { padding:3mm 0; } main.production li b { font-size:16pt; } main.production li strong { font-size:16pt; }
+
     main.paper-58 .item-head, main.paper-58 li { grid-template-columns:minmax(0,1fr) 7mm 14mm; gap:1mm; }
     main.paper-58 li em { grid-column:auto; font-size:8pt; } main.paper-58 .table-hero strong { font-size:25pt; }
-    main.paper-58 .total strong { font-size:21pt; } main.paper-58.production li b { font-size:12pt; }
+    main.paper-58 .total strong { font-size:21pt; }
     footer { margin-top:3mm; overflow-wrap:anywhere; } .dash { margin-top:3mm; border-color:#000; }
-  </style></head><body><main class="${production ? 'production' : 'cashier'} paper-${profile.paper.replace('mm', '')}"><div class="brand">M-BOX · SHANGHAI</div><div class="center">${ticket.test ? '<span class="test">系统打印测试</span>' : ''}</div>${venue}<h1>${escapeHtml(displayTitle)}</h1>${subtitle ? `<p class="subtitle">${escapeHtml(subtitle)}</p>` : ''}${table}${guest}<section class="meta"><div class="meta-line"><span>${ticket.displayNumber ? `单号：${escapeHtml(ticket.displayNumber)}` : escapeHtml(ticket.ticketReference)}</span><span>${escapeHtml(ticket.businessDate)} ${escapeHtml(formatTime(ticket.issuedAt))}</span></div><div class="meta-line">${operator}</div></section>${columns}<ul>${lines}</ul>${payment}${note}${amount}<div class="dash"></div><footer>${ticket.displayNumber ? `原始追溯码：${escapeHtml(ticket.ticketReference)}<br>` : ''}请按票据内容执行；如有异常请联系当班负责人。<br>此票据为${ticket.test ? '测试' : '系统'}留痕，不替代支付凭证。</footer></main></body></html>`
+  </style></head><body><main class="cashier paper-${profile.paper.replace('mm', '')}"><div class="brand">M-BOX · SHANGHAI</div><div class="center">${ticket.test ? '<span class="test">系统打印测试</span>' : ''}</div>${venue}<h1>${escapeHtml(displayTitle)}</h1>${subtitle ? `<p class="subtitle">${escapeHtml(subtitle)}</p>` : ''}${table}${guest}<section class="meta"><div class="meta-line"><span>${ticket.displayNumber ? `单号：${escapeHtml(ticket.displayNumber)}` : escapeHtml(ticket.ticketReference)}</span><span>${escapeHtml(ticket.businessDate)} ${escapeHtml(formatTime(ticket.issuedAt))}</span></div><div class="meta-line">${operator}</div></section>${columns}<ul>${lines}</ul>${payment}${note}${amount}<div class="dash"></div><footer>${ticket.displayNumber ? `原始追溯码：${escapeHtml(ticket.ticketReference)}<br>` : ''}请按票据内容执行；如有异常请联系当班负责人。<br>此票据为${ticket.test ? '测试' : '系统'}留痕，不替代支付凭证。</footer></main></body></html>`
 }
 
 export function normalizePrintTicketOutputProfile(value: Readonly<PrintTicketOutputProfile>): PrintTicketOutputProfile {
@@ -313,7 +328,7 @@ export function printTicketPageHeightMm(ticket: Readonly<PrintTicketSnapshot>, p
 
 function normalizeLine(input: Readonly<PrintTicketLine>): PrintTicketLine {
   assertShortText(input.name, 'line.name', 1, 120)
-  if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > 999) throw new TypeError('line.quantity无效')
+  if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > MAX_PRINT_LINE_QUANTITY) throw new TypeError('line.quantity无效')
   if (input.note !== undefined && input.note !== null) assertShortText(input.note, 'line.note', 1, 300)
   for (const [key, value] of [['unitAmountMinor', input.unitAmountMinor], ['totalAmountMinor', input.totalAmountMinor]] as const) {
     if (value !== undefined && value !== null && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(`line.${key}无效`)

@@ -1,3 +1,4 @@
+import {collectionHandoffEligible,unresolvedUnpaidStop} from './guest-collection-handoff.js'
 import {readCheckoutPoints,type CheckoutPointsView} from './checkout-points-view.js'
 import {orderReceivableSql} from './order-collection-sql.js'
 import type { ScopedTransaction } from './transaction-runner.js'
@@ -32,6 +33,8 @@ export interface GuestTableOrderView {
   visibility: 'shared' | 'private'
   isMine: boolean
   createdAt: string
+  canRequestCollectionHelp?: boolean
+  productionReleasedAt?: string | null
   paidAt: string | null
   totalAmountMinor: number
   subtotalAmountMinor: number
@@ -50,6 +53,8 @@ interface GuestTableOrderRow extends Record<string, unknown> {
   has_unresolved_unpaid_stop?:boolean
   quantity_facts?:GuestQuantityFacts|null
   item_note: string | null
+  collection_help?: boolean
+  fulfillment_activated_at?: string | null
   has_call_contact?: boolean
   public_id: string
   round_number: number
@@ -81,8 +86,9 @@ export async function loadGuestTableOrders(
   transaction: ScopedTransaction,
   tableSessionId: string,
   customerId: string,
+  recoveryOrderId?: string,
 ): Promise<GuestTableOrderView[]> {
-  return loadOrderDetails(transaction, tableSessionId, customerId)
+  return loadOrderDetails(transaction, tableSessionId, customerId, undefined, recoveryOrderId)
 }
 
 /** The identity comes from the authenticated self context, never a query param.
@@ -92,7 +98,7 @@ export async function loadGuestCustomerOrderHistory(transaction: ScopedTransacti
   return (await loadOrderDetails(transaction, null, customerId, beforePublicId)).reverse()
 }
 
-async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: string | null, customerId: string, beforePublicId?: string): Promise<GuestTableOrderView[]> {
+async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: string | null, customerId: string, beforePublicId?: string, recoveryOrderId?: string): Promise<GuestTableOrderView[]> {
   // At most 30 orders from any one merged identity can appear in the customer's
   // next 30. Seek each owner's timeline before merging them in global order.
   const orderSource = tableSessionId === null ? `family owner
@@ -118,22 +124,17 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
         AND venue_table.store_id=original_session.store_id AND venue_table.id=original_session.table_id
       WHERE ordering.tenant_id=$1 AND ordering.store_id=$2
         ${tableSessionId === null ? 'ORDER BY ordering.created_at DESC,ordering.id DESC LIMIT 30'
-          : "AND ordering.table_session_id=$3 AND ordering.status NOT IN ('draft','cancelled')"}
+          : recoveryOrderId ? "AND ordering.table_session_id=$3 AND ordering.status<>'draft' AND (ordering.status<>'cancelled' OR (ordering.public_id=$5 AND ordering.created_by_customer_id IN (SELECT id FROM family)))" : "AND ordering.table_session_id=$3 AND ordering.status NOT IN ('draft','cancelled')"}
     ), order_balances AS MATERIALIZED (
       SELECT ordering.id, ordering.tenant_id, ordering.store_id,
         ordering.public_id, ordering.original_table_code, ordering.business_date, ordering.channel, ordering.status,
         ordering.payment_status, ordering.created_by_customer_id,
-        ordering.created_at, ordering.currency, ordering.total_amount_minor,
+        ${tableSessionId === null ? 'false' : `CASE WHEN ordering.created_by_customer_id IN (SELECT id FROM family) THEN
+          (${collectionHandoffEligible('ordering')}) ELSE false END`} AS collection_help,
+        ordering.created_at, ordering.fulfillment_activated_at, ordering.currency, ordering.total_amount_minor,
         ordering.subtotal_amount_minor, ordering.discount_amount_minor,
         ordering.total_amount_minor-(${orderReceivableSql('ordering')}) AS receivable_reduction_minor,
-        EXISTS(SELECT 1 FROM mbox.item_after_sales_cases pending_stop
-          WHERE pending_stop.tenant_id=ordering.tenant_id AND pending_stop.store_id=ordering.store_id AND pending_stop.order_id=ordering.id
-            AND COALESCE(pending_stop.resolved_kind,pending_stop.kind)='unpaid_stop'
-            AND NOT EXISTS(SELECT 1 FROM mbox.item_receivable_adjustment_facts adjustment
-              WHERE adjustment.tenant_id=pending_stop.tenant_id AND adjustment.store_id=pending_stop.store_id AND adjustment.case_id=pending_stop.id)
-            AND EXISTS(SELECT 1 FROM mbox.order_item_quantity_units unit
-              WHERE unit.tenant_id=pending_stop.tenant_id AND unit.store_id=pending_stop.store_id
-                AND (unit.held_by_case_id=pending_stop.id OR unit.stopped_by_case_id=pending_stop.id))) AS has_unresolved_unpaid_stop,
+        ${unresolvedUnpaidStop('ordering')} AS has_unresolved_unpaid_stop,
         (SELECT max(payment.succeeded_at) FROM mbox.order_payment_facts payment
          WHERE payment.tenant_id=ordering.tenant_id AND payment.store_id=ordering.store_id
            AND payment.order_id=ordering.id AND payment.status IN ('succeeded','partially_refunded','refunded')) AS paid_at,
@@ -199,7 +200,7 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
       CASE WHEN $3::uuid IS NULL THEN 'private' ELSE 'shared' END AS visibility,
       COALESCE(ordering.created_by_customer_id IN (SELECT id FROM family), false) AS is_mine,
       ordering.created_at::text AS order_created_at,
-      ordering.paid_at::text,ordering.total_amount_minor::text,
+      ordering.collection_help,ordering.fulfillment_activated_at::text, ordering.paid_at::text,ordering.total_amount_minor::text,
       ordering.subtotal_amount_minor::text,ordering.discount_amount_minor::text,
       ordering.payment_status, ordering.payment_access,ordering.receivable_reduction_minor::text,ordering.has_unresolved_unpaid_stop,
       ordering.payable_amount_minor::text, ordering.currency, ordering.pricing_kind,
@@ -228,7 +229,7 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
      AND product.store_id = item.store_id
      AND product.id = item.product_id
     ORDER BY ordering.created_at, ordering.id, item.created_at, item.id
-  `, [transaction.scope.tenantId, transaction.scope.storeId, tableSessionId, customerId, ...(tableSessionId === null ? [beforePublicId ?? null] : [])])
+  `, [transaction.scope.tenantId, transaction.scope.storeId, tableSessionId, customerId, ...(tableSessionId === null ? [beforePublicId ?? null] : recoveryOrderId ? [recoveryOrderId] : [])])
 
   const orders = new Map<string, GuestTableOrderView>()
   for (const row of result.rows) {
@@ -246,6 +247,8 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
         tableCode: String(row.original_table_code ?? ''),
         businessDate: String(row.business_date ?? ''),
         createdAt: timestamp(row.order_created_at),
+        ...(row.collection_help !== undefined ? {canRequestCollectionHelp:row.collection_help && row.payment_access==='available'} : {}),
+        ...(row.fulfillment_activated_at ? {productionReleasedAt:timestamp(row.fulfillment_activated_at)} : {}),
         paidAt: row.paid_at === null ? null : timestamp(row.paid_at),
         totalAmountMinor: safeMinor(row.total_amount_minor),
         subtotalAmountMinor: safeMinor(row.subtotal_amount_minor),

@@ -122,3 +122,7 @@
 .ticket-retry-note summary { padding: 6px 0; cursor: pointer; }
 .ticket-retry-note.is-pending { background: #fff7e8; border-color: #ddc18d; color: #674516; }
 .ticket-retry-note.is-pending strong { color: #704614; }
+
+.ticket-refund-desk details > summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 700; }
+.ticket-refund-terms { padding-block: 0; }
+.ticket-refund-terms[open] > span { display: block; padding-bottom: 10px; }

@@ -796,7 +796,10 @@ async function checkoutSharedCart(input, idempotencyKey) {
     },
   })
 }
-async function getTableOrders() { return (await request('/api/guest/orders/table')).data }
+async function getTableOrders(recoveryOrderId) {
+  const query = recoveryOrderId ? '?recoveryOrderId=' + encodeURIComponent(recoveryOrderId) : ''
+  return (await request('/api/guest/orders/table' + query)).data
+}
 async function revokeOrderCallContact(id) {
   await publicRequest('/api/public/mini/customer/orders/' + encodeURIComponent(id) + '/call-contact', {method:'DELETE'})
 }
@@ -810,7 +813,8 @@ async function retryOrderPayment(orderPublicId, idempotencyKey) {
   })).data
 }
 async function createServiceTask(input) {
-  return recoverableGuestCommand('service', input, (idempotencyKey) => request('/api/guest/service-requests', {
+  const operation = input.requestType === 'call_staff' && input.relatedOrderPublicId ? 'collection:' + input.relatedOrderPublicId : 'service'
+  return recoverableGuestCommand(operation, input, (idempotencyKey) => request('/api/guest/service-requests', {
     method: 'POST', headers: { 'idempotency-key': idempotencyKey },
     data: {
       requestType: input.requestType || 'custom',

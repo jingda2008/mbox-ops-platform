@@ -1,3 +1,4 @@
+import {collectionHandoffEligible,unresolvedUnpaidStop} from './guest-collection-handoff.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { JsonObject } from './command-executor.js'
 import { hashGuestBehaviorPrincipal } from './guest-behavior-repository.js'
@@ -110,6 +111,10 @@ interface FeedbackEventRow extends Record<string, unknown> {
 
 const ACTIVE_TASK_STATUSES = new Set(['pending', 'acknowledged', 'in_progress'])
 
+export class GuestCollectionOrderUnavailableError extends Error {
+  constructor() { super('原单当前不可发起收款协助，请查看最新账单或联系店员核对。') }
+}
+
 export class GuestServiceSessionUnavailableError extends Error {
   constructor() {
     super('当前桌次已经结束，请重新扫描桌面二维码')
@@ -155,7 +160,9 @@ export class GuestServiceRepository {
     const tableId = await this.requireOpenTableMembership(
       input.tableSessionId,input.customerId,true,input.actorRef,
     )
-    const relatedOrderId = await this.resolveRelatedOrderId(
+    const collection = input.requestType === 'call_staff' && input.relatedOrderPublicId
+      ? await this.readCollectionOrder(input.tableSessionId, input.customerId, input.relatedOrderPublicId) : null
+    const relatedOrderId = collection?.id ?? await this.resolveRelatedOrderId(
       input.tableSessionId,
       input.requestType,
       input.relatedOrderPublicId ?? null,
@@ -189,7 +196,8 @@ export class GuestServiceRepository {
       input.customerId,
       input.requestType,
       mergeKey,
-      relatedOrderId,
+      // This FK is reserved for complaint resolution. Collection tasks retain the verified order in their snapshot.
+      collection ? null : relatedOrderId,
     ])
     const group = await this.lockGroup(input, mergeKey)
     const tasks = this.createTasks!(this.transaction)
@@ -212,13 +220,14 @@ export class GuestServiceRepository {
       tableId,
       tableSessionId: input.tableSessionId,
       publicId: this.createPublicId(),
-      taskType: `guest.${input.requestType}`,
-      title: presentation.title,
-      detail,
-      priority: presentation.priority,
+      taskType: collection ? 'guest.payment_handoff' : `guest.${input.requestType}`,
+      title: collection ? '顾客请店员按原单收款' : presentation.title,
+      detail: collection ? `待收 ¥${(Number(collection.due_minor) / 100).toFixed(2)} · 请先核对原单当前余额` : detail,
+      priority: collection ? 'high' : presentation.priority,
       source: 'guest',
-      requestedRoleCode: presentation.requestedRoleCode,
+      requestedRoleCode: collection ? 'CASHIER' : presentation.requestedRoleCode,
       requestSnapshot: {
+        ...(collection ? { orderPublicId: input.relatedOrderPublicId!, orderId: collection.id } : {}),
         requestGroupId: group.id,
         interactionMode: workflowFor(input.requestType),
         attentionRequired: input.requestType === 'complaint',
@@ -503,6 +512,20 @@ export class GuestServiceRepository {
       throw new Error('Guest service request group could not be locked')
     }
     return row
+  }
+
+  private async readCollectionOrder(tableSessionId: string, customerId: string, publicId: string) {
+    const selected = await this.transaction.query<{ id: string; due_minor: string }>(`
+      SELECT o.id, mbox.order_collection_due_amount_for_mode(o.tenant_id,o.store_id,o.id,true)::text AS due_minor
+      FROM mbox.orders o
+      WHERE o.tenant_id=$1 AND o.store_id=$2 AND o.table_session_id=$3 AND o.public_id=$4
+        AND mbox.canonical_customer_id(o.tenant_id,o.store_id,o.created_by_customer_id)=mbox.canonical_customer_id(o.tenant_id,o.store_id,$5)
+        AND ${collectionHandoffEligible('o')} AND NOT ${unresolvedUnpaidStop('o')}
+      FOR UPDATE OF o
+    `, [this.transaction.scope.tenantId,this.transaction.scope.storeId,tableSessionId,publicId,customerId])
+    const order = selected.rows[0]
+    if (!order || Number(order.due_minor) <= 0) throw new GuestCollectionOrderUnavailableError()
+    return order
   }
 
   private async resolveRelatedOrderId(

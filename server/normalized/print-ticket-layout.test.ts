@@ -152,7 +152,28 @@ describe('print ticket layout', () => {
     expect(html).toContain('吧台调酒制作单')
     expect(html).toContain('系统打印测试')
     expect(html).toContain('少冰，不要香菜')
-    expect(html).toContain('table-hero')
+    expect(html).toContain('桌号 L01')
+    expect(html).toContain('2 × 金汤力')
+    expect(html.indexOf('2 × 金汤力')).toBeLessThan(html.indexOf('TEST-PRINT-0001'))
+  })
+
+  it('puts copy and stop instructions above goods on narrow and wide station tickets', () => {
+    const bar = { ...ticket('bar_production'), test: false, note: null }
+    for (const paper of ['58mm', '80mm'] as const) {
+      for (const [kind, subtitle, note, alert] of [
+        ['bar_production', '仅核对原单 · 勿重复制作或取送 · 现场出品', null, '补打 · 核对原单'],
+        ['kitchen_production', '现场出品', '补打：原票遗失', '补打 · 核对原单'],
+        ['production_notice', '暂停后续制作和取送', '本次只处理所选数量', '暂停后续制作和取送'],
+        ['delivery', '本批配送 · 勿重复制作', null, '勿重复制作'],
+      ] as const) {
+        const html = renderPrintTicketHtml(createPrintTicketSnapshot({ ...bar, kind, subtitle, note }), { paper, thermal: true })
+        expect(html).toContain(alert)
+        expect(html.indexOf(alert)).toBeLessThan(html.indexOf('2 × 金汤力'))
+        expect(html.indexOf('备注：少冰')).toBeGreaterThan(html.indexOf('2 × 金汤力'))
+      }
+      const activity = renderPrintTicketHtml({ ...bar, subtitle: '取餐号 008', note: '同一制作来源；补打只核对，不追加制作' }, { paper, thermal: true })
+      expect(activity).not.toContain('补打 · 核对原单')
+    }
   })
 
   it('uses the payment provider and method instead of inventing a payment channel', () => {

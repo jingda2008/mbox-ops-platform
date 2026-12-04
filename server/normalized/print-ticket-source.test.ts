@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { HardwareRepository } from './hardware-repository.js'
 import { PrintTicketSourceRepository } from './print-ticket-source.js'
 
 const scope = {
@@ -55,6 +56,66 @@ describe('PrintTicketSourceRepository', () => {
     expect(queries.join('\n')).not.toContain('SELECT *')
   })
 
+  it('prints the remaining quantities once per product, preparation, bundle parent and route', async () => {
+    const item = {
+      product_id: 'white-beer', product_snapshot: { name: '1664白啤', code: 'pijiu7' },
+      parent_order_item_id: null, fulfillment_station: 'bar', quantity: 1,
+      total_amount_minor: 0, note: null,
+    }
+    const beer = Array.from({ length: 12 }, (_, i) => ({ ...item, item_id: String(i) }))
+    const rows = [
+      ...beer,
+      { ...item, item_id: 'held' },
+      { ...item, item_id: 'ice', quantity: 4, note: '加冰' },
+      { ...item, item_id: 'other-product', product_id: 'other-beer' },
+      { ...item, item_id: 'large', product_snapshot: { ...item.product_snapshot, size: '大杯' } },
+      { ...item, item_id: 'bundle', parent_order_item_id: 'set-A' },
+      { ...item, item_id: 'k1', fulfillment_station: 'kitchen', quantity: 999 },
+      { ...item, item_id: 'k2', fulfillment_station: 'kitchen', quantity: 3 },
+    ]
+    const repository = new PrintTicketSourceRepository({
+      scope,
+      query: async (sql) => {
+        if (sql.includes('to_regclass')) return { rowCount: 1, rows: [{ present: false }] }
+        if (sql.includes('FROM mbox.orders AS ordering')) return { rowCount: 1, rows: [{
+          order_public_id: 'order-vip12', order_status: 'submitted', production_allowed: true,
+          order_note: null, total_amount_minor: 0, currency: 'CNY', table_code: 'VIP12',
+          guest_count: 3, business_date: '2026-12-04', submitted_at: '2026-12-04T13:32:13Z',
+        }] }
+        if (sql.includes('FROM mbox.item_receivable_adjustment_facts')) return { rowCount: 1, rows: [{ amount: '0' }] }
+        if (sql.includes('FROM mbox.order_items AS item')) return { rowCount: rows.length, rows }
+        if (sql.includes('FROM mbox.order_item_quantity_units unit')) return { rowCount: 2, rows: [
+          { order_item_id: 'held', quantity: 0 }, { order_item_id: 'ice', quantity: 2 },
+        ] }
+        if (sql.includes('FROM mbox.printer_routes AS route')) return { rowCount: 1, rows: [{ product_category_code: null }] }
+        throw new Error('unexpected query: ' + sql)
+      },
+    })
+    const capture = vi.spyOn(HardwareRepository.prototype, 'materializeFromOutbox').mockResolvedValue([])
+    try {
+      await repository.materializeOrderProduction('event', 'order')
+      expect(capture.mock.calls.map(([job]) => job.stationCode)).toEqual(['bar', 'kitchen'])
+      const [bar, kitchen] = capture.mock.calls.map(([job]) => job.printSnapshot.lines)
+      expect(bar).toEqual([
+        expect.objectContaining({ name: '1664白啤', quantity: 12, note: null }),
+        expect.objectContaining({ quantity: 2, note: '加冰' }),
+        ...Array.from({ length: 3 }, () => expect.objectContaining({ quantity: 1, note: null })),
+      ])
+      expect(kitchen).toMatchObject([{ quantity: 999 }, { quantity: 3 }])
+      capture.mockClear()
+      rows.splice(0, rows.length, ...Array.from({ length: 61 }, (_, i) => ({
+        ...item, item_id: String(i), product_id: 'beer-' + i, note: '做法 ' + i,
+      })))
+      await repository.materializeOrderProduction('event', 'order')
+      const pages = capture.mock.calls.map(([job]) => job)
+      expect(pages.map(job => job.sourceReference)).toEqual(['order-vip12:bar:default', 'order-vip12:bar:default:page2'])
+      expect(pages.map(job => (job.printSnapshot.lines as unknown[]).length)).toEqual([60, 1])
+      expect(pages[1]!.printSnapshot.subtitle).toContain('第2/2页')
+    } finally {
+      capture.mockRestore()
+    }
+  })
+
   it('creates a payment voucher from one succeeded payment, without pretending a split or re-collection payment is the whole bill', async () => {
     const queries: string[] = []
     const repository = new PrintTicketSourceRepository({
@@ -80,16 +141,31 @@ describe('PrintTicketSourceRepository', () => {
           }
         }
         if(text.includes('SELECT payable_kind FROM mbox.payments'))return {rowCount:1,rows:[{payable_kind:'order'}]}
-        if(text.includes('FROM mbox.order_items AS item'))return {rowCount:0,rows:[]}
-        if (text.includes('FROM mbox.printer_routes AS route')) return { rowCount: 1, rows: [{ active: false }] }
+        if (text.includes('FROM mbox.order_items AS item')) {
+          const item = { product_id: 'beer', product_snapshot: { name: '白啤' }, quantity: 1,
+            parent_order_item_id: null, fulfillment_station: 'bar', note: null, unit_price_minor: 6800 }
+          const rows = [6800, 6800, 4800, 4000].map((price, index) => ({ ...item, item_id: String(index), total_amount_minor: price }))
+          return { rowCount: rows.length, rows }
+        }
+        if (text.includes('FROM mbox.printer_routes AS route')) return { rowCount: 1, rows: [{ active: true }] }
         throw new Error('unexpected query')
       },
     })
 
-    await expect(repository.materializeCashierPayment(
-      '50000000-0000-4000-8000-000000000002',
-      '50000000-0000-4000-8000-000000000001',
-    )).resolves.toEqual([])
+    const capture = vi.spyOn(HardwareRepository.prototype, 'materializeFromOutbox').mockResolvedValue([])
+    try {
+      await repository.materializeCashierPayment('event', 'payment')
+      const snapshot = capture.mock.calls[0]![0].printSnapshot
+      expect(snapshot.totalAmountMinor).toBe(6800)
+      expect(snapshot.lines).toMatchObject([
+        { name: '白啤', quantity: 2, unitAmountMinor: 6800, totalAmountMinor: 13600 },
+        { name: '白啤', quantity: 1, totalAmountMinor: 4800 }, { name: '白啤', quantity: 1, totalAmountMinor: 4000 },
+        { name: '订单应付 · order-print-source-0001', quantity: 1, totalAmountMinor: 22400 },
+        { name: '本次实际收款', quantity: 1, totalAmountMinor: 6800 },
+      ])
+    } finally {
+      capture.mockRestore()
+    }
 
     expect(queries.join('\n')).toContain('payment.status AS payment_status_value')
     expect(queries.join('\n')).toContain('FROM mbox.order_items AS item')

@@ -13,6 +13,14 @@ export interface TableOrderStatusPanelProps {
   table: Readonly<{ code: string; activeSession: { id: string } }>
 }
 
+const receiptTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+})
+function formatReceiptTime(value: string) {
+  const time = Date.parse(value)
+  return Number.isFinite(time) ? receiptTime.format(time) : '时间待核对'
+}
+
 const STATUS_PRESENTATION: Record<StaffTableOrderItemFulfillmentStatus, {
   label: string
   detail: string
@@ -121,7 +129,9 @@ function TableOrderStatusContent({ api, table, onOpenAfterSales }: TableOrderSta
                   load={() => api.revealOrderCallContact!(table.activeSession.id,order.publicId)} />}
                 {order.receipts && <p>实际付款 ¥{(order.receipts.reduce((sum,r)=>sum+r.amountMinor,0)/100).toFixed(2)}</p>}
                 {order.receipts?.map(r=><p key={r.publicId}>{({cash:'现金（收银登记）',physical_pos:'实体POS登记',external_manual:'其他线下登记',wechat:'微信支付',postar:'星驿支付',simulation:'模拟支付'})[r.provider]}
-                  {' · '}{shortOrderLabel(r.publicId)} · {r.shared?'本单分摊':'已收'} ¥{(r.amountMinor/100).toFixed(2)} · 已退 ¥{(r.refundMinor/100).toFixed(2)} · 净收 ¥{((r.amountMinor-r.refundMinor)/100).toFixed(2)}</p>)}
+                  {' · '}{shortOrderLabel(r.publicId)} · {r.shared?'本单分摊':'已收'} ¥{(r.amountMinor/100).toFixed(2)} · 已退 ¥{(r.refundMinor/100).toFixed(2)} · 净收 ¥{((r.amountMinor-r.refundMinor)/100).toFixed(2)}{r.paidAt ? ' · 收款 '+formatReceiptTime(r.paidAt) : ''}</p>)}
+                {order.releasedAt && <p><small>放行出品 {formatReceiptTime(order.releasedAt)}</small></p>}
+                {order.printReceipts?.map((receipt,index)=><p key={index}><small>{receipt.station==='bar'?'吧台':receipt.station==='kitchen'?'厨房':receipt.station}队列接收 {formatReceiptTime(receipt.acceptedAt)}</small></p>)}
                 {order.productionMessage && <p>{order.productionMessage}</p>}
                 {order.replacementSource&&<p>换品新单 · 原单 {shortOrderLabel(order.replacementSource.orderPublicId)}；分别收退款。
                   {afterSalesAccess&&(afterSalesAccess.enabled||afterSalesAccess.recoveryAvailable)&&<button type="button" onClick={()=>openAfterSales(order.replacementSource!.orderItemId)}>查看换品原商品</button>}</p>}

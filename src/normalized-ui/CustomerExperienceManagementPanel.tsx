@@ -259,6 +259,9 @@ export function CustomerExperienceManagementPanel({ api, auth, dashboard, mode =
     {id:'refund-reviews',label:'退款积分核对',visible:auth.permissions.includes('reconciliation.view')&&auth.permissions.includes('loyalty.accrual.exception.view'),content:<LoyaltyRefundReviewPanel api={api} auth={auth} />},
     {id:'member-recovery',label:'账户恢复',visible:auth.permissions.some(p=>p.startsWith('customer.membership.')),content:<MembershipRecoveryPanel api={api} auth={auth} />},
   ]}/></div>
+  if (new URLSearchParams(window.location.search).get('ticketReception') === '1') {
+    return <div className="staff-module-body customer-experience-management"><ActivityOperationsPanel api={api} auth={auth} /></div>
+  }
   return <div className="staff-module-body customer-experience-management">
     {dashboard !== null && <div className="staff-metric-grid">
       <article><small>进行中的桌台体验</small><strong>{dashboard.activePlanCount}</strong></article>

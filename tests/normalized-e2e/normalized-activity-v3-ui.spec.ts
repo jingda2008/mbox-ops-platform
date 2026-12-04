@@ -97,6 +97,64 @@ test('固定套餐编辑保留人数上限、菜量与时间字段，窄屏可�
   await page.screenshot({path:testInfo.outputPath('package-editor-360.png'),fullPage:true})
 })
 
+test('门票接待深链直接查原票、排桌与打印，手机首屏可操作', async ({page}, testInfo) => {
+  const activity = 'community-activity-test-reception'
+  const waiting = { id:'ticket-waiting', ticketNo:'A000123', orderId:'ticket-order-123', name:'舞台区整桌票',
+    ordinal:1, maskedPhone:'138****1234', areaId:'stage', tableName:null as string|null, contactStatus:'waiting' }
+  const assigned = { ...waiting, id:'ticket-assigned', ticketNo:'A000234', orderId:'ticket-order-234', tableName:'A12' }
+  const writes:unknown[] = []
+  const adminReads:string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path === '/api/staff/customer-experience/dashboard' || path === '/api/staff/activity-operations'
+      || path === '/api/staff/activity-operations/' + activity || /activity-operations\/(product-catalog|component-catalog)$/.test(path)) adminReads.push(path)
+  })
+  await page.route('**/api/staff/activity-operations/' + activity + '/ticket-reception', route => route.fulfill({json:{data:{
+    activity:{title:'周末现场演出',startsAt:'2026-12-05T12:30:00Z'},orders:[assigned,waiting],
+    tables:[{id:'stage-8',name:'A08',areaId:'stage'},{id:'vip-1',name:'VIP1',areaId:'vip'}],shows:[],
+  }}}))
+  await page.route('**/table-tickets/ticket-waiting/assign', route => {
+    writes.push(route.request().postDataJSON())
+    waiting.tableName = 'A08'
+    return route.fulfill({json:{data:{id:waiting.id,tableId:'stage-8'}}})
+  })
+  await page.route('**/table-tickets/ticket-waiting/desk-slip', route => route.fulfill({json:{data:{
+    title:'周末现场演出',offer:'舞台区整桌票',desk:'A08',ordinal:1,orderNo:waiting.orderId,ticketId:waiting.id,ticketNo:waiting.ticketNo,
+  }}}))
+  await page.addInitScript(() => { window.print = () => {} })
+  await login(page)
+  await page.setViewportSize({width:360,height:800})
+  await page.goto('/staff/customer-experience?ticketReception=1&activity='+activity+'#work=activities')
+  const panel = page.getByRole('region',{name:'门票接待工作台'})
+  const card = panel.locator('article').filter({hasText:'A000123'})
+  const confirm = card.getByRole('button',{name:'确认桌号',exact:true})
+  await expect(panel.getByRole('heading',{name:'周末现场演出'})).toBeVisible()
+  await expect(confirm).toBeInViewport()
+  const ordered = await panel.locator('.ticket-reception-card > header strong').allTextContents()
+  expect(ordered).toEqual(['A000123','A000234'])
+  await expect(panel.getByRole('button',{name:'办理退票'})).toHaveCount(0)
+  const search=panel.getByRole('searchbox',{name:'搜索本场门票'})
+  for (const width of [320,360,1280]) {
+    await page.setViewportSize({width,height:800})
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await page.screenshot({path:testInfo.outputPath('reception-'+width+'.png')})
+  }
+  await panel.getByRole('button',{name:'待排桌 1'}).click()
+  await expect(panel.getByText('A000234',{exact:true})).toHaveCount(0)
+  await panel.getByRole('button',{name:'全部 2'}).click()
+  await search.fill('a000123')
+  await expect(panel.getByText('A000234',{exact:true})).toHaveCount(0)
+  const desk = card.getByRole('combobox',{name:'桌号',exact:true})
+  await expect(desk.locator('option',{hasText:'VIP1'})).toHaveCount(0)
+  await desk.selectOption('stage-8')
+  await confirm.click()
+  await expect(card.getByText('A08 · 已排桌')).toBeVisible()
+  await card.getByRole('button',{name:'打印桌位单'}).click()
+  await expect(page.locator('.ticket-desk-slip h1')).toHaveText('桌号 A08')
+  expect(writes).toEqual([{tableId:'stage-8',reservationPublicId:null}])
+  expect(adminReads).toEqual([])
+})
+
 test('运营在原场次上架桌票，公共菜单读回票价、赠分、预告和下架',async({page},testInfo)=>{
   test.setTimeout(120_000)
   // First publication changes the entire store's opening rules. Give this test its own store.
@@ -115,12 +173,13 @@ test('运营在原场次上架桌票，公共菜单读回票价、赠分、预�
     await login(page,fixturePath,origin)
     await page.goto(new URL('/staff/reservations',origin).href)
     await page.getByRole('link',{name:'门票接待',exact:true}).click()
+    const reception=page.getByRole('region',{name:'门票接待工作台'})
+    await expect(reception).toBeVisible()
+    await reception.getByLabel('接待场次').selectOption(fixture.ticketEvent)
+    await expect(reception.getByText('本场暂无已付款门票',{exact:true})).toBeVisible()
+    const activityRoute=new URL('/staff/customer-experience?activity='+fixture.ticketEvent+'#work=activities',origin).href
+    await page.goto(activityRoute)
     const workspace=page.getByRole('region',{name:'活动报名运营工作台'})
-    const open=workspace.getByRole('button',{name:'打开工作台',exact:true})
-    await expect(workspace).toBeVisible()
-    if(await open.isVisible())await open.click()
-    await workspace.getByRole('button',{name:/整桌演出票浏览器验收场/}).click()
-    await expect(workspace.getByText('本场暂无已付款门票',{exact:true})).toBeVisible()
     await workspace.getByText('整桌门票',{exact:true}).click()
     await workspace.getByText('首次上架，先核实本场公示资料').click()
     const rules=[['举办主体','验收举办方'],['售票主体','验收售票方'],['批准文件号或适用依据','模拟场次批文'],['主要演员或团体','测试乐队'],
@@ -147,7 +206,7 @@ test('运营在原场次上架桌票，公共菜单读回票价、赠分、预�
       const editor=workspace.locator('.ticket-offer-editor')
       await expect(editor.getByLabel('同时在超嗨推荐')).not.toBeChecked()
       const amountBox=await price.boundingBox(),pointsBox=await points.boundingBox()
-      expect(amountBox?.x).toBe(pointsBox?.x)
+      expect(amountBox?.y).toBe(pointsBox?.y)
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       await editor.screenshot({path:testInfo.outputPath('ticket-offer-'+width+'.png')})
     }
@@ -206,7 +265,7 @@ test('运营在原场次上架桌票，公共菜单读回票价、赠分、预�
 
     // The partial-liability form sends the same minor units checked by the database integration test.
     await page.route('**/api/staff/activity-operations/*/ticket-reception',route=>route.fulfill({json:{data:{tables:[],orders:[{
-      id:'test-ticket',orderId:'test-order',name:'整桌票',ordinal:1,priceMinor:50000,consumedMinor:'55000',
+      id:'test-ticket',ticketNo:'A000099',orderId:'test-order',name:'整桌票',ordinal:1,priceMinor:50000,consumedMinor:'55000',
       refundCase:'test-case',refundStatus:'review',plannedRefundMinor:50000,arrived:0,contactStatus:'onsite',showEnded:true,
     }]}}}))
     const submitted:unknown[]=[]
@@ -214,21 +273,24 @@ test('运营在原场次上架桌票，公共菜单读回票价、赠分、预�
       submitted.push(route.request().postDataJSON())
       return route.fulfill({json:{data:{amountMinor:50000}}})
     })
-    await workspace.getByRole('button',{name:'刷新接待队列'}).click()
-    const customer=workspace.getByLabel('顾客应补菜款（元）')
-    const merchant=workspace.getByLabel('门店承担金额（元）')
+    await workspace.getByRole('link',{name:'打开本场门票接待',exact:true}).click()
+    await reception.getByText('接待与售后 · 有记录',{exact:true}).click()
+    const customer=reception.getByLabel('顾客应补菜款（元）')
+    const merchant=reception.getByLabel('门店承担金额（元）')
     await customer.fill('500')
     await merchant.fill('49.99')
-    await workspace.getByLabel('菜款核定依据').fill('已核实售出条款和原餐单')
-    const propose=workspace.getByRole('button',{name:'发给会员核对逐菜补款'})
+    await reception.getByLabel('菜款核定依据').fill('已核实售出条款和原餐单')
+    const propose=reception.getByRole('button',{name:'发给会员核对逐菜补款'})
     await propose.click()
-    await expect(workspace.getByText('请填齐两项金额，合计须等于本票已抵菜款')).toBeVisible()
+    await expect(reception.getByText('请填齐两项金额，合计须等于本票已抵菜款')).toBeVisible()
     expect(submitted).toEqual([])
     await merchant.fill('50')
     await propose.click()
     await expect.poll(()=>submitted).toEqual([{reason:'已核实售出条款和原餐单',customerMinor:50000,merchantMinor:5000}])
 
+    await page.goto(activityRoute)
     await page.setViewportSize({width:320,height:740})
+    await expect(workspace.getByRole('link',{name:'打开本场门票接待',exact:true})).toBeVisible()
     await workspace.getByRole('button',{name:'新建门票场次'}).click()
     await expect(workspace.getByText('活动套餐与加购',{exact:true})).toHaveCount(0)
     await workspace.getByLabel('活动名称',{exact:true}).fill('跨日票档快速建场')
@@ -253,7 +315,8 @@ test('运营在原场次上架桌票，公共菜单读回票价、赠分、预�
     expect(new Date(saved.startsAt).toISOString()).toBe(day(3)+'T12:00:00.000Z')
     expect(new Date(saved.endsAt).toISOString()).toBe(day(3)+'T16:30:00.000Z')
     await expect(workspace.getByRole('button',{name:/跨日票档快速建场 草稿/})).toBeVisible()
-    await workspace.getByText('整桌门票',{exact:true}).click()
+    const editor = workspace.locator('.ticket-offer-editor')
+    if (await editor.getAttribute('open') === null) await editor.getByText('整桌门票',{exact:true}).click()
     await expect(workspace.getByText('场次由你创建，保存票档草稿后由另一位发布人员复核上架。')).toBeVisible()
     await expect(workspace.getByRole('button',{name:'下架',exact:true})).toHaveCount(0)
     await expect(workspace.getByLabel('同时在超嗨推荐')).not.toBeChecked()

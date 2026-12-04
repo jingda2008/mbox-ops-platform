@@ -273,6 +273,8 @@ export interface StaffTableOrderDetailView {
   hasCallContact?:boolean
   originalMinor?:number
   receipts?: OriginalReceiptSummary[]
+  releasedAt?: string
+  printReceipts?: Array<{station:string; acceptedAt:string}>
   productionMessage?: string
   collectionSettled?: boolean
   outstandingAmountMinor?: number
@@ -298,6 +300,8 @@ export interface StaffTableOrderDetailView {
 }
 
 interface StaffTableOrderDetailRow extends Record<string, unknown> {
+  released_at?:string
+  print_receipts?:StaffTableOrderDetailView['printReceipts']
   production_message?: string
   production_paused?: boolean
   receipts?: OriginalReceiptSummary[]
@@ -331,7 +335,7 @@ export async function listTableOrderDetailsForSession(
   const result = await transaction.query<StaffTableOrderDetailRow>(`
     WITH balances AS MATERIALIZED (
       SELECT o.*, (SELECT COALESCE(jsonb_agg(jsonb_build_object(
-        'publicId',p.public_id,'provider',p.provider,'amountMinor',p.amount_minor,'shared',p.payable_kind IN ('order_batch','table_prepayment'),
+        'publicId',p.public_id,'paidAt',p.succeeded_at,'provider',p.provider,'amountMinor',p.amount_minor,'shared',p.payable_kind IN ('order_batch','table_prepayment'),
         'refundMinor',COALESCE((SELECT sum(r.amount_minor) FROM mbox.order_refund_facts r WHERE
           (r.tenant_id,r.store_id,r.order_id,r.payment_id)=(o.tenant_id,o.store_id,o.id,p.id) AND r.status='succeeded'),0))
         ORDER BY p.created_at,p.id),'[]'::jsonb) FROM mbox.order_payment_facts p WHERE
@@ -347,8 +351,13 @@ export async function listTableOrderDetailsForSession(
         AND EXISTS (SELECT 1 FROM mbox.order_items i WHERE (i.tenant_id,i.store_id,i.order_id)=(o.tenant_id,o.store_id,o.id)
           AND i.fulfillment_station IN ('bar','kitchen') AND i.status NOT IN ('cancelled','delivered'))) AS production_paused
       FROM balances o
-    ), originals AS (
-      SELECT o.*, CASE WHEN o.status='cancelled' THEN NULL
+    ), originals AS MATERIALIZED (
+      SELECT o.*, (SELECT jsonb_agg(jsonb_build_object('station',j.station_code,'acceptedAt',j.printed_at) ORDER BY j.printed_at,j.id)
+        FROM mbox.print_jobs j WHERE (j.tenant_id,j.store_id)=(o.tenant_id,o.store_id)
+          AND j.print_snapshot->>'kind' IN ('bar_production','kitchen_production')
+          AND j.print_snapshot->>'ticketReference'=o.public_id AND j.reprint_of_job_id IS NULL
+          AND j.printed_at IS NOT NULL AND j.status='printed') AS print_receipts,
+        CASE WHEN o.status='cancelled' THEN NULL
         WHEN o.production_paused THEN '本单尚欠款，已暂停制作。请收银核对原单差额'
         WHEN o.fulfillment_state='active' AND o.collection_settled
           AND EXISTS (SELECT 1 FROM mbox.order_items i JOIN mbox.kds_tasks k ON (k.tenant_id,k.store_id,k.order_item_id)=(i.tenant_id,i.store_id,i.id)
@@ -365,6 +374,7 @@ export async function listTableOrderDetailsForSession(
       AND EXISTS (SELECT 1 FROM mbox.guest_order_call_contacts c
         WHERE (c.tenant_id,c.store_id,c.order_id)=(order_header.tenant_id,order_header.store_id,order_header.id)) AS has_call_contact,
       order_header.production_paused,order_header.receipts,order_header.collection_settled,order_header.outstanding_amount_minor,order_header.production_message,order_header.id AS order_id,order_header.public_id AS order_public_id,
+      order_header.fulfillment_activated_at::text AS released_at,order_header.print_receipts,
       order_header.status AS order_status,order_header.fulfillment_state AS order_fulfillment_state,
       order_header.payment_status AS order_payment_status,
       order_header.total_amount_minor AS order_total_amount_minor,
@@ -422,6 +432,8 @@ export async function listTableOrderDetailsForSession(
   for (const row of result.rows) {
     const order = orders.get(row.order_id) ?? {
       publicId: row.order_public_id,
+      ...(row.released_at ? {releasedAt:new Date(row.released_at).toISOString()}:{}),
+      ...(row.print_receipts ? {printReceipts:row.print_receipts}:{}),
       ...(row.has_call_contact === true ? {hasCallContact:true} : {}),
       originalMinor:row.original_minor==null?undefined:Number(row.original_minor),
       ...(row.replacement_source?{replacementSource:row.replacement_source}:{}),

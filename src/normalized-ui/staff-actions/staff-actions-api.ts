@@ -1708,6 +1708,9 @@ function tableOrderDetail(value: unknown): StaffTableOrderDetail {
   })
   return { publicId: value.publicId,
     ...(value.hasCallContact === true ? {hasCallContact:true} : {}),
+    ...(typeof value.releasedAt==='string' ? {releasedAt:value.releasedAt} : {}),
+    ...(Array.isArray(value.printReceipts) && value.printReceipts.every(r=>isObject(r)&&typeof r.station==='string'&&typeof r.acceptedAt==='string')
+      ? {printReceipts:value.printReceipts as StaffTableOrderDetail['printReceipts']} : {}),
     ...(Array.isArray(value.receipts) && value.receipts.every(r=>isObject(r) && typeof r.publicId==='string' && typeof r.provider==='string'
       && Number.isSafeInteger(r.amountMinor) && Number.isSafeInteger(r.refundMinor) && typeof r.shared==='boolean')
       ? {receipts:value.receipts as StaffTableOrderDetail['receipts']} : {}),

@@ -115,6 +115,7 @@
   </view>
 
   <block wx:else>
+    <button wx:if="{{connectionState === 'active' && pendingPayment.networkRejected && !paymentResult}}" class="compact-text-action" bindtap="showRejectedOrder">{{pendingPayment.handoffRequested ? '查看收款协助' : '查看未付款原单'}}</button>
     <view wx:if="{{error && !checkoutLocked}}" class="error-banner"><text>{{error}}</text><button wx:if="{{!orderReady}}" class="secondary-button" bindtap="retryOrderLoad" disabled="{{loading}}">重新读取点单信息</button></view>
     <view wx:if="{{success}}" class="success-banner">{{success}}</view>
     <view wx:if="{{cartWritesFrozen}}" class="status-banner status-banner--waiting">本桌点单正在确认，当前选择已保留，稍后即可继续调整。</view>
@@ -349,7 +350,7 @@
       <view class="tab-sheet-frame">
         <view class="payment-result__sheet"><button class="payment-result__close compact-text-action" aria-label="关闭付款提示" hover-class="payment-result__close--pressed" bindtap="closePaymentResult">关闭</button><view class="payment-result__mark payment-result__mark--{{paymentResult.kind}}">{{paymentResult.mark}}</view><text class="payment-result__title">{{paymentResult.title}}</text><text class="payment-result__copy">{{paymentResult.copy}}</text>
           <order-call-contact wx:if="{{paymentResult.kind === 'success' && paymentResult.contactOrderId && membershipStatus !== 'member'}}" order-id="{{paymentResult.contactOrderId}}" bind:finish="closePaymentResult" bind:bill="openPaymentResultAccount" />
-          <view wx:else class="payment-result__actions"><button class="secondary-button" bindtap="openPaymentResultAccount">查看本桌账单</button><button wx:if="{{paymentResult.canRetry}}" class="primary-button" bindtap="retryPaymentFromResult" loading="{{busy}}">继续付款</button><button wx:else class="primary-button" bindtap="closePaymentResult">完成</button></view></view>
+          <view wx:else class="payment-result__actions"><button class="secondary-button" bindtap="openPaymentResultAccount">查看本桌账单</button><button wx:if="{{paymentResult.handoffOrderId}}" class="primary-button" bindtap="requestPaymentHandoff" loading="{{paymentHandoffBusy}}" disabled="{{paymentHandoffBusy}}">请店员收款</button><button wx:elif="{{paymentResult.canRetry}}" class="primary-button" bindtap="retryPaymentFromResult" loading="{{busy}}">继续付款</button><button wx:else class="primary-button" bindtap="closePaymentResult">完成</button></view></view>
       </view>
     </scroll-view>
   </view>

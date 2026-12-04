@@ -1,3 +1,4 @@
+import {loadGuestTableOrders} from './guest-table-orders-query.js'
 import { randomUUID } from 'node:crypto'
 import Fastify from 'fastify'
 import { guestCommerceServiceApiPlugin } from './guest-commerce-service-api.js'
@@ -375,6 +376,42 @@ integration('normalized guest service requests with PostgreSQL', () => {
         detail:'伪造订单关联',relatedOrderPublicId:'order-does-not-exist',
       })
     ))).rejects.toBeInstanceOf(GuestServiceRequestNotFoundError)
+  })
+
+  it('merges concurrent collection calls for one rejected original and refuses another guest or an in-flight payment', async () => {
+    const orderId=randomUUID(), publicId='order-'+orderId, paymentId=randomUUID()
+    await pool.query(`INSERT INTO mbox.orders(id,tenant_id,store_id,table_session_id,public_id,channel,status,payment_status,
+      subtotal_amount_minor,total_amount_minor,created_by_customer_id,settlement_mode,fulfillment_state,fulfillment_expires_at)
+      VALUES($1,$2,$3,$4,$5,'guest_qr','submitted','unpaid',9800,9800,$6,'immediate_payment','awaiting_payment',now()+interval '10 minutes')`,
+      [orderId,tenantId,storeId,tableSessionId,publicId,customerId])
+    await pool.query(`INSERT INTO mbox.payments(id,tenant_id,store_id,order_id,public_id,provider,method,amount_minor,status)
+      VALUES($1,$2,$3,$4,$5,'postar','jsapi',9800,'failed')`,[paymentId,tenantId,storeId,orderId,'payment-'+paymentId])
+    await pool.query(`INSERT INTO mbox.payment_provider_actions(payment_id,tenant_id,store_id,presentation,initiated_by_type,
+      initiated_by_ref,state,expires_at,last_error_code) VALUES($1,$2,$3,'jsapi','guest',$4,'failed',now(),'POSTAR_CREATE_JSAPI_IP_RISK_REJECTED_111111')`,
+      [paymentId,tenantId,storeId,customerId])
+    const productId=randomUUID()
+    await pool.query(`INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station)
+      VALUES($1,$2,$3,$4,'test drink','beer','bar')`,[productId,tenantId,storeId,'drink-'+productId])
+    await pool.query(`INSERT INTO mbox.order_items(tenant_id,store_id,order_id,product_id,quantity,unit_price_minor,total_amount_minor,fulfillment_station,product_snapshot)
+      VALUES($1,$2,$3,$4,1,9800,9800,'bar','{}'::jsonb)`,[tenantId,storeId,orderId,productId])
+    const view=(owner:string)=>transactions.run({tenantId,storeId},async tx=>(await loadGuestTableOrders(tx,tableSessionId,owner,publicId)).find(item=>item.publicId===publicId))
+    expect((await view(customerId))?.canRequestCollectionHelp).toBe(true)
+    expect((await view(otherCustomerId))?.canRequestCollectionHelp).toBe(false)
+    const request=(owner:string)=>transactions.run({tenantId,storeId},tx=>new GuestServiceRepository(tx,{tableLimitPerMinute:100}).request({
+      customerId:owner,tableSessionId,actorRef:guestActorRefs.get(owner)!,deviceFingerprint:'handoff-device-00001',
+      requestType:'call_staff',relatedOrderPublicId:publicId}))
+    await expect(request(otherCustomerId)).rejects.toThrow('原单当前不可')
+    const both=await Promise.all([request(customerId),request(customerId)])
+    expect(both.map(x=>x.status).sort()).toEqual(['created','merged'])
+    for(const result of both) {
+      if(result.status==='rate_limited') throw new Error('unexpected limit')
+      expect(result.task).toMatchObject({taskType:'guest.payment_handoff',requestedRoleCode:'CASHIER',
+        requestSnapshot:{orderId,orderPublicId:publicId},detail:expect.stringContaining('98.00')})
+    }
+    await pool.query(`INSERT INTO mbox.payments(tenant_id,store_id,order_id,public_id,provider,method,amount_minor,status)
+      VALUES($1,$2,$3,$4,'postar','auth_code',9800,'pending')`,[tenantId,storeId,orderId,'payment-'+randomUUID()])
+    await expect(request(customerId)).rejects.toThrow('原单当前不可')
+    expect((await view(customerId))?.canRequestCollectionHelp).toBe(false)
   })
 
   it('enforces both persisted device limits and table-session invalidation', async () => {

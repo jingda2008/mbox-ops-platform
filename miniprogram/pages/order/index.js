@@ -44,6 +44,26 @@ const {
   PENDING_GUEST_PAYMENT_ABANDONMENT_KEY,
 } = require('../../utils/guest-payment-abandonment')
 
+// A zero collectible balance can also mean that collection is under review.
+function orderPaymentResult(order) {
+  if (!order) return null
+  const normal = { mark: '·', kind: 'pending', canRetry: false }
+  if (order.status === 'cancelled') return { ...normal, title: '原订单已取消', copy: '可在订单记录中查看详情。' }
+  if (order.paymentAccess === 'status_review' || order.settlementReviewRequired) return { ...normal, title: '款项待核对', copy: '原订单已保留，请等门店确认后再付款。', keepPending: true }
+  if (order.paymentStatus === 'refunded' || order.paymentStatus === 'partially_refunded') {
+    return { ...normal, title: order.paymentStatus === 'refunded' ? '本单已退款' : '本单已部分退款', copy: '退款金额和进度可在原账单查看。' }
+  }
+  if (order.paymentStatus === 'partially_paid') return { ...normal, title: '本单已部分收款', copy: '请在原账单核对剩余应收。', keepPending: true }
+  if (order.paymentStatus === 'unpaid' && order.paymentAccess === 'not_required' && order.payableAmountMinor === 0
+    && (order.totalAmountMinor === 0 || (order.totalAmountMinor > 0 && order.receivableReductionMinor >= order.totalAmountMinor))) {
+    return { ...normal, title: '本单无需付款', copy: '可在原账单查看抵扣或金额调整记录。' }
+  }
+  if (order.paymentStatus !== 'paid') return null
+  return { kind: 'success', mark: '✓', title: '付款成功', canRetry: false,
+    contactOrderId: order.isMine === true ? order.publicId : '',
+    copy: order.productionReleasedAt ? '门店已收款，订单已放行出品。' : '门店已确认收款。' }
+}
+
 const PENDING_PAYMENT_KEY = 'mbox.pending.guest.payment.v1'
 const CHECKOUT_ATTEMPT_KEY = 'mbox.pending.guest.checkout.v1'
 
@@ -1303,7 +1323,8 @@ Page({
     // Selection requires the verified menu/cart. Read the bill in parallel,
     // but keep payment confirmation as a separate prerequisite for checkout.
     const performanceRead = this.readTablePerformance(request)
-    const tableOrdersPromise = getTableOrders().catch(() => null)
+    const previous = wx.getStorageSync(PENDING_PAYMENT_KEY)
+    const tableOrdersPromise = getTableOrders(previous?.tableScope === tableSessionCacheScope() ? previous.orderPublicId : undefined).catch(() => null)
     const [, sharedCart] = await Promise.all([
       this.timeOrderRead('menu_read', request, () => getMenu({ onFirstPage: rows => {
         if (this.data.loading && this.data.selectedCategory === 'all') this.showMenuBeforeCart(rows, request, true)
@@ -1352,7 +1373,7 @@ Page({
     this.orderPaymentRead = read
     read.promise = (async () => {
       try {
-        const orders = await (ordersPromise || getTableOrders())
+        const orders = await (ordersPromise || getTableOrders(this.data.pendingPayment?.orderPublicId))
         // A rescan, reload or checkout recovery may have superseded this read.
         if (this.orderPaymentRead !== read || !this.isCurrentTableRequest(expected)) return false
         this.applyOrderPaymentState(orders)
@@ -1381,27 +1402,14 @@ Page({
       storedPending = null
     }
     const storedOrder = storedPending && tableOrders.find((item) => item.publicId === storedPending.orderPublicId)
-    if (storedPending && tableOrdersAvailable && storedOrder
-      && (Number(storedOrder.payableAmountMinor || 0) === 0
-        || ['paid', 'partially_refunded', 'refunded'].includes(storedOrder.paymentStatus))) {
-      completedPayment = storedPending.paymentPresentationState === 'resolved' ? {
-        kind: 'pending', mark: '✓', title: '原订单账单已更新',
-        copy: '请查看本桌账单中的最新收付款及退款记录。', canRetry: false,
-      } : {
-        kind: 'success',
-        mark: '✓',
-        title: '付款成功',
-        contactOrderId: storedOrder.isMine === true ? storedOrder.publicId : '',
-        copy: `已收到 ${storedPending.amountText || '本次款项'}，订单已进入本桌出品流程。`,
-        canRetry: false,
+    const outcome = orderPaymentResult(storedOrder)
+    if (storedPending && outcome) {
+      completedPayment = outcome
+      if (!outcome.keepPending) {
+        wx.removeStorageSync(PENDING_PAYMENT_KEY)
+        wx.removeStorageSync(PENDING_GUEST_PAYMENT_ABANDONMENT_KEY)
+        storedPending = null
       }
-      wx.removeStorageSync(PENDING_PAYMENT_KEY)
-      wx.removeStorageSync(PENDING_GUEST_PAYMENT_ABANDONMENT_KEY)
-      storedPending = null
-    } else if (storedPending && storedPending.paymentPresentationState !== 'resolved' && tableOrdersAvailable && !storedOrder) {
-      wx.removeStorageSync(PENDING_PAYMENT_KEY)
-      wx.removeStorageSync(PENDING_GUEST_PAYMENT_ABANDONMENT_KEY)
-      storedPending = null
     }
     // The table bill is shared, but an unpaid payment rail is not.  Only the
     // current customer's own QR order can become a local recovery candidate;
@@ -1409,16 +1417,17 @@ Page({
     // cart. Only staff can cancel a submitted order.
     const pendingFromOrders = tableOrders.find((item) => item.isMine === true
       && item.channel === 'guest_qr'
-      && Number(item.payableAmountMinor || 0) > 0
+      && (item.paymentAccess === 'status_review' || Number(item.payableAmountMinor || 0) > 0)
       && ['available', 'payment_in_progress', 'status_review'].includes(item.paymentAccess))
     const pendingPayment = storedPending
       ? Object.assign({}, storedPending, {
+          networkRejected: storedOrder?.canRequestCollectionHelp ?? storedPending.networkRejected,
           canContinue: Boolean(!storedPending.wechatAcceptedAt
             && storedPending.paymentPresentationState !== 'result_unknown'
             && storedPending.paymentPresentationState !== 'resolved'
             && storedPending.paymentPresentationInFlight !== true
             && tableOrdersAvailable && storedOrder
-            && ['available', 'payment_in_progress'].includes(storedOrder.paymentAccess)),
+            && storedOrder.paymentAccess === 'available'),
           statusText: tableOrdersAvailable && storedOrder
             ? storedOrder.paymentAccess === 'status_review'
               ? '付款结果确认中，请勿重复支付'
@@ -1429,6 +1438,7 @@ Page({
         })
       : (pendingFromOrders ? {
           orderPublicId: pendingFromOrders.publicId,
+          networkRejected: pendingFromOrders.canRequestCollectionHelp === true,
           retryIdempotencyKey: randomId(`guest-payment-${pendingFromOrders.publicId}`),
           checkoutKind: 'guest_immediate_payment',
           paymentPresentationState: 'recovered_from_bill',
@@ -1454,8 +1464,9 @@ Page({
     this.setData({
       paymentStateReady: tableOrdersAvailable,
       pendingPayment,
-      paymentResult: completedPayment || this.data.paymentResult,
-      success: completedPayment ? completedPayment.title : this.data.success,
+      paymentResult: completedPayment || (storedOrder && storedOrder.canRequestCollectionHelp === false && this.data.paymentResult?.handoffOrderId
+        ? {kind:'pending',mark:'·',title:'原单状态已更新',copy:'请在本桌账单查看最新收款状态。',canRetry:false} : this.data.paymentResult),
+      success: completedPayment ? (completedPayment.kind === 'success' ? completedPayment.title : '') : this.data.success,
       checkoutLocked,
     })
 
@@ -2964,12 +2975,13 @@ Page({
     }
     if (!isPresentableWechatJsapiAction(action)) {
       const waitingForResult = !action || action.status !== 'failed'
-      const networkRejected = Boolean(action && action.failureCode === 'network_rejected')
+      const networkRejected = !waitingForResult && action.failureCode === 'network_rejected'
       const identityRejected = Boolean(action && action.failureCode === 'identity_rejected')
       const configurationUnavailable = Boolean(action && action.failureCode === 'configuration_unavailable')
       const pendingPayment = Object.assign({}, this.data.pendingPayment, {
         statusText: waitingForResult ? '付款结果确认中' : '付款未完成',
         paymentPresentationState: waitingForResult ? 'result_unknown' : 'action_failed',
+        networkRejected,
         paymentPresentationInFlight: false,
         canContinue: false,
       })
@@ -2979,6 +2991,7 @@ Page({
       this.setData({
         paymentResult: {
           kind: waitingForResult ? 'pending' : 'failed',
+          handoffOrderId: networkRejected ? pendingPayment.orderPublicId : '',
           mark: waitingForResult ? '…' : '!',
           title: waitingForResult ? '正在核对付款结果'
             : networkRejected ? '当前网络未通过支付验证'
@@ -2987,7 +3000,7 @@ Page({
           copy: waitingForResult
             ? '请在本桌账单查看原付款结果，核对期间请勿重复付款。'
             : networkRejected
-              ? '本次没有发起扣款。请切换手机网络或门店 Wi-Fi 后重试，也可请服务员改用扫码、POS 或现金收款。'
+              ? '本次未扣款，原订单已保留。请店员按这笔订单收款即可。'
               : identityRejected
                 ? '本次没有发起扣款。请重新进入小程序刷新微信身份，或请服务员协助收款。'
                 : configurationUnavailable
@@ -2995,6 +3008,10 @@ Page({
                   : '本次没有发起扣款。原订单已保留，请在本桌账单核对或联系工作人员。',
           canRetry: false,
         },
+      }, () => {
+        if (networkRejected && this.isCurrentTableRequest(tableRequest) && this.data.paymentResult?.handoffOrderId === pendingPayment.orderPublicId) {
+          reportCheckoutChoice('payment_recovery','network_refusal_shown')
+        }
       })
       return
     }
@@ -3078,14 +3095,15 @@ Page({
     this.orderPaymentRead = read
     read.promise = (async () => {
       try {
-        const orders = await getTableOrders()
+        const orders = await getTableOrders(original.orderPublicId)
         if (this.orderPaymentRead !== read || !this.isCurrentTableRequest(tableRequest)) return false
         const order = Array.isArray(orders) && orders.find((item) => item.publicId === original.orderPublicId)
         if (!order) throw new Error('original order readback unavailable')
-        const resolvedPayment = Object.assign({}, pendingPayment, { statusText: '已恢复原订单，请查看本桌账单' })
+        const resolvedPayment = Object.assign({}, pendingPayment, { networkRejected:order.canRequestCollectionHelp === true, statusText: '已恢复原订单，请查看本桌账单' })
         wx.setStorageSync(PENDING_PAYMENT_KEY, resolvedPayment)
         this.setData({ pendingPayment: resolvedPayment, paymentStateReady: true, paymentResult: {
           kind: 'pending', mark: '✓', title: '已恢复原订单',
+          handoffOrderId: resolvedPayment.networkRejected ? original.orderPublicId : '',
           copy: '已重新读取原订单。请查看本桌账单中的最新收付款和出品进度，本次没有再次发起支付。', canRetry: false,
         } })
         return true
@@ -3107,30 +3125,23 @@ Page({
       if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs))
       if (!this.isCurrentTableRequest(tableRequest)) return
       try {
-        const orders = await getTableOrders()
+        const orders = await getTableOrders(pendingPayment.orderPublicId)
         order = Array.isArray(orders)
           ? orders.find((item) => item.publicId === pendingPayment.orderPublicId) || null
           : null
       } catch (error) {
         order = null
       }
-      if (order && (Number(order.payableAmountMinor || 0) === 0
-        || ['paid', 'partially_refunded', 'refunded'].includes(order.paymentStatus))) break
+      if (orderPaymentResult(order)) break
     }
     if (!this.isCurrentTableRequest(tableRequest)) return
-    const confirmed = Boolean(order && (Number(order.payableAmountMinor || 0) === 0
-      || ['paid', 'partially_refunded', 'refunded'].includes(order.paymentStatus)))
-    if (confirmed) {
-      wx.removeStorageSync(PENDING_PAYMENT_KEY)
-      const paymentResult = {
-        kind: 'success',
-        mark: '✓',
-        title: '付款成功',
-        contactOrderId: order.isMine === true ? order.publicId : '',
-        copy: `已收到 ${pendingPayment.amountText}，订单已进入本桌出品流程。`,
-        canRetry: false,
-      }
-      this.setData({ pendingPayment: null, paymentResult, success: paymentResult.title })
+    const current = wx.getStorageSync(PENDING_PAYMENT_KEY)
+    if (!current || current.orderPublicId !== pendingPayment.orderPublicId || current.retryIdempotencyKey !== pendingPayment.retryIdempotencyKey) return
+    const result = orderPaymentResult(order)
+    if (result) {
+      if (!result.keepPending) wx.removeStorageSync(PENDING_PAYMENT_KEY)
+      this.setData({ pendingPayment: result.keepPending ? current : null, paymentResult: result,
+        success: result.kind === 'success' ? result.title : '' })
       return
     }
     const waitingPayment = Object.assign({}, pendingPayment, {
@@ -3148,6 +3159,49 @@ Page({
         canRetry: false,
       },
     })
+  },
+
+  showRejectedOrder() {
+    const pending = this.data.pendingPayment
+    if (!pending?.networkRejected || pending.tableScope !== tableSessionCacheScope()) return
+    this.setData({paymentResult: {kind: 'pending', mark: '·', canRetry: false,
+      title: pending.handoffRequested ? '已请店员收款' : '原单付款未完成',
+      copy: pending.handoffRequested ? '店员会按原订单核对金额并收款。' : '本次未扣款，可请店员按原单收款。',
+      handoffOrderId: pending.handoffRequested ? '' : pending.orderPublicId}})
+  },
+
+  async requestPaymentHandoff() {
+    const pending = this.data.pendingPayment
+    const guard = this.currentTableRequest()
+    if (!guard || !pending || !pending.networkRejected || pending.tableScope !== tableSessionCacheScope()
+      || this.data.paymentResult?.handoffOrderId !== pending.orderPublicId || this.paymentHandoffInFlight) return
+    this.paymentHandoffInFlight = true
+    this.setData({ paymentHandoffBusy: true })
+    const isCurrent = () => this.isCurrentTableRequest(guard) && this.data.pendingPayment?.orderPublicId === pending.orderPublicId
+    try {
+      await createServiceTask({ requestType: 'call_staff', relatedOrderPublicId: pending.orderPublicId })
+      if (isCurrent()) {
+        reportCheckoutChoice('payment_recovery','handoff_accepted')
+        const updated = { ...this.data.pendingPayment, handoffRequested: true }
+        wx.setStorageSync(PENDING_PAYMENT_KEY, updated)
+        this.setData({pendingPayment: updated})
+      }
+      if (isCurrent() && this.data.paymentResult?.handoffOrderId === pending.orderPublicId) {
+        this.setData({ paymentResult: { kind: 'pending', mark: '✓', title: '已请店员收款',
+          copy: '店员会按原订单核对金额并收款。', canRetry: false } })
+      }
+    } catch (error) {
+      if (isCurrent()) {
+        await this.refreshOrderPaymentState(guard)
+        if (isCurrent() && this.data.paymentResult?.handoffOrderId === pending.orderPublicId) {
+          this.setData({ paymentResult: { ...this.data.paymentResult,
+            copy: customerErrorMessage(error, '暂时无法确认店员是否收到，可查看原单或再试一次。') } })
+        }
+      }
+    } finally {
+      this.paymentHandoffInFlight = false
+      this.setData({ paymentHandoffBusy: false })
+    }
   },
 
   closePaymentResult() { this.setData({ paymentResult: null }) },

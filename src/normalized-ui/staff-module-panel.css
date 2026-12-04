@@ -860,7 +860,12 @@
   .recommendation-policy-grid button,
   .recommendation-policy-create,
   .staff-access-management button
-):not(.cashier-danger-action):not(.promotion-submit):not(.recommendation-policy-submit):not(.staff-access-publish) {
+):not(.cashier-danger-action):not(.promotion-submit):not(.recommendation-policy-submit):not(.staff-access-publish):not(:where(
+  .ticket-reception-primary,
+  .ticket-reception-refresh,
+  .ticket-reception-filters button[aria-pressed='true'],
+  .ticket-offer-primary
+)) {
   border-color: #9eb4a5;
   border-radius: 9px;
   background: linear-gradient(145deg, #fff, #f7f2ea);
@@ -942,6 +947,7 @@
   background: linear-gradient(110deg, #f3f6ef, #fffdf8 72%); color: #254a37; box-shadow: 0 1px 3px rgb(38 59 44 / 5%);
 }
 .staff-module-panel > .staff-module-bar h1 { color: #203c2b; font-size: 17px; line-height: 1.25; }
+.staff-module-panel > .staff-module-bar[data-refresh='hidden'] { grid-template-columns: auto minmax(0, 1fr) auto; }
 .staff-module-panel > .staff-module-bar > button {
   background: transparent; color: #365844; border: 0; box-shadow: none; cursor: pointer;
 }

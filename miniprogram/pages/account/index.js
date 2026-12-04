@@ -154,7 +154,7 @@ Page({
     const scopeChanged = this.visibleTableScope !== request.scope
     this.visibleTableScope = request.scope
     if (scopeChanged) { this.batchPaymentOperation = null; this.hasReadBill = false }
-    if (!this.historyMode) this.clearForeignPendingPayment(paymentScope)
+    const pendingAtRead = this.historyMode ? null : this.clearForeignPendingPayment(paymentScope)
     this.setData(Object.assign({
       ...(scopeChanged ? { expandedHistoryId: '' } : {}),
       loading: true, readFailed: false, error: '', tableCode: session.tableCode || '',
@@ -164,7 +164,7 @@ Page({
     } : {}, this.historyMode && !before ? { orders: [], hasMoreHistory: false } : {}, preserveMessage ? {} : { success: '' }))
     try {
       const acceptPage = this.historyMode ? beginMemberPage(this, 'history', before) : null
-      const rawOrders = await (this.historyMode ? getCustomerOrderHistory(before) : getTableOrders())
+      const rawOrders = await (this.historyMode ? getCustomerOrderHistory(before) : getTableOrders(pendingAtRead?.orderPublicId))
       if (!this.isCurrentTableRequest(request)) return
       if (acceptPage) acceptPage(rawOrders.length === 30 ? rawOrders[rawOrders.length - 1].publicId : null)
       // Confirm every original receivable from this guarded server read before
@@ -177,8 +177,15 @@ Page({
       }
       if (!this.historyMode && wx.getStorageSync(PENDING_GUEST_PAYMENT_ABANDONMENT_KEY)) wx.removeStorageSync(PENDING_GUEST_PAYMENT_ABANDONMENT_KEY)
       const storedPending = this.historyMode ? null : this.clearForeignPendingPayment(paymentScope)
-      const storedOrder = storedPending && (rawOrders || []).find((item) => item.publicId === storedPending.orderPublicId)
-      if (storedPending && storedOrder && storedOrder.payableAmountMinor === 0 && storedOrder.paymentAccess === 'not_required') {
+      const storedOrder = pendingAtRead && (rawOrders || []).find(item => item.publicId === pendingAtRead.orderPublicId)
+      const originalResolved = storedOrder && (storedOrder.status === 'cancelled'
+        || (storedOrder.paymentAccess !== 'status_review' && !storedOrder.settlementReviewRequired
+          && (['paid', 'refunded', 'partially_refunded'].includes(storedOrder.paymentStatus)
+            || (storedOrder.paymentStatus === 'unpaid' && storedOrder.paymentAccess === 'not_required'
+              && storedOrder.payableAmountMinor === 0 && (storedOrder.totalAmountMinor === 0
+                || (storedOrder.totalAmountMinor > 0 && storedOrder.receivableReductionMinor >= storedOrder.totalAmountMinor))))))
+      if (originalResolved && storedPending?.orderPublicId === pendingAtRead.orderPublicId
+        && storedPending.retryIdempotencyKey === pendingAtRead.retryIdempotencyKey) {
         wx.removeStorageSync(PENDING_PAYMENT_KEY)
       }
       const orders = (rawOrders || []).map((order) => ({

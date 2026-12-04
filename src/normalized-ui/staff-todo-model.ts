@@ -46,10 +46,13 @@ export function staffTodoSources(bootstrap: StaffBootstrapView): StaffTodoSource
     map: data => rows<StaffOperationsData['tasks'][number]>((data as StaffOperationsData)?.tasks).map(task => {
       const mine = task.assignedToActor || task.assignedEmployeeId === bootstrap.staff.id || task.backupEmployeeId === bootstrap.staff.id
       const canAct = has('service.execute') && (mine || task.assignedEmployeeId === null)
-      return { id: `service:${task.id}`, domain: 'service', title: `${task.tableCode} · ${task.title}`, detail: task.detail ?? '查看服务要求后办理',
-        owner: mine ? '我负责' : task.assignedEmployeeId ? '已安排负责同事' : '待安排', next: canAct ? '查看并处理' : '查看负责同事进度',
+      const order = navigation.has('payments') && task.collectionOrder
+      const id = `service:${task.id}`
+      return { id, domain: 'service', title: `${task.tableCode} · ${task.title}`, detail: task.detail ?? '查看服务要求后办理',
+        owner: mine ? '我负责' : task.assignedEmployeeId ? '已安排负责同事' : '待安排', next: order ? '查看原单收款' : canAct ? '查看并处理' : '查看负责同事进度',
         state: canAct ? 'action' : 'waiting', priority: task.priority === 'urgent' ? 3 : task.priority === 'high' ? 2 : 1,
-        time: task.dueAt ?? task.createdAt, route: todoRoute('/staff/tasks', `service:${task.id}`, { factId: task.id }) }
+        time: task.dueAt ?? task.createdAt, route: order ? todoRoute('/staff/payments', id, { query: order.publicId, orderId: order.id })
+          : todoRoute('/staff/tasks', id, { factId: task.id }) }
     }),
   })
   const memberRoute = navigation.has('member-fulfillment') ? '/staff/member-fulfillment' : '/staff/member-exceptions'

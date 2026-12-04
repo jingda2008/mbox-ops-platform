@@ -132,3 +132,32 @@
 .ticket-roster-editor { margin-block: 8px; }
 .ticket-roster-editor fieldset { min-width: 0; margin: 8px 0; padding: 12px; }
 .ticket-roster-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr)); gap: 4px 12px; }
+
+.activity-panel-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.activity-inline-empty { margin: 0; padding: 7px 10px; border-radius: 7px; background: #eef3ea; color: #3b5949; }
+.activity-close-controls, .ticket-offer-options {
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid #d3ddd4;
+  border-radius: 9px;
+  background: #fffefa;
+}
+.activity-close-controls > summary { display: flex; min-height: 44px; align-items: center; cursor: pointer; font-weight: 750; }
+.activity-close-controls > div { display: grid; gap: 8px; padding-block: 0 12px; }
+.activity-close-controls label { display: grid; gap: 4px; }
+.activity-close-controls p { margin: 0; }
+.ticket-offer-main-fields, .ticket-offer-editor .ticket-offer-public-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border-radius: 9px;
+  background: #edf4ee;
+}
+.ticket-offer-main-fields > label:first-child, .ticket-offer-main-fields > :is(p, small) { grid-column: 1 / -1; }
+.activity-operations-panel .ticket-offer-actions > .ticket-offer-primary { background: #23533f; border-color: #23533f; color: #fffefa; }
+@media (max-width: 380px) {
+  .activity-operations-panel .activity-operations-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .activity-operations-panel .activity-operations-metrics > span { min-height: 50px; padding: 5px 3px; }
+  .ticket-offer-editor .ticket-offer-public-fields { grid-template-columns: minmax(0, 1fr); }
+}

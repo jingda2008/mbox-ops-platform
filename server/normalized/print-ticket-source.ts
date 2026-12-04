@@ -12,10 +12,12 @@ import type { JsonObject } from './command-executor.js'
 import {
   HardwareRepository,
   type HardwareStation,
+  type MaterializePrintJobsInput,
   type PrintJob,
 } from './hardware-repository.js'
 import {
   createPrintTicketSnapshot,
+  MAX_PRINT_LINE_QUANTITY,
   parsePrintTicketSnapshot,
   paginatePrintTicket,
   ticketToJson,
@@ -53,6 +55,7 @@ interface OrderContextRow extends Record<string, unknown> {
 
 interface OrderItemRow extends Record<string, unknown> {
   item_id: string
+  product_id: string
   parent_order_item_id: string | null
   quantity: number
   total_amount_minor: string | number
@@ -116,7 +119,13 @@ interface RouteCategoryRow extends Record<string, unknown> {
   product_category_code: string | null
 }
 
+type TicketDraft = Omit<PrintTicketSnapshot, 'schemaVersion' | 'title'>
+
 interface SourceItem {
+  deliveryOrderId?: string
+  remakeBatchId?: string | null
+  productId: string
+  productSnapshot: JsonObject
   id: string
   name: string
   quantity: number
@@ -184,9 +193,9 @@ export class PrintTicketSourceRepository {
       const items=await this.loadItems(order.id,false,true)
       if(tickets.length){
         lines.push({name:`订单 ${order.public_id}${order.status==='cancelled'?'（已取消）':''}`,quantity:1})
-        lines.push(...items.map(item=>tableBillItem(toCashierLine(item))),...checkoutPointLines(pointsByOrder.get(order.id)))
+        lines.push(...groupItemLines(items, toCashierLine).map(tableBillItem),...checkoutPointLines(pointsByOrder.get(order.id)))
       }else{
-        lines.push({name:`订单 ${order.public_id}${order.status==='cancelled'?'（已取消）':''}`,quantity:1,note:receiptMemberText(members.get(order.customer))},...items.map(toCashierLine),{name:'原订单应付',quantity:1,totalAmountMinor:original})
+        lines.push({name:`订单 ${order.public_id}${order.status==='cancelled'?'（已取消）':''}`,quantity:1,note:receiptMemberText(members.get(order.customer))},...groupItemLines(items, toCashierLine),{name:'原订单应付',quantity:1,totalAmountMinor:original})
         lines.push(...checkoutPointLines(pointsByOrder.get(order.id)))
       }
       if(stopped!==0)lines.push({name:stopped>0?'退菜减额（已扣除）':'套餐按单点价补差（已计入）',quantity:1,totalAmountMinor:Math.abs(stopped)},{name:'退菜重算后应付',quantity:1,totalAmountMinor:original-stopped})
@@ -235,7 +244,7 @@ export class PrintTicketSourceRepository {
       packageComparisons.push({name:`${parent.name} · 单点参考合计`,quantity:1,totalAmountMinor:reference},
         {name:reference>=packagePrice?'套餐优惠（已体现在套餐售价）':'套餐售价高于单点参考的差额',quantity:1,totalAmountMinor:Math.abs(reference-packagePrice)})
     }
-    const lines:PrintTicketLine[]=[{name:'消费时间',quantity:1,note:consumedAt},...items.map(toCashierLine),...packageComparisons,
+    const lines:PrintTicketLine[]=[{name:'消费时间',quantity:1,note:consumedAt},...groupItemLines(items, toCashierLine),...packageComparisons,
       {name:'优惠前应付（套餐按套餐售价）',quantity:1,totalAmountMinor:numeric(context.subtotal_amount_minor,'subtotal')},
       {name:context.points?'积分抵扣 '+context.points.used+' 分（已扣除）':'其他优惠减免（已扣除）',quantity:1,totalAmountMinor:numeric(context.discount_amount_minor,'discount')},
       ...checkoutPointReturnLines(context.points),
@@ -268,7 +277,7 @@ export class PrintTicketSourceRepository {
       ticketReference: context.order_public_id, tableCode: context.table_code,
       guestCount: context.guest_count, operatorLabel: null, note: memberNote(context.member,context.order_note),
       payment: null, currency: currency(context.currency),
-      lines: [...items.map(toCashierLine),...receivableAdjustmentLines(context)],
+      lines: [...groupItemLines(items, toCashierLine),...receivableAdjustmentLines(context)],
       totalAmountMinor: numeric(context.total_amount_minor, 'order total'),
     }
     snapshot.lines = [...snapshot.lines,
@@ -304,7 +313,7 @@ export class PrintTicketSourceRepository {
     if (!task) return []
     const context = await this.loadOrderContext(task.order_id)
     if (context.order_status === 'cancelled') return []
-    const result = await this.transaction.query<OrderItemRow>(`SELECT item.id AS item_id,item.parent_order_item_id,
+    const result = await this.transaction.query<OrderItemRow>(`SELECT item.id AS item_id,item.product_id,item.parent_order_item_id,
       item.quantity,item.unit_price_minor,item.total_amount_minor,item.fulfillment_station,item.product_snapshot,item.note
       FROM mbox.order_items item WHERE item.tenant_id=$1 AND item.store_id=$2 AND item.id=$3`,
     [this.transaction.scope.tenantId,this.transaction.scope.storeId,task.order_item_id])
@@ -328,7 +337,7 @@ export class PrintTicketSourceRepository {
       JOIN mbox.employees employee ON employee.tenant_id=batch.tenant_id AND employee.store_id=batch.store_id AND employee.id=batch.created_by_employee_id
       WHERE batch.tenant_id=$1 AND batch.store_id=$2 AND batch.id=$3`,[...scope,batchId])).rows[0]
     if(!batch)throw new Error('配送批次不存在')
-    const rows=(await this.transaction.query<OrderItemRow & {is_remake:boolean}>(`SELECT item.id AS item_id,item.parent_order_item_id,
+    const rows=(await this.transaction.query<OrderItemRow & {order_id:string;remake_batch_id:string|null}>(`SELECT item.id AS item_id,item.product_id,item.parent_order_item_id,item.order_id,
       CASE WHEN task.quantity_remake_batch_id IS NULL THEN part.quantity ELSE (SELECT count(*)::int FROM mbox.delivery_batch_remake_units binding
         JOIN mbox.quantity_remake_units physical ON physical.tenant_id=binding.tenant_id AND physical.store_id=binding.store_id AND physical.id=binding.remake_unit_id
         JOIN mbox.order_item_quantity_units original_unit ON original_unit.tenant_id=physical.tenant_id AND original_unit.store_id=physical.store_id AND original_unit.id=physical.unit_id
@@ -336,21 +345,19 @@ export class PrintTicketSourceRepository {
         JOIN mbox.table_sessions visit ON visit.tenant_id=original.tenant_id AND visit.store_id=original.store_id AND visit.id=original.table_session_id
         WHERE binding.tenant_id=part.tenant_id AND binding.store_id=part.store_id AND binding.batch_id=part.batch_id AND binding.kds_task_id=task.id
           AND physical.production_state='ready' AND physical.cancelled_at IS NULL AND original_unit.held_by_case_id IS NULL AND NOT original_unit.operationally_stopped
-          AND original.status<>'cancelled' AND visit.status IN ('open','closing')) END AS quantity,task.quantity_remake_batch_id IS NOT NULL AS is_remake,
+          AND original.status<>'cancelled' AND visit.status IN ('open','closing')) END AS quantity,task.quantity_remake_batch_id AS remake_batch_id,
       item.unit_price_minor,item.total_amount_minor,item.fulfillment_station,item.product_snapshot,item.note
       FROM mbox.delivery_batch_items part JOIN mbox.kds_tasks task ON task.tenant_id=part.tenant_id AND task.store_id=part.store_id AND task.id=part.kds_task_id
       JOIN mbox.order_items item ON item.tenant_id=task.tenant_id AND item.store_id=task.store_id AND item.id=task.order_item_id
       WHERE part.tenant_id=$1 AND part.store_id=$2 AND part.batch_id=$3 ORDER BY item.created_at,item.id`,[...scope,batchId])).rows
-    const lines:PrintTicketLine[]=[],keys:string[]=[]
-    for(const row of rows){
-      if(row.quantity<=0)continue
-      const line=toProductionLine(sourceItem(row))
-      if(row.is_remake){line.name=`重做：${line.name}`;line.unitAmountMinor=null;line.totalAmountMinor=null}
-      const key=JSON.stringify([row.product_snapshot,row.note,row.is_remake])
-      const existing=lines[keys.indexOf(key)]
-      if(existing)existing.quantity+=line.quantity
-      else {lines.push(line);keys.push(key)}
-    }
+    const items = rows.filter(row => row.quantity > 0).map(row => {
+      const item = sourceItem(row)
+      item.deliveryOrderId = row.order_id
+      item.remakeBatchId = row.remake_batch_id
+      if (row.remake_batch_id) item.name = `重做：${item.name}`
+      return item
+    })
+    const lines = groupItemLines(items, toProductionLine)
     if(!lines.length){this.explicitSkipReason='print_delivery_no_remaining_quantity';return []}
     return this.materializeDocument(sourceId,batchId,{kind:'delivery',subtitle:'本批配送 · 勿重复制作',test:false,
       issuedAt:batch.created_at,businessDate:batch.business_date,ticketReference:batchId,tableCode:batch.table_code,
@@ -374,7 +381,7 @@ export class PrintTicketSourceRepository {
     const members=await readReceiptMembers(this.transaction,orders.map(o=>o.customer).filter(Boolean),this.phoneKeys)
     for (const order of orders) {
       lines.push({name:`订单 ${order.public_id}`,quantity:1,totalAmountMinor:Number(order.total_amount_minor),note:receiptMemberText(members.get(order.customer))},...checkoutPointLines(pointsByOrder.get(order.id)))
-      for (const item of await this.loadItems(order.id)) lines.push(toProductionLine(item))
+      lines.push(...groupItemLines(await this.loadItems(order.id), toProductionLine))
     }
     const amounts = (await this.transaction.query<{received:string;refunded:string}>(`
       SELECT COALESCE(sum(p.amount_minor),0)::text received,
@@ -546,13 +553,12 @@ export class PrintTicketSourceRepository {
       const groups = await this.groupsForRoutes(station, operational)
       for (const group of groups) {
         const snapshot = productionSnapshot(context, station, group.items, group.categoryCode)
-        const created = await this.hardware.materializeFromOutbox({
+        const created = await this.materializeOriginalPages(snapshot, {
           sourceOutboxMessageId,
           stationCode: station,
           productCategoryCode: group.categoryCode,
           sourceType: 'kds',
           sourceReference: `${context.order_public_id}:${station}:${group.categoryCode ?? 'default'}`,
-          printSnapshot: ticketToJson(snapshot),
           containsPriorityNote: group.items.some((item) => item.note !== null) || context.order_note !== null,
         })
         jobs.push(...created)
@@ -730,23 +736,35 @@ export class PrintTicketSourceRepository {
     const allocations=(await this.transaction.query<{order_id:string;public_id:string;amount_minor:string;customer:string}>(`SELECT mbox.receipt_order_customer(o.tenant_id,o.store_id,o.id) AS customer,a.order_id,o.public_id,a.amount_minor::text FROM mbox.payments p JOIN mbox.order_payment_allocations a ON a.tenant_id=p.tenant_id AND a.store_id=p.store_id AND a.batch_id=p.order_batch_id JOIN mbox.orders o ON o.tenant_id=a.tenant_id AND o.store_id=a.store_id AND o.id=a.order_id WHERE p.tenant_id=$1 AND p.store_id=$2 AND p.id=$3 ORDER BY a.position`,[this.transaction.scope.tenantId,this.transaction.scope.storeId,paymentId])).rows
     const lines:PrintTicketLine[]=[]
     const members=await readReceiptMembers(this.transaction,allocations.map(a=>a.customer).filter(Boolean),this.phoneKeys)
-    for(const a of allocations){lines.push({name:`原订单 ${a.public_id}`,quantity:1,note:memberNote(members.get(a.customer),'以下为原消费明细；本次分摊见后行')},...(await this.loadItems(a.order_id,false,true)).map(toCashierLine),{name:'本次分摊收款',quantity:1,totalAmountMinor:numeric(a.amount_minor,'allocation')})}
+    for(const a of allocations){lines.push({name:`原订单 ${a.public_id}`,quantity:1,note:memberNote(members.get(a.customer),'以下为原消费明细；本次分摊见后行')},...groupItemLines(await this.loadItems(a.order_id,false,true), toCashierLine),{name:'本次分摊收款',quantity:1,totalAmountMinor:numeric(a.amount_minor,'allocation')})}
     const snapshot:Omit<PrintTicketSnapshot,'schemaVersion'|'title'>={kind:'cashier_payment',subtitle:'M-BOX · 合并收款收据',test:false,issuedAt:requiredTime(row.succeeded_at,'succeeded_at'),businessDate:row.business_date,ticketReference:row.payment_public_id,tableCode:row.table_code,guestCount:row.guest_count,operatorLabel:null,note:'原订单分别保留。明细金额不代表本次重复收取；本次实收以合计为准。',payment:paymentFromRow(row),lines,totalAmountMinor:numeric(row.payment_amount_minor,'payment'),currency:currency(row.currency)}
     return this.materializeDocument(sourceId,row.payment_public_id,snapshot)
+  }
+
+  /** Preserve the original idempotency key for page one, including all pre-upgrade jobs. */
+  private async materializeOriginalPages(snapshot: TicketDraft, job: Omit<MaterializePrintJobsInput, 'printSnapshot'>): Promise<PrintJob[]> {
+    const jobs: PrintJob[] = []
+    for (const [index, page] of paginatePrintTicket(snapshot).entries()) {
+      jobs.push(...await this.hardware.materializeFromOutbox({
+        ...job,
+        sourceReference: index === 0 ? job.sourceReference : `${job.sourceReference}:page${index + 1}`,
+        printSnapshot: ticketToJson(page),
+      }))
+    }
+    return jobs
   }
 
   private async materializeCashier(
     sourceOutboxMessageId: string,
     payment: Readonly<PaymentContextRow>,
-    snapshot: Readonly<PrintTicketSnapshot>,
+    snapshot: TicketDraft,
   ): Promise<readonly PrintJob[]> {
     if (!await this.hasActiveRoute('cashier')) return []
-    return this.hardware.materializeFromOutbox({
+    return this.materializeOriginalPages(snapshot, {
       sourceOutboxMessageId,
       stationCode: 'cashier',
       sourceType: 'cashier',
       sourceReference: payment.payment_public_id,
-      printSnapshot: ticketToJson(snapshot),
       containsPriorityNote: snapshot.note !== null,
     })
   }
@@ -953,7 +971,7 @@ export class PrintTicketSourceRepository {
 
   private async loadItems(orderId: string, productionOnly = false, includeCancelled=false): Promise<readonly SourceItem[]> {
     const result = await this.transaction.query<OrderItemRow>(`
-      SELECT item.id AS item_id, item.parent_order_item_id, item.quantity,
+      SELECT item.id AS item_id, item.product_id, item.parent_order_item_id, item.quantity,
         item.unit_price_minor, item.total_amount_minor, item.fulfillment_station, item.product_snapshot, CASE WHEN item.status='cancelled' THEN concat_ws('；',item.note,'已取消，保留原消费记录') ELSE item.note END AS note
       FROM mbox.order_items AS item
       WHERE item.tenant_id=$1::uuid AND item.store_id=$2::uuid AND item.order_id=$3::uuid
@@ -1016,8 +1034,8 @@ function productionSnapshot(
   station: HardwareStation,
   items: readonly SourceItem[],
   categoryCode: string | null,
-): PrintTicketSnapshot {
-  return createPrintTicketSnapshot({
+): TicketDraft {
+  return {
     kind: station === 'bar' ? 'bar_production' : 'kitchen_production',
     subtitle: [Number(context.unpaid_tab_due) > 0 ? `员工挂账 · 制票时待收 ¥${(Number(context.unpaid_tab_due) / 100).toFixed(2)}` : null, categoryCode ?? '现场出品'].filter(Boolean).join(' · ').slice(0,80),
     test: false,
@@ -1029,10 +1047,10 @@ function productionSnapshot(
     operatorLabel: null,
     note: context.order_note,
     payment: null,
-    lines: items.map(toProductionLine),
+    lines: groupItemLines(items, toProductionLine),
     totalAmountMinor: null,
     currency: currency(context.currency),
-  })
+  }
 }
 
 function receivableAdjustmentLines(context:Readonly<OrderContextRow>):PrintTicketLine[]{
@@ -1047,10 +1065,10 @@ function cashierSnapshot(
   kind: Extract<PrintTicketKind, 'cashier_settlement' | 'cashier_payment'>,
   items: readonly SourceItem[],
   payment: PrintTicketPayment | null,
-): PrintTicketSnapshot {
+): TicketDraft {
   const billable = items.filter((item) => item.parentOrderItemId === null)
   if (billable.length === 0) throw new Error('打印源订单没有计费明细')
-  return createPrintTicketSnapshot({
+  return {
     kind,
     subtitle: 'M-BOX · 现场结账服务',
     test: false,
@@ -1062,15 +1080,15 @@ function cashierSnapshot(
     operatorLabel: null,
     note: memberNote(context.member,context.order_note),
     payment,
-    lines: [...billable.map(toCashierLine),...receivableAdjustmentLines(context)],
+    lines: [...groupItemLines(billable, toCashierLine),...receivableAdjustmentLines(context)],
     totalAmountMinor: numeric(context.total_amount_minor, 'total_amount_minor'),
     currency: currency(context.currency),
-  })
+  }
 }
 
-function cashierPaymentSnapshot(context: Readonly<PaymentContextRow>,items:readonly SourceItem[]): PrintTicketSnapshot {
+function cashierPaymentSnapshot(context: Readonly<PaymentContextRow>,items:readonly SourceItem[]): TicketDraft {
   const amount = numeric(context.payment_amount_minor, 'payment_amount_minor')
-  return createPrintTicketSnapshot({
+  return {
     kind: 'cashier_payment',
     subtitle: 'M-BOX · 本次收款凭条',
     test: false,
@@ -1082,10 +1100,10 @@ function cashierPaymentSnapshot(context: Readonly<PaymentContextRow>,items:reado
     operatorLabel: null,
     note: memberNote(context.member,context.order_note),
     payment: paymentFromRow(context),
-    lines: [...items.map(toCashierLine),...receivableAdjustmentLines(context),{name:`订单应付 · ${context.order_public_id}`,quantity:1,totalAmountMinor:numeric(context.total_amount_minor,'order total')},{ name: '本次实际收款', quantity: 1, totalAmountMinor: amount }],
+    lines: [...groupItemLines(items, toCashierLine),...receivableAdjustmentLines(context),{name:`订单应付 · ${context.order_public_id}`,quantity:1,totalAmountMinor:numeric(context.total_amount_minor,'order total')},{ name: '本次实际收款', quantity: 1, totalAmountMinor: amount }],
     totalAmountMinor: amount,
     currency: currency(context.currency),
-  })
+  }
 }
 
 function sourceItem(row: Readonly<OrderItemRow>): SourceItem {
@@ -1095,6 +1113,8 @@ function sourceItem(row: Readonly<OrderItemRow>): SourceItem {
   const productKind = optionalText(snapshot.productKind) ?? 'single'
   return {
     id: row.item_id,
+    productId: row.product_id,
+    productSnapshot: snapshot,
     name,
     quantity: integer(row.quantity, 'quantity'),
     note: row.note,
@@ -1106,6 +1126,35 @@ function sourceItem(row: Readonly<OrderItemRow>): SourceItem {
     fulfillmentStation: row.fulfillment_station,
     productKind,
   }
+}
+
+/** Aggregate only actual goods inside one order or station batch. Financial summary
+ * rows and tender allocations are appended separately by their original callers. */
+function groupItemLines(items: readonly SourceItem[], format: (item: SourceItem) => PrintTicketLine): PrintTicketLine[] {
+  const lines: PrintTicketLine[] = []
+  const current = new Map<string, PrintTicketLine>()
+  for (const item of items) {
+    const line = format(item)
+    // Never apportion a fractional-cent discount to merge two printed quantities.
+    const netUnit = line.totalAmountMinor == null ? null : line.totalAmountMinor / line.quantity
+    if (netUnit !== null && !Number.isSafeInteger(netUnit)) {
+      lines.push(line)
+      continue
+    }
+    const key = JSON.stringify([
+      item.deliveryOrderId, item.remakeBatchId, item.productId, item.productSnapshot, item.productKind === 'bundle' ? item.id : item.parentOrderItemId,
+      line.name, line.note?.trim() || null, line.unitAmountMinor, netUnit,
+    ])
+    const previous = current.get(key)
+    if (previous && previous.quantity + line.quantity <= MAX_PRINT_LINE_QUANTITY) {
+      previous.quantity += line.quantity
+      if (previous.totalAmountMinor != null && line.totalAmountMinor != null) previous.totalAmountMinor += line.totalAmountMinor
+    } else {
+      lines.push(line)
+      current.set(key, line)
+    }
+  }
+  return lines
 }
 
 function toProductionLine(item: Readonly<SourceItem>): PrintTicketLine {

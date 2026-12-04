@@ -71,6 +71,7 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
 }) {
   const {confirmAction}=useConfirmationDialog()
   const rulesPanel=useRef<HTMLDetailsElement>(null)
+  const deskOptions=useRef<HTMLDetailsElement>(null)
   const [open,setOpen]=useState(initiallyOpen)
   const [areas,setAreas]=useState<Offer[]>([])
   const [selected,setSelected]=useState('')
@@ -118,6 +119,10 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
     const draftTableIds=fields.getAll('draftTables').map(String)
     if(!area.physicalTables && status!=='withdrawn' && (area.rosterConfigured || area.ticketTables?.length || area.draftTableIds) && !draftTableIds.length){
       setNotice('请从本区已核对的桌台中至少选择一桌。')
+      if (deskOptions.current) {
+        deskOptions.current.open = true
+        deskOptions.current.querySelector('summary')?.focus()
+      }
       return
     }
     const invalidField=!name?'name':(!/^\d+(\.\d{1,2})?$/.test(yuan) || Number(yuan)<=0)?'price':
@@ -220,8 +225,7 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
     {open && <>{canPublish && area && <details ref={rulesPanel}><summary>{area.terms?'本场公示资料 · 版本 '+area.terms.version:'首次上架，先核实本场公示资料'}</summary>
       <button type="button" disabled={busy} onClick={()=>void loadReferences()}>从往期公示带入</button>
       {references.length>0 && <label>选择参考场次<select value={referenceId} onChange={e=>applyReference(e.target.value)}><option value="">选择场次</option>{references.map(r=><option value={r.id} key={r.id}>{r.title} · {localTime(r.starts_at).replace('T',' ')}</option>)}</select></label>}
-      <form ref={ruleForm} key={area.terms?.version??0} onSubmit={e=>{e.preventDefault();void saveRules(e.currentTarget)}}>
-        <p>请填写本票适用的退票时段和费用。</p>
+      <form className="ticket-offer-public-fields" ref={ruleForm} key={area.terms?.version??0} onSubmit={e=>{e.preventDefault();void saveRules(e.currentTarget)}}>
         {ruleFields.map(([field,column,label])=><label key={field}>{label}<input disabled={busy} name={field} required type={field==='durationMinutes'?'number':'text'} defaultValue={String(area.terms?.[column]??'')}/></label>)}
         <label><input disabled={busy} type="checkbox" name="named" value="yes" defaultChecked={area.terms?.requires_named_attendees===true}/>本场要求逐人实名</label>
         <button disabled={busy}>确认资料并保存本场版本</button></form></details>}{canPublish && !ownDraft && reviewable.length>0 && <fieldset><legend>本场待复核票档</legend>
@@ -238,25 +242,29 @@ export function TableTicketOffers({api,activityId,employeeId,activityUpdatedAt,r
       const button=(e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null
       void save(e.currentTarget,button?.value==='published'?'published':button?.value==='withdrawn'?'withdrawn':'draft')
     }}>
-      {area.physicalTables ? <TicketUsagePicker area={area} areas={areas} busy={busy}/> : <TicketDeskSelection area={area} busy={busy} editor={canManage && <TicketDraftRosterEditor
-        key={endpoint+area.areaId} api={api} areaId={area.areaId} areaName={area.areaName} disabled={busy}
-        onSaved={()=>reloadAfterSave('本区名单已保存，请在「本票档可排桌号」勾选本档适用的桌号。')}/>} />}
-      <label>产品名称<textarea aria-label="产品名称" rows={2} disabled={busy} name="name" required maxLength={120} defaultValue={area.name??area.areaName+'整桌票'}/></label>
+      <div className="ticket-offer-main-fields">
+      <label>票档名称<textarea aria-label="产品名称" rows={2} disabled={busy} name="name" required maxLength={120} defaultValue={area.name??area.areaName+'整桌票'}/></label>
       <label>每桌售价（元）<input disabled={busy} required type="number" name="price" min=".01" step=".01" defaultValue={area.priceMinor===null?'':(area.priceMinor/100).toFixed(2)}/></label>
       <label>每张赠送积分<input disabled={busy} type="number" name="points" min="0" step="1" defaultValue={area.giftPoints??''}/></label>
       {area.status==='published' && area.saleQuota==null && <p>此票档仍按原规则售卖，当前余量 {area.remaining} 张。填写总张数并发布后切换，原订单计入总数。</p>}
       <label>本场本票档总张数（含已售）<input disabled={busy} required type="number" name="quota" min="0" max="2147483647" step="1" defaultValue={area.saleQuota??''}/></label>
       <small>售票不占桌，到店后安排桌位。</small>
+      </div>
+      <details className="ticket-offer-options" ref={deskOptions}><summary>安排桌区与适用桌号</summary>
+      {area.physicalTables ? <TicketUsagePicker area={area} areas={areas} busy={busy}/> : <TicketDeskSelection area={area} busy={busy} editor={canManage && <TicketDraftRosterEditor
+        key={endpoint+area.areaId} api={api} areaId={area.areaId} areaName={area.areaName} disabled={busy}
+        onSaved={()=>reloadAfterSave('本区名单已保存，请在「本票档可排桌号」勾选本档适用的桌号。')}/>} />}
+      </details>
       <label className="ticket-promotion"><input disabled={busy} type="checkbox" name="recommend" defaultChecked={area.recommendInCommunity}/>同时在超嗨推荐</label>
       <details><summary>分类、展示及售卖时间（选填，北京时间）</summary><label>大分类<select disabled={busy} name="category" defaultValue={area.categoryCode??''}><option value="">门票</option>{area.categories.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label><label>开始<input disabled={busy} type="datetime-local" name="from" defaultValue={localTime(area.visibleFrom)}/></label>
       <label>结束<input disabled={busy} type="datetime-local" name="until" defaultValue={localTime(area.visibleUntil)}/></label>
       <label>开售<input disabled={busy} type="datetime-local" name="saleFrom" defaultValue={localTime(area.saleFrom)}/></label><label>停售<input disabled={busy} type="datetime-local" name="saleUntil" defaultValue={localTime(area.saleUntil)}/></label></details>
       {ownDraft && <p>场次由你创建，保存票档草稿后由另一位发布人员复核上架。</p>}
-      <div className="ticket-offer-actions">{canManage && <button disabled={busy} value="draft">{canPublish?'保存草稿':'保存并提交复核'}</button>}
-      {canPublish && !ownDraft && !ownsTicketDraft && <button disabled={busy} value="published">{needsReview?'复核场次并发布票档':'保存并发布票档'}</button>}
+      <div className="ticket-offer-actions">{canManage && <button className={canPublish && !ownDraft && !ownsTicketDraft ? undefined : 'ticket-offer-primary'} disabled={busy} value="draft">{canPublish?'保存草稿':'保存并提交复核'}</button>}
+      {canPublish && !ownDraft && !ownsTicketDraft && <button className="ticket-offer-primary" disabled={busy} value="published">{needsReview?'复核场次并发布票档':'保存并发布票档'}</button>}
       {canPublish && area.isOnSale && <button disabled={busy} formNoValidate value="withdrawn">下架</button>}</div>
-    </form>}{canAssist && area?.status==='published' && <form onSubmit={e=>{e.preventDefault();void assist(e.currentTarget)}}>
+    </form>}{canAssist && area?.status==='published' && <details className="ticket-offer-options"><summary>协助顾客选票</summary><form onSubmit={e=>{e.preventDefault();void assist(e.currentTarget)}}>
       <label>本人手机号<input disabled={busy} name="phone" required pattern="1[3-9][0-9]{9}" inputMode="tel"/></label><label>代选桌数<input disabled={busy} type="number" name="quantity" required min={1} defaultValue={1}/></label>
-      <button disabled={busy}>由客人确认购票</button></form>}{notice && <p role="status">{notice}</p>}<button type="button" disabled={saving} onClick={()=>setReload(n=>n+1)}>刷新票档</button></>}
+      <button disabled={busy}>由客人确认购票</button></form></details>}{notice && <p role="status">{notice}</p>}<button type="button" disabled={saving} onClick={()=>setReload(n=>n+1)}>刷新票档</button></>}
   </details>
 }

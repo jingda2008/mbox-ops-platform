@@ -112,6 +112,7 @@
   </view>
 
   <block wx:else>
+    <button wx:if="{{connectionState === 'active' && pendingPayment.networkRejected && !paymentResult}}" class="compact-text-action" bindtap="showRejectedOrder">{{i.label(uiLabels[pendingPayment.handoffRequested ? '查看收款协助' : '查看未付款原单'], pendingPayment.handoffRequested ? '查看收款协助' : '查看未付款原单')}}</button>
     <view wx:if="{{error && !checkoutLocked}}" class="error-banner"><text>{{i.label(uiLabels[error], error)}}</text><button wx:if="{{!orderReady}}" class="secondary-button" bindtap="retryOrderLoad" disabled="{{loading}}">{{i.label(uiLabels['重新读取点单信息'], '重新读取点单信息')}}</button></view>
     <view wx:if="{{success}}" class="success-banner">{{success}}</view>
     <view wx:if="{{cartWritesFrozen}}" class="status-banner status-banner--waiting">{{i.label(uiLabels['本桌点单正在确认，当前选择已保留，稍后即可继续调整。'], '本桌点单正在确认，当前选择已保留，稍后即可继续调整。')}}</view>
@@ -346,7 +347,7 @@
       <view class="tab-sheet-frame">
         <view class="payment-result__sheet"><button class="payment-result__close compact-text-action" aria-label="{{i.label(uiLabels['关闭付款提示'], '关闭付款提示')}}" hover-class="payment-result__close--pressed" bindtap="closePaymentResult">{{i.label(uiLabels['关闭'], '关闭')}}</button><view class="payment-result__mark payment-result__mark--{{paymentResult.kind}}">{{paymentResult.mark}}</view><text class="payment-result__title">{{i.label(uiLabels[paymentResult.title], paymentResult.title)}}</text><text class="payment-result__copy">{{i.label(uiLabels[paymentResult.copy], paymentResult.copy)}}</text>
           <order-call-contact ui-labels="{{uiLabels}}" ui-products="{{uiProducts}}" ui-names="{{uiNames}}" wx:if="{{paymentResult.kind === 'success' && paymentResult.contactOrderId && membershipStatus !== 'member'}}" order-id="{{paymentResult.contactOrderId}}" bind:finish="closePaymentResult" bind:bill="openPaymentResultAccount" />
-          <view wx:else class="payment-result__actions"><button class="secondary-button" bindtap="openPaymentResultAccount">{{i.label(uiLabels['查看本桌账单'], '查看本桌账单')}}</button><button wx:if="{{paymentResult.canRetry}}" class="primary-button" bindtap="retryPaymentFromResult" loading="{{busy}}">{{i.label(uiLabels['继续付款'], '继续付款')}}</button><button wx:else class="primary-button" bindtap="closePaymentResult">{{i.label(uiLabels['完成'], '完成')}}</button></view></view>
+          <view wx:else class="payment-result__actions"><button class="secondary-button" bindtap="openPaymentResultAccount">{{i.label(uiLabels['查看本桌账单'], '查看本桌账单')}}</button><button wx:if="{{paymentResult.handoffOrderId}}" class="primary-button" bindtap="requestPaymentHandoff" loading="{{paymentHandoffBusy}}" disabled="{{paymentHandoffBusy}}">{{i.label(uiLabels['请店员收款'], '请店员收款')}}</button><button wx:elif="{{paymentResult.canRetry}}" class="primary-button" bindtap="retryPaymentFromResult" loading="{{busy}}">{{i.label(uiLabels['继续付款'], '继续付款')}}</button><button wx:else class="primary-button" bindtap="closePaymentResult">{{i.label(uiLabels['完成'], '完成')}}</button></view></view>
       </view>
     </scroll-view>
   </view>

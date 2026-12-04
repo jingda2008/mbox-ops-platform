@@ -58,6 +58,7 @@ import {
   GuestServiceFeedbackStateError,
   GuestServiceRepository,
   GuestServiceRequestNotFoundError,
+  GuestCollectionOrderUnavailableError,
   GuestServiceSessionUnavailableError,
   type GuestServiceFeedbackAction,
   type GuestServiceFeedbackResult,
@@ -348,7 +349,9 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
       if (!await lockBoundGuestTablePosition(transaction,context)) {
         throw new GuestAuthenticationRequiredError()
       }
-      return loadGuestTableOrders(transaction, context.tableSessionId, context.customerId)
+      const recovery = (request.query as { recoveryOrderId?: string }).recoveryOrderId
+      return loadGuestTableOrders(transaction, context.tableSessionId, context.customerId,
+        recovery === undefined ? undefined : readPublicId(recovery, 'recoveryOrderId'))
     })
     return reply.send({ data: orders, meta: { count: orders.length } })
   }))
@@ -760,7 +763,21 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
       lines:quote.lines.map(line=>({portionId:line.portionId,productId:line.productId,benefitId:line.benefitId,standardMinor:line.standardMinor,discountMinor:line.discountMinor,payableMinor:line.standardMinor-line.discountMinor}))}}
   }))
 
-  app.post('/guest/shared-cart/checkout', async (request, reply) => handleRoute(reply, async () => {
+  app.post('/guest/shared-cart/checkout', {
+    preSerialization: async (request, reply, payload) => {
+      if (isRecord(payload)) {
+        const error = isRecord(payload.error) ? payload.error : null
+        const data = isRecord(payload.data) ? payload.data : null
+        const payment = data && isRecord(data.payment) ? data.payment : null
+        const action = payment && isRecord(payment.providerAction) ? payment.providerAction : null
+        request.log.info({event:'guest_checkout_outcome', status:reply.statusCode,
+          code:error?.code ?? action?.failureCode ?? action?.status ?? 'completed',
+          replayed:isRecord(payload.meta) && payload.meta.replayed === true,
+          durationMs:Math.round(reply.elapsedTime)}, 'Guest checkout outcome')
+      }
+      return payload
+    },
+  }, async (request, reply) => handleRoute(reply, async () => {
     const context = await requireTableContext(options, request, 'guest.order.create')
     const input = readSharedCartCheckout(request.body)
     const idempotencyKey = readIdempotencyKey(request)
@@ -2655,7 +2672,7 @@ function readServiceRequest(value: unknown): {
   }
   const relatedOrderPublicId = body.relatedOrderPublicId === undefined || body.relatedOrderPublicId === null
     ? null : readPublicId(body.relatedOrderPublicId, 'relatedOrderPublicId')
-  if (relatedOrderPublicId !== null && requestType !== 'complaint') {
+  if (relatedOrderPublicId !== null && requestType !== 'complaint' && (requestType !== 'call_staff' || detail !== null)) {
     throw new GuestApiRequestError('SERVICE_REQUEST_INVALID', '只有订单问题可以关联订单')
   }
   return { requestType, detail, relatedOrderPublicId }
@@ -2786,6 +2803,7 @@ async function handleRoute(reply: FastifyReply, operation: () => Promise<unknown
       return reply.code(409).send({error:{code:'CHECKOUT_COUPON_RECONFIRM_REQUIRED',message:error instanceof BenefitOwnershipError?'优惠券不属于当前会员，请重新选择':error.message}})
     }
     if (error instanceof StaleCheckoutLineNoteError) return reply.code(409).send({error:{code:'CART_NOTE_STALE',message:error.message}})
+    if (error instanceof GuestCollectionOrderUnavailableError) return reply.code(409).send({error:{code:'ORDER_COLLECTION_UNAVAILABLE',message:error.message}})
     if (error instanceof GuestApiRequestError) {
       if (reply.request.routeOptions.url?.endsWith('/guest/shared-cart/checkout')) {
         reply.log.info({ event: 'guest_checkout_rejected', code: error.code }, 'Guest checkout rejected')

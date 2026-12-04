@@ -78,6 +78,7 @@ export interface StaffActionTable {
 export interface StaffServiceTask {
   sessionClosed?: boolean
   assignedEmployeeName?: string | null
+  collectionOrder?: { id: string; publicId: string }
   originalOrderItemId?:string|null
   id: string
   taskType: string
@@ -283,6 +284,8 @@ export type StaffTableOrderItemFulfillmentStatus =
 export interface StaffTableOrderDetail {
   hasCallContact?: boolean
   originalMinor?:number
+  releasedAt?: string
+  printReceipts?: Array<{station:string; acceptedAt:string}>
   receipts?: import('../../shared/cashier-workbench-contracts.js').OriginalReceiptSummary[]
   collectionSettled?: boolean
   outstandingAmountMinor?: number

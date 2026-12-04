@@ -1223,7 +1223,7 @@ test('subscription messages are requested from customer actions, not a settings-
   assert.match(orderStyle, /\.checkout-confirm__footer\s*\{[\s\S]*?justify-content:\s*flex-end;/)
   assert.match(orderStyle, /\.checkout-confirm__footer button\s*\{[\s\S]*?width:\s*176rpx;[\s\S]*?min-height:\s*76rpx;/)
   assert.match(orderView, /wx:if="\{\{paymentResult\}\}"[\s\S]*?查看本桌账单[\s\S]*?继续付款/)
-  assert.match(orderLogic, /async confirmPaymentOutcome\([\s\S]*?paymentStatus[\s\S]*?title: '付款成功'/)
+  assert.match(orderLogic, /async confirmPaymentOutcome\([\s\S]*?orderPaymentResult\(order\)/)
   assert.match(orderLogic, /failureCode === 'network_rejected'/)
   assert.match(orderLogic, /当前网络未通过支付验证/)
   assert.match(orderLogic, /扫码、POS 或现金收款/)

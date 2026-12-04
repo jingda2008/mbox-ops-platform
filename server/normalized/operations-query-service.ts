@@ -92,6 +92,7 @@ export interface OperationsTaskView {
   assignedEmployeeId: string | null
   backupEmployeeId: string | null
   assignedToActor: boolean
+  collectionOrder?: { id: string; publicId: string }
   originalOrderItemId?:string|null
   interactionMode: 'quick_complete' | 'manager_resolution'
   dueAt: string | null
@@ -169,6 +170,7 @@ interface TaskRow extends Record<string, unknown> {
   table_id: string
   table_code: string
   table_session_id: string
+  collection_order?: { id: string; publicId: string } | null
   task_type: string
   title: string
   detail: string | null
@@ -452,6 +454,8 @@ async function readTasks(
   const result = await transaction.query<TaskRow>(`
     SELECT task.id, task.public_id, session.table_id, session.status='closed' AS session_closed, venue_table.code AS table_code,
       task.table_session_id, task.task_type, task.title, task.detail, task.priority,
+      CASE WHEN task.task_type='guest.payment_handoff' THEN jsonb_build_object(
+        'id',task.request_snapshot->>'orderId','publicId',task.request_snapshot->>'orderPublicId') END AS collection_order,
       task.status, task.source, task.requested_role_code, task.assigned_employee_id,
       task.backup_employee_id, assignee.display_name AS assigned_employee_name,
       (SELECT original.order_item_id::text FROM mbox.quantity_redeliveries original WHERE original.tenant_id=task.tenant_id AND original.store_id=task.store_id AND original.service_task_id=task.id) AS original_order_item_id,
@@ -536,6 +540,7 @@ async function readTasks(
     assignedEmployeeId: row.assigned_employee_id,
     backupEmployeeId: row.backup_employee_id,
     assignedToActor: row.assigned_to_actor,
+    ...(row.collection_order ? {collectionOrder:row.collection_order} : {}),
     originalOrderItemId:row.original_order_item_id??null,
     interactionMode: row.interaction_mode,
     dueAt: row.due_at,

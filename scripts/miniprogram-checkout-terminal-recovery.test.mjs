@@ -7,12 +7,12 @@ import ts from 'typescript'
 const PENDING_PAYMENT_KEY = 'mbox.pending.guest.payment.v1'
 const CHECKOUT_ATTEMPT_KEY = 'mbox.pending.guest.checkout.v1'
 const PENDING_GUEST_PAYMENT_ABANDONMENT_KEY = 'mbox.pending.guest.payment.abandon.v1'
-function harness(platform, getOrders) {
+function harness(platform, getOrders, submitService) {
   const file = new URL(`../${platform}/pages/order/index.js`, import.meta.url)
   const source = readFileSync(file, 'utf8')
   const tree = ts.createSourceFile(file.pathname, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   const pageNode = tree.statements.find((node) => ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) && node.expression.expression.getText(tree) === 'Page').expression.arguments[0]
-  const names = ['handlePaymentAction','restoreResolvedPayment','applyOrderPaymentState','refreshOrderPaymentState','loadActiveData']
+  const names = ['handlePaymentAction','requestPaymentHandoff','confirmPaymentOutcome','restoreResolvedPayment','applyOrderPaymentState','refreshOrderPaymentState','loadActiveData']
   const methods = pageNode.properties.filter((node) => names.includes(node.name?.getText(tree)))
   const storage = new Map()
   let orderSource = getOrders
@@ -21,8 +21,15 @@ function harness(platform, getOrders) {
     requestPayment: () => { nativeCalls++ }, tradePay: () => { nativeCalls++ } }
   const formatModule={exports:{}}
   vm.runInNewContext(readFileSync(new URL('../'+platform+'/utils/format.js',import.meta.url),'utf8').replace(/export\s*\{([^}]*)\}/g,'module.exports = {$1}'),{module:formatModule,Date})
+  const resultDeclaration=tree.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='orderPaymentResult')
+  const orderPaymentResult=resultDeclaration ? vm.runInNewContext('('+resultDeclaration.getText(tree)+')') : undefined
+  const serviceCalls=[]
   const actions = vm.runInNewContext(`({${methods.map((node) => node.getText(tree)).join(',')}})`, {
-    dateTime: formatModule.exports.dateTime,
+    dateTime: formatModule.exports.dateTime, orderPaymentResult,
+    reportCheckoutChoice:()=>{},setTimeout:fn=>queueMicrotask(fn),createServiceTask:async body=>{
+      serviceCalls.push(body)
+      return submitService ? submitService(body) : {data:{status:'created'}}
+    },
     wx: runtime, runtime, PENDING_PAYMENT_KEY, CHECKOUT_ATTEMPT_KEY, PENDING_GUEST_PAYMENT_ABANDONMENT_KEY,
     tableSessionCacheScope: () => 'original-scope', getTableOrders: () => orderSource(),
     getMenu: async () => [], getSharedCart: async () => ({}), menuProducts: () => [], menuCategoryState: () => ({}), sharedCartView: () => [], menuRecommendations: () => [],
@@ -42,7 +49,7 @@ function harness(platform, getOrders) {
   storage.set(PENDING_PAYMENT_KEY, original)
   storage.set(CHECKOUT_ATTEMPT_KEY, { tableScope: original.tableScope })
   storage.set(PENDING_GUEST_PAYMENT_ABANDONMENT_KEY, { tableScope: original.tableScope, orderPublicId: original.orderPublicId })
-  return { page, storage, request, async refresh(orders) { orderSource = async () => orders; if (platform === 'miniprogram') page.applyOrderPaymentState(orders); else await page.loadActiveData(request) }, counts: () => ({ nativeCalls, abandonCalls, presents }) }
+  return { page, storage, request, serviceCalls, async refresh(orders) { orderSource = async () => orders; if (platform === 'miniprogram') page.applyOrderPaymentState(orders); else await page.loadActiveData(request) }, counts: () => ({ nativeCalls, abandonCalls, presents }) }
 }
 
 for (const platform of ['miniprogram','alipay-miniprogram']) {
@@ -62,7 +69,7 @@ for (const platform of ['miniprogram','alipay-miniprogram']) {
       assert.equal(state.page.data.paymentResult.canRetry, false)
       assert.doesNotMatch(state.page.data.paymentResult.copy, /没有发起扣款|重新选购|重新付款/)
       await state.refresh([{ publicId: 'original-order', paymentStatus: 'refunded', payableAmountMinor: 0 }])
-      assert.equal(state.page.data.paymentResult.title, '原订单账单已更新')
+      assert.equal(state.page.data.paymentResult.title, platform === 'miniprogram' ? '本单已退款' : '原订单账单已更新')
     }
   })
 
@@ -93,3 +100,60 @@ for (const platform of ['miniprogram','alipay-miniprogram']) {
     assert.equal(state.page.data.paymentResult.title, 'new-table')
   })
 }
+
+test('WeChat bill refresh and payment return distinguish review, partial payment, refund, cancellation and paid fulfillment', async () => {
+  for (const [status,paymentStatus,paymentAccess,released,title,retained] of [
+    ['submitted','unpaid','status_review',null,'款项待核对',true],
+    ['submitted','partially_paid','available',null,'本单已部分收款',true],
+    ['submitted','partially_refunded','not_required',null,'本单已部分退款',false],
+    ['submitted','refunded','not_required',null,'本单已退款',false],
+    ['cancelled','unpaid','not_required',null,'原订单已取消',false],
+    ['submitted','paid','not_required',null,'付款成功',false],
+    ['submitted','paid','not_required','2026-12-03T12:01:00Z','付款成功',false],
+  ]) {
+    const bill={publicId:'original-order',isMine:true,status,paymentStatus,paymentAccess,payableAmountMinor:0,productionReleasedAt:released}
+    for (const mode of ['refresh','return']) {
+      const state=harness('miniprogram',async()=>[bill])
+      if (mode==='refresh') await state.refresh([bill])
+      else await state.page.confirmPaymentOutcome(state.page.data.pendingPayment,state.request)
+      assert.equal(state.page.data.paymentResult.title,title)
+      assert.equal(state.storage.has(PENDING_PAYMENT_KEY),retained)
+      assert.equal(state.page.data.paymentResult.copy.includes('已放行出品'),Boolean(released))
+      assert.equal(state.counts().nativeCalls,0)
+    }
+  }
+})
+
+test('WeChat network refusal hands the original order to staff once on two taps', async()=>{
+  const state=harness('miniprogram',async()=>[])
+  await state.page.handlePaymentAction({status:'failed',failureCode:'network_rejected'},state.request)
+  await Promise.all([state.page.requestPaymentHandoff(),state.page.requestPaymentHandoff()])
+  assert.deepEqual(JSON.parse(JSON.stringify(state.serviceCalls)),[{requestType:'call_staff',relatedOrderPublicId:'original-order'}])
+  assert.equal(state.page.data.paymentResult.title,'已请店员收款')
+  assert.equal(state.storage.get(PENDING_PAYMENT_KEY).handoffRequested,true)
+  assert.equal(state.counts().nativeCalls,0)
+})
+
+test('a settled zero-price order is distinct from a missing or withheld collectible balance', async()=>{
+  const state=harness('miniprogram',async()=>[])
+  const original={publicId:'original-order',status:'submitted',paymentStatus:'unpaid',paymentAccess:'not_required'}
+  await state.refresh([original])
+  assert.equal(state.storage.has(PENDING_PAYMENT_KEY),true)
+  await state.refresh([{...original,payableAmountMinor:0,totalAmountMinor:0}])
+  assert.equal(state.page.data.paymentResult.title,'本单无需付款')
+  assert.equal(state.storage.has(PENDING_PAYMENT_KEY),false)
+})
+
+test('a late cashier handoff acknowledgement keeps a newer paid result and cannot recreate the pending order', async () => {
+  let accept
+  const handoff = new Promise(resolve => { accept = resolve })
+  const state = harness('miniprogram', async () => [], () => handoff)
+  await state.page.handlePaymentAction({ status:'failed', failureCode:'network_rejected' },state.request)
+  const sending = state.page.requestPaymentHandoff()
+  await state.refresh([{publicId:'original-order',isMine:true,status:'confirmed',paymentStatus:'paid',payableAmountMinor:0}])
+  accept({data:{status:'created'}})
+  await sending
+  assert.equal(state.page.data.paymentResult.title,'付款成功')
+  assert.equal(state.storage.has(PENDING_PAYMENT_KEY),false)
+  assert.equal(state.counts().nativeCalls,0)
+})

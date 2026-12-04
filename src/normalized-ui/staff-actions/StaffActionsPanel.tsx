@@ -1464,6 +1464,8 @@ export function StaffActionsPanel({
               <div className="staff-action-card-main">
                 <strong>{task.tableCode} · {task.title}</strong>
                 {task.detail !== null && <p>{task.detail}</p>}
+                {task.collectionOrder && canOpenCashier && onNavigate && <button type="button" onClick={() =>
+                  onNavigate('/staff/payments?' + new URLSearchParams({query:task.collectionOrder!.publicId,orderId:task.collectionOrder!.id}))}>查看原单收款</button>}
                 <small>{task.interactionMode === 'manager_resolution'
                   ? [task.sessionClosed ? `原桌次已结台 · ${beijingDisplayTime(task.createdAt)} 的客诉` : '值班经理处理', task.assignedEmployeeId === operations?.actor.id ? '我已接手' : task.assignedEmployeeId ? `跟进人：${task.assignedEmployeeName || '已指派'}` : '待接手', '需留结果'].join(' · ')
                   : task.assignedToActor

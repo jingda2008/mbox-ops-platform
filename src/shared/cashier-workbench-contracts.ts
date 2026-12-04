@@ -207,6 +207,7 @@ export interface CarryoverTabReviewBasis {
 }
 
 export interface OriginalReceiptSummary {
+  paidAt?:string | null
   publicId: string
   provider: CashierPaymentProvider
   amountMinor: number

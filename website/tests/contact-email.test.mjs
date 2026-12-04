@@ -76,3 +76,23 @@ test('phone and email lines share one aligned pair', () => {
   assert.ok(css.includes('.footer-contact .contact-pair{row-gap:8px;justify-self:end}'));
   assert.ok(css.includes('.footer-contact .contact-pair{justify-self:start}'));
 });
+
+test('guests can enter a separate email or keep a phone or WeChat contact in every language', () => {
+  for (const lang of langs) {
+    for (const root of ['public', 'aliyun/public-overrides']) {
+      const url = new URL(`../${root}/${lang}/reserve/index.html`, import.meta.url);
+      const html = fs.readFileSync(url, 'utf8');
+      const step = html.match(/<fieldset id="step-3"[^>]*>([\s\S]*?)<\/fieldset>/)[1];
+      const copy = JSON.parse(html.match(/id="booking-messages" type="application\/json">(.*?)<\/script>/s)[1]);
+      const email = step.match(/<input\b[^>]*\bname="email"[^>]*>/g);
+      assert.equal(email?.length, 1);
+      assert.match(email[0], /type="email"/);
+      assert.match(email[0], /autocomplete="email"/);
+      assert.doesNotMatch(email[0], /\brequired\b/);
+      assert.doesNotMatch(step.match(/<input name="contact"[^>]*>/)[0], /\brequired\b/);
+      assert.ok(copy.guestEmail && step.includes(copy.guestEmail));
+      assert.ok(copy.contactHint && step.includes(copy.contactHint));
+      assert.ok(copy.contactTooLong);
+    }
+  }
+});

@@ -20,8 +20,24 @@ function signature(){return [field('date').value,field('time').value,field('gues
 async function loadShows(){const generation=++showsGeneration;selectedShow=null;$('booking-shows').replaceChildren();$('shows-retry').hidden=true;$('booking-shows-state').textContent=m.checking;try{const view=await api.performance(field('date').value);if(generation!==showsGeneration)return;const shows=view.schedules.filter(s=>s.status!=='cancelled'&&Date.parse(s.endsAt)>Date.now()&&Date.parse(s.endsAt)>Date.parse(availability.arrivalAt)&&Date.parse(s.startsAt)<Date.parse(availability.expectedEndAt));$('booking-shows-state').textContent=shows.length?m.showNote:m.noShows;for(const show of shows){const button=document.createElement('button');button.type='button';button.className='show-choice';button.setAttribute('aria-pressed','false');const name=document.createElement('strong');name.textContent=show.performerStageName;const time=document.createElement('span');time.textContent=shanghai(show.startsAt)+' – '+shanghai(show.endsAt);button.append(name,time);button.addEventListener('click',()=>{if(busy)return;selectedShow=selectedShow?.id===show.id?null:show;$('booking-shows').querySelectorAll('button').forEach((b:any)=>b.setAttribute('aria-pressed','false'));button.setAttribute('aria-pressed',String(selectedShow?.id===show.id));});$('booking-shows').append(button);}}catch{if(generation===showsGeneration){$('booking-shows-state').textContent=m.showsFailed;$('shows-retry').hidden=false;}}}
 function review(){const d=availability.depositRule;$('booking-summary').textContent=[shanghai(availability.arrivalAt)+' · Shanghai UTC+8',m.guests+': '+availability.guestCount,field('preference').selectedOptions[0].textContent,field('occasion').selectedOptions[0].textContent,selectedShow?selectedShow.performerStageName+' · '+shanghai(selectedShow.startsAt):''].filter(Boolean).join('\n');$('booking-deposit').textContent=!d.enabled?m.noDeposit:d.mode==='minimum_spend_ratio'?m.deposit+': '+m.ratio:m.deposit+': CNY '+(d.amountMinor/100).toFixed(2);$('booking-rule').textContent=d.ruleText?m.ruleOriginal+': '+d.ruleText:'';$('booking-consent').checked=false;changeStep(3);}
 form.addEventListener('submit',async(e:Event)=>{e.preventDefault();if(busy||!validStep())return;if(step===2){review();status('');return;}if(step===1){const at=new Date(`${field('date').value}T${field('time').value}:00+08:00`);if(!Number.isFinite(at.getTime())||at.getTime()<=Date.now()){status(m.past);return;}const snapshot=signature();lock(true);status(m.checking);try{const a=await api.availability(at.toISOString(),Number(field('guests').value));if(snapshot!==signature()){status(m.error);return;}if(!a.acceptingReservations){status(m.full);return;}availability=a;changeStep(2);status(m.available);void loadShows();}catch(e){showError(e);}finally{lock(false);}return;}
- if(!$('booking-consent').checked){$('booking-consent').focus();status(m.consent);return;}if(!field('customerName').value.trim()||field('contact').value.trim().length<3){status(m.error);return;}
- const payload={customerName:field('customerName').value.trim(),contact:field('contact').value.trim(),guestCount:availability.guestCount,arrivalAt:availability.arrivalAt,expectedEndAt:availability.expectedEndAt,seatPreference:field('preference').value as any,reservationPolicyVersion:availability.depositRule.policyVersion,preferredScheduleId:selectedShow?.id||null,note:`官网 / Website (${document.body.dataset.language}) | ${['普通到店','约会','朋友聚会','商务沟通','生日庆祝','特别安排'][Number(field('occasion').value)]}\n${field('notes').value}`};
+ if(!$('booking-consent').checked){$('booking-consent').focus();status(m.consent);return;}if(!field('customerName').value.trim()){status(m.error);return;}
+ const contactField = field('contact') as HTMLInputElement;
+ const emailField = field('email') as HTMLInputElement | null;
+ const primary = contactField.value.trim();
+ const email = emailField?.value.trim() ?? '';
+ if ((!primary && !email) || (primary && primary.length < 3)) {
+   contactField.focus();
+   status(m.contactHint);
+   return;
+ }
+ // The booking service encrypts one contact value, shared with authorized reception staff.
+ const contact = primary && email && primary !== email ? primary + ' / ' + email : primary || email;
+ if (contact.length > 256) {
+   emailField?.focus();
+   status(m.contactTooLong);
+   return;
+ }
+ const payload={customerName:field('customerName').value.trim(),contact,guestCount:availability.guestCount,arrivalAt:availability.arrivalAt,expectedEndAt:availability.expectedEndAt,seatPreference:field('preference').value as any,reservationPolicyVersion:availability.depositRule.policyVersion,preferredScheduleId:selectedShow?.id||null,note:`官网 / Website (${document.body.dataset.language}) | ${['普通到店','约会','朋友聚会','商务沟通','生日庆祝','特别安排'][Number(field('occasion').value)]}\n${field('notes').value}`};
  lock(true);status(m.sending);try{receipt(await operation(()=>api.createReservation('direct',payload)));}catch(e){showError(e);}finally{lock(false);}
 });
 $('booking-back').addEventListener('click',()=>{if(!busy){changeStep(Math.max(1,step-1));status('');}});

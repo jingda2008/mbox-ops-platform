@@ -16,8 +16,14 @@ async function management(page:Page){
   return panel
 }
 async function confirm(page:Page){await page.getByRole('alertdialog').getByRole('button',{name:'确认执行',exact:true}).click()}
+async function lookupMember(page:Page,member:string){
+  await page.goto('/staff/tasks')
+  await page.getByText('查询会员活动与权益',{exact:true}).click()
+  await page.getByLabel('输入会员号或核销码').fill(member)
+  await page.getByRole('button',{name:'查询活动与权益',exact:true}).click()
+}
 async function visit(page:Page,member:string){
-  await page.goto('/staff/tasks');await page.getByLabel('输入会员号或核销码').fill(member);await page.getByRole('button',{name:'查询活动与权益',exact:true}).click()
+  await lookupMember(page,member)
   await page.getByRole('group',{name:'选择签到方式'}).getByRole('button',{name:'仅到店签到',exact:true}).click()
   const panel=page.getByRole('region',{name:'仅到店签到',exact:true});await panel.getByRole('button',{name:'确认到店签到',exact:true}).click()
   await expect(panel).toContainText('待审批 1 轮');return panel
@@ -59,7 +65,7 @@ test('configurable attendance rewards require individual or daily batch approval
   await expect(panel.locator('article')).toHaveCount(3);await expect(panel.locator('article').first()).toContainText('已核销 0 份')
   await panel.screenshot({path:testInfo.outputPath('attendance-reward-approved-mobile.png')})
   expect(await review.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1)
-  await scan.goto('/staff/tasks');await scan.getByLabel('输入会员号或核销码').fill('MBX-REWARD-A');await scan.getByRole('button',{name:'查询活动与权益',exact:true}).click()
+  await lookupMember(scan,'MBX-REWARD-A')
   await scan.getByRole('group',{name:'选择签到方式'}).getByRole('button',{name:'仅到店签到',exact:true}).click()
   await expect(scan.getByRole('region',{name:'会员活动与权益查询'})).toContainText('测试累计签到赠品')
   const visits=scan.getByRole('region',{name:'仅到店签到',exact:true});await expect(visits).toContainText('已发券 1 轮')

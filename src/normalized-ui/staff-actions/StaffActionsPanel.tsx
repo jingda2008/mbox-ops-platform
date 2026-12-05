@@ -197,6 +197,7 @@ export function StaffActionsPanel({
   const [memberBenefits,setMemberBenefits]=useState<StaffMemberBenefitTasks|null>(null)
   const [memberBenefitQuery,setMemberBenefitQuery]=useState('')
   const [memberScannerOpen,setMemberScannerOpen]=useState(false)
+  const [memberLookupOpen, setMemberLookupOpen] = useState(false)
   const [memberLookup, setMemberLookup] = useState<{ code: string; revision: number } | null>(null)
   const [fulfillmentHistory,setFulfillmentHistory]=useStaffViewState<'active'|'delivery'|'prepared'|'delivered'>('fulfillment:history', 'active')
   const [fulfillmentLimit, setFulfillmentLimit] = useStaffViewState('fulfillment:limit', 24)
@@ -1205,6 +1206,7 @@ export function StaffActionsPanel({
   const acceptMemberCode = (code:string) => {
     const normalized=normalizeMemberBenefitScanCode(code)
     setMemberScannerOpen(false)
+    setMemberLookupOpen(true)
     setMemberBenefitQuery(normalized)
     setTab('tasks')
     if (!/^MBOX_CLAIM_V1:/i.test(code.trim()) && !/^DSN-/i.test(normalized)) {
@@ -1511,7 +1513,7 @@ export function StaffActionsPanel({
           )}
         </ActionList>
         {(quantityBatchEnabled || quantityRecoveryAvailable) && <ItemAfterSalesPendingPanel employeeId={operations.actor.id}/>}
-        <details className="staff-control-notes" open={memberLookup ? true : undefined}>
+        <details className="staff-control-notes" open={memberLookupOpen} onToggle={event => setMemberLookupOpen(event.currentTarget.open)}>
         <summary>查询会员活动与权益</summary>
         <form className="staff-member-benefit-tools" aria-label="会员活动与权益查询" onSubmit={event=>{event.preventDefault();if(memberBenefitQuery.trim())acceptMemberCode(memberBenefitQuery)}}>
           <label><Search size={17}/><input value={memberBenefitQuery} onChange={(event)=>{setMemberBenefitQuery(event.target.value);setMemberLookup(null)}} placeholder="输入会员号或核销码" aria-label="输入会员号或核销码"/></label>

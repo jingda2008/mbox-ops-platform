@@ -139,7 +139,9 @@ export function ChannelManagementPanel({ api, auth }: { api: NormalizedApiClient
   const canDownload=!!currentBatch&&currentBatch.acceptingClaims&&partner?.status==='active'&&partner.partnerStatus==='active'&&campaign?.acceptingClaims===true&&(campaign.selfEntryEnabled===true||campaign.staffEntryEnabled===true)&&Date.parse(currentBatch.rule.claimUntil)>Date.now()
   const reviewBody=review?.body as {rule:ChannelRule;contract:{version:string;terms:string;settlementSubject:string};campaignId:string}|undefined
   const latestSent=data?.followups.find(f=>f.batchId===selectedBatchId&&f.promoterId===promoterId&&f.kind==='sent')
-  const approval = directoryFresh && canManage ? data?.batches.find(batch => !batch.approvedAt && batch.createdBy && batch.createdBy !== auth.employee.id) : undefined
+  const approval = directoryFresh && canManage
+    ? data?.batches.find(batch => !batch.acceptingClaims && !batch.approvedAt && batch.createdBy && batch.createdBy !== auth.session.employeeId)
+    : undefined
   const tableClaims = directoryFresh ? data?.claims.filter(claim => claim.status === 'active' && claim.tableSessionId) ?? [] : []
   if (!auth.permissions.includes('channel.view')) return null
   const disabled = busy || pending || !canManage || !directoryFresh

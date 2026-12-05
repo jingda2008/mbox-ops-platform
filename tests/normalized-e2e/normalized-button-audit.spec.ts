@@ -14,6 +14,7 @@ test('取餐异常由受限账号明确交接，有权限账号可进入原任�
   await page.getByRole('button',{name:/进入工作台/}).click()
   await expect(page.getByTestId('normalized-workspace')).toBeVisible()
   await page.goto('/staff/fulfillment?screen=pickup')
+  await page.getByRole('button',{name:'设置本机',exact:true}).click()
   await page.getByRole('button',{name:'设为取餐屏',exact:true}).click()
   await page.getByRole('button',{name:'切换工作账号',exact:true}).click()
   await page.getByLabel('员工账号').fill('test_pickup_only')

@@ -5,6 +5,7 @@ import { STAFF_SESSION_BINDING_HEADER } from '../../shared/staff-session-binding
 import { DurableStaffCommand } from '../durable-staff-command'
 import type { ChannelRule,ChannelOffer } from '../../shared/channel-distribution'
 import { InventoryBarcodeScanner } from '../InventoryBarcodeScanner'
+import { staffLocationSearch } from '../staff-view-state'
 
 class SupersededChannelRead extends Error { constructor(){super('本桌状态已有更新，请恢复原操作核对最新回执')} }
 
@@ -15,7 +16,7 @@ export function ChannelActivationPanel({ sessionId, staffSessionId }: { sessionI
   const identityScope=`${staffSessionId}:${sessionId}`,currentScope=useRef(identityScope);currentScope.current=identityScope
   const [customers, setCustomers] = useState<{ id: string; label: string }[]>([]), [customerId, setCustomerId] = useState('')
   const [activations, setActivations] = useState<{ id: string; claimId: string; title: string; sourceLabel: string; status: string;offer:ChannelOffer;giftOrderId:string|null;arrivalConfirmed:boolean;allowStacking?:boolean;visitDiscountCapMinor?:number|null;usedDiscountMinor?:string }[]>([])
-  const focusedClaimId = new URLSearchParams(window.location.search).get('channelClaimId')
+  const focusedClaimId = new URLSearchParams(staffLocationSearch()).get('channelClaimId')
   const focusedClaim = activations.find(entry => entry.claimId === focusedClaimId)
   const [pending, setPending] = useState(false)
   const [selection, setSelection] = useState('auto')

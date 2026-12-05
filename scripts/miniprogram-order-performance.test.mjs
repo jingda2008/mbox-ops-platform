@@ -380,16 +380,72 @@ test('WeChat table lineup uses the business date and renders while the shared ca
     await rendered.promise
     assert.equal(h.page.data.orderReady, false)
     assert.deepEqual(scopes, [true])
-    assert.equal(h.page.data.performance.time, '次日 00:10–01:15')
+    const late = {id: 'late', name: '午夜场', startTime: '00:10', endTime: '01:15', startsNextDay: true, crossesMidnight: false}
+    assert.deepEqual(structuredClone(h.page.data.performance.featured), late)
+    assert.deepEqual(structuredClone(h.page.data.performance.lineup), [late])
+    assert.equal(h.page.data.performance.dateLabel, '12/01')
     assert.equal(h.page.data.performance.state, '下一场')
+    assert.equal(h.page.data.lineupExpanded, false)
+    h.page.toggleLineup()
+    assert.equal(h.page.data.lineupExpanded, true)
+    h.page.toggleLineup()
+    assert.equal(h.page.data.lineupExpanded, false)
     cart.resolve(h.state.cart)
     await load
-    dailyView = {...dailyView, next: null}
+    const liveShow = {id: 'live', performerStageName: '现场爵士', startsAt: '2026-11-30T23:20:00+08:00', endsAt: '2026-12-01T00:05:00+08:00'}
+    dailyView = {...dailyView, current: liveShow, schedules: [liveShow, lateShow]}
+    await h.page.retryPerformance()
+    assert.equal(h.page.data.performance.state, '正在演出')
+    assert.deepEqual(structuredClone(h.page.data.performance.featured), {
+      id: 'live', name: '现场爵士', startTime: '23:20', endTime: '00:05', startsNextDay: false, crossesMidnight: true,
+    })
+    dailyView = {...dailyView, current: null, phase: 'between'}
+    await h.page.retryPerformance()
+    assert.equal(h.page.data.performance.state, '下一场')
+    assert.deepEqual(structuredClone(h.page.data.performance.featured), late)
+    dailyView = {...dailyView, current: null, next: null}
     await h.page.retryPerformance()
     assert.equal(h.page.data.performance.state, '本晚已结束')
+    assert.equal(h.page.data.performance.featured, null)
+    assert.deepEqual(structuredClone(h.page.data.performance.lineup).at(-1), late)
     dailyView = {...dailyView, schedules: []}
     await h.page.retryPerformance()
     assert.equal(h.page.data.performance.state, '暂无演出安排')
+  } finally { h.dispose() }
+})
+
+test('WeChat drops the finished performer at the boundary and reads the next business day only after the final show', {timeout: 5000}, async () => {
+  const ended = {id: 'last', performerStageName: '末场艺人', startsAt: '2026-11-30T23:45:00+08:00', endsAt: '2026-12-01T00:30:00+08:00'}
+  const upcoming = {id: 'next', performerStageName: '下一位艺人', startsAt: '2026-12-01T20:30:00+08:00', endsAt: '2026-12-01T21:15:00+08:00'}
+  const nextReadStarted = deferred()
+  const nextDay = deferred()
+  let todayReads = 0
+  const h = createOrderPage({overrides: {
+    getTodayPerformances: async () => {
+      const first = todayReads++ === 0
+      return {localDate: '2026-11-30', phase: first ? 'live' : 'ended', current: first ? ended : null, next: null, remainingSeconds: first ? 0 : null, schedules: [ended]}
+    },
+    getReservationPerformances: async date => {nextReadStarted.resolve(date); return nextDay.promise},
+  }})
+  try {
+    await h.page.preparePage()
+    await h.page.orderExtrasPending
+    assert.equal(h.page.data.performance.featured.name, '末场艺人')
+    const nextVisible = deferred()
+    const setData = h.page.setData
+    h.page.setData = (patch, callback) => {
+      setData(patch, callback)
+      if (patch.performance?.featured?.id === upcoming.id) nextVisible.resolve()
+    }
+    assert.equal(await nextReadStarted.promise, '2026-12-01')
+    assert.equal(h.page.data.performance.state, '本晚已结束')
+    assert.equal(h.page.data.performance.featured, null)
+    nextDay.resolve({localDate: '2026-12-01', phase: 'upcoming', current: null, next: upcoming, startsInSeconds: 72000, schedules: [upcoming]})
+    await nextVisible.promise
+    assert.equal(h.page.data.performance.dateLabel, '12/01')
+    assert.equal(h.page.data.performance.featured.name, '下一位艺人')
+    assert.equal(h.page.data.lineupExpanded, false)
+    assert.equal(todayReads, 2)
   } finally { h.dispose() }
 })
 

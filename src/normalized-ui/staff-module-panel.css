@@ -1028,3 +1028,19 @@
 }
 .inventory-waste-review > details > form > label { display: grid; gap: 4px; min-width: 0; }
 .inventory-waste-review > details > form :is(input, textarea) { width: 100%; box-sizing: border-box; }
+
+.staff-payment-policy > details { grid-column: 1 / -1; }
+.staff-payment-policy details label { display: grid; gap: 5px; margin-block: 8px; }
+.staff-payment-policy details button { min-height: 44px; }
+
+.inventory-low-stock-filter[aria-pressed=true] { color: #254e37; background: #e8f1e8; border-color: #8da692; }
+.inventory-maintenance .staff-module-actions { padding: 0 10px 8px; }
+.inventory-item-cost > summary { color: #4d695b; cursor: pointer; font-size: 12px; }
+.inventory-item-cost[open] > small { display: block; margin-top: 4px; }
+.inventory-stock-counts.is-quiet { padding-block: 6px; }
+.print-queue-quiet { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 11px; border: 1px solid #d9e1d8; border-radius: 10px; background: #f7faf5; }
+.print-queue-quiet > div { display: grid; gap: 3px; min-width: 0; }
+.print-queue-quiet small { color: #536b5b; }
+.print-incident-panel.is-quiet .print-incident-heading { margin-block: 0; }
+.staff-print-failed-list h2 small { color: #915137; font-size: 13px; font-weight: 600; }
+.print-queue-quiet h2 { font-size: 14px; margin: 0; }

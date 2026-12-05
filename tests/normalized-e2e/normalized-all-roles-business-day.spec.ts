@@ -389,6 +389,7 @@ test('reservation search keeps historical completed and cancelled records findab
   await workbench.getByRole('button', { name: '历史查询' }).click()
   await workbench.getByLabel('开始日期').fill('2026-12-01')
   await workbench.getByLabel('结束日期').fill('2026-12-01')
+  await workbench.getByRole('button', { name: '查询', exact: true }).click()
   await expect(workbench.locator('article')).toHaveCount(4)
   await search.fill('e2e-res-1')
   await expect(workbench.locator('article')).toHaveCount(1)

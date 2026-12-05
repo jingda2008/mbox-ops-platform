@@ -69,9 +69,13 @@ export const activityOperationsApiPlugin: FastifyPluginAsync<ActivityOperationsA
     const id=uuid(request.params.id,'票号')
     return reply.header('cache-control','no-store').send({data:await options.transactions.run(ctx.scope,tx=>ticketStatement(tx,id),{readOnly:true})})
   }))
-  app.get('/staff/activity-operations/ticket-refund-reviews',async(request,reply)=>handle(reply,async()=>{
+  app.get<{Querystring:{page?:string;search?:string}}>('/staff/activity-operations/ticket-refund-reviews',async(request,reply)=>handle(reply,async()=>{
     const ctx=await authorizedAny(options,request,['refund.approve'])
-    return reply.header('cache-control','no-store').send({data:await options.transactions.run(ctx.scope,tx=>ticketRefundReviewQueue(tx,ctx.employeeId),{readOnly:true})})
+    const page=Number(request.query.page ?? 0)
+    const search=request.query.search ?? ''
+    if (!Number.isSafeInteger(page)||page<0||page>2000||typeof search!=='string'||search.length>160) throw invalid('退款复核查询条件无效')
+    const rows=await options.transactions.run(ctx.scope,tx=>ticketRefundReviewQueue(tx,ctx.employeeId,{page,search:search.trim(),lookahead:true}),{readOnly:true})
+    return reply.header('cache-control','no-store').send({data:rows.slice(0,50),hasMore:rows.length>50})
   }))
   app.get('/staff/activity-operations/ticket-dining-handoffs',async(request,reply)=>handle(reply,async()=>{
     const ctx=await authorizedAny(options,request,['refund.request','refund.approve','community.activity.cashier','payment.collect.all_tables'])

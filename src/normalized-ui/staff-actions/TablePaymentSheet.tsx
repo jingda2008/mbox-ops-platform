@@ -7,6 +7,7 @@ import { Banknote, Check, ChevronDown, ChevronRight, LoaderCircle, QrCode, Refre
 import { CustomerPaymentCodeScanner } from '../../components/CustomerPaymentCodeScanner'
 import type { OnlinePaymentAction } from '../../shared/online-payment-contracts'
 import { useConfirmationDialog } from '../ConfirmationDialog'
+import {useModalKeyboard} from '../use-modal-keyboard'
 import type {
   AssistedOrderAccess,
   StaffActionsApiPort,
@@ -33,6 +34,8 @@ export interface TablePaymentSheetProps {
  */
 export function TablePaymentSheet({ api, table, cardCollection, onReview, employeeId = 'current-session', onClose, onUpdated }: TablePaymentSheetProps) {
   const { confirmAction } = useConfirmationDialog()
+  const dialogRef=useRef<HTMLDivElement>(null)
+  const closeRef=useRef<HTMLButtonElement>(null)
   const [access, setAccess] = useState<AssistedOrderAccess | null>(null)
   const [orders, setOrders] = useState<StaffTablePaymentOrder[]>([])
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null)
@@ -45,6 +48,7 @@ export function TablePaymentSheet({ api, table, cardCollection, onReview, employ
   const [busy, setBusy] = useState(false)
   const [querying, setQuerying] = useState(false)
   const [scannerOpen, setScannerOpen] = useState(false)
+  useModalKeyboard(dialogRef,()=>scannerOpen?setScannerOpen(false):onClose(),!scannerOpen,closeRef)
   const [error, setError] = useState<string | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const announcedPaymentId = useRef<string | null>(null)
@@ -94,6 +98,7 @@ export function TablePaymentSheet({ api, table, cardCollection, onReview, employ
         ? current
         : nextOrders[0]?.id ?? null
     ))
+    return nextOrders
   }, [api, table.activeSession.id, cardCollection])
 
   useEffect(() => {
@@ -315,7 +320,21 @@ export function TablePaymentSheet({ api, table, cardCollection, onReview, employ
     } catch (reason) {
       if (requestGeneration !== generation.current) return
       setError(reason instanceof Error ? reason.message : '现金登记结果尚未确认，请核对上次登记')
-      setCashRecovery(readPendingCashCollection(table.activeSession.id))
+      if (reason instanceof Error && 'commitDisposition' in reason && reason.commitDisposition === 'not_committed') {
+        completeCashCollection(table.activeSession.id, attempt)
+        setCashRecovery(readPendingCashCollection(table.activeSession.id))
+        try {
+          const fresh = await refresh()
+          if (!fresh) return
+          const selectedFresh = fresh.filter(order => attempt.orderIds.includes(order.id))
+          const remaining = selectedFresh.reduce((total, order) => total + order.outstandingAmountMinor, 0)
+          if (attempt.expectedOutstandingMinor !== undefined && remaining !== attempt.expectedOutstandingMinor) {
+            const currency = selectedFresh[0]?.currency ?? 'CNY'
+            setError(`本桌待收金额已变化。原待收 ${money(attempt.expectedOutstandingMinor, currency, 2)}，当前待收 ${money(remaining, currency, 2)}，本次未登记 ${money(attempt.amountMinor, currency, 2)}。请核对原收款后再确认。`)
+            if (attempt.amountMinor <= remaining) setCollectionAmount((attempt.amountMinor / 100).toFixed(2))
+          }
+        } catch { setOrders([]) }
+      } else setCashRecovery(readPendingCashCollection(table.activeSession.id))
     } finally { writing.current = false; setBusy(false) }
   }
   const recordCashPayment = async () => {
@@ -331,7 +350,7 @@ export function TablePaymentSheet({ api, table, cardCollection, onReview, employ
     if (!confirmed || requestGeneration !== generation.current || writing.current) return
     const receiptReference = createCashReceiptReference(table.code)
     await sendCashCollection({ employeeId, orderId: selectedOrders[0]!.id,
-      orderIds: selectedOrders.map(order => order.id), amountMinor: enteredMinor, provider: 'cash',
+      orderIds: selectedOrders.map(order => order.id), amountMinor: enteredMinor, expectedOutstandingMinor: selectedTotal, provider: 'cash',
       receiptReference, idempotencyKey: `staff-cash-${receiptReference}` })
   }
 
@@ -346,11 +365,11 @@ export function TablePaymentSheet({ api, table, cardCollection, onReview, employ
     canRecordCash={access?.manualCollection.canRecordCash === true && cashRecovery.attempt === null && cashRecovery.error === null}
     onQr={() => void createPayment('native_qr')} onScan={() => { setRetryKey(null); setScannerOpen(true) }} onCash={() => void recordCashPayment()} />
 
-  return <div className="staff-order-overlay table-tender-overlay" role="dialog" aria-modal="true" aria-label={`${table.code}本桌收款`}>
+  return <div ref={dialogRef} tabIndex={-1} className="staff-order-overlay table-tender-overlay" role="dialog" aria-modal="true" aria-label={`${table.code}本桌收款`}>
     <section className="table-tender-sheet">
       <header className="table-tender-heading">
         <h2><span>{table.code}</span>本桌收款</h2>
-        <button type="button" aria-label="关闭本桌收款" onClick={onClose}><X size={20} /></button>
+        <button ref={closeRef} type="button" aria-label="关闭本桌收款" onClick={onClose}><X size={20} /></button>
       </header>
       {cashRecovery.error && <p role="alert">{cashRecovery.error}</p>}
       {cashRecovery.attempt && <section className="staff-order-error" aria-label="上次现金登记待核对">

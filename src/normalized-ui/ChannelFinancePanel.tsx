@@ -35,7 +35,13 @@ export function ChannelFinancePanel({api,auth,partners,target,onChanged}:{api:No
  const accountPromoter=action==='reissue-account'?data?.statements.find(s=>s.id===recordId)?.promoterId:promoterId
  const accountOwner=partners.find(p=>p.promoterId===accountPromoter)
  const accounts=data?.accounts.filter(a=>accountOwner&&a.partnerId===accountOwner.id&&a.verifiedAt&&!a.revokedAt)??[]
+ const waitingApproval = data?.statements.filter(row => row.status === 'confirmed') ?? []
+ const unknownPayouts = data?.payouts.filter(row => row.status === 'unknown') ?? []
  return <details ref={panel}><summary>周边店合作财务 · 退款计佣、对账及付款登记</summary>
+  <div className="staff-inline-actions" aria-label="结算待办">
+    {unknownPayouts.length > 0 && <button type="button" disabled={disabled} onClick={() => { setAction('confirm-payment'); setSelectedRecord(String(unknownPayouts[0]!.id)) }}>核对原付款 · {unknownPayouts.length} 笔</button>}
+    {waitingApproval.length > 0 && <button type="button" disabled={disabled} onClick={() => { setAction('approve'); setSelectedRecord(String(waitingApproval[0]!.id)) }}>审批结算单 · {waitingApproval.length} 笔</button>}
+  </div>
   <p>按实际净消费累计计佣；退款处理中冻结。原银行付款状态不明时先查原回单。账户及付款必须由另一位有权限的员工复核。以下时间均为北京时间。</p>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   <button type="button" disabled={busy} onClick={()=>void reload().catch(()=>{})}>刷新核算记录</button>{pending&&<button type="button" disabled={busy} onClick={()=>void submit()}>恢复原财务操作</button>}

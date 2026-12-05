@@ -1,5 +1,8 @@
 import { useStaffViewState } from './staff-view-state'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from 'react'
+
+const TaskSectionVisibility=createContext(true)
+export function useTaskSectionVisible(){return useContext(TaskSectionVisibility)}
 
 /** Lazy first visit, then keep each workspace's filters and unfinished inputs. */
 export function TaskSections({ label, sections }: { label: string; sections: { id: string; label: string; content: ReactNode; visible?: boolean }[] }) {
@@ -34,7 +37,7 @@ export function TaskSections({ label, sections }: { label: string; sections: { i
       const hash = new URLSearchParams(window.location.hash.slice(1)); hash.set('work', section.id)
       window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${hash}`)
     }}>{section.label}</button>)}</nav>
-    {available.filter(section => visited.has(section.id)).map(section => <div key={section.id} id={`${scope}-${section.id}`} hidden={selected !== section.id}>{section.content}</div>)}
+    {available.filter(section => visited.has(section.id)).map(section => <div key={section.id} id={`${scope}-${section.id}`} hidden={selected !== section.id}><TaskSectionVisibility.Provider value={selected===section.id}>{section.content}</TaskSectionVisibility.Provider></div>)}
   </section>
 }
 

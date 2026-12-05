@@ -12,10 +12,54 @@ async function login(page:Page,actor='wuya') {
   await expect(page.getByTestId('normalized-workspace')).toBeVisible()
 }
 
+test('staff songs load from PostgreSQL while performer records are delayed', async ({page}) => {
+  await login(page, 'fuchunyu')
+  let respond!: () => void
+  const deferred = new Promise<void>(resolve => { respond = resolve })
+  await page.route('**/api/staff/performers', async route => {
+    await deferred
+    await route.fulfill({ status: 503, json: { error: { message: '隔离档案失败' } } })
+  })
+  try {
+    await page.goto('/staff/performance')
+    await expect(page.getByText('后来', {exact:true}).first()).toBeVisible()
+    const rows = await (await page.request.get('/api/staff/song-requests?queue=active&search=后来')).json()
+    expect(rows.data[0]).toMatchObject({ songTitle:'后来', status:'requested' })
+    const original = await (await page.request.get(`/api/staff/song-requests?queue=active&search=${rows.data[0].id}`)).json()
+    expect(original.data).toHaveLength(1)
+  } finally { respond() }
+  await expect(page.getByText('演员档案暂未读到。', {exact:false})).toBeVisible()
+  await expect(page.getByText('后来', {exact:true}).first()).toBeVisible()
+})
+
+test('inventory keeps product navigation through a slow read and keeps a draft through a failed refresh', async ({page}) => {
+  await login(page, 'chenfangyu')
+  let respond!: () => void
+  const deferred = new Promise<void>(resolve => { respond = resolve })
+  await page.route('**/api/inventory?view=overview', async route => { await deferred; await route.continue() }, {times:1})
+  try {
+    await page.goto('/staff/inventory')
+    await page.getByRole('button',{name:'商品与上架',exact:true}).click()
+    await expect(page.getByRole('button',{name:'收货与库存',exact:true})).toBeVisible()
+    await page.getByRole('button',{name:'收货与库存',exact:true}).click()
+  } finally { respond() }
+  await page.getByText('物料维护与成本',{exact:true}).click()
+  await page.getByRole('button',{name:'新建库存物料',exact:true}).click()
+  await page.getByLabel('物料编号',{exact:true}).fill('AUDIT-DRAFT-001')
+  await page.route('**/api/inventory?view=overview', route => route.fulfill({status:503,json:{error:{message:'隔离库存失败'}}}), {times:1})
+  await page.getByRole('button',{name:/刷新库存/}).first().click()
+  await expect(page.getByText('库存刷新失败，保留上次数据及输入',{exact:true})).toBeVisible()
+  await expect(page.getByLabel('物料编号',{exact:true})).toHaveValue('AUDIT-DRAFT-001')
+  await page.getByRole('button',{name:'重试',exact:true}).click()
+  await expect(page.getByText('库存刷新失败，保留上次数据及输入',{exact:true})).toHaveCount(0)
+  await expect(page.getByLabel('物料编号',{exact:true})).toHaveValue('AUDIT-DRAFT-001')
+})
+
 test('print copies do not hit save and route inheritance survives toggles and explicit copies',async({page},info)=>{
   await login(page)
   await page.goto('/staff/devices')
   const panel=page.locator('.print-ticket-policies'),card=panel.locator('article').first()
+  await page.getByText('自动打印规则',{exact:true}).click()
   await expect(card).toBeVisible()
   await panel.getByLabel('修改原因',{exact:true}).fill('隔离浏览器核对继承份数')
   await panel.getByLabel('修改原因',{exact:true}).blur()

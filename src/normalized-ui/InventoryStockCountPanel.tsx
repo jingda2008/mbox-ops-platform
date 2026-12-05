@@ -96,16 +96,20 @@ export function InventoryStockCountPanel({ api, auth, refreshToken, onChanged, o
     } finally { locked.current = false; setBusy(false) }
   }
 
-  return <section className="inventory-stock-counts" aria-label="盘点复核">
+  const noPendingCounts = status === 'submitted' && !loading && !error && data?.counts.length === 0
+  return <section className={`inventory-stock-counts${noPendingCounts ? ' is-quiet' : ''}`} aria-label="盘点复核">
     <header>
       <div><h2>盘点复核</h2>{!loading && data?.counts.length === 0 && <small>{status === 'submitted' ? '当前没有待复核盘点' : '当前没有已处理盘点'}</small>}</div>
-      <button type="button" aria-label="刷新盘点" title="刷新盘点" disabled={loading || busy} onClick={() => setRevision(value => value + 1)}><RefreshCw size={16} /></button>
+      <div className="inventory-stock-count-tools">
+        {noPendingCounts && <button className="inventory-stock-count-history" type="button" disabled={busy} onClick={() => { setStatus('processed'); setPage(0) }}>已处理</button>}
+        <button type="button" aria-label="刷新盘点" title="刷新盘点" disabled={loading || busy} onClick={() => setRevision(value => value + 1)}><RefreshCw size={16} /></button>
+      </div>
     </header>
     {status === 'submitted' && data && data.counts.length > 0 && <p>{data.canApprove ? '核对实盘数量后，可勾选批量通过或退回；本人提交的盘点须由另一名有审批权限的同事复核。' : '这里显示本人提交的盘点。请由有盘点审批权限的同事在“库存 → 盘点复核”处理。'}</p>}
-    <nav aria-label="盘点状态">
+    {!noPendingCounts && <nav aria-label="盘点状态">
       <button type="button" disabled={busy} aria-pressed={status === 'submitted'} onClick={() => { setStatus('submitted'); setPage(0) }}>待复核</button>
       <button type="button" disabled={busy} aria-pressed={status === 'processed'} onClick={() => { setStatus('processed'); setPage(0) }}>已处理</button>
-    </nav>
+    </nav>}
     {loading && <p role="status">正在读取盘点记录</p>}
     {error && <p role="alert">{error}，请点“刷新盘点”重试。</p>}
     {notice && <p role="status">{notice}</p>}

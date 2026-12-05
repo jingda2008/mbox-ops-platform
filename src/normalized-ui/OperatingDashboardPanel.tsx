@@ -2,7 +2,7 @@ import { OperatingSources } from './OperatingSources'
 import { BarChart3, UsersRound } from 'lucide-react'
 import type { BusinessDayBlockerFact } from '../shared/business-day-closure-contracts'
 import { StaffModuleFrame, type StaffModuleToolbar } from './StaffModuleFrame'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { NormalizedApiError, type NormalizedApiClient, type StaffAuthView } from '../normalized-api'
 import type { StaffBootstrapView } from '../shared/normalized-contracts'
 import { operatingReportMethodology } from '../shared/operating-dashboard'
@@ -121,11 +121,13 @@ export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, o
         <div className="operating-section-head"><h2>经营概览</h2>
           {auth.permissions.includes('order.bill.print') && bootstrap?.store.id && anchor && <OperatingDashboardPrintButton api={api} period={selection.period} anchor={anchor} reportAsOf={report?.asOf} employeeId={auth.employee.id} scopeKey={bootstrap.store.id} allowNew={!loading && !error && report?.printAccess?.allowed === true} blockedReason={loading || error || !report ? '所选期间尚未成功读取，暂不能生成新票据。' : report.printAccess?.reason ?? '打印权限尚未核对，请刷新经营数据。'}/>}
         </div>
-        {report && <OperatingDashboardSummary report={report} />}
+        {report && <OperatingDashboardSummary report={report} afterMetrics={bootstrap && <div className="operating-current-todos">
+          <div ref={setTodoShortcut} className="operating-todo-shortcut" />
+          <button type="button" className="operating-current-todos-link" onClick={()=>{todoRegion.current?.focus();todoRegion.current?.scrollIntoView({block:'start'})}}>
+            <span>查看当前待办</span><small>含跨营业日事项 ›</small>
+          </button>
+        </div>} />}
       </div>}
-      {report && <>
-        <div ref={setTodoShortcut} className="operating-todo-shortcut" />
-      </>}
 
     </section> : <p>当前账号没有全店经营利润查看权限；下方仅显示已授权的费用或销售内容。</p>}
     {canSales && <section className="operating-detail-card" aria-label="员工销售归属"><div className="operating-section-head"><h2><UsersRound aria-hidden="true" size={19}/>员工销售归属</h2><small>所选期间 · 当前授权范围</small></div>{salesError ? <p role="alert">{salesError}<button type="button" onClick={() => setSalesReload(value => value + 1)}>重新读取销售归属</button></p> : sales?.key === rangeKey ? <EmployeeSalesSummary sales={sales.rows}/> : <p role="status">正在读取所选期间销售归属…</p>}</section>}
@@ -144,13 +146,18 @@ export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, o
     {canFinance && range && <Suspense fallback={<p role="status">正在读取费用与工资…</p>}><OwnerFinancePanel api={api} auth={auth} reportRange={range} onRecorded={()=>setReload(value=>value+1)}/></Suspense>}
   </div>
 }
-export function OperatingDashboardSummary({ report }: { report: DashboardReport }) {
+export function OperatingDashboardSummary({ report, afterMetrics }: { report: DashboardReport; afterMetrics?: ReactNode }) {
   const d = report.dashboard
   const provisional = report.status === 'provisional' || report.knownMissingCostCount > 0 || report.unassignedIncomeCount > 0
-  const metrics = [['经营收入（按订单归属）', d.incomeMinor], ['实际净收', d.actualNetReceiptsMinor], ['本期待收款', d.periodOutstandingMinor], ['总经营成本', d.totalCostMinor], [d.operatingProfitMinor < 0 ? '经营亏损' : d.operatingProfitMinor > 0 ? '经营盈利' : '经营持平', d.operatingProfitMinor], ['成功退款', d.successfulRefundsMinor]] as const
+  const primary = [['实际净收', d.actualNetReceiptsMinor], ['本期待收款', d.periodOutstandingMinor], ['成功退款', d.successfulRefundsMinor]] as const
+  const secondary = [['经营收入（按订单归属）', d.incomeMinor], ['总经营成本', d.totalCostMinor], [d.operatingProfitMinor < 0 ? '经营亏损' : d.operatingProfitMinor > 0 ? '经营盈利' : '经营持平', d.operatingProfitMinor]] as const
   return <>
     <p>营业日 {report.range.startDate}{report.effectiveEndDate === report.range.startDate ? '' : ' 至 ' + report.effectiveEndDate} · 北京时间 {beijingUpdatedAt(report.asOf)} 更新</p>
-    <div className="operating-metrics">{metrics.map(([label, amount]) => <article key={label}><small>{label}{provisional && ['总经营成本', '经营亏损', '经营盈利', '经营持平'].includes(label) ? ' · 暂估' : ''}</small><strong className={amount < 0 ? 'is-negative' : ''}>{dashboardMoney(amount)}</strong></article>)}</div>
+    <div className="operating-metrics operating-metrics-primary">{primary.map(([label, amount]) => <article key={label}><small>{label}</small><strong className={amount < 0 ? 'is-negative' : ''}>{dashboardMoney(amount)}</strong></article>)}</div>
+    {afterMetrics}
+    <details className="operating-method"><summary>经营收入、成本与利润</summary>
+      <div className="operating-metrics">{secondary.map(([label, amount], index) => <article key={label}><small>{label}{provisional && index > 0 ? ' · 暂估' : ''}</small><strong className={amount < 0 ? 'is-negative' : ''}>{dashboardMoney(amount)}</strong></article>)}</div>
+    </details>
     {provisional && <p role="status">已知部分暂估，请核对下方缺项。</p>}
     {(report.missingSaleMovementCostCount ?? 0) > 0 && <p>本期有 {report.missingSaleMovementCostCount} 条销售出库缺单位成本，实际出库成本待核对。</p>}{(report.knownMissingCostCount > 0 || report.unassignedIncomeCount > 0) && <p role="status">已识别 {report.knownMissingCostCount} 项成本缺失、{report.unassignedIncomeCount} 项收入归属待核对；相关汇总为已知部分，未知金额未当零。请由有权财务人员核查。</p>}
     {report.caveats?.filter(note => !operatingReportMethodology.includes(note)).map(note => <p role="status" className="operating-warning" key={note}>{note}</p>)}

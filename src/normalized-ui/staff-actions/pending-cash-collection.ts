@@ -3,6 +3,7 @@ export interface PendingCashCollection {
   orderId: string
   orderIds: string[]
   amountMinor: number
+  expectedOutstandingMinor?: number
   provider: 'cash'
   receiptReference: string
   idempotencyKey: string
@@ -18,6 +19,7 @@ export function readPendingCashCollection(tableSessionId: string): CashCollectio
     const item = value as Partial<PendingCashCollection>
     if (typeof item.employeeId !== 'string' || typeof item.orderId !== 'string'
       || !Array.isArray(item.orderIds) || item.orderIds.length === 0 || !item.orderIds.every(id => typeof id === 'string')
+      || (item.expectedOutstandingMinor !== undefined && (!Number.isSafeInteger(item.expectedOutstandingMinor) || item.expectedOutstandingMinor <= 0))
       || !Number.isSafeInteger(item.amountMinor) || item.amountMinor! <= 0 || item.provider !== 'cash'
       || typeof item.receiptReference !== 'string' || typeof item.idempotencyKey !== 'string') throw new Error('invalid')
     return { attempt: item as PendingCashCollection, error: null }

@@ -121,7 +121,7 @@ type ReservationRepositoryPort = Pick<ReservationRepository, 'findById' | 'findB
 type PerformerRepositoryPort = Pick<PerformerRepository, 'findById'>
 type PerformerSongRepositoryPort = Pick<PerformerSongRepository, 'list'>
 type ScheduleRepositoryPort = Pick<ScheduleRepository, 'getDailyView'>
-type SongRequestRepositoryPort = Pick<SongRequestRepository, 'findById'>
+type SongRequestRepositoryPort = Pick<SongRequestRepository, 'findById' | 'listForStaff'>
 
 export interface ReservationPerformanceApiOptions {
   contactProtection?: Pick<ActivityContactProtectionKeyring, 'reveal'>
@@ -418,6 +418,9 @@ export const reservationPerformanceApiPlugin: FastifyPluginAsync<ReservationPerf
     const from = readOptionalTimestamp(query.from, 'from')
     const to = readOptionalTimestamp(query.to, 'to')
     const range = readReservationListRange(query.range)
+    const search = readOptionalString(query.search, '预约查询', 160) ?? ''
+    const page = readQueryInteger(query.page, '预约页码', 0, 2000, 0)
+    const pageSize = query.page === undefined ? 500 : 50
     if (from !== null && to !== null && Date.parse(to) <= Date.parse(from)) {
       throw new ApiRequestError('to必须晚于from')
     }
@@ -491,8 +494,16 @@ export const reservationPerformanceApiPlugin: FastifyPluginAsync<ReservationPerf
                 AND venue_table.area_id=ANY($8::uuid[])
             )
           )
+          AND ($11 = '' OR position(lower($11) in lower(reservation.public_id)) > 0
+            OR position(lower($11) in lower(reservation.customer_name)) > 0
+            OR EXISTS (
+              SELECT 1 FROM mbox.reservation_table_locks l
+              JOIN mbox.tables t ON (t.tenant_id,t.store_id,t.id)=(l.tenant_id,l.store_id,l.table_id)
+              WHERE (l.tenant_id,l.store_id,l.reservation_id)=(reservation.tenant_id,reservation.store_id,reservation.id)
+                AND (position(lower($11) in lower(t.code))>0 OR position(lower($11) in lower(t.display_name))>0)
+            ))
         ORDER BY reservation.arrival_at ASC, reservation.id ASC
-        LIMIT 500
+        LIMIT ${pageSize + 1} OFFSET $12
       `, [
         context.scope.tenantId,
         context.scope.storeId,
@@ -504,11 +515,13 @@ export const reservationPerformanceApiPlugin: FastifyPluginAsync<ReservationPerf
         visibility.areaIds,
         context.businessDate,
         range,
+        search,
+        page * pageSize,
       ])
-      return hydrateReservations(createReservations(transaction), ids.rows)
+      return { rows: await hydrateReservations(createReservations(transaction), ids.rows.slice(0, pageSize)), hasMore: ids.rows.length > pageSize }
     }, { readOnly: true })
     const canViewContact = context.access.permissions.includes('reservation.contact.view')
-    return reply.send({ data: reservations.map((reservation) => staffReservation(reservation, canViewContact)) })
+    return reply.send({ data: reservations.rows.map((reservation) => staffReservation(reservation, canViewContact)), ...(reservations.hasMore ? { hasMore: true } : {}) })
   }))
 
   app.post<{ Params: { reservationId: string } }>('/staff/reservations/:reservationId/contact', async (request, reply) => handleRoute(reply, async () => {
@@ -895,22 +908,11 @@ export const reservationPerformanceApiPlugin: FastifyPluginAsync<ReservationPerf
     const context = await authorizedStaffAny(options, request, ['song.view', 'song.manage'], createAccess)
     const query = readQuery(request)
     const status = readOptionalSongStatus(query.status)
-    const requests = await options.transactions.run(context.scope, async (transaction) => {
-      const ids = await transaction.query<IdRow>(`
-        SELECT id FROM mbox.song_requests
-        WHERE tenant_id = $1::uuid AND store_id = $2::uuid
-          AND ($3::text IS NULL OR status = $3)
-        ORDER BY created_at DESC, id DESC
-        LIMIT 500
-      `, [context.scope.tenantId, context.scope.storeId, status])
-      const repository = createSongRequests(transaction)
-      const values: SongRequest[] = []
-      for (const row of ids.rows) {
-        const request = await repository.findById(row.id)
-        if (request !== null) values.push(request)
-      }
-      return values
-    }, { readOnly: true })
+    const search = readOptionalString(query.search, '点歌搜索', 120) ?? ''
+    const queue = query.queue === 'history' || query.queue === 'active' ? query.queue : null
+    const requests = await options.transactions.run(context.scope,
+      transaction => createSongRequests(transaction).listForStaff(status ?? null, search, queue),
+      { readOnly: true })
     return reply.send({ data: requests })
   }))
 

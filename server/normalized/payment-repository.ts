@@ -89,7 +89,7 @@ export interface CreatePaymentForOrderInput {
 }
 
 export interface CreatePaymentForOrdersInput extends Omit<CreatePaymentForOrderInput,'orderId'> {
- orderIds:readonly string[];amountMinor?:number
+ orderIds:readonly string[];amountMinor?:number;expectedOutstandingMinor?:number
 }
 
 export interface ApplyPaymentCallbackInput {
@@ -208,6 +208,12 @@ export class PaymentCapturePendingError extends Error {
   constructor() {
     super('渠道已确认付款，正在入账，请查询原付款')
     this.name = 'PaymentCapturePendingError'
+  }
+}
+
+export class ManualCollectionBalanceChangedError extends Error {
+  constructor(readonly legacyRequest: boolean) {
+    super(legacyRequest ? '本次收款超过所选订单实际剩余应收，请刷新账单' : '本桌待收金额已变化，请核对最新账单和已登记收款后再办理。')
   }
 }
 
@@ -594,7 +600,13 @@ export class PaymentRepository {
       balances.push({id:order.id,submittedAt:order.submitted_at,outstandingMinor:toSafeMinor(balance.collection_due_minor,'collectible balance'),refundedMinor:refunded,hasPending:balance.has_pending})
     }
     if(orders[0]?.ticket_dining_review_available)await this.checkDiningCollection(input.orderIds,true)
-    const amount=input.amountMinor??balances.reduce((sum,row)=>sum+row.outstandingMinor,0)
+    const outstandingMinor=balances.reduce((sum,row)=>sum+row.outstandingMinor,0)
+    if (input.initialStatus === 'succeeded' && (input.expectedOutstandingMinor !== undefined
+      ? input.expectedOutstandingMinor !== outstandingMinor
+      : input.amountMinor !== undefined && input.amountMinor > outstandingMinor)) {
+      throw new ManualCollectionBalanceChangedError(input.expectedOutstandingMinor === undefined)
+    }
+    const amount=input.amountMinor??outstandingMinor
     const allocations=allocateOrderPayment(balances,amount)
     if (balances.some(balance => balance.hasPending)) {
       const existing = await this.findReusableOnlineAttempt(input, allocations, orders[0]!.currency)

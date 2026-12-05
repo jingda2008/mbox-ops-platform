@@ -3,10 +3,12 @@ import { signedMinorAmount, type EmployeeSalesView } from './employee-sales-pres
 import {openTaskSection} from './TaskSections'
 import { useStaffViewState } from './staff-view-state'
 import { TaskSections } from './TaskSections'
+import { beijingDateTimeIso } from './membership-workflow'
 import './bottle-custody-panel.css'
 import {printFailureReason} from './print-failure-presentation'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { executeRecoverableCommand } from './recoverable-command'
+import { DurableStaffCommand } from './durable-staff-command'
 import {
   BarChart3,
   CalendarClock,
@@ -195,6 +197,14 @@ interface PurchaseReceiptCommandView {
   receivedAt: string | null
 }
 
+interface PurchaseReceiptInput {
+  supplierSnapshot: { name?: string }
+  currency: string
+  invoiceTotalMinor: string
+  note: string
+  lines: Array<{ inventoryItemId?: string; scanCode?: string; batchCode?: string; packages?: string; quantity?: string; totalCostMinor: string; metadata: { entryMethod: string } }>
+}
+
 interface InventoryPublishProduct {
   id: string
   name: string
@@ -370,6 +380,8 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
   const [data, setData] = useState<ModuleData>(emptyData)
   const [paymentRefreshToken, setPaymentRefreshToken] = useState(0)
   const [orderRefreshToken, setOrderRefreshToken] = useState(0)
+  const [benefitRefreshToken, setBenefitRefreshToken] = useState(0)
+  const [performerState, setPerformerState] = useState<'loading' | 'error' | null>(null)
   const loadedModule = useRef<StaffModule | null>(null)
   const loadGeneration = useRef(0)
 
@@ -378,6 +390,14 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
     const generation = ++loadGeneration.current
     if (!quiet) setPhase('loading')
     setMessage(null)
+    const unavailable: string[] = []
+    const optional = async <T,>(request: Promise<T>, label: string, fallback: T): Promise<T> => {
+      try { return await request } catch (error) {
+        if (error instanceof NormalizedApiError && error.recovery === 'login') throw error
+        unavailable.push(label)
+        return fallback
+      }
+    }
     try {
       if (module === 'payments' || module === 'orders') {
         setData(emptyData)
@@ -385,23 +405,35 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
         const canReadSongs = auth.permissions.includes('song.view') || auth.permissions.includes('song.manage')
         const canManagePhase = auth.permissions.includes('performance.phase.manage')
         const canReviseSchedule = auth.permissions.includes('performance.schedule.revise')
-        const [performance, requests, performers, phases] = await Promise.all([
+        if (canReadSongs) {
+          setPerformerState('loading')
+          void api.getEndpoint<{ data: unknown }>('/api/staff/performers').then(response => {
+            if (generation !== loadGeneration.current) return
+            setData(current => ({ ...current, performers: performerEntries(response.data) }))
+            setPerformerState(null)
+          }, error => {
+            if (generation !== loadGeneration.current) return
+            if (error instanceof NormalizedApiError && error.recovery === 'login') onLoginRequired()
+            setPerformerState('error')
+          })
+        }
+        const [performance, requests, phases] = await Promise.all([
           canReadSongs || canManagePhase || canReviseSchedule
             ? api.getEndpoint<{ data: unknown }>('/api/staff/performances/today')
             : Promise.resolve({ data: null }),
-          canReadSongs ? api.getEndpoint<{ data: unknown }>('/api/staff/song-requests') : Promise.resolve({ data: [] }),
-          canReadSongs ? api.getEndpoint<{ data: unknown }>('/api/staff/performers') : Promise.resolve({ data: [] }),
+          canReadSongs ? api.getEndpoint<{ data: unknown }>('/api/staff/song-requests?queue=active') : Promise.resolve({ data: [] }),
           canReadSongs || canManagePhase
             ? api.getEndpoint<{ data: unknown }>('/api/staff/customer-experience/performance-phases/current')
             : Promise.resolve({ data: [] }),
         ])
-        setData({
+        if (generation !== loadGeneration.current) return
+        setData(current => ({
           ...emptyData,
           performance: performanceView(performance.data),
           songRequests: songRequests(requests.data),
-          performers: performerEntries(performers.data),
+          performers: canReadSongs ? current.performers : [],
           performancePhases: performancePhaseEvents(phases.data),
-        })
+        }))
       } else if (module === 'inventory') {
         const canReadInventory = auth.permissions.some((permission) => [
           'inventory.view', 'inventory.manage', 'inventory.cost.view', 'inventory.receive',
@@ -409,6 +441,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
         ].includes(permission))
         if (canReadInventory) {
           const response = await api.getEndpoint<{ data: unknown }>('/api/inventory?view=overview')
+          if (generation !== loadGeneration.current) return
           setData({ ...emptyData, inventory: inventoryView(response.data) })
         } else {
           setData(emptyData)
@@ -417,7 +450,8 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
         if (auth.permissions.includes('customer.experience.view')) {
           const response = await api.getEndpoint<{ data: unknown }>('/api/staff/customer-experience/dashboard')
           const { customerExperienceDashboard } = await import('./CustomerExperienceManagementPanel')
-          setData({ ...emptyData, customerExperience: customerExperienceDashboard(response.data) })
+          if (generation !== loadGeneration.current) return
+          setData({ ...emptyData, customerExperience: response.data === null ? null : customerExperienceDashboard(response.data) })
         } else {
           setData(emptyData)
         }
@@ -440,8 +474,8 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
         const [devices, jobs, bridges, routes] = await Promise.all([
           canViewDevices ? api.getEndpoint<{ data: unknown }>('/api/hardware/devices') : Promise.resolve({ data: [] }),
           canViewPrintJobs ? api.getEndpoint<{ data: unknown }>(new URLSearchParams(window.location.search).has('printJobId') ? '/api/hardware/print-jobs?status=failed,dead&limit=100' : `/api/hardware/print-jobs?status=${auth.permissions.includes('print.reprint') ? 'pending,printing,printed,failed,dead' : 'pending,printing,failed,dead'}&limit=50`) : Promise.resolve({ data: [] }),
-          canManagePrinters ? api.getEndpoint<{ data: unknown }>('/api/hardware/print-bridges') : Promise.resolve({ data: [] }),
-          canViewRoutes ? api.getEndpoint<{ data: unknown }>('/api/hardware/printer-routes') : Promise.resolve({ data: [] }),
+          canManagePrinters ? optional(api.getEndpoint<{ data: unknown }>('/api/hardware/print-bridges'), '打印桥', {data:[]}) : Promise.resolve({ data: [] }),
+          canViewRoutes ? optional(api.getEndpoint<{ data: unknown }>('/api/hardware/printer-routes'), '打印分流', {data:[]}) : Promise.resolve({ data: [] }),
         ])
         setData({
           ...emptyData,
@@ -457,6 +491,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
         }
       }
       if (generation !== loadGeneration.current) return
+      setMessage(unavailable.length ? unavailable.join('、')+'暂未读取，可刷新核对。' : null)
       setPhase('ready')
     } catch (error) {
       if (generation !== loadGeneration.current) return
@@ -478,7 +513,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
   }, [load, module])
 
   const content = useMemo(() => {
-    if(module==='orders')return <OrderCenterPanel key={orderRefreshToken} api={api} onLoginRequired={onLoginRequired} printEmployeeId={auth.permissions.includes('order.bill.print')?auth.employee.id:undefined} inventoryEmployeeId={auth.permissions.includes('inventory.receive')?auth.employee.id:undefined}/>
+    if(module==='orders')return <OrderCenterPanel key={orderRefreshToken} api={api} employeeId={auth.employee.id} onLoginRequired={onLoginRequired} printEmployeeId={auth.permissions.includes('order.bill.print')?auth.employee.id:undefined} inventoryEmployeeId={auth.permissions.includes('inventory.receive')?auth.employee.id:undefined}/>
     if (module === 'payments') {
       return <><CashierAfterSalesWorkbench
         api={api}
@@ -489,10 +524,10 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
       /><ItemAfterSalesPendingPanel employeeId={auth.employee.id}/><GroupVoucherRedemptionPanel api={api} auth={auth}/>
         <OrderFinancialRecoveryPanel api={api} auth={auth}/></>
     }
-    if (module === 'performance') return <PerformanceModule api={api} auth={auth} view={data.performance} performers={data.performers} requests={data.songRequests} phases={data.performancePhases} onChanged={refresh} />
+    if (module === 'performance') return <PerformanceModule api={api} auth={auth} view={data.performance} performers={data.performers} performerState={performerState} requests={data.songRequests} phases={data.performancePhases} onChanged={refresh} />
     if (module === 'inventory') return <InventoryModule api={api} auth={auth} view={data.inventory} onChanged={refresh} />
-    if (module === 'experience') return <CustomerExperienceManagementPanel api={api} auth={auth} dashboard={data.customerExperience} mode="experience" />
-    if (module === 'member-fulfillment') return <CustomerExperienceManagementPanel api={api} auth={auth} dashboard={null} mode="member-fulfillment" />
+    if (module === 'experience') return <CustomerExperienceManagementPanel api={api} auth={auth} dashboard={data.customerExperience} dashboardState={phase === 'ready' ? undefined : phase} onRefreshDashboard={() => void load()} mode="experience" />
+    if (module === 'member-fulfillment') return <CustomerExperienceManagementPanel api={api} auth={auth} dashboard={null} mode="member-fulfillment" refreshToken={benefitRefreshToken} />
     if (module === 'member-exceptions') return <CustomerExperienceManagementPanel api={api} auth={auth} dashboard={null} mode="member-exceptions" />
     if (module === 'member-overview') return <CustomerExperienceManagementPanel api={api} auth={auth} dashboard={null} mode="member-overview" />
     if (module === 'member-rule-drafts') return <CustomerExperienceManagementPanel api={api} auth={auth} dashboard={null} mode="member-rule-drafts" />
@@ -502,7 +537,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
     if (module === 'member-management') return <CustomerExperienceManagementPanel api={api} auth={auth} dashboard={null} mode="member-management" />
     if (module === 'devices') return <DevicesModule api={api} auth={auth} devices={data.devices} jobs={data.printJobs} bridges={data.printBridges} routes={data.printerRoutes} onChanged={refresh} />
     return <SettingsModule api={api} auth={auth} policy={data.commercePolicy} onChanged={refresh} />
-  }, [api, auth, data, module, onLoginRequired, onNavigate, paymentRefreshToken, orderRefreshToken, refresh])
+  }, [api, auth, data, module, onLoginRequired, onNavigate, paymentRefreshToken, orderRefreshToken, benefitRefreshToken, performerState, phase, load, refresh])
 
   const modulePresentation = {
     orders: {title:'订单中心',icon:PackageSearch},
@@ -527,19 +562,22 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
   return <StaffModuleFrame toolbar={toolbar} title={ticketReception ? '门票接待' : title} icon={Icon} initialBlockerFact={initialBlockerFact} loading={phase === 'loading'} onRefresh={ticketReception ? undefined : () => {
     if (module === 'payments') setPaymentRefreshToken(value => value + 1)
     else if (module === 'orders') setOrderRefreshToken(value => value + 1)
-    else void load()
+    else if (module === 'member-fulfillment') setBenefitRefreshToken(value => value + 1)
+    else void load(phase==='ready')
   }}>
-    {phase === 'loading' && <div className="staff-module-state" role="status"><LoaderCircle className="is-spinning" /><strong>正在读取最新状态</strong></div>}
-    {phase === 'error' && <div className="staff-module-state is-error" role="alert"><strong>暂时没有接上</strong><p>{message}</p><button type="button" onClick={() => void load()}>重试</button></div>}
-    {phase === 'ready' && <Suspense fallback={<div className="staff-module-state" role="status"><LoaderCircle className="is-spinning" /><strong>正在打开功能页面</strong></div>}>{content}</Suspense>}
+    {phase === 'loading' && module !== 'experience' && module !== 'inventory' && <div className="staff-module-state" role="status"><LoaderCircle className="is-spinning" /><strong>正在读取最新状态</strong></div>}
+    {phase === 'error' && module !== 'experience' && <div className="staff-module-state is-error" role="alert"><strong>{module === 'inventory' && data.inventory ? '库存刷新失败，保留上次数据及输入' : '暂时没有接上'}</strong><p>{message}</p><button type="button" onClick={() => void load(module === 'inventory')}>重试</button></div>}
+    {phase === 'ready' && message && <p className="staff-module-notice" role="status">{message}</p>}
+    {(phase === 'ready' || module === 'inventory' || module === 'experience') && <Suspense fallback={<div className="staff-module-state" role="status"><LoaderCircle className="is-spinning" /><strong>正在打开功能页面</strong></div>}>{content}</Suspense>}
   </StaffModuleFrame>
 }
 
-function PerformanceModule({ api, auth, view, performers, requests, phases, onChanged }: {
+function PerformanceModule({ api, auth, view, performers, performerState, requests, phases, onChanged }: {
   api: NormalizedApiClient
   auth: StaffAuthView
   view: PerformanceView | null
   performers: PerformerEntry[]
+  performerState: 'loading' | 'error' | null
   requests: SongRequestEntry[]
   phases: PerformancePhaseEvent[]
   onChanged(): Promise<void>
@@ -579,6 +617,25 @@ function PerformanceModule({ api, auth, view, performers, requests, phases, onCh
   const [editPerformerName, setEditPerformerName] = useState('')
   const [editPerformerGenres, setEditPerformerGenres] = useState('')
   const [editPerformerStatus, setEditPerformerStatus] = useState<'active' | 'inactive'>('active')
+  const [showSongHistory,setShowSongHistory]=useState(false)
+  const [songSearchInput, setSongSearchInput] = useState('')
+  const [songSearch, setSongSearch] = useState('')
+  const [songResult, setSongResult] = useState<{ key: string; rows: SongRequestEntry[] | null } | null>(null)
+  const songScope = showSongHistory ? 'history' : 'active'
+  const songResultKey = `${songScope}:${songSearch}`
+  const needsSongLookup = Boolean(songSearch || showSongHistory)
+  useEffect(() => {
+    if (!needsSongLookup) return
+    let active = true
+    const params = new URLSearchParams({ queue: songScope, search: songSearch })
+    void api.getEndpoint<{data: unknown}>(`/api/staff/song-requests?${params}`).then(response => {
+      if (active) setSongResult({ key: songResultKey, rows: songRequests(response.data) })
+    }).catch(() => { if (active) setSongResult({ key: songResultKey, rows: null }) })
+    return () => { active = false }
+  }, [api, needsSongLookup, songScope, songSearch, songResultKey, requests])
+  const visibleSongs = needsSongLookup
+    ? (songResult?.key === songResultKey ? songResult.rows ?? [] : [])
+    : requests.filter(request => ['requested', 'accepted', 'paid'].includes(request.status))
   const [startsAt, setStartsAt] = useState('')
   const [endsAt, setEndsAt] = useState('')
   const [quotes, setQuotes] = useState<Record<string, string>>({})
@@ -728,8 +785,8 @@ function PerformanceModule({ api, auth, view, performers, requests, phases, onCh
     let start: string
     let end: string
     try {
-      start = localDateTimeIso(startsAt)
-      end = localDateTimeIso(endsAt)
+      start = beijingDateTimeIso(startsAt)
+      end = beijingDateTimeIso(endsAt)
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '演出时间无效')
       return
@@ -805,8 +862,17 @@ function PerformanceModule({ api, auth, view, performers, requests, phases, onCh
         </article>
       })}
     </div>}
-    {requests.length > 0 && <section className="staff-song-requests"><h2>点歌待办</h2>{requests.slice(0, 8).map((request) => <article key={request.id}><div><strong>{request.songTitle}</strong><span>{songStatus(request.status)}</span></div>{canManage && request.status === 'requested' && <div className="staff-song-actions"><label>报价<NumberInputWithUnit inputMode="decimal" unit="元" value={quotes[request.id] ?? ''} onChange={(event) => setQuotes((current) => ({ ...current, [request.id]: event.target.value }))} placeholder="0" /></label><button type="button" disabled={busyKey !== null} onClick={() => transitionSong(request, 'confirm')}>接受</button><button type="button" className="is-danger" disabled={busyKey !== null} onClick={() => transitionSong(request, 'reject')}>拒绝</button></div>}{canManage && request.status === 'paid' && <button type="button" disabled={busyKey !== null} onClick={() => transitionSong(request, 'performed')}>已演唱</button>}{canManage && request.status === 'accepted' && <button type="button" className="is-danger" disabled={busyKey !== null} onClick={() => transitionSong(request, 'cancel')}>取消</button>}</article>)}</section>}
-    {canManage && <div className="staff-module-actions"><button type="button" onClick={() => setForm(form === 'performer' ? null : 'performer')}>新增演员</button><button type="button" disabled={performers.length === 0} onClick={openPerformerEdit}>编辑演员</button><button type="button" disabled={performers.length === 0} onClick={() => setForm(form === 'songs' ? null : 'songs')}>维护歌单</button><button type="button" onClick={() => setForm(form === 'schedule' ? null : 'schedule')}>新增演出场次</button></div>}
+    {(canManage || auth.permissions.includes('song.view')) && <section className="staff-song-requests">
+      <header className="staff-control-heading"><h2>{showSongHistory ? '已处理点歌' : '点歌待办'}</h2><button type="button" aria-pressed={showSongHistory} onClick={() => setShowSongHistory(value=>!value)}>{showSongHistory?'返回待办':'查看已处理点歌'}</button></header>
+      <form className="staff-inline-actions" onSubmit={event => { event.preventDefault(); setSongResult(null); const term = songSearchInput.trim(); if (term !== songSearch) setSongSearch(term); else void onChanged() }}>
+        <input type="search" aria-label="搜索歌名或点歌编号" placeholder="歌名或点歌编号" maxLength={120} value={songSearchInput} onChange={event => setSongSearchInput(event.target.value)} />
+        <button type="submit">搜索点歌</button>
+      </form>
+      {visibleSongs.length === 0 && <p role="status">{needsSongLookup && songResult?.key !== songResultKey ? '正在读取点歌…' : needsSongLookup && songResult?.rows === null ? '点歌列表暂未读取，请重新搜索' : '暂无匹配的点歌记录'}</p>}
+      {visibleSongs.map((request) => <article key={request.id}><div><strong>{request.songTitle}</strong><span>{songStatus(request.status)}</span></div>{canManage && request.status === 'requested' && <div className="staff-song-actions"><label>报价<NumberInputWithUnit inputMode="decimal" unit="元" value={quotes[request.id] ?? ''} onChange={(event) => setQuotes((current) => ({ ...current, [request.id]: event.target.value }))} placeholder="0" /></label><button type="button" disabled={busyKey !== null} onClick={() => transitionSong(request, 'confirm')}>接受</button><button type="button" className="is-danger" disabled={busyKey !== null} onClick={() => transitionSong(request, 'reject')}>拒绝</button></div>}{canManage && request.status === 'paid' && <button type="button" disabled={busyKey !== null} onClick={() => transitionSong(request, 'performed')}>已演唱</button>}{canManage && request.status === 'accepted' && <button type="button" className="is-danger" disabled={busyKey !== null} onClick={() => transitionSong(request, 'cancel')}>取消</button>}</article>)}</section>}
+    {performerState === 'loading' && <p role="status">正在读取演员档案…</p>}
+    {performerState === 'error' && <p role="status">演员档案暂未读到。<button type="button" onClick={() => void onChanged()}>重新读取演员档案</button></p>}
+    {canManage && <div className="staff-module-actions"><button type="button" onClick={() => setForm(form === 'performer' ? null : 'performer')}>新增演员</button><button type="button" disabled={performerState !== null || performers.length === 0} onClick={openPerformerEdit}>编辑演员</button><button type="button" disabled={performerState !== null || performers.length === 0} onClick={() => setForm(form === 'songs' ? null : 'songs')}>维护歌单</button><button type="button" onClick={() => setForm(form === 'schedule' ? null : 'schedule')}>新增演出场次</button></div>}
     {form === 'performer' && <form className="staff-module-form" onSubmit={(event) => void createPerformer(event)}><header><strong>新增演员资料</strong><small>演员资料和歌单需分别保存</small></header><label>演员编号<input required pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,63}" value={performerCode} onChange={(event) => setPerformerCode(event.target.value)} placeholder="例如 singer-liyan" /></label><label>艺名<input required maxLength={120} value={stageName} onChange={(event) => setStageName(event.target.value)} /></label><label>风格标签<input value={genres} onChange={(event) => setGenres(event.target.value)} placeholder="爵士，流行" /></label><button type="submit" disabled={busyKey !== null}>{busyKey === 'performer-create' ? '保存中' : '保存演员'}</button></form>}
     {form === 'performer-edit' && selectedPerformer !== undefined && <form className="staff-module-form" onSubmit={(event) => void updatePerformer(event)}><header><strong>编辑演员资料</strong><small>演员编号 {selectedPerformer.code} 保持不变；停用后不再进入顾客可选排班。</small></header><label>演员<select value={catalogPerformerId} onChange={(event) => { setCatalogPerformerId(event.target.value); const next = performers.find((item) => item.id === event.target.value); if (next) { setEditPerformerName(next.stageName); setEditPerformerStatus(next.status === 'inactive' ? 'inactive' : 'active'); const value = next.profileSnapshot.genres; setEditPerformerGenres(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').join('，') : '') } }}>{performers.map((performer) => <option value={performer.id} key={performer.id}>{performer.stageName}</option>)}</select></label><label>艺名<input required maxLength={120} value={editPerformerName} onChange={(event) => setEditPerformerName(event.target.value)} /></label><label>风格标签<input value={editPerformerGenres} onChange={(event) => setEditPerformerGenres(event.target.value)} /></label><label>可用状态<select value={editPerformerStatus} onChange={(event) => setEditPerformerStatus(event.target.value as 'active' | 'inactive')}><option value="active">启用</option><option value="inactive">停用</option></select></label><button type="submit" disabled={busyKey !== null}>保存演员变更</button></form>}
     {form === 'songs' && <section className="staff-song-catalog"><header><div><strong>演员歌单</strong><small>可搜索、批量导入、逐首修改；点歌次数来自真实请求记录。</small></div><label>演员<select value={catalogPerformerId} onChange={(event) => setCatalogPerformerId(event.target.value)}>{performers.map((performer) => <option value={performer.id} key={performer.id}>{performer.stageName}</option>)}</select></label></header><div className="staff-song-search"><label><span className="sr-only">搜索歌名、编号或别名</span><input value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} placeholder="搜索歌名、编号或别名" /></label><button type="button" disabled={catalogLoading} onClick={() => void loadCatalog(catalogPerformerId, catalogSearch)}>{catalogLoading ? '搜索中' : '搜索'}</button></div><form className="staff-song-import" onSubmit={(event) => void importSongs(event)}><header><strong>批量导入</strong><small>每行格式：编号 | 歌名 | 别名1,别名2。编号和别名可留空。</small></header><textarea value={catalogRows} onChange={(event) => setCatalogRows(event.target.value)} rows={5} placeholder={'SONG-001 | 后来 | Hou Lai\n | 月亮代表我的心 | 月亮'} /><label>导入方式<select value={catalogMode} onChange={(event) => setCatalogMode(event.target.value as 'upsert' | 'replace')}><option value="upsert">追加或更新</option><option value="replace">整份替换</option></select></label><button type="submit" disabled={busyKey !== null}>开始导入</button></form>{editingSong !== null && <form className="staff-song-edit" onSubmit={(event) => void updateSong(event)}><strong>修改单曲</strong><label>编号<input value={editSongCode} onChange={(event) => setEditSongCode(event.target.value)} /></label><label>歌名<input required value={editSongTitle} onChange={(event) => setEditSongTitle(event.target.value)} /></label><label>别名<input value={editSongAliases} onChange={(event) => setEditSongAliases(event.target.value)} /></label><div><button type="submit" disabled={busyKey !== null}>保存</button><button type="button" onClick={() => setEditingSong(null)}>取消</button></div></form>}<div className="staff-song-catalog-list">{catalogSongs.length === 0 ? <p>{catalogLoading ? '正在读取歌单' : '暂无匹配歌曲'}</p> : catalogSongs.map((song) => <article key={song.id}><div><strong>{song.title}</strong><small>{song.code ?? '无编号'}{song.aliases.length > 0 ? ` · ${song.aliases.join('、')}` : ''}</small><span>点歌 {song.requestCount} 次 · 已演唱 {song.performedCount} 次</span></div><div><button type="button" onClick={() => beginSongEdit(song)}>修改</button><button type="button" className="is-danger" onClick={() => void deactivateSong(song)}>停用</button></div></article>)}</div></section>}
@@ -845,13 +911,28 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
   const [allStockRows, setAllStockRows] = useStaffViewState('inventory:all-rows', false)
   const [stockQuery, setStockQuery] = useStaffViewState('inventory:query', '')
   const [categoryFilter, setCategoryFilter] = useStaffViewState('inventory:category', 'all')
+  const [lowStockOnly, setLowStockOnly] = useState(false)
   const [pendingReceipt, setPendingReceipt] = useState<PurchaseReceiptCommandView | null>(null)
+  const receiptCreate = useMemo(() => new DurableStaffCommand<PurchaseReceiptInput, PurchaseReceiptCommandView>(
+    `${auth.session.id}:inventory-receipt-create`,
+    (body, key) => api.postEndpoint<PurchaseReceiptCommandView>('/api/inventory/receipts', body, { idempotencyKey: `inventory-receipt-create-${key}` }),
+    typeof window === 'undefined' ? undefined : window.sessionStorage,
+  ), [api, auth.session.id])
+  const [recoverableReceipt, setRecoverableReceipt] = useState(() => Boolean(receiptCreate.pending()))
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [catalogOpenRequest, setCatalogOpenRequest] = useState(0)
   const [publishProducts, setPublishProducts] = useState<InventoryPublishProduct[]>([])
   const [publishProductId, setPublishProductId] = useState('')
   const [publishPreview, setPublishPreview] = useState<InventoryPublishPreview | null>(null)
+  useEffect(() => {
+    const dirty = mode === 'create' && Boolean(newItemSku || newItemName || newItemPackageVolumeMl || newItemLowStockThreshold)
+      || mode === 'receive' && !pendingReceipt && !recoverableReceipt && Boolean(scanCode || receiptInventoryItemId || totalCostYuan || batchCode || supplierName)
+    if (!dirty) return
+    const confirmLeave = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', confirmLeave)
+    return () => window.removeEventListener('beforeunload', confirmLeave)
+  }, [mode, newItemSku, newItemName, newItemPackageVolumeMl, newItemLowStockThreshold, pendingReceipt, recoverableReceipt, scanCode, receiptInventoryItemId, totalCostYuan, batchCode, supplierName])
   const loadPublishProducts = useCallback(async () => {
     if (!canPublishBeverage) { setPublishProducts([]); setPublishProductId(''); return }
     try {
@@ -877,14 +958,17 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
     } catch { setPublishProducts([]); setPublishProductId('') }
   }, [api, canPublishBeverage])
   useEffect(() => { void loadPublishProducts() }, [loadPublishProducts])
-  if (view === null) return <div className="staff-module-body"><EmptyState text="库存数据暂时为空" />{canManageCatalog && <CatalogManagementPanel api={api} auth={auth} placement="inventory" openRequest={catalogOpenRequest} />}</div>
+  if (view === null) return <div className="staff-module-body"><TaskSections label="库存工作" sections={[
+    { id:'stock', label:'收货与库存', content:<p role="status">库存概要尚未读到。</p> },
+    { id:'products', label:'商品与上架', visible:canManageCatalog, content:<CatalogManagementPanel api={api} auth={auth} placement="inventory" openRequest={catalogOpenRequest} /> },
+  ]} /></div>
   const lowStock = view.items.filter((item) => item.lowStock)
   const stockKeyword = stockQuery.trim().toLocaleLowerCase()
   const visibleItems = [...lowStock, ...view.items.filter((item) => !item.lowStock)]
-    .filter(item => (categoryFilter === 'all' || item.categoryCode === categoryFilter)
+    .filter(item => (!lowStockOnly || item.lowStock) && (categoryFilter === 'all' || item.categoryCode === categoryFilter)
       && (!stockKeyword || item.name.toLocaleLowerCase().includes(stockKeyword) || item.sku.toLocaleLowerCase().includes(stockKeyword)))
   const firstStockCount = Math.max(5, lowStock.length)
-  const showShortList = !stockKeyword && categoryFilter === 'all' && !allStockRows
+  const showShortList = !lowStockOnly && !stockKeyword && categoryFilter === 'all' && !allStockRows
   const displayedItems = showShortList ? visibleItems.slice(0, firstStockCount) : visibleItems
   const canCount = auth.permissions.includes('inventory.count')
   const canWaste = auth.permissions.includes('inventory.waste')
@@ -1102,7 +1186,7 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
 
   async function createReceipt(event: React.FormEvent) {
     event.preventDefault()
-    if (busy || pendingReceipt !== null) return
+    if (busy || pendingReceipt !== null || recoverableReceipt) return
     const normalizedCode = scanCode.trim()
     const optionalBatchCode = batchCode.trim()
     const totalCostMinor = yuanInputToMinor(totalCostYuan)
@@ -1115,7 +1199,7 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
     setBusy(true)
     setNotice('')
     try {
-      const receipt = await api.postEndpoint<PurchaseReceiptCommandView>('/api/inventory/receipts', {
+      const body = {
         supplierSnapshot: supplierName.trim() === '' ? {} : { name: supplierName.trim() },
         currency: 'CNY',
         invoiceTotalMinor: totalCostMinor,
@@ -1127,15 +1211,36 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
           totalCostMinor,
           metadata: { entryMethod: normalizedCode === '' ? 'staff_mobile_selection' : 'staff_mobile_camera' },
         }],
-      }, { idempotencyKey: operationIdempotency('inventory-receipt-create') })
+      }
+      const receipt = await receiptCreate.submit(body)
       setPendingReceipt(receipt)
       setNotice('收货单已建立，库存尚未增加。请核对实物后进行第二次确认。')
-      await onChanged()
+      await receiptCreate.refresh(onChanged)
     } catch (error) {
       setNotice(inventoryActionMessage(error, '收货单未建立；若提示条码未绑定，请由库存管理员先绑定'))
     } finally {
+      setRecoverableReceipt(Boolean(receiptCreate.pending()))
       setBusy(false)
     }
+  }
+
+  async function recoverReceiptCreation() {
+    if (busy) return
+    setBusy(true)
+    try {
+      const attempt = receiptCreate.pending()
+      const receipt = await receiptCreate.recover()
+      const line = attempt?.body.lines[0]
+      if (line) {
+        setScanCode(line.scanCode ?? ''); setReceiptInventoryItemId(line.inventoryItemId ?? '')
+        setBatchCode(line.batchCode ?? ''); setPackages(line.packages ?? line.quantity ?? '1')
+        setTotalCostYuan(formatInventoryMinorString(line.totalCostMinor))
+      }
+      setMode('receive'); setPendingReceipt(receipt)
+      setNotice('已找回原收货单，请核对实物。')
+      await receiptCreate.refresh(onChanged)
+    } catch (error) { setNotice(inventoryActionMessage(error, '原收货单结果待核对，请重试原请求')) }
+    finally { setRecoverableReceipt(Boolean(receiptCreate.pending())); setBusy(false) }
   }
 
   async function confirmReceipt(receipt: { id: string }) {
@@ -1234,20 +1339,25 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
   if(!auth.permissions.some(permission=>permission.startsWith('inventory.')||permission.startsWith('catalog.')||permission==='media.asset.menu.manage'))return <div className="staff-module-body"><BottleCustodyPanel key={auth.employee.id} api={api} auth={auth} /></div>
 
   const stockResults = <>
-    {visibleItems.length === 0 ? <EmptyState text={stockKeyword ? '没有匹配的库存物料' : '当前分类没有库存物料'} /> : <div className="staff-module-list">{displayedItems.map((item) => <article key={item.id} className={item.lowStock ? 'has-attention' : ''}><div><strong>{item.name}</strong><small>{item.sku} · {inventoryCategoryLabel(item.categoryCode)} · 可用 {formatInventoryQuantityWithUnit(item.availableQuantity, item.baseUnit)}{item.packageVolumeMl === null ? '' : ` · 每瓶 ${formatInventoryQuantity(item.packageVolumeMl)} 毫升`}{isLiquidInventoryCategory(item.categoryCode) && item.baseUnit !== 'ml' ? ' · 历史单位待核对' : ''}</small>{item.latestReceivedAt !== null && item.latestReceivedAt !== undefined && <small>最近确认入库 {formatDateTime(item.latestReceivedAt)}</small>}{canViewInventoryCost && <small>{item.costStatus === 'complete' && item.weightedUnitCostMinor !== null && item.weightedUnitCostMinor !== undefined ? `${item.costBasis === 'manual_correction' ? '核对后当前成本' : '当前加权成本'} ¥${formatInventoryUnitCostMinor(item.weightedUnitCostMinor, item.baseUnit)}/${inventoryUnitLabel(item.baseUnit)}${item.latestPurchaseUnitCostMinor === null || item.latestPurchaseUnitCostMinor === undefined ? '' : ` · 最近采购 ¥${formatInventoryUnitCostMinor(item.latestPurchaseUnitCostMinor, item.baseUnit)}/${inventoryUnitLabel(item.baseUnit)}`}` : item.costStatus === 'needs_review' ? '成本待核对，不会猜测毛利' : '尚无可用成本'}</small>}</div><div className="staff-inline-actions"><em>{item.lowStock ? '需补货' : '正常'}</em>{canCount && <button type="button" disabled={busy} onClick={() => startQuickCount(item)}>录入实盘</button>}{canManage && <button type="button" onClick={() => startEditInventoryItem(item)}>编辑资料</button>}</div></article>)}</div>}
-    {!stockKeyword && categoryFilter === 'all' && visibleItems.length > firstStockCount && <button type="button" className="inventory-stock-toggle" aria-expanded={allStockRows} onClick={() => setAllStockRows(!allStockRows)}>
+    {visibleItems.length === 0 ? <EmptyState text={stockKeyword ? '没有匹配的库存物料' : lowStockOnly ? '暂无低库存物料' : '当前分类没有库存物料'} /> : <div className="staff-module-list">{displayedItems.map((item) => <article key={item.id} className={item.lowStock ? 'has-attention' : ''}><div><strong>{item.name}</strong><small>{item.sku} · {inventoryCategoryLabel(item.categoryCode)} · 可用 {formatInventoryQuantityWithUnit(item.availableQuantity, item.baseUnit)}{item.packageVolumeMl === null ? '' : ` · 每瓶 ${formatInventoryQuantity(item.packageVolumeMl)} 毫升`}{isLiquidInventoryCategory(item.categoryCode) && item.baseUnit !== 'ml' ? ' · 历史单位待核对' : ''}</small>{item.latestReceivedAt !== null && item.latestReceivedAt !== undefined && <small>最近确认入库 {formatDateTime(item.latestReceivedAt)}</small>}{canViewInventoryCost && <details className="inventory-item-cost"><summary>查看成本</summary><small>{item.costStatus === 'complete' && item.weightedUnitCostMinor !== null && item.weightedUnitCostMinor !== undefined ? `${item.costBasis === 'manual_correction' ? '核对后当前成本' : '当前加权成本'} ¥${formatInventoryUnitCostMinor(item.weightedUnitCostMinor, item.baseUnit)}/${inventoryUnitLabel(item.baseUnit)}${item.latestPurchaseUnitCostMinor === null || item.latestPurchaseUnitCostMinor === undefined ? '' : ` · 最近采购 ¥${formatInventoryUnitCostMinor(item.latestPurchaseUnitCostMinor, item.baseUnit)}/${inventoryUnitLabel(item.baseUnit)}`}` : item.costStatus === 'needs_review' ? '成本待核对，不会猜测毛利' : '尚无可用成本'}</small></details>}</div><div className="staff-inline-actions">{item.lowStock && <em>需补货</em>}{canCount && <button type="button" disabled={busy} onClick={() => startQuickCount(item)}>录入实盘</button>}{canManage && <button type="button" onClick={() => startEditInventoryItem(item)}>编辑资料</button>}</div></article>)}</div>}
+    {!lowStockOnly && !stockKeyword && categoryFilter === 'all' && visibleItems.length > firstStockCount && <button type="button" className="inventory-stock-toggle" aria-expanded={allStockRows} onClick={() => setAllStockRows(!allStockRows)}>
       {allStockRows ? '收起库存明细' : `查看全部 ${visibleItems.length} 项库存物料`}
     </button>}
   </>
 
   return <div className="staff-module-body"><TaskSections label="库存工作" sections={[
     {id:'stock',label:'收货与库存',content:<>
-    <div className={`staff-module-summary inventory-overview${view.lowStockCount > 0 ? ' has-attention' : ''}`}><span><PackageSearch size={18} /></span><div><strong>{view.lowStockCount} 项低库存 · {view.items.length} 项物料</strong><small>{view.receipts.length} 笔进货记录 · {view.storedBottleCount} 笔存酒</small></div>
+    <div className={`staff-module-summary inventory-overview${view.lowStockCount > 0 ? ' has-attention' : ''}`}><span><PackageSearch size={18} /></span><div><strong>{view.items.length} 项物料</strong><small>{canReceive && draftReceipts.length > 0 ? `${draftReceipts.length} 笔收货待确认` : view.lowStockCount > 0 ? `${view.lowStockCount} 项需补货` : '暂无低库存'}</small></div>
     {canReceive && pendingReceipt === null && <button type="button" disabled={busy} className="inventory-primary-scan" onClick={() => {
       setMode('receive')
       setScannerOpen(true)
     }}><ScanLine size={18} /> 扫码收货</button>}
     </div>
+    {canReceive && draftReceipts.length > 0 && <section className="inventory-draft-receipts" aria-label="待确认收货单">
+      <header><strong>待确认收货</strong><small>刷新或退出页面后仍可在这里继续。确认实物前不会增加库存。</small></header>
+      {draftReceipts.map((receipt) => <article key={receipt.id}><div><strong>{formatReceiptReference(receipt.publicId)}</strong><small>{receipt.lineCount} 项 · {formatDateTime(receipt.createdAt)}</small>{canViewInventoryCost && receipt.invoiceTotalMinor !== undefined && <small>本单采购总额 ¥{formatInventoryMinorString(receipt.invoiceTotalMinor)}</small>}{!canViewInventoryCost && <small>收货金额已保存；当前账号没有“查看采购成本”权限，金额在此隐藏。</small>}{receipt.lines.map((line) => <span key={`${line.inventoryItemId}:${line.batchCode}`}>{receiptLineSummary(line, canViewInventoryCost)}</span>)}</div><div><button type="button" disabled={busy} onClick={() => void confirmReceipt(receipt)}>{busy ? '正在处理' : '仅确认入库'}</button>{canPublishBeverage && <><button type="button" disabled={busy || !publishProductId} onClick={() => void previewReceiptAndPublish(receipt)}>生成发布预览</button><button type="button" disabled={busy || publishPreview?.receiptId !== receipt.id || publishPreview.productId !== publishProductId} onClick={() => void confirmReceiptAndPublish(receipt)}>按预览确认发布</button></>}</div></article>)}
+    </section>}
+    {(lowStock.length > 0 || lowStockOnly) && <button type="button" className="inventory-low-stock-filter" aria-pressed={lowStockOnly} onClick={()=>{setLowStockOnly(!lowStockOnly);setCategoryFilter('all');setStockQuery('')}}>{lowStockOnly ? '返回全部库存' : `查看需补货（${lowStock.length}）`}</button>}
     <label className="inventory-lookup"><Search size={17} aria-hidden="true" />
       <input type="search" aria-label="查找库存物料" placeholder="输入物料名称或 SKU" value={stockQuery}
         onChange={event => setStockQuery(event.target.value)} /></label>
@@ -1261,14 +1371,19 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
         if (item) startQuickCount(item)
         else setNotice('该物料暂不在当前库存列表，请刷新库存后核对物料状态，再提交新盘点。')
       } : undefined} />}
-    {(canCount || canWaste || canReceive || canManage || canBindBarcode || canCorrectInventoryCost) && <div className="staff-module-actions" aria-label="库存操作">
-      {canManage && <button type="button" className={mode === 'create' ? 'is-active' : ''} aria-pressed={mode === 'create'} onClick={() => chooseMode('create')}>新建库存物料</button>}
+    {(canCount || canWaste || canReceive) && <div className="staff-module-actions" aria-label="库存操作">
       {canReceive && <button type="button" className={mode === 'receive' ? 'is-active' : ''} aria-pressed={mode === 'receive'} onClick={() => chooseMode('receive')}>收货登记</button>}
-      {canBindBarcode && <button type="button" className={mode === 'bind' ? 'is-active' : ''} aria-pressed={mode === 'bind'} onClick={() => chooseMode('bind')}>首次绑定条码</button>}
       {canCount && <button type="button" className={mode === 'count' ? 'is-active' : ''} aria-pressed={mode === 'count'} onClick={() => chooseMode('count')}>单项盘点</button>}
       {canWaste && <button type="button" className={mode === 'waste' ? 'is-active' : ''} aria-pressed={mode === 'waste'} onClick={() => chooseMode('waste')}>登记损耗</button>}
-      {canCorrectInventoryCost && <button type="button" className={mode === 'cost-correct' ? 'is-active' : ''} aria-pressed={mode === 'cost-correct'} onClick={() => chooseMode('cost-correct')}>核对后更正成本</button>}
     </div>}
+    {(canManage || canBindBarcode || canCorrectInventoryCost) && <details className="staff-control-notes inventory-maintenance" open={mode === 'create' || mode === 'edit' || mode === 'bind' || mode === 'cost-correct' || undefined}>
+      <summary>物料维护与成本</summary>
+      <div className="staff-module-actions">
+      {canManage && <button type="button" className={mode === 'create' ? 'is-active' : ''} aria-pressed={mode === 'create'} onClick={() => chooseMode('create')}>新建库存物料</button>}
+      {canBindBarcode && <button type="button" className={mode === 'bind' ? 'is-active' : ''} aria-pressed={mode === 'bind'} onClick={() => chooseMode('bind')}>首次绑定条码</button>}
+      {canCorrectInventoryCost && <button type="button" className={mode === 'cost-correct' ? 'is-active' : ''} aria-pressed={mode === 'cost-correct'} onClick={() => chooseMode('cost-correct')}>核对后更正成本</button>}
+      </div>
+    </details>}
     {!stockKeyword && mode === null && stockResults}
     <details className="inventory-selling-guide"><summary>首次进货与上架指引</summary><section className="inventory-selling-flow" aria-label="酒水从建档到小程序可售流程"><header><div><strong>酒水四步入库发布</strong><small>同一物料可被整瓶、单杯、Shot 和鸡尾酒共同引用；发布必须先展示本次收货形成的真实成本与可售结果。</small></div><em>4 步</em></header><ol><li><b>01</b><span><strong>扫码或建立物料</strong><small>登记净含量、瓶数、采购总额、批次和供应商。</small></span>{canReceive && <button type="button" onClick={() => chooseMode('receive')}>扫码入库</button>}</li><li><b>02</b><span><strong>选择销售规格</strong><small>整瓶、单杯、Shot、鸡尾酒或自定义，均引用正式配方。</small></span>{canManageCatalog && <button type="button" onClick={() => {window.location.hash='work=products';setCatalogOpenRequest((current) => current + 1)}}>配置</button>}</li><li><b>03</b><span><strong>生成完整预览</strong><small>核对容量、单位/单份成本、扣减、可售份数、毛利和渠道。</small></span>{draftReceipts.length > 0 && <em>待预览 {draftReceipts.length}</em>}</li><li><b>04</b><span><strong>确认入库并发布</strong><small>确认前再次核对成本和可售数量，核对未通过时保留原库存。</small></span>{canManageCatalog && <button type="button" onClick={() => {window.location.hash='work=products';setCatalogOpenRequest((current) => current + 1)}}>检查商品</button>}</li></ol></section></details>
     {legacyLiquidItems.length > 0 && <p className="staff-module-footnote" role="status">有 {legacyLiquidItems.length} 项在用酒水仍保留历史“瓶”底账。员工在配方、盘点和损耗中统一填写毫升，系统按已登记的单瓶净含量兼容换算；收货包装数和单位成本仍按底账单位显示，避免改写历史流水。</p>}
@@ -1294,19 +1409,16 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
       <label>安全库存（选填）<NumberInputWithUnit inputMode="decimal" unit={inventoryUnitLabel(selectedEditItem?.baseUnit ?? '')} value={newItemLowStockThreshold} onChange={(event) => setNewItemLowStockThreshold(event.target.value)} /></label>
       <button type="submit" disabled={busy}>{busy ? '正在保存' : '保存物料资料'}</button>
     </form>}
-    {canReceive && draftReceipts.length > 0 && <section className="inventory-draft-receipts" aria-label="待确认收货单">
-      <header><strong>待确认收货</strong><small>刷新或退出页面后仍可在这里继续。确认实物前不会增加库存。</small></header>
-      {draftReceipts.map((receipt) => <article key={receipt.id}><div><strong>{formatReceiptReference(receipt.publicId)}</strong><small>{receipt.lineCount} 项 · {formatDateTime(receipt.createdAt)}</small>{canViewInventoryCost && receipt.invoiceTotalMinor !== undefined && <small>本单采购总额 ¥{formatInventoryMinorString(receipt.invoiceTotalMinor)}</small>}{!canViewInventoryCost && <small>收货金额已保存；当前账号没有“查看采购成本”权限，金额在此隐藏。</small>}{receipt.lines.map((line) => <span key={`${line.inventoryItemId}:${line.batchCode}`}>{receiptLineSummary(line, canViewInventoryCost)}</span>)}</div><div><button type="button" disabled={busy} onClick={() => void confirmReceipt(receipt)}>{busy ? '正在处理' : '仅确认入库'}</button>{canPublishBeverage && <><button type="button" disabled={busy || !publishProductId} onClick={() => void previewReceiptAndPublish(receipt)}>生成发布预览</button><button type="button" disabled={busy || publishPreview?.receiptId !== receipt.id || publishPreview.productId !== publishProductId} onClick={() => void confirmReceiptAndPublish(receipt)}>按预览确认发布</button></>}</div></article>)}
-    </section>}
-    {receivedReceipts.length > 0 && <section className="inventory-draft-receipts" aria-label="最近已确认收货">
-      <header><strong>最近已确认收货</strong><small>金额和自动换算的单位成本会从服务端重新读取；刷新页面后仍可核对。</small></header>
+    {receivedReceipts.length > 0 && <details className="inventory-draft-receipts" aria-label="最近已确认收货">
+      <summary>最近已确认收货（{receivedReceipts.length}）</summary>
       {receivedReceipts.map((receipt) => <article key={receipt.id}><div><strong>{formatReceiptReference(receipt.publicId)}</strong><small>{receipt.lineCount} 项 · 已确认 {receipt.receivedAt === null ? formatDateTime(receipt.createdAt) : formatDateTime(receipt.receivedAt)}</small>{canViewInventoryCost && receipt.invoiceTotalMinor !== undefined && <small>本单采购总额 ¥{formatInventoryMinorString(receipt.invoiceTotalMinor)}</small>}{receipt.lines.map((line) => <span key={`${line.inventoryItemId}:${line.batchCode}`}>{receiptLineSummary(line, canViewInventoryCost)}</span>)}</div></article>)}
-    </section>}
+    </details>}
     {canWaste && <div hidden={mode!=='waste'}><InventoryWastePanel key={auth.employee.id} api={api} auth={auth} items={view.items} onChanged={onChanged}/></div>}
     {(canWaste||auth.permissions.includes('inventory.count.approve'))&&<Suspense fallback={<p role="status">正在读取损耗复核…</p>}><InventoryWasteReviewPanel key={`waste-review:${auth.employee.id}`} api={api} auth={auth} items={view.items} onChanged={onChanged}/></Suspense>}
     {mode === 'count' && <form id="inventory-quick-count" className="staff-module-form" onSubmit={event=>void submitInventoryAction(event)}><header><strong>单项盘点</strong><small>提交后由有审批权限的岗位复核差异。液体统一填写毫升。</small></header><label>物料<select required value={itemId} onChange={event=>setItemId(event.target.value)}><option value="">请选择</option>{operationalItems.map(item=><option value={item.id} key={item.id}>{item.name} · 当前 {formatEmployeeInventoryQuantity(item)}</option>)}</select></label><label>实盘数量<NumberInputWithUnit required inputMode="decimal" unit={inventoryUnitLabel(inventoryEmployeeUnit(selectedOperationalItem?.categoryCode??'',selectedOperationalItem?.baseUnit??''))} value={quantity} onChange={event=>setQuantity(event.target.value)}/></label><label>差异说明（选填）<input maxLength={500} value={reason} onChange={event=>setReason(event.target.value)}/></label><button type="submit" disabled={busy}>{busy?'提交中':'提交盘点复核'}</button></form>}
     {mode === 'cost-correct' && <form id="inventory-cost-correction" className="staff-module-form" onSubmit={(event) => void submitCostCorrection(event)}><header><strong>核对后更正当前成本</strong><small>仅用于历史库存、盘点差异等无法由收货单自动恢复成本的情况。日常采购请继续只填数量和本批总额。</small></header><label>物料<select required value={itemId} onChange={(event) => setItemId(event.target.value)}><option value="">请选择</option>{view.items.map((item) => <option value={item.id} key={item.id}>{item.name} · 当前 {formatInventoryQuantityWithUnit(item.availableQuantity, item.baseUnit)}{item.costStatus === 'needs_review' ? ' · 成本待核对' : ''}</option>)}</select></label><label>核对后的当前单位成本<NumberInputWithUnit required inputMode="decimal" unit={`元/${inventoryUnitLabel(selectedCostCorrectionItem?.baseUnit ?? '')}`} value={costCorrectionYuan} onChange={(event) => setCostCorrectionYuan(event.target.value)} placeholder="例如 0.1286" /><small>{selectedCostCorrectionItem?.weightedUnitCostMinor === null || selectedCostCorrectionItem?.weightedUnitCostMinor === undefined ? '当前为待补成本；保存后会建立可追溯的当前成本。' : `当前为 ¥${formatInventoryUnitCostMinor(selectedCostCorrectionItem.weightedUnitCostMinor, selectedCostCorrectionItem.baseUnit)}/${inventoryUnitLabel(selectedCostCorrectionItem.baseUnit)}，请按凭证核对后填写新值。`} 按毫升管理的酒水填写每毫升成本；例如250毫升一瓶、每瓶10.40元，应填0.0416元/毫升，不能填10.40。请按真实凭证换算，系统不会自动把每瓶价格除以容量。系统会保存精确值，并自动更新后续配方和组合成本。</small></label><label>更正原因<input required minLength={2} maxLength={500} value={costCorrectionReason} onChange={(event) => setCostCorrectionReason(event.target.value)} placeholder="例如：盘点后核对到原始进货单" /></label><button type="submit" disabled={busy}>{busy ? '正在保存' : '保存更正并自动重算'}</button><button type="button" onClick={()=>{openTaskSection('products');setCatalogOpenRequest(value=>value+1)}}>返回原商品并刷新成本</button></form>}
-    {mode === 'receive' && pendingReceipt === null && <form className="staff-module-form inventory-receipt-form" onSubmit={(event) => void createReceipt(event)}>
+    {canReceive && recoverableReceipt && <p className="staff-module-notice" role="status">有一张收货单待核对。 <button type="button" disabled={busy} onClick={() => void recoverReceiptCreation()}>恢复原收货单</button></p>}
+    {mode === 'receive' && pendingReceipt === null && !recoverableReceipt && <form className="staff-module-form inventory-receipt-form" onSubmit={(event) => void createReceipt(event)}>
       <header><strong>手机扫码建立收货单</strong><small>常规操作只需扫码或选择物料、填写数量和本批实际采购成本；第一步不会改变库存。</small></header>
       <label className="inventory-code-field">商品包装条形码或二维码<div><input autoComplete="off" maxLength={128} value={scanCode} onChange={(event) => { const code = event.target.value.replace(/\s/g, ''); setScanCode(code); if (code !== '') setReceiptInventoryItemId('') }} placeholder="扫码优先；也可在下方选择物料" /><button type="button" onClick={() => setScannerOpen(true)}><ScanLine size={17} />扫码</button></div></label>
       <label>已建档物料（扫码不可用时）<select value={receiptInventoryItemId} onChange={(event) => { const next = event.target.value; setReceiptInventoryItemId(next); if (next !== '') setScanCode('') }}><option value="">不选，使用扫码</option>{bindableItems.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.packageVolumeMl === null ? inventoryUnitLabel(item.baseUnit) : `每瓶 ${formatInventoryQuantity(item.packageVolumeMl)} 毫升`}</option>)}</select></label>
@@ -1328,7 +1440,8 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
     {!stockKeyword && mode !== null && stockResults}
     <p className="staff-module-footnote">酒水按配方扣减库存；小吃和水果标记为暂不管理库存时不拦截下单。盘点须复核后生效，扫码进货必须经过建立收货单和实物确认两步。</p>
 
-    {scannerOpen && <InventoryBarcodeScanner onClose={() => setScannerOpen(false)} onDetected={acceptScan} />}
+    {scannerOpen && <InventoryBarcodeScanner onClose={() => setScannerOpen(false)} onDetected={acceptScan}
+      onManualInput={()=>{setScannerOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.staff-module-body .inventory-code-field input')?.focus())}} />}
 </>},
     {id:'products',label:'商品与上架',visible:canManageCatalog,content:<>    {canManageCatalog && <CatalogManagementPanel api={api} auth={auth} placement="inventory" openRequest={catalogOpenRequest} onOpenInventoryCost={canCorrectInventoryCost ? id=>{setItemId(id);setMode('cost-correct');setNotice('已定位所选物料；更正后可返回原商品核对成本。');openTaskSection('stock');window.setTimeout(()=>document.getElementById('inventory-cost-correction')?.scrollIntoView({behavior:'smooth',block:'center'}),0)} : undefined} />}</>},
     {id:'custody',label:'会员存酒',visible:auth.permissions.includes('bottle.manage.all'),content:<BottleCustodyPanel key={auth.employee.id} api={api} auth={auth}/>},
@@ -1455,21 +1568,31 @@ function DevicesModule({ api, auth, devices, jobs, bridges, routes, onChanged }:
   const canCommand = auth.permissions.includes('hardware.command') || canManagePrinter
   const canRetry = auth.permissions.includes('print.retry') || canManagePrinter
   const canReprint = auth.permissions.includes('print.reprint') || canManagePrinter
+  const failedJobs = jobs.filter((job) => job.status === 'failed' || job.status === 'dead')
+  const printReasonControl = useRef<HTMLDetailsElement>(null)
+  const deviceDirectory = useRef<HTMLDetailsElement>(null)
   const attention = devices.filter((device) => device.connectivityStatus === 'offline' || device.connectivityStatus === 'degraded').length
-    + jobs.filter((job) => job.status === 'failed' || job.status === 'dead').length
+    + failedJobs.length
   const reportedPrinterQueues = bridges.find((bridge) => bridge.id === printBridgeId)?.queues ?? []
   const availablePrinterQueues = windowsQueueName !== '' && !reportedPrinterQueues.includes(windowsQueueName)
     ? [windowsQueueName, ...reportedPrinterQueues] : reportedPrinterQueues
 
-  async function run(key: string, operation: () => Promise<unknown>, success: string) {
+  async function run(key: string, operation: () => Promise<unknown>, success: string, refreshAfter = true) {
     if (busyKey !== null) return
-    if (reason.trim().length < 3) { setNotice('请填写至少3个字的操作原因'); return }
+    if (reason.trim().length < 3) {
+      setNotice('请填写至少3个字的操作原因')
+      if (printReasonControl.current) {
+        printReasonControl.current.open = true
+        printReasonControl.current.querySelector('input')?.focus()
+      }
+      return
+    }
     setBusyKey(key)
     setNotice('')
     try {
       await operation()
       setNotice(success)
-      await onChanged()
+      if (refreshAfter) await onChanged()
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '设备操作未完成')
     } finally {
@@ -1491,10 +1614,19 @@ function DevicesModule({ api, auth, devices, jobs, bridges, routes, onChanged }:
   }
 
   async function reprint(job: PrintJobView) {
-    if (!(await confirmAction({title:'核对后补打小票',description:isBarProductionJob(job)?'请核实吧台没有看到这张纸票。酒水制作单只允许补打一份，请先核对已制作和停做记录。':'请先确认现场是否已出纸，避免重复制作。原成功、失败或未知记录均保留，新票标注“补打”，不会重新下单或收款。',confirmLabel:isBarProductionJob(job)?'确认未出纸，补打一份':'已核对补打'}))) return
-    void run(`job-reprint-${job.id}`, () => api.postEndpoint(`/api/hardware/print-jobs/${job.id}/reprint`, { reason: reason.trim(), ...(isBarProductionJob(job)?{confirmMissingPaper:true}:{}) }, {
-      idempotencyKey: operationIdempotency('print-reprint'),
-    }), '补打记录已核对，请查看任务状态并核对现场纸票')
+    const command = new DurableStaffCommand<{ reason: string; confirmMissingPaper?: true }, unknown>(
+      `${auth.session.id}:print-reprint:${job.id}`,
+      (body, key) => api.postEndpoint(`/api/hardware/print-jobs/${job.id}/reprint`, body, { idempotencyKey: `print-reprint-${key}` }),
+      window.sessionStorage,
+    )
+    let recovery: boolean
+    try { recovery = command.pending() !== null } catch (error) { setNotice(inventoryActionMessage(error, '请核对本机未确认的补打记录')); return }
+    if (!recovery && !(await confirmAction({title:'核对后补打小票',description:isBarProductionJob(job)?'请核实吧台没有看到这张纸票。酒水制作单只允许补打一份，请先核对已制作和停做记录。':'请先核对现场纸票，再提交本次补打。票面会标注“补打”。',confirmLabel:isBarProductionJob(job)?'确认未出纸，补打一份':'已核对补打'}))) return
+    await run(`job-reprint-${job.id}`, async () => {
+      if (recovery) await command.recover()
+      else await command.submit({ reason: reason.trim(), ...(isBarProductionJob(job) ? { confirmMissingPaper: true } : {}) })
+      await command.refresh(onChanged)
+    }, '补打记录已核对，请查看任务状态并核对现场纸票', false)
   }
 
   function createPairingCode() {
@@ -1603,11 +1735,14 @@ function DevicesModule({ api, auth, devices, jobs, bridges, routes, onChanged }:
   }
 
   return <div className="staff-module-body">
-    <div className={`staff-module-summary${attention > 0 ? ' has-attention' : ''}`}><span><Printer size={18} /></span><div><strong>{devices.length} 台设备 · {jobs.length} 项打印待办</strong>{attention > 0 && <small>{attention} 项需要管理员检查</small>}</div></div>
-    <PrintIncidentPanel api={api} auth={auth} />
-    {(canCommand || canRetry) && <label className="staff-device-reason">本次操作原因<input value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} /></label>}
+    <div className={`staff-module-summary${attention > 0 ? ' has-attention' : ''}`}><span><Printer size={18} /></span><div><strong>{devices.length} 台设备 · {jobs.filter(job => ['pending','printing','failed','dead'].includes(job.status)).length} 项打印待办</strong>{attention > 0 && <small>{attention} 项需要管理员检查</small>}</div></div>
     {notice !== '' && <p className="staff-module-notice" role="status">{notice}</p>}
-    {jobs.some((job) => job.status === 'failed' || job.status === 'dead') && <section className="staff-song-requests"><h2>打印失败待办</h2>{jobs.filter((job) => job.status === 'failed' || job.status === 'dead').map((job) => <article key={job.id} data-staff-todo-id={`print:${job.id}`}><div><strong>{job.printerName}</strong><span>{hardwareStationLabel(job.stationCode)} · 已尝试{job.attempts}/{job.maxAttempts}次</span><span>{job.sourceReference} · {formatDateTime(job.createdAt)}</span><p>{printFailureReason(job.failureCode)}</p></div><div className="staff-inline-actions">{canRetry && job.status === 'failed' && <button type="button" disabled={busyKey !== null} onClick={() => retry(job)}>检查后重试</button>}{canReprint && !(isBarProductionJob(job) && (job.status === 'failed' || job.reprintOfJobId)) && <button type="button" disabled={busyKey !== null} onClick={() => reprint(job)}>核对后补打</button>}{!canRetry && !canReprint && <span>需打印处理权限</span>}</div></article>)}</section>}
+    {failedJobs.length > 0 && <section className="staff-song-requests staff-print-failed-list" aria-label="打印失败待办"><h2>打印失败待办 <small>{failedJobs.length} 项</small></h2>{failedJobs.map((job) => <article key={job.id} data-staff-todo-id={`print:${job.id}`}><div><strong>{job.printerName} · {job.status === 'dead' ? '自动重试已停止' : '发送失败，待核对'}</strong><span>{hardwareStationLabel(job.stationCode)} · 已尝试{job.attempts}/{job.maxAttempts}次</span><span>{job.sourceReference} · {formatDateTime(job.createdAt)}</span><p>{printFailureReason(job.failureCode)}</p></div><div className="staff-inline-actions">{canRetry && job.status === 'failed' && <button type="button" disabled={busyKey !== null} onClick={() => retry(job)}>重试原任务</button>}{canReprint && !(isBarProductionJob(job) && (job.status === 'failed' || job.reprintOfJobId)) && <button type="button" disabled={busyKey !== null} onClick={() => reprint(job)}>核对后补打</button>}{!canRetry && !canReprint && <span>需打印处理权限</span>}</div></article>)}</section>}
+    <PrintIncidentPanel api={api} auth={auth} />
+    {(canCommand || canRetry || canReprint) && <details className="staff-control-notes" ref={printReasonControl} open={mode !== 'overview' || undefined}>
+      <summary>操作原因{reason.trim() ? ' · 已填写' : ''}</summary>
+      <label className="staff-device-reason">本次操作原因<input value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} /></label>
+    </details>}
     {canManagePrinter && <PrintSourceRecoveryPanel api={api} />}
     {canManagePrinter && <details className="staff-print-setup-flow">
       <summary><strong>打印设备设置</strong><em>{bridges.some((bridge) => bridge.online) && routes.some((route) => route.status === 'active') ? '可联调' : '待配置'}</em></summary>
@@ -1615,7 +1750,13 @@ function DevicesModule({ api, auth, devices, jobs, bridges, routes, onChanged }:
         <li><b>1</b><span><strong>连接门店电脑</strong><small>安装Windows打印桥并用一次性码配对</small></span><button type="button" onClick={() => setMode('bridge')}>打开</button></li>
         <li><b>2</b><span><strong>登记打印机</strong><small>填写Windows队列、纸宽和所在位置</small></span><button type="button" onClick={() => openPrinter()}>打开</button></li>
         <li><b>3</b><span><strong>配置分流</strong><small>吧台、后厨、收银分别选择目标打印机</small></span><button type="button" onClick={() => openRoute()}>打开</button></li>
-        <li><b>4</b><span><strong>测试并验收</strong><small>实体出纸后核对标题、桌号、订单号和备注</small></span><button type="button" onClick={() => setMode('overview')}>查看设备</button></li>
+        <li><b>4</b><span><strong>测试并验收</strong><small>实体出纸后核对标题、桌号、订单号和备注</small></span><button type="button" onClick={() => {
+          setMode('overview')
+          if (deviceDirectory.current) {
+            deviceDirectory.current.open = true
+            deviceDirectory.current.querySelector('summary')?.focus()
+          }
+        }}>查看设备</button></li>
       </ol>
     </details>}
     {mode === 'bridge' && canManagePrinter && <section className="staff-module-form staff-print-config">
@@ -1643,11 +1784,14 @@ function DevicesModule({ api, auth, devices, jobs, bridges, routes, onChanged }:
       <label>打印份数<NumberInputWithUnit required inputMode="numeric" min={1} max={5} unit="份" value={routeCopies} onChange={(event) => setRouteCopies(event.target.value)} /></label>
       <button type="submit" disabled={busyKey !== null}>保存打印分流</button>
     </form>}
+    <details className="staff-print-setup-flow staff-print-device-directory" ref={deviceDirectory}>
+      <summary>设备与分流 · {devices.length} 台设备</summary>
     {routes.length > 0 && <section className="staff-song-requests"><h2>当前打印分流</h2>{routes.map((route) => <article key={route.id}><div><strong>{hardwareStationLabel(route.stationCode)} · {route.name}</strong><span>{devices.find((device) => device.id === route.printerDeviceId)?.name ?? '打印机已移除'} · {route.copies}份</span></div><div className="staff-inline-actions"><em>{route.status === 'active' ? '启用' : '暂停'}</em>{canManagePrinter && <button type="button" onClick={() => openRoute(route)}>编辑</button>}{canManagePrinter && route.status !== 'retired' && <button type="button" onClick={() => setRouteStatus(route, route.status === 'active' ? 'paused' : 'active')}>{route.status === 'active' ? '暂停' : '启用'}</button>}</div></article>)}</section>}
     {devices.length === 0 ? <EmptyState text="尚未配置真实打印或硬件设备" /> : <div className="staff-module-list">{devices.map((device) => <article key={device.id} className={device.connectivityStatus === 'offline' ? 'has-attention' : ''}><div><strong>{device.name}</strong><small>{device.stationCode ?? '全店'} · {hardwareType(device.deviceType)} · {device.status === 'active' ? '启用' : device.status === 'paused' ? '暂停' : '退役'}</small></div><div className="staff-inline-actions"><em>{connectivityLabel(device.connectivityStatus)}</em>{canManagePrinter && device.deviceType === 'printer' && <button type="button" disabled={busyKey !== null} onClick={() => openPrinter(device)}>编辑</button>}{canManagePrinter && device.deviceType === 'printer' && device.status !== 'retired' && <button type="button" disabled={busyKey !== null} onClick={() => setPrinterStatus(device, device.status === 'active' ? 'paused' : 'active')}>{device.status === 'active' ? '暂停' : '启用'}</button>}{canCommand && <button type="button" disabled={busyKey !== null || device.status !== 'active'} onClick={() => command(device, 'ping')}>检测</button>}{canCommand && device.connectivityStatus !== 'online' && <button type="button" disabled={busyKey !== null || device.status !== 'active'} onClick={() => command(device, 'reconnect')}>重连</button>}{canCommand && device.deviceType === 'printer' && <button type="button" disabled={busyKey !== null || device.status !== 'active'} onClick={() => command(device, 'test_print')}>测试打印</button>}</div></article>)}</div>}
+    </details>
     {canReprint && jobs.some((job) => job.status === 'printed') && <section className="staff-song-requests"><h2>收工补打</h2><p className="staff-module-footnote">按原票内容补打一张，票面注明“补打”；请填写原因，避免把失败任务当作补打。</p>{jobs.filter((job) => job.status === 'printed' && !(isBarProductionJob(job) && job.reprintOfJobId)).slice(0, 20).map((job) => <article key={job.id}><div><strong>{job.sourceReference}</strong><span>{hardwareStationLabel(job.stationCode)} · {job.printerName} · {formatDateTime(job.createdAt)}</span></div><button type="button" disabled={busyKey !== null} onClick={() => reprint(job)}>补打</button></article>)}</section>}
     {jobs.some((job) => job.status === 'failed' || job.status === 'dead') && <p className="staff-module-footnote">重试前必须确认设备在线并检查是否已实际出单；已停止自动重试的任务需核对后补打，不可盲目重复发送。</p>}
-    {canManagePrinter && <PrintTicketPolicyPanel api={api} />}
+    {canManagePrinter && <details className="staff-print-setup-flow"><summary>自动打印规则</summary><PrintTicketPolicyPanel api={api} /></details>}
   </div>
 }
 
@@ -1725,7 +1869,7 @@ function SettingsModule({ api, auth, policy, onChanged }: { api: NormalizedApiCl
         <article><strong>线上支付开关</strong><span className={policy?.onlinePaymentEnabled === true ? '' : 'is-blocked'}>{canManagePayment ? paymentPresentation?.summary ?? '状态待读取' : '无管理权限'}</span></article>
       </div>
     </details>
-    {canManagePayment && policy !== null && paymentPresentation !== null && <section className={`staff-payment-policy${policy.onlinePaymentEnabled ? ' is-enabled' : ' is-disabled'}`}><header><div><small>门店经营策略 · 版本 {policy.policyVersion}</small><strong>{paymentPresentation.title}</strong></div><em>{policy.providerConfigured ? policy.provider === 'simulation' ? '模拟渠道' : '支付渠道已配置' : '支付渠道未配置'}</em></header><p>{paymentPresentation.detail}</p><label>待付款库存保留时间<div className="staff-payment-policy-inline"><input type="number" min={2} max={30} step={1} inputMode="numeric" value={reservationMinutes} onChange={(event) => setReservationMinutes(event.target.value)} /><span>分钟</span><button type="button" disabled={busy || Number(reservationMinutes) === policy.paymentReservationMinutes} onClick={() => void saveReservationPolicy()}>保存时限</button></div></label><label>调整原因<input value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} placeholder="例如：高峰期调整待付款库存保留时间" /></label><button type="button" className={policy.policyOnlinePaymentEnabled ? 'is-danger' : ''} disabled={busy || (!policy.policyOnlinePaymentEnabled && !policy.providerConfigured)} onClick={() => void togglePayment()}>{busy ? '正在更新' : policy.policyOnlinePaymentEnabled ? '关闭线上支付' : '开放线上支付'}</button>{policy.reason !== null && <small>上次原因：{policy.reason}{policy.updatedAt === null ? '' : ` · ${formatDateTime(policy.updatedAt)}`}</small>}</section>}
+    {canManagePayment && policy !== null && paymentPresentation !== null && <section className={`staff-payment-policy${policy.onlinePaymentEnabled ? ' is-enabled' : ' is-disabled'}`}><header><div><small>门店经营策略 · 版本 {policy.policyVersion}</small><strong>{paymentPresentation.title}</strong></div><em>{policy.providerConfigured ? policy.provider === 'simulation' ? '模拟渠道' : '支付渠道已配置' : '支付渠道未配置'}</em></header><p>{paymentPresentation.detail}</p>{policy.updatedAt && <small>最近修改 {formatDateTime(policy.updatedAt)}</small>}<details className="staff-control-notes"><summary>调整支付与库存保留</summary><label>待付款库存保留时间<div className="staff-payment-policy-inline"><input type="number" min={2} max={30} step={1} inputMode="numeric" value={reservationMinutes} onChange={(event) => setReservationMinutes(event.target.value)} /><span>分钟</span><button type="button" disabled={busy || Number(reservationMinutes) === policy.paymentReservationMinutes} onClick={() => void saveReservationPolicy()}>保存时限</button></div></label><label>调整原因<input value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} placeholder="例如：高峰期调整待付款库存保留时间" /></label><button type="button" className={policy.policyOnlinePaymentEnabled ? 'is-danger' : ''} disabled={busy || (!policy.policyOnlinePaymentEnabled && !policy.providerConfigured)} onClick={() => void togglePayment()}>{busy ? '正在更新' : policy.policyOnlinePaymentEnabled ? '关闭线上支付' : '开放线上支付'}</button>{policy.reason !== null && <small>上次原因：{policy.reason}</small>}</details></section>}
     {notice !== '' && <p className="staff-module-notice" role="status">{notice}</p>}
     <details className="staff-module-disclosure"><summary>支付安全边界</summary><p className="staff-module-footnote">支付渠道密钥和远端连接只能由受控部署配置提供，门店开关不会读取、显示或覆盖它们。修改时填写原因；系统保留操作记录；关闭只阻止新支付，不得中断在途回调、查单、退款或对账。</p></details>
     {auth.permissions.includes('table.manage') && <VenueManagementPanel api={api} />}
@@ -2052,9 +2196,4 @@ function hardwareType(value: string): string { return ({ printer: '打印机', k
 function hardwareStationLabel(value: string): string { return ({ bar: '吧台', kitchen: '后厨', cashier: '收银台' } as Record<string, string>)[value] ?? '位置待核对' }
 function connectivityLabel(value: string): string { return ({ online: '在线', offline: '离线', degraded: '需检查', unknown: '未检测' } as Record<string, string>)[value] ?? '未检测' }
 function operationIdempotency(scope: string): string { return `${scope}-${crypto.randomUUID()}` }
-function localDateTimeIso(value: string): string {
-  const instant = new Date(value)
-  if (value.trim() === '' || !Number.isFinite(instant.getTime())) throw new TypeError('请填写有效的演出时间')
-  return instant.toISOString()
-}
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }

@@ -22,6 +22,7 @@ import {
   OrderNotPayableError, PaymentCapturePendingError,
   PaymentCallbackMismatchError,
   PaymentEvidenceError,
+  ManualCollectionBalanceChangedError,
   PaymentNotFoundError,
   PaymentTransitionError,
   type Payment,
@@ -928,8 +929,8 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
       query: readOptionalString(query.query, 'query', 64) ?? undefined,
       page:query.page===undefined?0:readInteger(query.page,'page',0,100000),
       collectionScope:query.collectionScope===undefined?'workbench':readCollectionScope(query.collectionScope),
-      fromDate:query.fromDate===undefined?undefined:readBusinessDate(query.fromDate),
-      toDate:query.toDate===undefined?undefined:readBusinessDate(query.toDate),
+      fromDate:query.fromDate===undefined?(query.currentDayOnly==='true'?context.businessDate:undefined):readBusinessDate(query.fromDate),
+      toDate:query.toDate===undefined?(query.currentDayOnly==='true'?context.businessDate:undefined):readBusinessDate(query.toDate),
       areaId: query.areaId === undefined ? undefined : readUuid(query.areaId, 'areaId'),
       paymentState: readOptionalPaymentState(query.paymentState),
       activityFilter: readOptionalActivityFilter(query.activityFilter),
@@ -1728,6 +1729,9 @@ function mapError(error: unknown): { statusCode: number; body: ApiErrorBody } {
   if (error instanceof RefundNotFoundError) return apiError(404, 'REFUND_NOT_FOUND', error.message)
   if (error instanceof PaymentCapturePendingError) return apiError(409, error.code, error.message)
   if (error instanceof OrderNotPayableError) return apiError(409, 'ORDER_NOT_PAYABLE', error.reason==='unpaid item stop requires settlement'?'本单有停止菜品尚未核定减免，请在商品售后待办处理后收款；其他订单可单独收款':error.reason==='the order has no outstanding balance'?'本单已足额收清，不能再次收款':error.reason==='status is cancelled'?'订单已取消，不能收款':error.reason==='status is draft'?'订单仍为草稿，请先提交订单':'当前订单未通过收款条件校验，请刷新订单核对桌次、归属和待收金额')
+  if (error instanceof ManualCollectionBalanceChangedError) {
+    return apiError(error.legacyRequest ? 400 : 409, error.legacyRequest ? 'PAYMENT_REQUEST_INVALID' : 'COLLECTION_BALANCE_CHANGED', error.message, 'not_committed')
+  }
   if (error instanceof HistoricalCollectionChangedError) {
     return apiError(409, 'HISTORICAL_COLLECTION_CHANGED', error.message, 'not_committed')
   }

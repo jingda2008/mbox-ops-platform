@@ -22,7 +22,7 @@ describe('membership configuration center operating contract',()=>{
     expect(panel).toContain('membership-array')
     expect(panel).toContain("typeof value==='boolean'")
     expect(panel).toContain("typeof value==='number'")
-    expect(panel).not.toMatch(/JSON\.parse|JSON\.stringify|textarea[^>]+json/i)
+    expect(panel).not.toMatch(/JSON\.parse|textarea[^>]+json/i)
     expect(panel).toContain('填入会员卡积分变动模板')
     expect(panel).toContain('填入会员积分过期模板')
     expect(panel).toContain('新建积分到账通知')

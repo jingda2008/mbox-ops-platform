@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { NormalizedApiClient } from '../normalized-api'
+import { NormalizedApiError, type NormalizedApiClient } from '../normalized-api'
 import { PRINT_TICKET_LABELS, type PrintTicketPolicy } from '../shared/print-ticket-policy'
 import './print-source-recovery-panel.css'
 
@@ -18,16 +18,26 @@ export function PrintTicketPolicyPanel({api}:{api:NormalizedApiClient}) {
   async function save(row:PrintTicketPolicy) {
     if(busy||reason.trim().length<3)return
     setBusy(true)
+    const recovering = pending.current !== null
+    let acknowledged = false
     pending.current??={key:`print-policy-${crypto.randomUUID()}`,body:{...row,reason:reason.trim()}}
     try {
       await api.postEndpoint('/api/hardware/print-ticket-policies',pending.current.body,{idempotencyKey:pending.current.key})
+      acknowledged = true
       const saved=await api.getEndpoint<{data:PrintTicketPolicy[]}>('/api/hardware/print-ticket-policies')
       const expected=pending.current.body,actual=saved.data.find(r=>r.ticketKind===expected.ticketKind)
       if(!actual||actual.enabled!==expected.enabled||actual.copies!==expected.copies)throw new Error('readback mismatch')
       setRows(current=>current.map(r=>r.ticketKind===actual.ticketKind?actual:r))
       pending.current=null
       setNotice('已保存；只影响后续生成的票据，已排队票据请在打印任务中处理。')
-    } catch {setNotice('保存结果未确认，请点击重试；保持原操作编号，不会重复修改。')}
+    } catch (error) {
+      const rejected = !acknowledged && error instanceof NormalizedApiError
+        && (error.commitDisposition === 'not_committed' || (!recovering && [400, 422].includes(error.status ?? 0)))
+      if (rejected) {
+        pending.current = null
+        setNotice(error.message + '。可修改后保存，或重新读取规则。')
+      } else setNotice('保存结果未确认，请点击重试；保持原操作编号，不会重复修改。')
+    }
     finally {setBusy(false)}
   }
   return <section className="staff-song-requests print-source-recovery print-ticket-policies"><header className="staff-control-heading">

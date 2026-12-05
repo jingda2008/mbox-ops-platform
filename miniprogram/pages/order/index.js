@@ -19,7 +19,7 @@ const {
   removeSharedCartLine,
   clearSharedCart,
   getTableOrders,
-  getTodayPerformances,
+  getTodayPerformances, getReservationPerformances,
   getCustomerBenefits,
   getMiniBootstrap, getTableTicketOffers, getTabPoints, confirmTabPoints, getAssistedPointsProposal, adoptAssistedPointsProposal,
   getWechatNotificationPrompt,
@@ -32,7 +32,7 @@ const { createTableRequestGuard, tableRequestScope } = require('../../utils/tabl
 const { randomId } = require('../../utils/id')
 const { reportCheckoutChoice } = require('../../utils/checkout-choice-report')
 const { readWechatPhoneAuthorization } = require('../../utils/wechat-phone')
-const { money, dateTime, beijingDate } = require('../../utils/format')
+const { money, dateTime, beijingDate, parseInstant } = require('../../utils/format')
 const { checkoutRecommendationAttribution } = require('../../utils/recommendation-attribution')
 const { publicImageUrl } = require('../../utils/media')
 const { enablePublicShareMenu, publicSharePayload, publicTimelinePayload } = require('../../utils/public-share')
@@ -218,38 +218,54 @@ const QUICK_SERVICE_REQUESTS = {
   complaint: { requestType: 'complaint', detail: '顾客请求负责人到桌协助处理不满意事项', pendingText: '正在通知负责人' },
 }
 
-function performanceView(view) {
+function performanceView(view, dateLabel = '') {
   const rows = (view && view.schedules || []).filter(item => item.status !== 'cancelled')
   const current = view && view.current
   const next = view && view.next
-  const schedule = current || next || rows[rows.length - 1]
-  if (!schedule) return { state: '暂无演出安排', lineup: [] }
+  const schedule = current || next
   function present(item) {
-    const start = dateTime(item.startsAt)
-    const end = dateTime(item.endsAt)
     const startDate = beijingDate(item.startsAt)
-    const nextDayStart = view.localDate && startDate > view.localDate
-    const crossesMidnight = startDate !== beijingDate(item.endsAt)
     return {
       id: item.id,
       name: item.performerStageName,
-      time: (nextDayStart ? '次日 ' : '') + start.slice(6) + '–' + (crossesMidnight ? '次日 ' : '') + end.slice(6),
+      startTime: dateTime(item.startsAt).slice(6),
+      endTime: dateTime(item.endsAt).slice(6),
+      startsNextDay: Boolean(view.localDate && startDate > view.localDate),
+      crossesMidnight: startDate !== beijingDate(item.endsAt),
     }
   }
+  const featured = schedule ? present(schedule) : null
   return {
-    ...present(schedule),
-    state: current ? '正在演出' : next ? '下一场' : '本晚已结束',
-    lineupCount: rows.length,
-    hasMultipleShows: rows.length > 1,
-    lineup: rows.map(present),
+    state: current ? '正在演出' : next ? '下一场' : rows.length ? '本晚已结束' : '暂无演出安排',
+    featured,
+    dateLabel: featured?.startsNextDay ? beijingDate(schedule.startsAt).slice(5).replace('-', '/') : dateLabel,
+    lineup: (rows.length || !schedule ? rows : [schedule]).map(present),
   }
 }
 
-async function loadPerformanceView() {
+async function loadPerformanceView(showFinishedNight) {
   try {
-    const view = await getTodayPerformances({ atTable: true })
+    let view = await getTodayPerformances({ atTable: true })
+    let dateLabel = ''
+    if (view && view.phase === 'ended' && !view.current && !view.next) {
+      const localMidnight = parseInstant(view.localDate + 'T00:00:00+08:00')
+      if (Number.isFinite(localMidnight)) {
+        const nextDate = beijingDate(localMidnight + 24 * 60 * 60 * 1000)
+        showFinishedNight(performanceView(view))
+        try {
+          const upcoming = await getReservationPerformances(nextDate)
+          if (upcoming && (upcoming.current || upcoming.next)) {
+            view = upcoming
+            if (!view.current) dateLabel = nextDate.slice(5).replace('-', '/')
+          }
+        } catch {
+          // Keep the current night's lineup available if the next date cannot be read.
+          return { performance: performanceView(view), refreshIn: 59, error: '' }
+        }
+      }
+    }
     return {
-      performance: performanceView(view),
+      performance: performanceView(view, dateLabel),
       refreshIn: view && (view.current ? view.remainingSeconds : view.startsInSeconds),
       error: '',
     }
@@ -1549,13 +1565,20 @@ Page({
     if (this.data.connectionState !== 'active') return
     const sequence = this.performanceReadSequence = (this.performanceReadSequence || 0) + 1
     clearTimeout(this.performanceTimer)
-    const result = await loadPerformanceView()
-    if (sequence !== this.performanceReadSequence || (request && !this.isCurrentTableRequest(request))) return
+    const isCurrent = () => sequence === this.performanceReadSequence && (!request || this.isCurrentTableRequest(request))
+    const result = await loadPerformanceView(performance => {
+      if (isCurrent()) this.setData({ performance, performanceError: '' })
+    })
+    if (!isCurrent()) return
     this.setData({ performance: result.performance, performanceError: result.error })
     if (Number.isFinite(result.refreshIn) && result.refreshIn >= 0) {
+      const live = result.performance.state === '正在演出'
+      const refreshIn = live ? Math.min(60, result.refreshIn) : result.refreshIn
       this.performanceTimer = setTimeout(() => {
-        if (request && this.isCurrentTableRequest(request)) void this.readTablePerformance(request)
-      }, (result.refreshIn + 1) * 1000)
+        if (!request || !isCurrent()) return
+        if (live && refreshIn === result.refreshIn) this.setData({ performance: null })
+        void this.readTablePerformance(request)
+      }, Math.max(1, refreshIn) * 1000)
     }
   },
   toggleTableTools() { this.setData({ tableToolsExpanded: !this.data.tableToolsExpanded }) },

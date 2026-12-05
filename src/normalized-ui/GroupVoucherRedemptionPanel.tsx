@@ -28,6 +28,7 @@ export function GroupVoucherRedemptionPanel({
   const inputVersion = useRef(0)
   const [loadError, setLoadError] = useState('')
   const [loaded, setLoaded] = useState(false)
+  const [platformError,setPlatformError]=useState('')
   const [refreshing, setRefreshing] = useState(false)
   useEffect(() => () => { inputVersion.current++ }, [api, auth.employee.id])
   const [platforms, setPlatforms] = useState<GroupVoucherPlatformStatus[]>([])
@@ -41,17 +42,17 @@ export function GroupVoucherRedemptionPanel({
 
   const load = useCallback(async () => {
     setRefreshing(true)
-    try {
-    const [platformResponse, voucherResponse] = await Promise.all([
-      api.getEndpoint<{ data: GroupVoucherPlatformStatus[] }>('/api/commercial-ops/vouchers/platforms'),
-      api.getEndpoint<{ data: GroupVoucherRedemptionResult[] }>('/api/commercial-ops/vouchers'),
+    setLoadError('')
+    setPlatformError('')
+    await Promise.allSettled([
+      api.getEndpoint<{data:GroupVoucherPlatformStatus[]}>('/api/commercial-ops/vouchers/platforms').then(response=>{
+        setPlatforms(response.data);setLoaded(true)
+      }).catch(error=>{setPlatforms([]);setLoaded(false);setPlatformError(error instanceof Error?error.message:'平台状态暂时无法读取')}),
+      api.getEndpoint<{data:GroupVoucherRedemptionResult[]}>('/api/commercial-ops/vouchers').then(response=>{
+        setRecent(response.data.slice(0,20))
+      }).catch(error=>{setRecent([]);setLoadError(error instanceof Error?error.message:'核销记录暂时无法读取')}),
     ])
-    setPlatforms(platformResponse.data)
-    setRecent(voucherResponse.data.slice(0, 20))
-    setLoaded(true); setLoadError('')
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : '核销记录暂时无法读取')
-    } finally { setRefreshing(false) }
+    setRefreshing(false)
   }, [api])
 
   useEffect(() => {
@@ -62,7 +63,7 @@ export function GroupVoucherRedemptionPanel({
   if (!canView) return null
 
   const selected = platforms.find((item) => item.code === platform)
-  const enabled = selected?.enabled === true
+  const enabled = selected?.enabled === true && !platformError
 
   async function lookup() {
     const voucherCode = code.trim()
@@ -120,6 +121,7 @@ export function GroupVoucherRedemptionPanel({
   }
 
   return <section className="group-voucher-panel" aria-label="团购核销">
+    {platformError&&<p role="alert">{platformError}</p>}
     <header>
       <span><Gift size={18} /></span>
       <div>

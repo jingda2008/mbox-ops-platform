@@ -1,4 +1,5 @@
 import {CheckoutPointsRepository} from './checkout-points-repository.js'
+import {RefundFulfillmentRepository} from './refund-fulfillment-repository.js'
 import {NormalizedCommandExecutor,NativeCommandNotCommittedError,type JsonCodec,type JsonValue} from './command-executor.js'
 import {reauthorizingCommands} from './staff-authorized-command.js'
 import type {ScopedTransaction,StoreScope} from './transaction-runner.js'
@@ -225,7 +226,19 @@ export class ItemAfterSalesCommandService {
       requestFingerprint:JSON.stringify({employeeId:input.employeeId,action,...selection,reason:input.reason.trim()}),resultCodec:progressCodec},async tx=>{
       const caseId=await handler(tx)
       if(action!=='notice_ack'&&action!=='refund_retry')await this.effects.apply(tx,{caseId,employeeId:input.employeeId,action:action==='revision'?'request':action,eventKey:input.idempotencyKey,unitIds,reason:input.reason.trim()})
-      await new CheckoutPointsRepository(tx).restoreStoppedCase(caseId)
+      const points = new CheckoutPointsRepository(tx)
+      if(action==='physical'||action==='approved'||action==='rejected'||action==='withdrawn'){
+        const fulfillment = new RefundFulfillmentRepository(tx)
+        const receipt = await fulfillment.findConfirmedGoodsRefundForCase(caseId)
+        if(receipt){
+          await fulfillment.synchronize(receipt.order_id,receipt.id)
+          await points.restoreRefund(receipt.order_id,receipt.id)
+        } else {
+          await points.restoreStoppedCase(caseId)
+        }
+      } else {
+        await points.restoreStoppedCase(caseId)
+      }
       const result=await new ItemAfterSalesProgressRepository(tx).synchronize(caseId)
       return {result,auditEvents:[{actor:{type:'employee' as const,employeeId:input.employeeId},action:`item_after_sales.${action}`,objectType:'item_after_sales_case',objectId:caseId,businessDate:input.businessDate,reason:input.reason.trim(),metadata:{orderId:result.orderId,quantity:result.selectedQuantity,...(action==='refund_retry'?{previousRefundId:selection.refundId!}:action==='revision'?{previousCaseId:selection.caseId!}:{})}}],outboxMessages:[]}
     },async tx=>{

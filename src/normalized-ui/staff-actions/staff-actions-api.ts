@@ -319,6 +319,8 @@ export interface StaffActionsApiPort {
   readReservationContact?(id: string, reason: string): Promise<{contact: string}>
   cancelReservation?(id: string, reason: string, overridePolicy: boolean): Promise<unknown>
   loadReservations(options?: StaffReservationListOptions, signal?: AbortSignal): Promise<StaffReservation[]>
+  loadServiceTaskReceipt?(taskId: string, signal?: AbortSignal): Promise<{ title: string; publicId: string; tableCode: string; status: string } | null>
+  loadReservationPage?(options: StaffReservationListOptions, page: number, signal?: AbortSignal): Promise<{ data: StaffReservation[]; hasMore: boolean }>
   loadReservationIntake?(signal?: AbortSignal): Promise<StaffReservationIntakeEntry[]>
   overrideReservationPriority?(input: Readonly<{ kind: 'reservation' | 'waitlist'; publicId: string; mode: 'promote' | 'demote' | 'clear'; reason: string }>): Promise<void>
   pendingTableAssignment?(): AssignmentRecoverySummary | null
@@ -419,6 +421,7 @@ export interface StaffActionsApiPort {
     orderId: string
     orderIds?:string[]
     amountMinor?:number
+    expectedOutstandingMinor?:number
     provider: 'cash' | 'physical_pos' | 'external_manual'
     receiptReference: string
     idempotencyKey?: string
@@ -465,6 +468,7 @@ export interface StaffActionsApiPort {
 export interface StaffReservationListOptions {
   status?: 'pending'
   range?: 'current' | 'carryover' | 'history'
+  search?: string
   from?: string
   to?: string
 }
@@ -685,14 +689,27 @@ export class StaffActionsApi implements StaffActionsApiPort {
     return this.command(`/api/staff/reservations/${encodeURIComponent(id)}/cancel`, {reason, overridePolicy}, 'idempotency-key')
   }
 
-  loadReservations(options: StaffReservationListOptions = {}, signal?: AbortSignal): Promise<StaffReservation[]> {
+  async loadReservations(options: StaffReservationListOptions = {}, signal?: AbortSignal): Promise<StaffReservation[]> {
+    return (await this.loadReservationPage(options, undefined, signal)).data
+  }
+
+  loadServiceTaskReceipt(taskId: string, signal?: AbortSignal) {
+    return this.getData<{ title: string; publicId: string; tableCode: string; status: string } | null>(`/api/service-tasks/${encodeURIComponent(taskId)}/receipt`, signal)
+  }
+
+  async loadReservationPage(options: StaffReservationListOptions, page?: number, signal?: AbortSignal) {
     const query = new URLSearchParams()
     if (options.status) query.set('status', options.status)
+    if (options.search) query.set('search', options.search)
     if (options.range !== undefined && options.range !== 'current') query.set('range', options.range)
     if (options.from !== undefined) query.set('from', options.from)
     if (options.to !== undefined) query.set('to', options.to)
+    if (page !== undefined) query.set('page', String(page))
     const suffix = query.size === 0 ? '' : `?${query.toString()}`
-    return this.getData(`/api/staff/reservations${suffix}`, signal)
+    const response = await this.request(`/api/staff/reservations${suffix}`, { method: 'GET', signal })
+    const body = await readJson(response)
+    if (!isObject(body) || !Array.isArray(body.data)) throw new StaffActionsApiError('预约列表无法读取', 'INVALID_RESPONSE', response.status)
+    return { data: body.data as StaffReservation[], hasMore: body.hasMore === true }
   }
 
   loadReservationIntake(signal?: AbortSignal): Promise<StaffReservationIntakeEntry[]> {
@@ -1184,6 +1201,7 @@ export class StaffActionsApi implements StaffActionsApiPort {
     orderId: string
     orderIds?:string[]
     amountMinor?:number
+    expectedOutstandingMinor?:number
     provider: 'cash' | 'physical_pos' | 'external_manual'
     receiptReference: string
     idempotencyKey?: string
@@ -1203,6 +1221,7 @@ export class StaffActionsApi implements StaffActionsApiPort {
         orderId: input.orderId,
         ...(input.orderIds?{orderIds:input.orderIds}:{}),
         ...(input.amountMinor===undefined?{}:{amountMinor:input.amountMinor}),
+        ...(input.expectedOutstandingMinor === undefined ? {} : { expectedOutstandingMinor: input.expectedOutstandingMinor }),
         provider: input.provider,
         method: input.provider === 'cash' ? 'cash' : input.provider === 'physical_pos' ? 'card' : 'manual',
         receiptReference: input.receiptReference.trim(),

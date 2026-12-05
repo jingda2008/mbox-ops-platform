@@ -184,6 +184,66 @@ test('compact pre-scan strip fits narrow screens and preserves a reachable scan 
 })
 const reset = 'html,body{margin:0}page,view,scroll-view{display:block}page{width:100%;min-height:100vh}button{box-sizing:border-box;border:0;font-family:inherit}textarea{resize:none;font-family:inherit}text{overflow-wrap:anywhere}'
 const scale = (text, width) => text.replace(/(-?[\d.]+)rpx\b/g, (_, n) => `${Number(n) * width / 750}px`)
+
+test('long member data, receipts and performance names stay inside their WeChat sections', async () => {
+  const browser = await chromium.launch({ headless: true })
+  const app = await css(resolve(root, 'miniprogram/app.wxss'))
+  const cases = [
+    ['profile', '.profile-member-card__identity text:last-child, .metric-value',
+      '<view class="profile-member-card"><view class="profile-member-card__top"><image></image><view class="profile-member-card__identity"><text>金卡会员</text><text>M-BOX GOLD PREMIER MEMBER</text><text>MBX-10987654321098-MEMBER</text></view><button>会员中心 ›</button></view></view><view class="metric-card">' +
+      ['积分', '优惠券', '成长值'].map(label => `<button class="metric-item"><text class="metric-icon">值</text><text class="metric-value">987654321</text><view class="metric-label-row"><text class="metric-label">${label}</text></view></button>`).join('') + '</view>'],
+    ['member-center', '.member-card__identity text:last-child',
+      '<view class="member-card"><view class="member-card__top"><image></image><view class="member-card__identity"><text>金卡会员</text><text>M-BOX GOLD PREMIER MEMBER</text><text>MBX-10987654321098-MEMBER</text></view><text class="member-card__brand">M-BOX</text></view></view>'],
+    ['account', '.order-card__amount',
+      '<view class="panel order-card"><view class="order-card__head"><view><text>第 18 轮点单 · 已完成</text></view><view class="order-card__amount"><text>¥1,234,567.89</text><text>已付款</text></view></view></view>'],
+    ['order', '.tonight-lineup text:first-child',
+      '<view class="table-strip"><view class="tonight-live"><button class="lineup-toggle"><text class="tonight-live__performer">M-BOX 海派现场乐团特邀乐手周年纪念现场</text><text class="tonight-live__date">12/06</text><text class="tonight-live__time">23:30–00:15</text><view class="tonight-live__chevron"></view></button><view class="order-language-live" style="width:88px">Language</view></view><view class="tonight-lineup"><view><text>M-BOX 海派现场乐团特邀乐手周年纪念现场</text><text>23:30–次日 00:15</text></view></view></view>'],
+    ['reservations', '.reservation-party, .reservation-notification-row',
+      '<view class="reservation-record"><view class="reservation-card"><view><view class="reservation-date"><text>2026 年 12 月 5 日 23:00</text><text class="reservation-party">12 人</text></view><text class="reservation-meta">陆家嘴景观区周年庆演出特别预约</text></view><view class="reservation-card__side"><text>待到店确认</text><button class="reservation-cancel">取消预约</button></view></view><view class="reservation-notification-row"><text>需要时，可只为这次预约申请一次演出变更提醒</text><button>开启提醒</button></view></view>'],
+  ]
+  try {
+    const page = await browser.newPage()
+    for (const [route, selector, markup] of cases) {
+      const source = app + await css(resolve(root, 'miniprogram/pages', route, 'index.wxss'))
+      for (const width of widths) {
+        await page.setViewportSize({width, height:740})
+        await page.setContent(`<style>${reset}${scale(source,width)}</style><page><view class="page ${route}-page">${markup}</view></page>`)
+        for (const box of await geometry(page, selector)) {
+          assert.ok(box.x >= 0 && box.right <= width + 1 && box.scroll <= box.client + 1, `${route} at ${width}px: ${JSON.stringify(box)}`)
+        }
+        assert.ok(await page.locator(selector).first().evaluate(n=>getComputedStyle(n).textOverflow!=='ellipsis'), `${route} must keep the full identifier or amount readable`)
+        if (route === 'order') {
+          for (const box of await geometry(page, '.tonight-live__date, .tonight-live__time, .order-language-live')) {
+            assert.ok(box.x >= 0 && box.right <= width + 1 && box.scroll <= box.client + 1, `live summary at ${width}px: ${JSON.stringify(box)}`)
+          }
+          const header = await page.locator('.tonight-live').boundingBox()
+          const toggle = await page.locator('.lineup-toggle').boundingBox()
+          const performer = page.locator('.tonight-live__performer')
+          assert.ok((await performer.boundingBox()).width >= 26, 'leave room for the performer before truncating long names')
+          assert.equal(await performer.evaluate(node => getComputedStyle(node).whiteSpace), 'nowrap')
+          assert.equal(header.height, 44, 'keep the performance summary on a single row')
+          assert.ok(toggle.height >= 44, 'keep the entire summary tappable')
+        }
+        if (route === 'profile') {
+          const boxes = await geometry(page,'.metric-item')
+          assert.ok(Math.max(...boxes.map(box=>box.width))-Math.min(...boxes.map(box=>box.width))<=1)
+        }
+        if (route === 'account' && width <= 390) {
+          const box = await page.locator(selector).boundingBox()
+          assert.ok(box.width >= width/2, 'long amounts can take the full card line when stacked')
+        }
+        if (route === 'reservations') {
+          const row = page.locator('.reservation-notification-row')
+          const box = await row.boundingBox()
+          assert.ok(box.height <= 125, 'the reminder must not reserve empty flex space')
+          assert.ok((await row.locator('button').boundingBox()).height >= 44)
+          assert.equal(await page.locator('.reservation-party').evaluate(n=>getComputedStyle(n).whiteSpace),'nowrap')
+        }
+      }
+    }
+  } finally { await browser.close() }
+})
+
 async function geometry(page, selector) {
   return page.locator(selector).evaluateAll(nodes => nodes.map(node => {
     const r = node.getBoundingClientRect(), s = getComputedStyle(node)

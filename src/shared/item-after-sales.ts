@@ -23,6 +23,7 @@ export interface ItemAfterSalesCase {
   reason:string;createdAt:string;canApprove:boolean;canReject:boolean;canWithdraw:boolean;canResume:boolean;resumeUnavailableReason?:string|null
 }
 export interface ItemAfterSalesWorkspace {
+  orderPoints?:{used:number;restored:number;credited:number;state:'held'|'consumed'|'released'}
   quantityEntryUnavailableReason?:string|null
   item:{id:string;orderId:string;name:string;quantity:number;originalAmountMinor:number;unitPriceMinor:number;status:string;orderPublicId:string;tableCode:string;tableSessionId?:string;guestCount?:number;bundle:boolean;includedInBundle?:boolean}
   fundingSources:Array<{paymentId:string;provider:string;originalOrderAmountMinor:number;availableMinor:number}>

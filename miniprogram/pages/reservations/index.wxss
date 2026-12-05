@@ -40,3 +40,13 @@
 .show-read-error button { width: auto; min-width: 44px; min-height: 44px; margin: 0; padding: 0 12rpx; flex: none; background: transparent; color: #315d46; font-size: 24rpx; }
 
 .reservation-slot-summary { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 6rpx 18rpx; margin: 10rpx 0 16rpx; padding: 10rpx 16rpx; border-radius: 12rpx; background: #edf1e8; color: #35583f; font-size: 24rpx; font-weight: 600; }
+.reservation-card > view:first-child, .performance-impact-head > view { min-width: 0; overflow-wrap: anywhere; }
+.reservation-date { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3rpx 10rpx; }
+.reservation-date > text { min-width: 0; }
+.reservation-party { flex: none; white-space: nowrap; color: #415c4a; }
+.reservation-card__side { max-width: 38%; }
+.reservation-card__side button, .reservation-card__side .reservation-status { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.reservation-card__side .reservation-cancel { height: auto; min-height: 44px; padding: 8rpx 12rpx; line-height: 1.4; }
+.reservation-notification-row { flex-wrap: wrap; }
+.reservation-notification-row text { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.reservation-notification-row button { flex: none; margin-left: auto; }

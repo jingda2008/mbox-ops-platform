@@ -213,7 +213,7 @@ export function CatalogManagementPanel({
   const canManageInventory = auth.permissions.includes('inventory.manage')
   const canViewInventoryCost = auth.permissions.includes('inventory.cost.view')
   const canConfigurePerformancePhase = auth.permissions.includes('recommendation.phase.configure')
-  const [expanded, setExpanded] = useStaffViewState('catalog:list:expanded', false)
+  const [expanded, setExpanded] = useStaffViewState(`catalog:list:expanded:${placement}`, placement === 'inventory')
   const [products, setProducts] = useState<CatalogProduct[]>([])
   const [menuCategories, setMenuCategories] = useState<MenuCategory[]>([])
   const [phase, setPhase] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')

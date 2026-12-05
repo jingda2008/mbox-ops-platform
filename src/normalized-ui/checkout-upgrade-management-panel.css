@@ -3,3 +3,9 @@
 @media(max-width:350px){.checkout-upgrade-management>header{padding:14px}.checkout-upgrade-management>header small{font-size:11px}.checkout-upgrade-toolbar{display:grid}.checkout-upgrade-toolbar button{justify-self:start}.checkout-upgrade-form,.checkout-capacity-form{padding:0 11px 11px}}
 .upgrade-qualification-fields{min-width:0;max-width:100%;box-sizing:border-box;display:grid;gap:10px;border:1px solid #d8d2c8;border-radius:10px;padding:12px}.upgrade-qualification-fields p{margin:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.upgrade-qualification-fields input,.upgrade-qualification-fields select,.upgrade-qualification-fields textarea{box-sizing:border-box;min-width:0;max-width:100%}.upgrade-qualification-entry{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.upgrade-qualification-entry span{min-width:0;overflow-wrap:anywhere}.upgrade-qualification-entry button{flex-shrink:0;min-height:40px}
 .checkout-rule-list .upgrade-qualification-review{min-width:0;overflow-wrap:anywhere;padding:0 10px 8px}.checkout-rule-list .upgrade-qualification-review summary{padding:10px 0;font-size:13px;line-height:1.45}.checkout-rule-list .upgrade-qualification-review p{margin:8px 0 0;font-size:13px;line-height:1.5}
+.checkout-upgrade-management > header > div { min-width: 0; }
+.checkout-upgrade-management > header > button { flex: none; white-space: nowrap; min-height: 44px; }
+@media (max-width: 400px) {
+  .checkout-upgrade-management > header { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .checkout-upgrade-management > header > button { justify-self: start; }
+}

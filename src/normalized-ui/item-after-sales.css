@@ -40,3 +40,9 @@
 .staff-remake-batch > summary span { white-space: nowrap; font-size: 13px; font-weight: 650; }
 .staff-remake-batch > summary::after { content: '›'; font-size: 19px; }
 .staff-remake-batch[open] > summary::after { transform: rotate(90deg); }
+.item-after-sales-points {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #edf6ef;
+  color: #204c37;
+}

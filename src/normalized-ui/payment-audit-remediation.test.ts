@@ -22,6 +22,7 @@ function mount(seed: unknown[]) {
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
       if (name.includes('use-table-barcode')) return { useTableBarcode: () => ({ attempt:null, storageError:false }) }
       if (name.includes('ConfirmationDialog')) return { useConfirmationDialog: () => ({ confirmAction: async () => true }) }
+      if (name.includes('use-modal-keyboard')) return { useModalKeyboard: () => {} }
       if (name.includes('staff-payment-status')) return { staffPaymentResult }
       if (name.includes('table-payment-model')) return { shortPaymentOrderLabel: (id: string) => id }
       return new Proxy({}, { get: (_, key) => String(key) })

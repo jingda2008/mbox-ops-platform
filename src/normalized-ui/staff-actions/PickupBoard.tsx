@@ -137,7 +137,10 @@ export function PickupBoard({moreActions,staffSessionId,api:suppliedApi,canViewO
         <p>{clock(recovery.previousAttempt.createdAt)} · 结果待核对</p>{recovery.previousAttempt.preview?.lines.map((line,index)=><p className="pickup-recovery-line" key={index}>{line}</p>)}</div>
       <div className="pickup-detail-actions"><p>仅恢复上次确认的这批出品；本次登录须有对应操作权限。核对完成后再领取其他出品。</p>
         <button type="button" className="pickup-primary" disabled={!ready||busy||guard} onClick={()=>void submit(undefined,true)}>核对并恢复本设备上次操作</button></div>
-    </div>:mode==='settings'||mode==='waiting'&&data&&(!data.device||!data.setup.configured)?<div className="pickup-setup">
+    </div>:mode==='waiting'&&data&&!data.setup.configured?<div className="pickup-setup pickup-setup-brief" role="status">
+      <strong>{data.setup.enabled ? '本机尚未设为取餐屏' : '新取餐设备设置已暂停'}</strong>
+      {data.actor.canConfigure && data.setup.canConfigure && <button type="button" onClick={() => setMode('settings')}>设置本机</button>}
+    </div>:mode==='settings'?<div className="pickup-setup">
       <h2>{data?.setup.configured?'本机取餐设置':'本机尚未设为取餐屏'}</h2>
       {data&&!data.setup.enabled&&<p>{data.device?'新设备设置已暂停；本机原有取餐与撤回权限仍可使用。':'新设备设置已暂停，请使用已启用的取餐屏。'}</p>}
       {data?.setup.configured?<><p>领取时无需选择员工姓名，取走即完成送达。</p>{data.actor.canConfigure&&<button type="button" disabled={locked||guard} onClick={()=>void submit({kind:'device',command:{enabled:false}})}>停用本机取餐屏</button>}</>

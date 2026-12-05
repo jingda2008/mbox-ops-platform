@@ -76,7 +76,7 @@ export interface NormalizedOperationsRequestContext {
   capabilities: readonly string[]
 }
 
-type OperationsQueryPort = Pick<OperationsQueryService, 'getStaffView'> & Partial<Pick<OperationsQueryService,'getOperatingHistory'|'getManualDayEndPreview'|'getNativeServiceEmployees'>>
+type OperationsQueryPort = Pick<OperationsQueryService, 'getStaffView'> & Partial<Pick<OperationsQueryService,'getOperatingHistory'|'getManualDayEndPreview'|'getNativeServiceEmployees'|'getServiceTaskReceipt'>>
 type TableSessionCommandPort = Pick<TableSessionCommandService, 'open'>
 type CommandExecutorPort = Pick<NormalizedCommandExecutor, 'execute'>
 type TableSessionRepositoryPort = Pick<TableSessionRepository, 'beginClosing' | 'completeClosing'>
@@ -191,7 +191,10 @@ export const normalizedOperationsApiPlugin: FastifyPluginAsync<NormalizedOperati
     if (!context.capabilities.some(permission => ['reconciliation.view','order.history.view','order.history.all'].includes(permission))) {
       requireCapability(context,'order.history.view')
     }
-    const query=readObject(request.query,'查询条件')
+    const requested=readObject(request.query,'查询条件')
+    const rememberedDateChanged = requested.rememberedOn !== undefined && requested.rememberedOn !== context.businessDate
+    const { view } = requested
+    const query: typeof requested = rememberedDateChanged ? (view === undefined ? {} : { view }) : requested
     const businessDate=typeof query.businessDate==='string'?query.businessDate:context.businessDate
     const endDate=typeof query.endDate==='string'?query.endDate:businessDate
     const workKind = query.workKind
@@ -215,7 +218,15 @@ export const normalizedOperationsApiPlugin: FastifyPluginAsync<NormalizedOperati
       || (query.view === 'summary' && (page || table || employee || search || area || paymentStatus)))) {
       throw new RequestValidationError('营业汇总查询参数无效')
     }
-    return reply.send({data:await options.operationsQuery.getOperatingHistory(context.scope,context.employeeId,{businessDate,endDate,table,employee,page,...(query.view === 'summary' || query.view === 'orders' ? {view:query.view} : {}),...(workKind?{workKind:workKind as 'prepared'|'delivered'}:{}),...(search?{search}:{}),...(area?{area}:{}),...(paymentStatus?{paymentStatus}:{}),...(query.exportAll==='true'?{exportAll:true}:{})})})
+    const data = await options.operationsQuery.getOperatingHistory(context.scope, context.employeeId, {
+      businessDate, endDate, table, employee, page,
+      ...(query.view === 'summary' || query.view === 'orders' ? { view: query.view } : {}),
+      ...(workKind ? { workKind: workKind as 'prepared' | 'delivered' } : {}),
+      ...(search ? { search } : {}), ...(area ? { area } : {}), ...(paymentStatus ? { paymentStatus } : {}),
+      ...(query.exportAll === 'true' ? { exportAll: true } : {}),
+      ...(query.strictDates === 'true' ? { strictDates: true } : {}),
+    })
+    return reply.send({ data, currentBusinessDate: context.businessDate })
   }))
 
   app.get('/operations', async (request, reply) => handleRoute(reply, async () => {
@@ -438,6 +449,14 @@ export const normalizedOperationsApiPlugin: FastifyPluginAsync<NormalizedOperati
       'manual_pending_business_day_close',
     ))
     return reply.send(executionResponse(execution))
+  }))
+
+  app.get<{ Params: { taskId: string } }>('/service-tasks/:taskId/receipt', async (request, reply) => handleRoute(reply, async () => {
+    const context = await resolveAndValidateContext(options, request)
+    requireCapability(context, 'dashboard.view')
+    const id = readUuid(request.params.taskId, 'taskId')
+    if (!options.operationsQuery.getServiceTaskReceipt) return reply.code(503).send({error:{message:'原任务回执暂时无法读取'}})
+    return reply.send({ data: await options.operationsQuery.getServiceTaskReceipt(context.scope, context.employeeId, id) })
   }))
 
   app.post('/service-tasks', async (request, reply) => handleRoute(reply, async () => {

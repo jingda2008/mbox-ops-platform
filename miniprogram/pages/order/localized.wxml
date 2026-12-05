@@ -133,17 +133,21 @@
         <button class="table-tools-toggle" aria-expanded="{{tableToolsExpanded}}" bindtap="toggleTableTools">{{i.label(uiLabels[tableToolsExpanded ? '收起' : '更多'], tableToolsExpanded ? '收起' : '更多')}} {{tableToolsExpanded ? '⌃' : '⌄'}}</button>
       </view>
       <view class="tonight-live">
-        <view class="tonight-live__heading"><text>{{i.label(uiLabels['今晚现场'], '今晚现场')}}</text><text wx:if="{{performance && performance.name}}" class="tonight-live__state">{{i.label(uiLabels[performance.state], performance.state)}}</text></view>
-        <block wx:if="{{performance && performance.name}}">
-          <view class="tonight-live__bill"><text>{{performance.name}}</text><text>{{performance.time}}</text></view>
-          <button wx:if="{{performance.hasMultipleShows}}" class="lineup-toggle" aria-expanded="{{lineupExpanded}}" bindtap="toggleLineup">{{i.label(uiLabels[lineupExpanded ? '收起场次' : '整晚场次'], lineupExpanded ? '收起场次' : '整晚场次')}} {{performance.lineupCount}} {{lineupExpanded ? '⌃' : '⌄'}}</button>
-        </block>
+        <button wx:if="{{performance && performance.lineup.length}}" class="lineup-toggle" aria-expanded="{{lineupExpanded}}" bindtap="toggleLineup">
+          <block wx:if="{{performance.featured}}">
+            <text class="tonight-live__performer">{{performance.featured.name}}</text>
+            <text wx:if="{{performance.dateLabel}}" class="tonight-live__date">{{i.label(uiLabels[performance.dateLabel], performance.dateLabel)}}</text>
+            <text class="tonight-live__time">{{performance.featured.startTime}}–{{performance.featured.endTime}}</text>
+          </block>
+          <text wx:else class="tonight-live__note tonight-live__note--toggle">{{i.label(uiLabels[performance.state], performance.state)}}</text>
+          <view class="tonight-live__chevron {{lineupExpanded ? 'is-expanded' : ''}}" aria-hidden="true"></view>
+        </button>
         <button wx:elif="{{performanceError}}" class="show-brief--retry" bindtap="retryPerformance">{{i.label(uiLabels['排期读取失败 · 重试 ›'], '排期读取失败 · 重试 ›')}}</button>
         <text wx:else class="tonight-live__note">{{i.label(uiLabels[performance ? performance.state : '正在读取排期…'], performance ? performance.state : '正在读取排期…')}}</text>
         <view class="order-language-live"><language-picker compact="{{true}}" /></view>
       </view>
-      <view wx:if="{{lineupExpanded && performance.hasMultipleShows}}" class="tonight-lineup">
-        <view wx:for="{{performance.lineup}}" wx:key="id"><text>{{i.menuName(item.name, item.productId || item.id, uiProducts[item.productId || item.id], uiNames[item.name], uiLabels[item.name])}}</text><text>{{item.time}}</text></view>
+      <view wx:if="{{lineupExpanded && performance && performance.lineup.length}}" class="tonight-lineup">
+        <view wx:for="{{performance.lineup}}" wx:key="id"><text>{{i.menuName(item.name, item.productId || item.id, uiProducts[item.productId || item.id], uiNames[item.name], uiLabels[item.name])}}</text><text><template is="intl_performancePeriod" data="{{uiLabels, uiProducts, uiNames, show: item}}" /></text></view>
       </view>
     </view>
     <template wx:if="{{tableToolsExpanded && connectionState === 'active'}}" is="intl_orderUtilities" data="{{uiLabels, uiProducts, uiNames, busy, orderReady, cartSyncing, checkoutLocked, cartWritesFrozen}}" />
@@ -394,6 +398,7 @@
   </navigator>
 </template>
 
+<template name="intl_performancePeriod"><block wx:if="{{show.startsNextDay}}">{{i.label(uiLabels['次日'], '次日')}} </block>{{show.startTime}}–<block wx:if="{{show.crossesMidnight}}">{{i.label(uiLabels['次日'], '次日')}} </block>{{show.endTime}}</template>
 <template name="intl_orderUtilities">
   <view class="order-utilities">
     <button bindtap="readStaffPoints" disabled="{{busy}}">{{i.label(uiLabels['查看服务员代点单'], '查看服务员代点单')}}</button>

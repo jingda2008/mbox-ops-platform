@@ -19,7 +19,7 @@ import { MemberGiftCampaignPanel } from './MemberGiftCampaignPanel'
 
 type Domain='base_points'|'tier_policy'|'tier_benefits'|'redemption_catalog'|'promotion_points'|'membership_terms'|'wechat_notifications'
 type ConfigurationContent={domain:Domain}&Record<string,unknown>
-interface Summary{domain:Domain;configurationId:string;status:string;revision:number;version:number;title:string;updatedAt:string;effectiveFrom?:string|null;effectiveUntil?:string|null;approvedByEmployeeId?:string|null}
+interface Summary{domain:Domain;configurationId:string;status:string;revision:number;version:number;title:string;updatedAt:string;effectiveFrom?:string|null;effectiveUntil?:string|null;approvedByEmployeeId?:string|null;approverName?:string|null;approvalReason?:string|null;approvalImpact?:{affectedMembers:number;estimatedPoints:string;measuredAt:string}|null}
 interface Draft{publicId:string;domain:Domain;status:string;revision:number;makerEmployeeIds:string[];content:ConfigurationContent;updatedAt:string}
 interface Preview{generatedAt?:string;fulfillment?:Array<{referenceCode:string;expectedDemand:number;availableAfterReservations:number;shortage:number;openFulfillmentTasks:number}>;publicId:string;draftRevision:number;expiresAt:string;historicalMembership:{activeMembers:number;availablePointsLiability:number};estimatedPointsIssued:number;estimatedPointsCostAmountMinor:number;estimatedBenefitCostAmountMinor:number;estimatedRedemptionCostAmountMinor:number;affectedExistingMembers:number;warnings:string[]}
 
@@ -43,6 +43,8 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
   useEffect(()=>()=>{selectionGeneration.current++;listGeneration.current++},[api,auth.employee.id])
   const [summaries,setSummaries]=useState<Summary[]>([])
   const [selected,setSelected]=useState<Draft|null>(null)
+  const [comparison, setComparison] = useState<{ id: string; content: ConfigurationContent | null } | null>(null)
+  const [listAsOf, setListAsOf] = useState(() => Date.now())
   const [openingTarget,setOpeningTarget]=useState<Summary|null>(null)
   const [editing,setEditing]=useState<ConfigurationContent|null>(null)
   const [preview,setPreview]=useState<Preview|null>(null)
@@ -62,7 +64,7 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
     const generation=++listGeneration.current;setLoading(true)
     const scoped = (mode === 'approvals' || mode === 'publish') && !new URLSearchParams(window.location.search).has('configuration')
     const url = '/api/staff/loyalty/configuration-center' + (scoped ? '?view=' + mode : '')
-    try{const response=await api.getEndpoint<{data:Summary[]}>(url);if(generation===listGeneration.current){setSummaries(response.data);setReadError('')}}
+    try{const response=await api.getEndpoint<{data:Summary[]}>(url);if(generation===listGeneration.current){setSummaries(response.data);setListAsOf(Date.now());setReadError('')}}
     catch(error){if(generation===listGeneration.current)setReadError(message(error,'配置列表暂时无法读取，请重新读取'))}
     finally{if(generation===listGeneration.current)setLoading(false)}
   },[api,canView,mode])
@@ -75,7 +77,30 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
   },[summaries])
   const selectedSummary=useMemo(()=>summaries.find((item)=>item.configurationId===selected?.publicId)??null,[selected,summaries])
   const reviewing = mode === 'approvals' || mode === 'publish'
-  const versions = summaries.filter(item => mode === 'publish' ? ['approved','published'].includes(item.status) : mode === 'approvals' ? item.status === 'draft' : true)
+  const versions = summaries.filter(item => !reviewing || item.status === (mode === 'publish' ? 'approved' : 'draft'))
+  const published = summaries.filter(item => item.status === 'published')
+  const effective = published.filter(item => (!item.effectiveFrom || Date.parse(item.effectiveFrom) <= listAsOf)
+    && (!item.effectiveUntil || Date.parse(item.effectiveUntil) > listAsOf))
+  const scheduled = published.filter(item => item.effectiveFrom && Date.parse(item.effectiveFrom) > listAsOf)
+  const comparable = selected && selected.status !== 'published' ? effective.filter(item => item.domain === selected.domain) : []
+  const baseline = comparable.find(item => item.title === selectedSummary?.title) ?? (comparable.length === 1 ? comparable[0] : undefined)
+  const baselineId = baseline?.configurationId
+  const baselinePath = baseline && path(baseline)
+  useEffect(() => {
+    if (!baselineId || !baselinePath) return
+    let active = true
+    void api.getEndpoint<{ data: Draft }>(baselinePath).then(response => {
+      if (active) setComparison({ id: baselineId, content: response.data.content })
+    }).catch(() => { if (active) setComparison({ id: baselineId, content: null }) })
+    return () => { active = false }
+  }, [api, baselineId, baselinePath])
+  const currentContent = baselineId && comparison?.id === baselineId ? comparison.content : null
+  const changedFields = currentContent && editing ? [...new Set([...Object.keys(currentContent), ...Object.keys(editing)])]
+    .filter(key => key !== 'domain' && JSON.stringify(currentContent[key]) !== JSON.stringify(editing[key])) : []
+  const chooseVersion = (event: React.ChangeEvent<HTMLSelectElement>) => {
+    const item = summaries.find(version => version.configurationId === event.target.value)
+    if (item) void open(item)
+  }
   if(!canView)return null
 
   async function open(item:Summary){
@@ -125,13 +150,20 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
       {canEdit&&<WechatNotificationCreator disabled={busy!==''} onCreate={(notificationType,createReason)=>void createNotification(notificationType,createReason)}/>}
       <div className={reviewing ? "membership-configuration-review" : "membership-configuration-layout"}>
         {reviewing ? <div className="membership-version-picker">
-          <select aria-label="选择配置版本" disabled={loading || versions.length === 0 || ['save','approve','preview','publish'].includes(busy)}
-            value={openingTarget?.configurationId ?? selected?.publicId ?? ''}
-            onChange={event => { const item = versions.find(version => version.configurationId === event.target.value); if (item) void open(item) }}>
-            <option value="" disabled>{readError ? '列表暂未读到' : loading ? '正在读取版本…' : versions.length ? '选择配置版本' : '暂无相关版本'}</option>
-            {versions.map(item => <option key={item.configurationId} value={item.configurationId}>{domainLabels[item.domain]} · {item.title} · 第{item.version}版 · {statusLabels[item.status]}</option>)}
-          </select>
+          {versions.length === 0 ? <span role="status">{loading ? '正在读取版本…' : readError ? '待办状态待核对' : mode === 'publish' ? '暂无待发布版本' : '暂无待审批草稿'}</span> : <select aria-label="选择配置版本" disabled={loading || ['save','approve','preview','publish'].includes(busy)}
+            value={versions.some(item => item.configurationId === (openingTarget?.configurationId ?? selected?.publicId)) ? openingTarget?.configurationId ?? selected?.publicId : ''}
+            onChange={chooseVersion}>
+            <option value="" disabled>选择待{mode === 'publish' ? '发布' : '审批'}版本</option>
+            {versions.map(item => <option key={item.configurationId} value={item.configurationId}>{domainLabels[item.domain]} · {item.title} · 第{item.version}版 · 修订 {item.revision} · {statusLabels[item.status]}</option>)}
+          </select>}
           <button type="button" aria-label="刷新配置" disabled={loading || busy !== ''} onClick={()=>void load()}><RefreshCw size={16}/></button>
+          {mode === 'approvals' && canPreview && <a href="/staff/member-rule-publish">查看发布记录</a>}
+          {mode === 'publish' && published.length > 0 && <details className="staff-control-notes"><summary>计划生效 {scheduled.length} · 当前生效 {effective.length} · 发布记录</summary>
+            <select aria-label="查看发布记录" value={published.some(item => item.configurationId === selected?.publicId) ? selected?.publicId : ''} disabled={busy !== ''} onChange={chooseVersion}>
+              <option value="" disabled>选择发布版本</option>
+              {published.map(item => <option key={item.configurationId} value={item.configurationId}>{scheduled.includes(item) ? '计划生效' : effective.includes(item) ? '已生效' : '历史版本'} · {item.title} · 第{item.version}版</option>)}
+            </select>
+          </details>}
         </div> : <nav aria-label="配置列表"><header><strong>配置版本</strong><button type="button" disabled={loading||busy!==''} onClick={()=>void load()} aria-label="刷新配置"><RefreshCw size={15}/></button></header>
           {versions.map((item)=><button key={`${item.domain}-${item.configurationId}`} type="button" disabled={['save','approve','preview','publish'].includes(busy)} data-active={(openingTarget?.configurationId??selected?.publicId)===item.configurationId} onClick={()=>void open(item)}><span><strong>{domainLabels[item.domain]}</strong><small>{item.title} · 第{item.version}版</small></span><em>{statusLabels[item.status]??'状态待核对'}</em></button>)}
           {summaries.length===0&&<small>尚无可管理的配置版本。</small>}
@@ -139,6 +171,16 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
         {(!reviewing || selected || openingTarget) && <div className="membership-configuration-workspace">
           {!selected||!editing?<div className="membership-configuration-empty"><FileCheck2 size={24}/><strong>{openingTarget?`${domainLabels[openingTarget.domain]} · ${openingTarget.title} · 第${openingTarget.version}版`:"选择一个配置版本"}</strong><small>{openingTarget?"详情读取完成后才能操作；其他版本的内容不会代替当前选择。":"已发布版本只读；待审批草稿可继续保存。"}</small>{openingTarget&&<button type="button" disabled={busy!==''} onClick={()=>void open(openingTarget)}>重新读取所选版本</button>}</div>:<>
             <header><div><strong>{domainLabels[selected.domain]}</strong><small>{selectedSummary?.title??'配置版本'} · 修订 {selected.revision}</small></div><em>{statusLabels[selected.status]??'状态待核对'}</em></header>
+            {selected.status === 'approved' && selectedSummary && <div className="member-page-context">
+              <p>审批人 {selectedSummary.approverName ?? (selectedSummary.approvedByEmployeeId ? `员工 ${selectedSummary.approvedByEmployeeId.slice(-8)}` : '待核对')} · {domainLabels[selected.domain]}</p>
+              {selectedSummary.approvalReason && <p>审批说明 {selectedSummary.approvalReason}</p>}
+              {selectedSummary.approvalImpact && <p>审批时预计影响 {selectedSummary.approvalImpact.affectedMembers} 位会员 · 预计积分 {selectedSummary.approvalImpact.estimatedPoints} 分 · 测算于 {new Date(selectedSummary.approvalImpact.measuredAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}</p>}
+            </div>}
+            {baseline && <details className="staff-control-notes" open={currentContent !== null && changedFields.length > 0 || undefined}>
+              <summary>当前第 {baseline.version} 版{currentContent ? ` · ${changedFields.length} 项不同` : comparison?.id === baselineId ? ' · 当前值暂未读取' : ' · 读取当前值'}</summary>
+              {currentContent && changedFields.map(field => <div key={field} className="membership-configuration-comparison"><strong>{fieldLabels[field] ?? field}</strong>
+                <div><small>当前</small><ConfigurationValue value={currentContent[field]} /></div><div><small>本版</small><ConfigurationValue value={editing[field]} /></div></div>)}
+            </details>}
             {selectedSummary?.effectiveFrom&&<p>生效时间：{new Date(selectedSummary.effectiveFrom).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}（北京时间）{selectedSummary.effectiveUntil?`，结束 ${new Date(selectedSummary.effectiveUntil).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}`:''}</p>}{selected.status==='published'&&<p>需调整或回退时，请按目标内容<a href="/staff/member-rule-drafts">建立新草稿</a>，重新审批并安排生效；历史版本会保留。需要暂停积分、兑换或通知时，由授权管理者在<a href="/staff/member-management#work=member-rules">会员运行开关</a>处理。</p>}<p className="membership-configuration-separation">草稿由另一位管理者审核，再交给有发布权限的人员发布。修改后需要重新查看影响。</p>
             <form key={`${selected.domain}:${selected.publicId}:${selected.revision}`} id="membership-rule-editor" onSubmit={event=>{event.preventDefault();void save()}}><fieldset disabled={selected.status!=='draft'||!canEdit||busy!==''} className="membership-configuration-fields">{referenceError&&<p role="alert">{referenceError}<button type="button" onClick={()=>void loadReferences()}>重新读取选项</button></p>}<BusinessRatioFields content={editing} onChange={next=>{setEditing(next as ConfigurationContent);setPreview(null)}}/>{fields(editing,(next)=>{setEditing(next);setPreview(null)},references)}</fieldset></form>
             {selected.status==='draft'&&(canEdit||canApprove)&&<label className="membership-configuration-reason">本次修改或审批说明<textarea minLength={2} maxLength={500} value={reason} onChange={(event)=>setReason(event.target.value)} placeholder="说明改什么、为什么，以及核对了哪些经营影响"/></label>}
@@ -237,6 +279,14 @@ function isKnownValueSource(value:string):value is WechatNotificationFieldMappin
 function isNotificationValueSource(value:string,sources:readonly WechatNotificationFieldMapping['valueSource'][]):value is WechatNotificationFieldMapping['valueSource']{
   return sources.some((source)=>source===value)
 }
+function ConfigurationValue({value}:{value:unknown}) {
+  if (value === null || value === undefined) return '未设置'
+  if (typeof value === 'boolean') return value ? '启用' : '停用'
+  if (Array.isArray(value)) return value.length ? <ol>{value.map((entry,index)=><li key={index}><ConfigurationValue value={entry}/></li>)}</ol> : '无项目'
+  if (typeof value === 'object') return <dl>{Object.entries(value).map(([key,entry])=><div key={key}><dt>{fieldLabels[key] ?? key}</dt><dd><ConfigurationValue value={entry}/></dd></div>)}</dl>
+  return <span>{String(value)}</span>
+}
+
 function path(item:{domain:Domain;configurationId?:string;publicId?:string}){return `/api/staff/loyalty/configuration-center/${item.domain}/${encodeURIComponent(item.configurationId??item.publicId??'')}`}
 function clone<T>(value:T):T{return structuredClone(value)}
 function message(error:unknown,fallback:string){return error instanceof Error?error.message:fallback}

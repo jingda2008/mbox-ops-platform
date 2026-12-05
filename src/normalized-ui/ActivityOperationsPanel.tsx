@@ -1,3 +1,4 @@
+import {useTaskSectionVisible} from './TaskSections'
 import {beijingDateTimeIso,beijingDateTimeInput} from './membership-workflow'
 import {TableTicketReception,type TicketContact} from './TableTicketReception'
 import {TableTicketOffers} from './TableTicketOffers'
@@ -107,6 +108,7 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
   const canApproveRefund = auth.permissions.includes('refund.approve')
   const canExecuteRefund = auth.permissions.includes('refund.execute')
   const canRevealContact = auth.permissions.includes('community.activity.contact.reveal')
+  const sectionVisible=useTaskSectionVisible()
   const [scanTarget] = useState(() => {
     const query = new URLSearchParams(window.location.search)
     return { activity: query.get('activity'), registration: query.get('registration'), reception: query.get('ticketReception') === '1' }
@@ -118,19 +120,19 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
   const [ticketInbox,setTicketInbox]=useState<{activityId:string;title:string;waiting:number}[]>([])
   const [reviewInbox,setReviewInbox]=useState<{activityId:string;title:string}[]>([])
   useEffect(()=>{
-    if(!canPublish || receptionMode)return
+    if(!sectionVisible || !canPublish || receptionMode)return
     let active=true
     const read=()=>api.getEndpoint<{data:typeof reviewInbox}>('/api/staff/activity-operations/ticket-review-inbox')
       .then(r=>{if(active && Array.isArray(r.data))setReviewInbox(r.data)}).catch(()=>{})
     void read()
     const timer=window.setInterval(()=>void read(),20000)
     return ()=>{active=false;window.clearInterval(timer)}
-  },[api,canPublish,receptionMode])
+  },[api,canPublish,receptionMode,sectionVisible])
   const [ticketAreas,setTicketAreas]=useState<{id:string;name:string}[]>([])
   const [areasError,setAreasError]=useState('')
   const [areaRetry,setAreaRetry]=useState(0)
   useEffect(()=>{
-    if(!canReceiveTickets || ticketCatalog || (receptionMode && !choosingShow))return
+    if(!sectionVisible || !canReceiveTickets || ticketCatalog || (receptionMode && !choosingShow))return
     let active=true
     const load=async()=>{
       try{const reply=await api.getEndpoint<{data:typeof ticketInbox}>('/api/staff/activity-operations/ticket-reception-inbox')
@@ -140,7 +142,7 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
     void load()
     const timer=window.setInterval(()=>void load(),20000)
     return ()=>{active=false;window.clearInterval(timer)}
-  },[api,canReceiveTickets,choosingShow,receptionMode,ticketCatalog])
+  },[api,canReceiveTickets,choosingShow,receptionMode,ticketCatalog,sectionVisible])
   const [expanded, setExpanded] = useState(ticketCatalog || !!scanTarget.activity || scanTarget.reception)
   const [scanOnly, setScanOnly] = useState(!!scanTarget.registration)
   const listEndpoint='/api/staff/activity-operations'+(ticketCatalog?'?catalog=tickets':'')

@@ -1,4 +1,5 @@
 import {CheckoutPointsRepository} from './checkout-points-repository.js'
+import {readCheckoutPoints} from './checkout-points-view.js'
 import {readPackagedReturnEligibility} from './packaged-return-evidence.js'
 import {hasActiveKdsSession} from './kds-authorization-policy.js'
 import {resolveFulfillmentAllowedStations} from './fulfillment-query-service.js'
@@ -118,7 +119,9 @@ export class ItemAfterSalesQuery {
           AND replacement.store_id=link.store_id AND replacement.id=link.order_id
         WHERE link.tenant_id=$1 AND link.store_id=$2 AND link.case_id=ANY($3::uuid[])
         ORDER BY replacement.created_at,replacement.id`,[...scope,cases.map(value=>value.id)])).rows
+      const orderPoints=(await readCheckoutPoints(tx,[item.order_id])).get(item.order_id)
       return {supportsNativeReplacementRecovery:true,replacementOrders,supportsNativePhysicalRecovery:true,quantityEntryUnavailableReason,redeliveries,redeliveryAvailableQuantity,canConfirmRedelivery,canCancelRedelivery,
+        ...(orderPoints?{orderPoints}:{}),
         remakes,canManageRemake,firstRemakeAvailableQuantity,originalKdsTaskId:rootTask?.id??null,
 
         canRequestRedelivery:this.acceptNewRequests&&permissions.includes('refund.request')&&!item.bundle_header&&item.fulfillment_active&&['open','closing'].includes(item.session_status)&&redeliveryAvailableQuantity>0,

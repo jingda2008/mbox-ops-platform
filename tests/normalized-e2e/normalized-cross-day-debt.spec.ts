@@ -104,8 +104,9 @@ test('finds and partially settles an original closed invoice through real local 
   await expect(card).toHaveCount(0)
   await page.goto(path)
   await expect(card).toBeVisible()
-  await page.getByLabel('起始营业日（留空不限）').fill(debt.originalBusinessDate)
-  await page.getByLabel('结束营业日（留空不限）').fill(debt.originalBusinessDate)
+  const dateRange = page.getByRole('group', { name: '账款日期范围' })
+  await dateRange.getByLabel('起始营业日').fill(debt.originalBusinessDate)
+  await dateRange.getByLabel('结束营业日').fill(debt.originalBusinessDate)
   await expect(card).toBeVisible()
 })
 

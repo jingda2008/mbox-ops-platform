@@ -76,7 +76,7 @@ const tierLabels: Record<Tier, string> = { member: '普卡', silver: '银卡', g
 const ruleLabels: Record<RuleKind, string> = { birthday: '生日礼遇', festival: '节日礼遇', priority_seating: '优先排座', daily_snack: '到店落座小食' }
 const statusLabels: Record<Policy['status'], string> = { draft: '草稿', approved: '待发布', published: '已发布', paused: '已暂停', retired: '已停用' }
 
-export function AnnualBenefitManagementPanel({ api, auth, viewMode='all' }: { api: NormalizedApiClient; auth: StaffAuthView; viewMode?:'all'|'fulfillment'|'exceptions' }) {
+export function AnnualBenefitManagementPanel({ api, auth, viewMode='all', onEmpty, refreshToken }: { api: NormalizedApiClient; auth: StaffAuthView; viewMode?:'all'|'fulfillment'|'exceptions'; onEmpty?(empty: boolean): void; refreshToken?: number }) {
   const { confirmAction, promptAction } = useConfirmationDialog()
   const canView = viewMode==='all' && auth.permissions.includes('loyalty.annual-benefit.view')
   const canManage = viewMode==='all' && auth.permissions.includes('loyalty.annual-benefit.manage')
@@ -98,6 +98,8 @@ export function AnnualBenefitManagementPanel({ api, auth, viewMode='all' }: { ap
   const [occurrence, setOccurrence] = useState({ ruleId: '', cycleYear: String(new Date().getFullYear()), startsOn: '', endsOn: '', confirmationReference: '' })
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
+  const queueEmpty = canFulfill && !notice && dailySnackClaims?.length === 0 && annualGiftReservations?.length === 0
+  useEffect(() => { onEmpty?.(queueEmpty) }, [onEmpty, queueEmpty])
 
   const festivalRules = useMemo(() => (configuration?.rules ?? []).filter((rule) => rule.ruleKind === 'festival'), [configuration])
   const load = useCallback(async () => {
@@ -108,14 +110,17 @@ export function AnnualBenefitManagementPanel({ api, auth, viewMode='all' }: { ap
         setOccurrence((current) => ({ ...current, ruleId: current.ruleId || response.data.rules.find((rule) => rule.ruleKind === 'festival')?.id || '' }))
       }
       if (canFulfill) {
-        const [snacks,gifts] = await Promise.all([
+        const [snacks,gifts] = await Promise.allSettled([
           api.getEndpoint<{ data: DailySnackClaim[] }>('/api/staff/annual-daily-snack-claims'),
           api.getEndpoint<{ data: AnnualGiftReservation[] }>('/api/staff/annual-benefit-reservations'),
         ])
-        setDailySnackClaims(snacks.data)
-        setAnnualGiftReservations(gifts.data)
-        setGiftSelections((current) => Object.fromEntries(gifts.data.map((item) => [item.reservationId,
+        setDailySnackClaims(snacks.status==='fulfilled'?snacks.value.data:null)
+        setAnnualGiftReservations(gifts.status==='fulfilled'?gifts.value.data:null)
+        if (gifts.status==='fulfilled') setGiftSelections((current) => Object.fromEntries(gifts.value.data.map((item) => [item.reservationId,
           current[item.reservationId] ?? { productId:item.originalProductId,reason:'' }])) )
+        const unavailable=[snacks.status==='rejected'?'每日点心':'',gifts.status==='rejected'?'生日与节日礼遇':''].filter(Boolean)
+        if(unavailable.length)setNotice(unavailable.join('、')+'暂未读取，可刷新核对')
+        else setNotice(current => current.endsWith('暂未读取，可刷新核对') ? '' : current)
       }
       if (canHandleException) {
         const response=await api.getEndpoint<{ data:ComplimentaryFulfillmentException[] }>(
@@ -130,7 +135,7 @@ export function AnnualBenefitManagementPanel({ api, auth, viewMode='all' }: { ap
       setNotice(error instanceof Error ? error.message : '年度礼遇配置暂时无法读取')
     }
   }, [api, canFulfill, canHandleException, canView])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, refreshToken])
   if (!canView && !canManage && !canApprove && !canPublish && !canConfirmOccurrence && !canFulfill && !canHandleException) return null
 
   function updateRule(patch: Partial<RuleDraft>) { setDraftRule((current) => ({ ...current, ...patch })) }
@@ -315,8 +320,8 @@ export function AnnualBenefitManagementPanel({ api, auth, viewMode='all' }: { ap
     finally { setBusy('') }
   }
 
-  if (!notice && viewMode === 'fulfillment' && dailySnackClaims?.length === 0 && annualGiftReservations?.length === 0) {
-    return <p className="staff-module-empty">负责桌台暂无礼遇及点心核销记录</p>
+  if (viewMode === 'fulfillment' && queueEmpty) {
+    return onEmpty ? null : <p className="staff-module-empty">负责桌台暂无礼遇及点心核销记录</p>
   }
   if (!notice && viewMode === 'exceptions' && fulfillmentExceptions?.length === 0) {
     return <p className="staff-module-empty">礼遇暂无出品异常</p>

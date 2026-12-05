@@ -208,30 +208,31 @@ export type CustomerExperiencePanelMode = 'experience' | 'member-fulfillment' | 
   | 'member-overview' | 'member-rule-drafts' | 'member-rule-approvals' | 'member-rule-publish'
   | 'member-management'
 
-export function CustomerExperienceManagementPanel({ api, auth, dashboard, mode = 'experience' }: {
+export function CustomerExperienceManagementPanel({ api, auth, dashboard, dashboardState, onRefreshDashboard, refreshToken, mode = 'experience' }: {
   api: NormalizedApiClient
   auth: StaffAuthView
   dashboard: CustomerExperienceDashboard | null
+  dashboardState?: 'loading' | 'error'
+  onRefreshDashboard?(): void
+  refreshToken?: number
   mode?: CustomerExperiencePanelMode
 }) {
-  if (mode === 'member-fulfillment') return <div className="staff-module-body customer-experience-management">
-    <p className="member-page-context">办理当前岗位负责的赠送、核销与交付事项；完成后可在对应记录中核对。</p>
-    <LoyaltyTierAndRedemptionPanel viewMode="fulfillment" api={api} auth={auth} />
-    <AnnualBenefitManagementPanel viewMode="fulfillment" api={api} auth={auth} />
-  </div>
+  if (mode === 'member-fulfillment') return <MemberFulfillmentWorkspace key={auth.session.id} api={api} auth={auth} refreshToken={refreshToken} />
   if (mode === 'member-exceptions') return <div className="staff-module-body customer-experience-management">
     <div className="member-exception-queues" aria-label="兑换与礼遇异常">
       <LoyaltyTierAndRedemptionPanel viewMode="exceptions" api={api} auth={auth} />
       <AnnualBenefitManagementPanel viewMode="exceptions" api={api} auth={auth} />
     </div>
-    <LoyaltyPolicyPanel key={`${auth.employee.id}:${auth.session.id}`} viewMode="exceptions" api={api} auth={auth} />
-    <ManualPointsPanel api={api} auth={auth} />
-    <LoyaltyRefundReviewPanel api={api} auth={auth} />
-    <OrderFinancialRecoveryPanel api={api} auth={auth} />
+    <details className="staff-control-notes"><summary>原单与权益恢复</summary><OrderFinancialRecoveryPanel api={api} auth={auth} /></details>
+    <details className="staff-control-notes"><summary>积分补发与人工调整</summary>
+      <LoyaltyPolicyPanel key={`${auth.employee.id}:${auth.session.id}`} viewMode="exceptions" api={api} auth={auth} />
+      <ManualPointsPanel api={api} auth={auth} />
+    </details>
+    {auth.permissions.includes('reconciliation.view')&&auth.permissions.includes('loyalty.accrual.exception.view')&&<details className="staff-control-notes"><summary>退款积分复核</summary><LoyaltyRefundReviewPanel api={api} auth={auth} /></details>}
     <details className="staff-control-notes"><summary>异常处理说明</summary><p className="member-page-context">处理过期、缺货、结果未知和已制作后的补偿；已完成或已取消的记录不能直接恢复使用。</p></details>
   </div>
   if (mode === 'member-overview') return <div className="staff-module-body customer-experience-management">
-    <p className="member-page-context">只读查看当前已发布的积分、成长值、等级与等级权益规则；本入口不能起草、审批或发布。</p>
+    <details className="staff-control-notes"><summary>查看规则生效说明</summary><p>以下显示已发布规则和生效时间。计划生效的版本在指定时间后执行。</p></details>
     <LoyaltyPolicyPanel viewMode="overview" api={api} auth={auth} />
     <LoyaltyTierAndRedemptionPanel viewMode="overview" api={api} auth={auth} />
     <TierBenefitPolicyPanel viewMode="overview" api={api} auth={auth} />
@@ -265,19 +266,23 @@ export function CustomerExperienceManagementPanel({ api, auth, dashboard, mode =
     return <div className="staff-module-body customer-experience-management"><ActivityOperationsPanel api={api} auth={auth} /></div>
   }
   return <div className="staff-module-body customer-experience-management">
-    {dashboard !== null && <div className="staff-metric-grid">
-      <article><small>进行中的桌台体验</small><strong>{dashboard.activePlanCount}</strong></article>
-      <article><small>待执行体验节点</small><strong>{dashboard.cueQueue.length}</strong></article>
-      <article><small>待跟进客户</small><strong>{dashboard.followups.length}</strong></article>
-      <article><small>待办/已发布活动</small><strong>{dashboard.activities.length}</strong></article>
-    </div>}
     <TaskSections label="客户运营工作" sections={[
       {id:'activities',label:'活动报名',visible:auth.permissions.some(p=>p.startsWith('community.activity.')),content:<ActivityOperationsPanel api={api} auth={auth} />},
       {id:'home-content',label:'首页内容',visible:auth.permissions.some(p=>p.startsWith('community.activity.')||p==='customer.experience.feature.manage'),content:<HomeContentManagementPanel api={api} auth={auth} />},
-      {id:'experience-analysis',label:'体验分析',visible:auth.permissions.some(p=>p.includes('analytics.')||p==='observation.view.raw'),content:<CustomerExperienceAnalyticsPanel api={api} auth={auth} />},
+      {id:'experience-analysis',label:'体验分析',visible:auth.permissions.some(p=>p.includes('analytics.')||p==='observation.view.raw'),content:<>{dashboardState === 'loading' && <p role="status">正在读取体验统计…</p>}{dashboardState === 'error' && <p role="status">体验统计暂未读到。{onRefreshDashboard && <button type="button" onClick={onRefreshDashboard}>重新读取统计</button>}</p>}{dashboard && <p className="member-page-context">进行中的桌台体验 {dashboard.activePlanCount} · 待执行节点 {dashboard.cueQueue.length} · 待跟进 {dashboard.followups.length}</p>}<CustomerExperienceAnalyticsPanel api={api} auth={auth} /></>},
       {id:'experience-rules',label:'推荐与升级规则',visible:auth.permissions.some(p=>p.startsWith('recommendation.rule.')||p.startsWith('checkout.upgrade.')||p.startsWith('fulfillment.capacity.')),content:<><CheckoutUpgradeManagementPanel api={api} auth={auth} /><RecommendationPolicyManagementPanel api={api} auth={auth} /></>},
       {id:'contact-rules',label:'联系方式管理',visible:auth.permissions.some(p=>p.startsWith('privacy.contact.')),content:<PersonalContactGovernancePanel api={api} auth={auth} />},
     ]}/>
+  </div>
+}
+
+function MemberFulfillmentWorkspace({ api, auth, refreshToken }: { api: NormalizedApiClient; auth: StaffAuthView; refreshToken?: number }) {
+  const [redemptionsEmpty, setRedemptionsEmpty] = useState(false)
+  const [benefitsEmpty, setBenefitsEmpty] = useState(false)
+  return <div className="staff-module-body customer-experience-management">
+    {redemptionsEmpty && benefitsEmpty && <p className="staff-module-empty" role="status">暂无待交付兑换或待核销礼遇</p>}
+    <LoyaltyTierAndRedemptionPanel viewMode="fulfillment" api={api} auth={auth} onEmpty={setRedemptionsEmpty} refreshToken={refreshToken} />
+    <AnnualBenefitManagementPanel viewMode="fulfillment" api={api} auth={auth} onEmpty={setBenefitsEmpty} refreshToken={refreshToken} />
   </div>
 }
 
@@ -622,7 +627,7 @@ function MembershipRecoveryPanel({ api, auth }: { api: NormalizedApiClient; auth
   </section>
 }
 
-function LoyaltyTierAndRedemptionPanel({ api, auth, viewMode='all' }: { api: NormalizedApiClient; auth: StaffAuthView; viewMode?:'all'|'overview'|'drafts'|'fulfillment'|'exceptions' }) {
+function LoyaltyTierAndRedemptionPanel({ api, auth, viewMode='all', onEmpty, refreshToken }: { api: NormalizedApiClient; auth: StaffAuthView; viewMode?:'all'|'overview'|'drafts'|'fulfillment'|'exceptions'; onEmpty?(empty: boolean): void; refreshToken?: number }) {
   const { confirmAction, promptAction } = useConfirmationDialog()
   const canView = !['fulfillment','exceptions'].includes(viewMode) && auth.permissions.includes('loyalty.policy.view')
   const canManage = (viewMode==='all'||viewMode==='drafts') && auth.permissions.includes('loyalty.policy.manage')
@@ -642,6 +647,8 @@ function LoyaltyTierAndRedemptionPanel({ api, auth, viewMode='all' }: { api: Nor
   const [products, setProducts] = useState<RedemptionProductOption[]>([])
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
+  const queueEmpty = canFulfill && pending?.length === 0 && !notice
+  useEffect(() => { onEmpty?.(queueEmpty) }, [onEmpty, queueEmpty])
   const [tierForm, setTierForm] = useState({
     silverUpgradeGrowth: '5000', silverRetainGrowth: '3000',
     goldUpgradeGrowth: '20000', goldRetainGrowth: '12000',
@@ -677,7 +684,7 @@ function LoyaltyTierAndRedemptionPanel({ api, auth, viewMode='all' }: { api: Nor
     } catch (error) { setPending(previous => previous?.length ? previous : null); setNotice(error instanceof Error ? error.message : '等级与兑换配置读取失败') }
   }, [api, canManageCatalog, canReadConfiguration, canReadPending, canView])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, refreshToken])
   if (!canView && !canManage && !canApprove && !canPublish && !canManageCatalog
     && !canApproveCatalog && !canPublishCatalog && !canControl && !canFulfill && !canHandleException) return null
 
@@ -871,12 +878,13 @@ function LoyaltyTierAndRedemptionPanel({ api, auth, viewMode='all' }: { api: Nor
   }
 
   if ((viewMode === 'fulfillment' || viewMode === 'exceptions') && pending?.length === 0 && !notice) {
+    if (viewMode === 'fulfillment' && onEmpty) return null
     return <p className="staff-module-empty">{viewMode === 'exceptions' ? '兑换暂无异常' : '暂无待交付兑换'}</p>
   }
 
   return <section className="staff-module-summary loyalty-policy-panel"><div>
     <strong>{viewMode==='fulfillment'?'积分兑换待交付':viewMode==='exceptions'?'积分兑换异常处理':'等级与积分兑换'}</strong>
-    <small>{viewMode==='fulfillment'?'核对兑换内容和现场交付情况后，登记交付结果。':viewMode==='exceptions'?'核对未交付原因；确认尚未履约后，按原积分批次返还。':viewMode==='overview'?'查看已发布规则与生效时间，未来版本生效前仍按原规则执行。':'由不同人员完成起草、审批和发布；未来版本生效前仍按原规则执行。兑换开关和实际交付另行办理。'}</small>
+    {viewMode !== 'overview' && <small>{viewMode==='fulfillment'?'核对兑换内容和现场交付情况后，登记交付结果。':viewMode==='exceptions'?'核对未交付原因；确认尚未履约后，按原积分批次返还。':'由不同人员完成起草、审批和发布；未来版本生效前仍按原规则执行。兑换开关和实际交付另行办理。'}</small>}
     {notice && <p className="staff-module-notice" role="status">{notice}</p>}
     {canManage && <form className="staff-module-form" onSubmit={(event) => void draftTier(event)}>
       <label>银卡升级成长值<input type="number" min="1" value={tierForm.silverUpgradeGrowth} onChange={(event) => setTierForm({ ...tierForm, silverUpgradeGrowth: event.target.value })} /></label>

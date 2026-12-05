@@ -9,6 +9,7 @@ export function OrderFinancialRecoveryPanel({api,auth}:{api:NormalizedApiClient;
 }
 function RecoveryWorkspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
   const [rows,setRows]=useState<OrderFinancialRecoveryPreview[]>([]),[search,setSearch]=useState(''),[cursor,setCursor]=useState<string|null>(null)
+  const [appliedSearch,setAppliedSearch]=useState('')
   const [scopeKey,setScopeKey]=useState(''),[phase,setPhase]=useState<'loading'|'ready'|'error'|'forbidden'>('loading'),[notice,setNotice]=useState(''),[storageError,setStorageError]=useState('')
   const [pending,setPending]=useState<FinancialRecoveryIntent|null>(null),[busy,setBusy]=useState(false)
   const alive=useRef(true),revision=useRef(0),flight=useRef(false),authRef=useRef(auth);authRef.current=auth
@@ -20,7 +21,7 @@ function RecoveryWorkspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthVie
       if(!response.meta?.scopeKey||expectedScope&&response.meta.scopeKey!==expectedScope)throw new Error('当前门店已变化，请回原门店恢复原操作')
       if(!alive.current||turn!==revision.current)throw new Error('员工或查询范围已变化，请恢复原操作后核对')
       if(!financialRecoveryPermissions(authRef.current.permissions).view)throw new Error('当前没有财务查询权限')
-      setScopeKey(response.meta.scopeKey);setRows(current=>after?[...current.filter(r=>!response.data.orders.some(n=>n.orderId===r.orderId)),...response.data.orders]:response.data.orders);setCursor(response.data.nextCursor);setPhase('ready')
+      setAppliedSearch(orderPublicId);setScopeKey(response.meta.scopeKey);setRows(current=>after?[...current.filter(r=>!response.data.orders.some(n=>n.orderId===r.orderId)),...response.data.orders]:response.data.orders);setCursor(response.data.nextCursor);setPhase('ready')
       try{setPending(new OrderFinancialRecoveryJournal(response.meta.scopeKey,auth.employee.id,localStorage).pending());setStorageError('')}catch(error){setStorageError(message(error))}
     }catch(error){
       if(alive.current&&turn===revision.current){
@@ -54,7 +55,7 @@ function RecoveryWorkspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthVie
     {pending&&<section aria-label="原恢复操作待确认"><p>原订单 {pending.orderPublicId} 的{pending.kind==='request'?'申请':'复核'}结果待确认，已保留原内容和凭据。</p><button disabled={busy||!canSendFinancialRecovery(pending,auth.employee.id,auth.permissions)} onClick={()=>void execute(null)}>恢复原操作结果</button>{!canSendFinancialRecovery(pending,auth.employee.id,auth.permissions)&&<p>请恢复原员工对应权限后核对，不能改由另一员工重放。</p>}</section>}
     {phase==='loading'&&<p>正在读取原事实…</p>}{phase==='ready'&&!rows.length&&<p>本次查询没有符合范围的原订单。可按完整订单号核对；此结果不代表全部历史均已恢复。</p>}
     <div className="activity-admin-list">{rows.map(row=><RecoveryCard key={`${row.orderId}:${row.basisVersion}`} row={row} auth={auth} disabled={busy||!!pending||!!storageError||phase!=='ready'} execute={execute}/>)}</div>
-    {cursor&&<button type="button" disabled={busy||phase==='loading'} onClick={()=>void load(search.trim(),cursor).catch(()=>{})}>继续读取下一批原订单</button>}
+    {cursor&&<button type="button" disabled={busy||phase==='loading'} onClick={()=>void load(appliedSearch,cursor).catch(()=>{})}>继续读取下一批原订单</button>}
   </div></section>
 }
 function RecoveryCard({row,auth,disabled,execute}:{row:OrderFinancialRecoveryPreview;auth:StaffAuthView;disabled:boolean;execute(command:FinancialRecoveryCommand):Promise<void>}){

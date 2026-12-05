@@ -3,6 +3,7 @@ import { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runNormalizedMigrations } from '../migrate-normalized.js'
 import { InventoryRepository } from './inventory-repository.js'
+import { ItemQuantityRepository } from './item-quantity-repository.js'
 import { OrderStockReturnRepository } from './order-stock-return-repository.js'
 import { RefundFulfillmentRepository } from './refund-fulfillment-repository.js'
 import { ScopedPostgresTransactionRunner, type ScopedTransaction } from './transaction-runner.js'
@@ -144,6 +145,21 @@ integration('legacy returns preserve historical weighted inventory cost', () => 
     expect(result.filter(value => value.status === 'rejected')).toHaveLength(1)
     expect(await balance(f)).toMatchObject({ quantity: '10.000000', cost: '420.000000' })
     expect(await returned(f)).toHaveLength(2)
+  })
+
+  it.each(['reservation_refund','deferred_refund'] as const)('restores each initialized unmade unit once during concurrent full refunds (%s)', async path => {
+    const f = await fixture(path)
+    const {units} = await run(tx=>new ItemQuantityRepository(tx).initialize(f.item))
+    expect(units.map(unit=>unit.inventory_evidence_state)).toEqual(['allocated','allocated'])
+    const results = await Promise.all([restore(f),restore(f)])
+    expect(results.map(result=>'restoredInventoryRecords' in result ? result.restoredInventoryRecords : -1).sort()).toEqual([0,2])
+    const facts = await run(tx=>new ItemQuantityRepository(tx).readUnits(f.item))
+    expect(facts.every(unit=>unit.operationally_stopped)).toBe(true)
+    expect(await balance(f)).toMatchObject({quantity:'8.000000',cost:'450.000000'})
+    expect(await returned(f)).toEqual([
+      {quantity:'1.000000',cost:'300.000000'},
+      {quantity:'1.000000',cost:'300.000000'},
+    ])
   })
 
 })

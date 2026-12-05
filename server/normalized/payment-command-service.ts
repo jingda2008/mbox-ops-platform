@@ -436,6 +436,7 @@ export class PaymentCommandService {
         method: input.method,
         providerTransactionId: reference,
         evidence,
+        expectedOutstandingMinor: input.expectedOutstandingMinor,
         initialStatus: 'succeeded',
         principal: { type: 'employee', employeeId },
       })
@@ -1100,7 +1101,12 @@ export class PaymentCommandService {
         if (refund.orderId === null) await payments.syncActivityRegistrationRefundStatus(refund.paymentId)
         else {
           const orderPaymentStatus = await payments.syncOrderPaymentStatus(refund.orderId)
-          await new CheckoutPointsRepository(transaction).restoreRefund(refund.orderId,refund.id)
+          if (orderPaymentStatus !== 'paid') {
+            await new RefundFulfillmentRepository(transaction).synchronize(refund.orderId, refund.id)
+          }
+          // Whole-package returns can close without per-unit cases. Restore
+          // from that closure before reversing points earned by the sale.
+          await new CheckoutPointsRepository(transaction).restoreRefund(refund.orderId, refund.id)
           await new LoyaltyAccrualRepository(transaction).reverseSucceededRefund({
             refundId: refund.id,
             paymentId: refund.paymentId,
@@ -1122,7 +1128,6 @@ export class PaymentCommandService {
           if (orderPaymentStatus !== 'paid') {
             await new ExperiencePlanActivationRepository(transaction)
               .cancelAfterFullRefund(refund.orderId,refund.paymentId)
-            await new RefundFulfillmentRepository(transaction).synchronize(refund.orderId, refund.id)
           }
         }
       }
@@ -1180,7 +1185,12 @@ export class PaymentCommandService {
         if (refund.orderId === null) await payments.syncActivityRegistrationRefundStatus(refund.paymentId)
         else {
           const orderPaymentStatus = await payments.syncOrderPaymentStatus(refund.orderId)
-          await new CheckoutPointsRepository(transaction).restoreRefund(refund.orderId,refund.id)
+          if (orderPaymentStatus !== 'paid') {
+            await new RefundFulfillmentRepository(transaction).synchronize(refund.orderId, refund.id)
+          }
+          // Whole-package returns can close without per-unit cases. Restore
+          // from that closure before reversing points earned by the sale.
+          await new CheckoutPointsRepository(transaction).restoreRefund(refund.orderId, refund.id)
           await new LoyaltyAccrualRepository(transaction).reverseSucceededRefund({
             refundId: refund.id,
             paymentId: refund.paymentId,
@@ -1197,7 +1207,6 @@ export class PaymentCommandService {
           if (orderPaymentStatus !== 'paid') {
             await new ExperiencePlanActivationRepository(transaction)
               .cancelAfterFullRefund(refund.orderId,refund.paymentId)
-            await new RefundFulfillmentRepository(transaction).synchronize(refund.orderId, refund.id)
           }
         }
       }

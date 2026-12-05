@@ -15,6 +15,8 @@ export function ChannelActivationPanel({ sessionId, staffSessionId }: { sessionI
   const identityScope=`${staffSessionId}:${sessionId}`,currentScope=useRef(identityScope);currentScope.current=identityScope
   const [customers, setCustomers] = useState<{ id: string; label: string }[]>([]), [customerId, setCustomerId] = useState('')
   const [activations, setActivations] = useState<{ id: string; claimId: string; title: string; sourceLabel: string; status: string;offer:ChannelOffer;giftOrderId:string|null;arrivalConfirmed:boolean;allowStacking?:boolean;visitDiscountCapMinor?:number|null;usedDiscountMinor?:string }[]>([])
+  const focusedClaimId = new URLSearchParams(window.location.search).get('channelClaimId')
+  const focusedClaim = activations.find(entry => entry.claimId === focusedClaimId)
   const [pending, setPending] = useState(false)
   const [selection, setSelection] = useState('auto')
   const [preview, setPreview] = useState<{ fingerprint: string; rule: ChannelRule; claims: { id: string; status: string; currentTable: boolean }[]; hasMoreClaims: boolean } | null>(null)
@@ -92,7 +94,8 @@ export function ChannelActivationPanel({ sessionId, staffSessionId }: { sessionI
     } catch (e) { if (current === generation.current) setError(e instanceof Error ? e.message : '请核对原操作') }
     finally { writing.current = false; if (current === generation.current) { setBusy(false); try { setPending(command.pending() !== null) } catch { setPending(true) } } }
   }
-  return <details className="table-service-panel"><summary>周边店合作 · 核验绑定本桌</summary>
+  return <details className="table-service-panel" open={Boolean(focusedClaim) || undefined}><summary>周边店合作 · 核验绑定本桌</summary>
+    {focusedClaim && <p role="status">原券 {focusedClaim.title} · 券尾号 {focusedClaim.claimId.slice(-8)}</p>}
     <p>新版推广图请输入图上的优惠号码；官方小程序码由顾客用微信识别。先确认顾客已入座当前桌。已有券自动复用；同一批客人换桌、拆单不增加可用次数。</p>
     <button type="button" disabled={busy} onClick={() => void refreshBindings()}>刷新本桌绑定记录</button>
     <p>多人操作或拆桌后请刷新核对；仅更新当前记录，不会重新领券或清除待恢复的原请求。</p>

@@ -3,6 +3,9 @@
 <view class="page order-page" style="height: calc(100vh - {{customTabBarHeight || 50}}px)">
   <scroll-view scroll-y enhanced show-scrollbar="{{false}}" scroll-into-view="{{menuScrollTarget}}" class="order-scroll">
     <view class="order-scroll__content">
+  <view wx:if="{{loading || connectionState === 'waiting' || connectionState === 'transferred' || connectionState === 'upgrade_required'}}" class="order-language-loading">
+    <language-picker compact="{{true}}" />
+  </view>
   <view wx:if="{{connectionState === 'active' && assistedPointsProposal}}">
     <text wx:for="{{assistedPointsProposal.lines}}" wx:key="productId">{{i.menuName(item.name, item.productId || item.id, uiProducts[item.productId || item.id], uiNames[item.name], uiLabels[item.name])}} × {{item.quantity}} {{item.note}}</text>
     <text>{{i.label(uiLabels['菜款 ¥'], '菜款 ¥')}}{{assistedPointsProposal.subtotal_minor / 100}}{{i.label(uiLabels['，使用'], '，使用')}} {{assistedPointsProposal.points}} {{i.label(uiLabels['积分'], '积分')}}</text>
@@ -60,6 +63,7 @@
     <view wx:else class="browse-intro browse-intro--compact">
       <view class="browse-intro__copy"><text class="scan-strip-title">{{i.label(uiLabels['今晚菜单'], '今晚菜单')}}</text><text class="scan-strip-copy">{{i.label(uiLabels['可先浏览，扫码后下单'], '可先浏览，扫码后下单')}}</text></view>
       <button class="primary-button gate-button" bindtap="scanTable">{{i.label(uiLabels['到店扫码点单'], '到店扫码点单')}}</button>
+      <language-picker compact="{{true}}" />
     </view>
     <view wx:if="{{error}}" class="error-banner gate-error">
       <text>{{i.label(uiLabels[error], error)}}</text>
@@ -136,6 +140,7 @@
         </block>
         <button wx:elif="{{performanceError}}" class="show-brief--retry" bindtap="retryPerformance">{{i.label(uiLabels['排期读取失败 · 重试 ›'], '排期读取失败 · 重试 ›')}}</button>
         <text wx:else class="tonight-live__note">{{i.label(uiLabels[performance ? performance.state : '正在读取排期…'], performance ? performance.state : '正在读取排期…')}}</text>
+        <view class="order-language-live"><language-picker compact="{{true}}" /></view>
       </view>
       <view wx:if="{{lineupExpanded && performance.hasMultipleShows}}" class="tonight-lineup">
         <view wx:for="{{performance.lineup}}" wx:key="id"><text>{{i.menuName(item.name, item.productId || item.id, uiProducts[item.productId || item.id], uiNames[item.name], uiLabels[item.name])}}</text><text>{{item.time}}</text></view>

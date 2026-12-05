@@ -549,7 +549,12 @@
 .staff-reservation-ranges { display: flex; flex-wrap: wrap; gap: 7px; }
 .staff-reservation-ranges button { min-height: 44px; padding: 0 11px; border: 1px solid var(--staff-line); border-radius: 999px; color: var(--staff-muted); background: #fff; font-weight: 700; }
 .staff-reservation-ranges button.is-active { border-color: var(--staff-green); color: #fff; background: var(--staff-green); box-shadow: 0 5px 12px rgba(19, 115, 75, .16); }
-.staff-reservation-history-range { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 8px; padding: 9px 10px; border: 1px solid var(--staff-line); border-radius: 8px; background: #fbfcfa; }
+.staff-reservation-search { display: flex; align-items: center; gap: 8px; padding-inline: 10px; min-width: 0; color: var(--staff-muted); background: #fff; border: 1px solid var(--staff-line); border-radius: 9px; }
+.staff-reservation-search svg { flex: none; }
+.staff-reservation-search input { min-width: 0; width: 100%; min-height: 44px; padding: 0; background: transparent; color: var(--staff-ink); border: 0; font: inherit; font-size: 16px; }
+.staff-reservation-search:focus-within { outline: 2px solid var(--staff-green); outline-offset: 2px; }
+.staff-reservations--list .staff-reservation-empty { min-height: 44px; justify-content: flex-start; padding: 7px 10px; grid-column: 1 / -1; }
+.staff-reservation-history-range { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; min-width: 0; margin: 0; gap: 8px; padding: 9px 10px; border: 1px solid var(--staff-line); border-radius: 8px; background: #fbfcfa; }
 .staff-reservation-history-range label { display: grid; gap: 4px; color: var(--staff-muted); font-size: 12px; }
 .staff-reservation-history-range input { min-height: 44px; box-sizing: border-box; border: 1px solid var(--staff-line); border-radius: 6px; padding: 0 8px; color: var(--staff-ink); background: #fff; }
 .staff-reservation-history-range button { min-height: 44px; padding: 0 12px; border-radius: 6px; color: #fff; background: var(--staff-green); border-color: var(--staff-green); font-weight: 700; }
@@ -688,7 +693,7 @@
   .staff-table-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
   .staff-action-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .staff-reservations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .staff-reservations > header, .staff-reservation-message, .staff-reservation-ranges, .staff-reservation-history-range { grid-column: 1 / -1; }
+  .staff-reservations > header, .staff-reservation-message, .staff-reservation-ranges, .staff-reservation-history-range, .staff-reservation-search { grid-column: 1 / -1; }
 }
 
 @media (max-width: 480px) {
@@ -739,6 +744,9 @@
 
 .staff-fulfillment-field { display: grid; gap: 5px; min-width: 0; }
 .staff-fulfillment-field input { min-width: 44px; min-height: 44px; max-width: 100%; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--staff-line); border-radius: 6px; font: inherit; }
+.staff-pickup-device-note { padding-inline: 10px; border: 1px solid #e5d6a9; border-radius: 8px; background: #fff9e9; color: #655321; font-size: 13px; }
+.staff-pickup-device-note summary { align-content: center; min-height: 44px; cursor: pointer; }
+.staff-pickup-device-note p { margin: 0 0 10px; line-height: 1.5; }
 
 .staff-fulfillment-history { min-width: 0; display: grid; gap: 12px; }
 .staff-fulfillment-history form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 10px; align-items: end; }
@@ -780,7 +788,8 @@
 .staff-table-read-sheet article { padding-block: .6rem; border-bottom: 1px solid #ddd; overflow-wrap: anywhere; }
 .staff-table-read-sheet section > button, .staff-table-read-sheet article > button { min-height: 44px; }
 
-.staff-ticket-inbox a { display: inline-flex; align-items: center; min-height: 44px; }
+.staff-ticket-inbox { padding-inline: 10px; border: 1px solid var(--staff-line); border-radius: 10px; background: #faf7ef; }
+.staff-ticket-inbox a { display: inline-flex; align-items: center; min-height: 44px; color: var(--staff-green-deep); font-weight: 650; }
 
 .staff-ticket-cash { width: min(28rem, calc(100% - 2rem)); max-height: 85dvh; box-sizing: border-box; overflow-y: auto; border: 1px solid #c8cec7; border-radius: 12px; padding: 16px; color: #22342c; background: white; }
 .staff-ticket-cash::backdrop { background: rgba(18, 29, 23, .55); }

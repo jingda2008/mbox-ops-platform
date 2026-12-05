@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { NormalizedApiClient } from '../normalized-api'
 import { PRINT_TICKET_LABELS, type PrintTicketPolicy } from '../shared/print-ticket-policy'
+import './print-source-recovery-panel.css'
 
 export function PrintTicketPolicyPanel({api}:{api:NormalizedApiClient}) {
   const [rows,setRows]=useState<PrintTicketPolicy[]>([]),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)

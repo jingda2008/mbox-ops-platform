@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 
 for (const width of [320, 390, 1280]) test(`printer recovery is isolated and readable at ${width}px`, async ({ page }, testInfo) => {
-  const fixture = JSON.parse(await readFile('artifacts/normalized-browser/fixture.json', 'utf8'))
+  const fixture = JSON.parse(await readFile(process.env.NORMALIZED_E2E_FIXTURE_FILE ?? 'artifacts/normalized-browser/fixture.json', 'utf8'))
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   await page.setViewportSize({ width, height: 800 })

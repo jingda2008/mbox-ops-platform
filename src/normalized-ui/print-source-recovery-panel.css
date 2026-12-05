@@ -1,7 +1,9 @@
 .print-source-recovery { min-width: 0; display: grid; gap: 12px; }
 .print-source-recovery > h2 { margin: 0; font-size: 20px; line-height: 1.4; }
 .print-source-recovery p { margin: 0; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
-.print-source-recovery > button, .print-source-recovery article button {
+.print-source-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.print-source-heading h2 { margin: 0; }
+.print-source-heading button, .print-source-recovery article button {
   box-sizing: border-box; min-height: 44px; max-width: 100%; padding: 9px 14px;
   border: 1px solid #517962; border-radius: 10px; background: #f6faf6;
   color: #244d39; font: inherit; font-size: 14px; font-weight: 650;

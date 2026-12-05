@@ -319,7 +319,7 @@ export function AnnualBenefitManagementPanel({ api, auth, viewMode='all' }: { ap
     return <p className="staff-module-empty">负责桌台暂无礼遇及点心核销记录</p>
   }
   if (!notice && viewMode === 'exceptions' && fulfillmentExceptions?.length === 0) {
-    return <p className="staff-module-empty">暂无待处理的礼遇出品异常</p>
+    return <p className="staff-module-empty">礼遇暂无出品异常</p>
   }
   return <section className="staff-module-summary annual-benefit-panel"><div>
     <strong>年度会员礼遇</strong><small>生日、节日、优先排座和落座小食使用同一版规则；预览不占库存，员工队列覆盖必须留原因。</small>

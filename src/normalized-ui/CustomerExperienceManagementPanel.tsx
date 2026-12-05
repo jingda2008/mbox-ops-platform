@@ -220,13 +220,15 @@ export function CustomerExperienceManagementPanel({ api, auth, dashboard, mode =
     <AnnualBenefitManagementPanel viewMode="fulfillment" api={api} auth={auth} />
   </div>
   if (mode === 'member-exceptions') return <div className="staff-module-body customer-experience-management">
-    <p className="member-page-context">处理过期、缺货、结果未知和已制作后的补偿；已完成或已取消的记录不能直接恢复使用。</p>
-    <LoyaltyTierAndRedemptionPanel viewMode="exceptions" api={api} auth={auth} />
-    <AnnualBenefitManagementPanel viewMode="exceptions" api={api} auth={auth} />
+    <div className="member-exception-queues" aria-label="兑换与礼遇异常">
+      <LoyaltyTierAndRedemptionPanel viewMode="exceptions" api={api} auth={auth} />
+      <AnnualBenefitManagementPanel viewMode="exceptions" api={api} auth={auth} />
+    </div>
     <LoyaltyPolicyPanel key={`${auth.employee.id}:${auth.session.id}`} viewMode="exceptions" api={api} auth={auth} />
     <ManualPointsPanel api={api} auth={auth} />
     <LoyaltyRefundReviewPanel api={api} auth={auth} />
     <OrderFinancialRecoveryPanel api={api} auth={auth} />
+    <details className="staff-control-notes"><summary>异常处理说明</summary><p className="member-page-context">处理过期、缺货、结果未知和已制作后的补偿；已完成或已取消的记录不能直接恢复使用。</p></details>
   </div>
   if (mode === 'member-overview') return <div className="staff-module-body customer-experience-management">
     <p className="member-page-context">只读查看当前已发布的积分、成长值、等级与等级权益规则；本入口不能起草、审批或发布。</p>
@@ -869,7 +871,7 @@ function LoyaltyTierAndRedemptionPanel({ api, auth, viewMode='all' }: { api: Nor
   }
 
   if ((viewMode === 'fulfillment' || viewMode === 'exceptions') && pending?.length === 0 && !notice) {
-    return <p className="staff-module-empty">{viewMode === 'exceptions' ? '暂无待处理的兑换异常' : '暂无待交付兑换'}</p>
+    return <p className="staff-module-empty">{viewMode === 'exceptions' ? '兑换暂无异常' : '暂无待交付兑换'}</p>
   }
 
   return <section className="staff-module-summary loyalty-policy-panel"><div>

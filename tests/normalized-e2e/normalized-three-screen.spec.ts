@@ -86,6 +86,7 @@ test('正式三屏20桌80份：制作、共同取走、撤回、手机自动同�
   try{
     const [bar,kitchen,pickup,phone]=await Promise.all([open('lengyanzhi','bar'),open('shenliangliang','kitchen'),open('wuya'),open('tom',undefined,true)])
     await pickup.getByRole('button',{name:'吧台取餐屏',exact:true}).click()
+    await pickup.getByRole('button',{name:'设置本机',exact:true}).click()
     await expect(pickup.getByRole('button',{name:'设为取餐屏',exact:true})).toBeEnabled()
     await pickup.getByRole('button',{name:'设为取餐屏',exact:true}).click()
     await expect(pickup.getByRole('button',{name:'切换工作账号',exact:true})).toBeVisible()

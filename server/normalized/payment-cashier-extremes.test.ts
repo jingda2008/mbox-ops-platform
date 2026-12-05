@@ -428,6 +428,42 @@ integration('normalized cashier payment and refund extreme scenarios', () => {
     })).rejects.toThrow(/Idempotency key conflicts/)
   })
 
+  it('requires a fresh balance confirmation before a second same-amount cash receipt', async () => {
+    const fixture = await createOrder(pool, [8800])
+    const collect = (employeeId: string, expectedOutstandingMinor: number, amountMinor: number) => ({
+      ...metadata(`manual-table-${randomUUID()}`, actor(employeeId)),
+      orderId: fixture.orderId,
+      orderIds: [fixture.orderId],
+      publicId: `manual-${randomUUID()}`,
+      provider: 'cash' as const,
+      method: 'cash' as const,
+      evidence: { receiptReference: randomReference('cash'), collectedByEmployeeId: employeeId },
+      amountMinor,
+      expectedOutstandingMinor,
+      occurredAt: '2026-08-12T12:00:00.000Z',
+    })
+    const first = collect(cashierId, 8800, 123)
+    const stale = collect(approverId, 8800, 123)
+    const cashLedger = async () => (await pool.query(`
+      SELECT COUNT(*)::int AS entries, COALESCE(SUM(entry.amount_minor), 0)::int AS amount
+      FROM mbox.reconciliation_entries entry
+      JOIN mbox.payments payment ON (payment.tenant_id, payment.store_id, payment.id) = (entry.tenant_id, entry.store_id, entry.payment_id)
+      JOIN mbox.order_payment_allocations allocation ON (allocation.tenant_id, allocation.store_id, allocation.batch_id) = (payment.tenant_id, payment.store_id, payment.order_batch_id)
+      WHERE allocation.order_id = $1 AND entry.entry_type = 'payment'`, [fixture.orderId])).rows[0]
+    await service.recordManual(first)
+    await expect(service.recordManual(stale)).rejects.toThrow('本桌待收金额已变化')
+    expect(await cashLedger()).toEqual({ entries: 1, amount: 123 })
+    await service.recordManual(collect(approverId, 8677, 123))
+    expect((await service.recordManual(first)).replayed).toBe(true)
+    const full = await Promise.allSettled([
+      service.recordManual(collect(cashierId, 8554, 8554)),
+      service.recordManual(collect(approverId, 8554, 8554)),
+    ])
+    expect(full.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    expect(await cashLedger()).toEqual({ entries: 3, amount: 8800 })
+    expect(await financialSnapshot(pool, fixture.orderId)).toMatchObject({ payment_status: 'paid' })
+  })
+
   it('reuses concurrent equivalent attempts and blocks new collection after confirmed full payment', async () => {
     const fixture = await createOrder(pool, [8800])
     const [first, second] = await Promise.all([initiateOnlinePayment(service, fixture.orderId), initiateOnlinePayment(service, fixture.orderId)])

@@ -21,12 +21,12 @@ export function PrintIncidentPanelView(props: ViewProps) {
   const permission = incidentPermissions(props.permissions)
   if (!permission.view) return null
   const active = props.rows.filter(row => row.status !== 'resolved')
-  return <section className="staff-song-requests print-incident-panel" aria-label="打印故障处理">
-    <header className="print-incident-heading"><h2>打印故障处理</h2><small>{props.fresh ? (active.length ? `${active.length} 项未解决` : '暂无故障') : '待核对'}</small>
+  return <section className={`staff-song-requests print-incident-panel${props.fresh && active.length === 0 && !props.pending ? ' is-quiet' : ''}`} aria-label="打印故障处理">
+    <header className="print-incident-heading"><h2>打印故障处理</h2><small>{props.fresh ? (active.length ? `${active.length} 项未解决` : '暂无待核验记录') : '待核对'}</small>
       <button type="button" aria-label="刷新故障" disabled={props.busy} onClick={props.onRefresh}>刷新</button></header>
     {(props.rows.length > 0 || props.pending) && <>
-    <p className="staff-module-footnote">Windows 已接收不代表实际出纸。结果不明时禁止自动补打，请先核对实体纸票；这里的确认不会触发打印。</p>
     <details className="print-verification-help"><summary>现场核验与补打说明</summary>
+    <p className="staff-module-footnote">Windows 已接收不代表实际出纸。结果不明时禁止自动补打，请先核对实体纸票；这里的确认不会触发打印。</p>
     <p className="staff-module-footnote">本页打开时定时刷新，最多显示100项未解决故障。微信、短信等外发通知尚未接通；关闭页面后不能保证及时收到提醒。</p>
     </details>
     </>}

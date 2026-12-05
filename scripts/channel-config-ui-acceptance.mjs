@@ -16,8 +16,21 @@ const server=await createServer({configFile:false,root:resolve(import.meta.dirna
 let browser;const results=[]
 try{
  await server.listen();browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1400,height:1200}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__channel-config`);await page.getByText('川菜餐厅 · 店长甲（已绑定）',{exact:true}).waitFor({state:'attached'});
+ await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__channel-config`);await page.getByLabel('当前推荐店长').locator(`option[value="${ids.promoter}"]`).waitFor({state:'attached'});
  const check=async(name,fn)=>{console.log('Checking: '+name);try{await fn();results.push({name,passed:true})}catch(e){results.push({name,passed:false,error:e.message});console.error(name+': '+e.message)}}
+ await check('active bound claim links to its original table session',async()=>{
+  const tableSessionId='9aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  await page.evaluate(({claimId,tableSessionId})=>{
+   Object.assign(window.directory.claims.find(claim=>claim.id===claimId),{status:'active',tableSessionId,tableCode:'W1'})
+  },{claimId:ids.claim,tableSessionId})
+  await page.getByRole('button',{name:'刷新周边店合作记录',exact:true}).click()
+  const link=page.getByRole('link',{name:/W1 · 原券/})
+  await link.waitFor()
+  const destination=new URL(await link.getAttribute('href'),page.url())
+  assert.equal(destination.pathname,'/staff/live')
+  assert.equal(destination.searchParams.get('tableSessionId'),tableSessionId)
+  assert.equal(destination.searchParams.get('channelClaimId'),ids.claim)
+ })
  const section=summary=>page.locator('details').filter({has:page.locator(':scope > summary').filter({hasText:summary})});
  const fill=async(form,values)=>{for(const[name,value]of Object.entries(values))await form.locator(`[name="${name}"]`).fill(String(value))}
  const submit=async(form)=>{await form.evaluate(el=>{if(el.tagName==='DETAILS')el.open=true});const n=await page.evaluate(()=>window.calls.length);await form.locator('button').last().click();if(await page.getByRole('button',{name:'确认生成待审批批次',exact:true}).isVisible())await page.getByRole('button',{name:'确认生成待审批批次',exact:true}).click();await page.waitForFunction(n=>window.calls.length>n,n,{timeout:2000});await page.waitForFunction(()=>!Array.from(document.querySelectorAll('fieldset')).some(x=>x.disabled));await form.evaluate(el=>{if(el.tagName==='DETAILS')el.open=true});return page.evaluate(()=>window.calls.at(-1))}

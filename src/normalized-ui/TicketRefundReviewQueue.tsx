@@ -14,6 +14,8 @@ interface Props {
 }
 export function TicketRefundReviewQueue({api,employeeId,actions,busy,onOpenTicket,onMutation}:Props){
   const [rows,setRows]=useState<Review[]>([]),[failed,setFailed]=useState(false)
+  const [page,setPage]=useState(0),[hasMore,setHasMore]=useState(false)
+  const [draft,setDraft]=useState(''),[search,setSearch]=useState(''),[queueMounted,setQueueMounted]=useState(false)
   const [selected,setSelected]=useState(''),[reason,setReason]=useState(''),[refresh,setRefresh]=useState(0)
   useEffect(()=>{
     let active=true,running=false
@@ -21,15 +23,17 @@ export function TicketRefundReviewQueue({api,employeeId,actions,busy,onOpenTicke
       if(running)return
       running=true
       try{
-        const {data}=await api.getEndpoint<{data:Review[]}>('/api/staff/activity-operations/ticket-refund-reviews')
+        const query = new URLSearchParams({ ...(page ? { page: String(page) } : {}), ...(search ? { search } : {}) })
+        const path = '/api/staff/activity-operations/ticket-refund-reviews'
+        const {data,hasMore:more}=await api.getEndpoint<{data:Review[];hasMore?:boolean}>(query.size ? `${path}?${query}` : path)
         if(!Array.isArray(data))throw Error()
-        if(active){setRows(data);setFailed(false)}
+        if(active){setRows(data);setHasMore(more===true);setFailed(false);if(data.length)setQueueMounted(true)}
       }catch{if(active){setRows([]);setFailed(true)}}finally{running=false}
     }
     void read()
     const timer=window.setInterval(()=>void read(),10000)
     return ()=>{active=false;window.clearInterval(timer)}
-  },[api,employeeId,refresh])
+  },[api,employeeId,refresh,page,search])
   async function decide(row:Review,action:'approve'|'reject'){
     if(busy||row.refundId!==selected||reason.trim().length<2||refundReviewBlockReason(actions,row,employeeId))return
     const success=await onMutation('refund-'+action+'-'+row.refundId,'/api/refunds/'+row.refundId+'/'+action,{reason:reason.trim()},
@@ -38,8 +42,14 @@ export function TicketRefundReviewQueue({api,employeeId,actions,busy,onOpenTicke
     setRefresh(n=>n+1)
   }
   if(failed)return <p role="status">门票退款复核待办读取失败，正在重试。</p>
-  if(!rows.length)return null
-  return <section aria-label="门票退款待复核"><h3>门票退款待复核</h3>{rows.map(row=>{
+  if(!rows.length&&!queueMounted)return null
+  const goTo=(next:number)=>{setSelected('');setReason('');setRows([]);setPage(next)}
+  return <section aria-label="门票退款待复核"><h3>门票退款待复核</h3>
+    <form role="search" onSubmit={event=>{event.preventDefault();goTo(0);setSearch(draft.trim());setRefresh(n=>n+1)}}>
+      <label>原票号<input value={draft} maxLength={160} onChange={event=>setDraft(event.target.value)} /></label>
+      <button type="submit" disabled={busy}>查找待复核原票</button>
+    </form>
+    {rows.map(row=>{
     const block=refundReviewBlockReason(actions,row,employeeId)
     return <div key={row.refundId} className="cashier-refund-form">
       <button disabled={busy} aria-expanded={selected===row.refundId} onClick={()=>{setSelected(row.refundId===selected?'':row.refundId);setReason('')}}>
@@ -51,5 +61,9 @@ export function TicketRefundReviewQueue({api,employeeId,actions,busy,onOpenTicke
           <button disabled={busy||reason.trim().length<2} onClick={()=>void decide(row,'reject')}>复核驳回</button></>}
       </>}
     </div>
-  })}</section>
+  })}
+    {rows.length===0&&<p role="status">当前范围暂无待复核门票</p>}
+    {(page>0||hasMore)&&<nav aria-label="门票退款复核分页"><button type="button" disabled={busy||page===0} onClick={()=>goTo(page-1)}>上一页</button>
+      <span>第 {page+1} 页</span><button type="button" disabled={busy||!hasMore} onClick={()=>goTo(page+1)}>下一页</button></nav>}
+  </section>
 }

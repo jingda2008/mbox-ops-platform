@@ -37,3 +37,5 @@
   .pickup-detail h2{font-size:20px}
   .pickup-detail-actions{padding:6px 8px}
 }
+
+.pickup-setup.pickup-setup-brief { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 12px; min-height: 48px; }

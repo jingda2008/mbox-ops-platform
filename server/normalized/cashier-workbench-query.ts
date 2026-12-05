@@ -83,6 +83,7 @@ interface OrderRow extends Record<string, unknown> {
 }
 
 interface ItemRow extends Record<string, unknown> {
+  refund_components?:CashierWorkbenchItem['refundComponents']
   product_id?: string
   unit_states?: NonNullable<CashierWorkbenchItem['ticketPortions']>['states']
   ticket_item_minor?: string | number | null
@@ -271,7 +272,7 @@ const STORE_WIDE_WORKBENCH_CAPABILITIES = [
 ] as const
 
 export class PostgresCashierWorkbenchQuery {
-  constructor(private readonly transactions: ScopedPostgresTransactionRunner) {}
+  constructor(private readonly transactions: Pick<ScopedPostgresTransactionRunner,'run'>) {}
 
   get(input: Readonly<CashierWorkbenchQueryInput>): Promise<CashierWorkbenchView> {
     validateInput(input)
@@ -310,6 +311,7 @@ export class PostgresCashierWorkbenchQuery {
             AND ($16::date IS NULL OR orders.business_date <= $16::date)
             AND ($4::text = '' OR CASE WHEN table_filter.id IS NOT NULL THEN table_row.id=table_filter.id
             ELSE orders.public_id ILIKE '%' || $4 || '%'
+            OR orders.table_session_id::text=$4
             OR table_row.code ILIKE '%' || $4 || '%'
             OR area.name ILIKE '%' || $4 || '%'
             OR ($10::bigint IS NOT NULL AND orders.total_amount_minor=$10::bigint)
@@ -907,6 +909,22 @@ export class PostgresCashierWorkbenchQuery {
 
       const points=await readCheckoutPoints(transaction,orderIds)
       for(const row of orderResult.rows)if(points.has(row.id))row.points=points.get(row.id)
+      const quantityRefundOrderIds = input.capabilities.includes('refund.request') ? orderResult.rows
+        .filter(order=>order.points?.state==='consumed'&&(order.table_session_status==='open'||order.table_session_status==='closing'))
+        .map(order=>order.id) : []
+      if(quantityRefundOrderIds.length){
+        const components = await transaction.query<{parent_id:string;components:CashierWorkbenchItem['refundComponents']}>(`
+          SELECT child.parent_order_item_id AS parent_id,
+            jsonb_agg(jsonb_build_object('id',child.id,'name',coalesce(nullif(child.product_snapshot->>'name',''),catalog.name),
+              'quantity',child.quantity,'status',child.status) ORDER BY child.created_at,child.id) AS components
+          FROM mbox.order_items child JOIN mbox.products catalog
+            ON (catalog.tenant_id,catalog.store_id,catalog.id)=(child.tenant_id,child.store_id,child.product_id)
+          WHERE child.tenant_id=$1 AND child.store_id=$2 AND child.order_id=ANY($3::uuid[])
+            AND child.parent_order_item_id IS NOT NULL
+          GROUP BY child.parent_order_item_id`,[input.scope.tenantId,input.scope.storeId,quantityRefundOrderIds])
+        const byParent = new Map(components.rows.map(row=>[row.parent_id,row.components]))
+        for(const row of itemResult.rows)row.refund_components=byParent.get(row.id)
+      }
       return withTableMoney(assembleView(
         input,
         normalizedQuery,
@@ -1178,6 +1196,7 @@ function actions(capabilities: readonly string[]) {
 
 function mapItem(row: ItemRow): CashierWorkbenchItem {
   return {
+    ...(row.refund_components?.length ? {refundComponents:row.refund_components} : {}),
     id: row.id,
     productName: row.product_name,
     quantity: row.quantity,

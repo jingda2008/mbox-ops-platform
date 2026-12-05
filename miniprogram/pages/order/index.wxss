@@ -2065,14 +2065,44 @@
 .table-heading .table-strip__service-link { color: #e2e3cb; font-size: 19rpx; }
 .table-tools-toggle { min-width: 44px; font-size: 24rpx; }
 .table-tools-toggle::after, .lineup-toggle::after { border: 0; }
-.tonight-live { display: flex; flex-wrap: wrap; align-items: center; gap: 4rpx 16rpx; padding: 0 18rpx; min-height: 44px; }
-.tonight-live__heading, .tonight-live__bill { display: flex; min-width: 0; flex-direction: column; gap: 3rpx; }
-.tonight-live__heading { color: #55472c; font-size: 24rpx; font-weight: 650; }
-.tonight-live__state { color: #356047; font-size: 21rpx; }
-.tonight-live__bill { flex: 1; color: #233c2d; font-size: 28rpx; font-weight: 650; overflow-wrap: anywhere; }
-.tonight-live__bill text:last-child, .tonight-live__note { color: #5b665b; font-size: 23rpx; font-weight: 400; }
-.order-language-live { margin-left: auto; }
-.tonight-live .lineup-toggle, .tonight-live .show-brief--retry { display: flex; width: auto; min-height: 44px; margin: 0; padding: 4rpx 8rpx; align-items: center; background: transparent; color: #36583e; font-size: 23rpx; line-height: 1.4; border: 0; }
+.tonight-live { display: flex; align-items: center; gap: 6px; padding: 0 18rpx; min-height: 44px; }
+.tonight-live .lineup-toggle, .tonight-live .show-brief--retry {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #31513c;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+}
+.tonight-live__note { flex: 1; min-width: 0; color: #5b665b; font-size: 13px; }
+.tonight-live__note--toggle { flex: 0 1 auto; }
+.tonight-live__time, .tonight-live__date { flex: none; color: #5e604e; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tonight-live__performer { min-width: 0; overflow: hidden; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.tonight-live__chevron {
+  flex: none;
+  align-self: center;
+  width: 5px;
+  height: 5px;
+  margin: -3px 4px 0 1px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.tonight-live__chevron.is-expanded { margin-top: 3px; transform: rotate(225deg); }
+.order-language-live { flex: none; margin-left: auto; }
 .tonight-lineup { margin: 0 18rpx 10rpx; border-top: 1rpx solid #d8dbcd; }
 .tonight-lineup > view { display: flex; align-items: baseline; justify-content: space-between; gap: 14rpx; padding: 12rpx 0; font-size: 24rpx; color: #344c3b; }
-.tonight-lineup text:last-child { flex: none; }
+.tonight-lineup text:last-child { flex: none; max-width: 44%; text-align: right; }
+.page .quick-service button,
+.page .quick-service__surface { white-space: normal; min-width: 0; }
+.quick-service__surface text:last-child { min-width: 0; overflow-wrap: anywhere; }
+.tonight-lineup text:first-child { min-width: 0; overflow-wrap: anywhere; }

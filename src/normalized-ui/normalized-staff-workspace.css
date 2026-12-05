@@ -945,5 +945,6 @@
 .staff-member-more[aria-expanded=true] svg { transform: rotate(180deg); }
 @media (max-width: 600px) {
   .staff-member-workspace { gap: 2px; padding-inline: 3px; }
-  .staff-member-workspace > button { flex: 1 1 min-content; min-width: 0; }
+  .staff-member-workspace > button,
+  .staff-member-workspace > button.staff-member-more { flex: 1 0 auto; white-space: nowrap; padding-inline: 6px; }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 /** Deep links point at the original authoritative record, never a copied action form. */
-export function StaffObjectFocus({ route }: { route: string }) {
+export function StaffObjectFocus({ route, showMissing = true }: { route: string; showMissing?: boolean }) {
   const [missing, setMissing] = useState(false)
   useEffect(() => {
     setMissing(false)
@@ -23,8 +23,8 @@ export function StaffObjectFocus({ route }: { route: string }) {
     const observer = new MutationObserver(focus)
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] })
     focus()
-    const timer = window.setTimeout(() => { if (!found) setMissing(true) }, 8_000)
+    const timer = window.setTimeout(() => { if (showMissing && !found) setMissing(true) }, 8_000)
     return () => { observer.disconnect(); window.clearTimeout(timer) }
-  }, [route])
+  }, [route, showMissing])
   return missing ? <p className="normalized-route-notice" role="status">这项记录尚未读到，可能已由同事处理或不在当前查询范围。请刷新原业务核对后继续。</p> : null
 }

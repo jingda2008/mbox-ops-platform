@@ -81,6 +81,11 @@ function ItemAfterSalesPanelContent({itemId,employeeId,onClose,onChanged,initial
     {pending&&<p>上次处理结果待确认。<button disabled={busy} onClick={()=>void run(()=>api.recover(itemId))}>恢复上次商品处理</button></p>}
     {!data?<p>正在读取原订单…</p>:<>
       <p>原订单 {data.item.quantity} 份 · {data.item.includedInBundle?'计费包含在原套餐内，不另收费':<>单价 ¥{money(data.item.unitPriceMinor)} · 原成交 ¥{money(data.item.originalAmountMinor)}</>}</p>
+      {data.orderPoints?.state==='consumed'&&<div className="item-after-sales-points" aria-label="原单积分">
+        原单抵扣 <strong>{data.orderPoints.used} 积分</strong>
+        {data.orderPoints.restored>0&&<> · 已返 <strong>{data.orderPoints.credited} 积分</strong>
+          {data.orderPoints.restored>data.orderPoints.credited&&`（${data.orderPoints.restored-data.orderPoints.credited} 积分原批次已过期）`}</>}
+      </div>}
       <label>处理原因<select value={reason} disabled={locked} onChange={event=>setReason(event.target.value)}>
         <option>客人临时不要了</option><option>重复点单</option><option>商品售罄无法提供</option><option>出品问题协商处理</option><option>客人确认继续保留商品</option><option>实物已收回并核对</option>
       </select></label>
@@ -144,8 +149,10 @@ function ItemAfterSalesPanelContent({itemId,employeeId,onClose,onChanged,initial
           {current.revisedByCaseId&&<p>新申请已接续处理。{current.heldQuantity>0?`另有 ${current.heldQuantity} 份仍暂停，确认客人保留后可继续原商品。`:'本记录不再接受审核，也未自动恢复商品。'}</p>}
           <p>{current.reason} · {current.closedByOrderCancellationId?'已随原整单取消，不另计算单品退款':<>{current.pricing?'本次退款':'原成交金额'} {current.amountMinor===null?'待核对':`¥${money(current.amountMinor)}`}</>}</p>
           {current.pricing&&<p>{current.pricing.policy==='broken_bundle'?'套餐已按保留商品的下单时单点原价重算':'按实际可退余额处理'}；本次退款 ¥{money(current.pricing.refundAmountMinor)}，处理后订单应收 ¥{money(current.pricing.effectiveAmountMinor)}。退回金额不超过实际付款扣除已退和处理中退款的余额；不自动收取补款。</p>}
-          {current.pointsReturn&&<p>积分结算：本次所选商品原抵扣 ¥{money(current.pointsReturn.approvalAmountMinor)}。须独立审核，并完成对应商品停止后按原批次和有效期返还积分；涉及现金的退款仍按原收款处理。已过期积分不延长有效期。</p>}
-          <p>实物：暂停 {current.heldQuantity} · 已停止 {current.stoppedQuantity} 份；资金：{current.status==='rejected'?(current.kind==='unpaid_stop'?'停止未获同意，未免收':'退款已拒绝，未退钱'):current.status==='withdrawn'?(current.kind==='unpaid_stop'?'申请已撤回，未免收':'申请已撤回，未退钱'):current.moneyComplete?(current.pointsReturn?'现金应收为0；积分按已审核并停止的份数返还':current.kind==='unpaid_stop'?'已免收所选原款，无退款':'已处理完成'):current.unpaidPaymentChanged?'原付款已有新记录，待核对':current.kind==='unpaid_stop'?(current.pointsReturn?'积分已结算，待审核返还':'未付款，待停止核对'):current.awaitingCashPayout?'待确认现金实际退付':current.refundFailed?'退款失败，待处理':current.refundNeedsReview?'渠道结果待核对':'处理中 / 待审核'}。</p>
+          {current.pointsReturn&&<p>{data.item.bundle ? '套餐按保留商品重算。' :
+            `本次所选份数原抵扣约 ${Math.floor(current.pointsReturn.approvalAmountMinor/100)} 积分。`}
+            停做确认后，积分按原批次和有效期返还。{current.amountMinor!==null&&` 预计退实付款 ¥${money(current.amountMinor)}。`}</p>}
+          <p>实物：暂停 {current.heldQuantity} · 已停止 {current.stoppedQuantity} 份；资金：{current.status==='rejected'?(current.kind==='unpaid_stop'?'停止未获同意，未免收':'退款已拒绝，未退钱'):current.status==='withdrawn'?(current.kind==='unpaid_stop'?'申请已撤回，未免收':'申请已撤回，未退钱'):current.moneyComplete?(current.pointsReturn?(current.succeededMinor>0?`实付款已退 ¥${money(current.succeededMinor)}`:'本次无需退实付款'):current.kind==='unpaid_stop'?'已免收所选原款，无退款':'已处理完成'):current.unpaidPaymentChanged?'原付款已有新记录，待核对':current.kind==='unpaid_stop'?(current.pointsReturn?'积分已结算，待审核返还':'未付款，待停止核对'):current.awaitingCashPayout?'待确认现金实际退付':current.refundFailed?'退款失败，待处理':current.refundNeedsReview?'渠道结果待核对':'处理中 / 待审核'}。</p>
           {current.unconfirmedNoticeCount>0&&<section aria-label="岗位通知待确认">
             <p>还有 {current.unconfirmedNoticeCount} 条岗位通知待知悉；出纸不代表岗位已看到，必要时直接联系岗位。</p>
             {current.notices.map(item=><p key={item.id}>{item.stationCode==='kitchen'?'后厨':'吧台'}：{item.instruction} · {noticePhase(item.phase)} {new Date(item.createdAt).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit'})} · {item.printState==='attention'?'打印异常，请联系岗位':item.printState==='printed'?'打印程序已报完成，待岗位知悉':'等待打印，仍可直接联系岗位'}</p>)}
@@ -165,7 +172,9 @@ function ItemAfterSalesPanelContent({itemId,employeeId,onClose,onChanged,initial
               <input type="text" inputMode="decimal" aria-label={`${providerName(source.provider)}退回金额`} value={funding[current.caseId]?.[source.paymentId]??''} onChange={event=>setFunding(value=>({...value,[current.caseId]:{...value[current.caseId],[source.paymentId]:event.target.value}}))}/>
             </label>)}
           </fieldset>}
-          {current.canApprove&&<button disabled={locked||!fundingValid} onClick={()=>void action(current.caseId,'decision',{decision:'approved',...(current.requiresFundingChoice?{funding:shares}:{})})}>{current.pointsReturn?'批准停止并返还积分':current.kind==='unpaid_stop'?'确认停止并免收':'批准'} ¥{money(current.pointsReturn?.approvalAmountMinor??current.amountMinor!)}</button>}
+          {current.canApprove&&<button disabled={locked||!fundingValid} onClick={()=>void action(current.caseId,'decision',{decision:'approved',...(current.requiresFundingChoice?{funding:shares}:{})})}>{current.pointsReturn
+            ? `批准停做并处理退款${current.amountMinor ? ` · 实付款 ¥${money(current.amountMinor)}` : ''}`
+            : `${current.kind==='unpaid_stop'?'确认停止并免收':'批准'} ¥${money(current.amountMinor!)}`}</button>}
           {current.canReject&&<button disabled={locked} onClick={()=>void action(current.caseId,'decision',{decision:'rejected'})}>{current.kind==='unpaid_stop'?'拒绝停止':'拒绝退款'}</button>}
           {current.canWithdraw&&<button disabled={locked} onClick={()=>void action(current.caseId,'decision',{decision:'withdrawn'})}>撤回申请</button>}
           {current.canRevise&&<>

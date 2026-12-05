@@ -10,6 +10,7 @@ for(const width of [320,360])test(`manual points independent review and lost rec
   await p.getByLabel('员工账号').fill(employee);await p.getByLabel('四位 PIN').fill(fixture.employeePin);await p.getByRole('button',{name:/进入工作台/}).click()
   await expect(p.getByTestId('normalized-workspace')).toBeVisible()
   await p.goto(`${new URL(p.url()).origin}/staff/member-exceptions`)
+  await p.getByText('积分补发与人工调整',{exact:true}).click()
  }
  await page.route('**/api/staff/loyalty/reconciliation',route=>route.fulfill({status:width===320?503:200,contentType:'application/json',body:JSON.stringify(width===320?{error:{message:'隔离读取失败'}}:{data:null})}),{times:1})
  await page.setViewportSize({width,height:800});await login(page,fixture.employeeCode)
@@ -34,6 +35,7 @@ for(const width of [320,360])test(`manual points independent review and lost rec
  await page.getByRole('alertdialog').getByRole('button',{name:'确认执行'}).click()
  await expect(panel.getByRole('button',{name:'恢复原积分操作'})).toBeEnabled()
  await page.reload()
+ await page.getByText('积分补发与人工调整',{exact:true}).click()
  await panel.getByRole('button',{name:'恢复原积分操作'}).click()
  await expect(panel.getByRole('status')).toContainText('申请已保存')
  expect(keys).toHaveLength(2);expect(keys[1]).toBe(keys[0])

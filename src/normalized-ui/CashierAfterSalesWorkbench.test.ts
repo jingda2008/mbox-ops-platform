@@ -56,7 +56,16 @@ describe('CashierAfterSalesWorkbenchView', () => {
     entry.amountMinor = 4_800
     const view = workbench([entry])
     const html = render(view, auth().permissions, null)
-    expect(html).toContain('本单已收 ¥48.00')
+    expect(html).toContain('<small>已收</small><strong>¥48.00</strong>')
+    expect(html).not.toContain('class="cashier-order-detail"')
+  })
+
+  it('shows both the remainder and the actual receipt on a collapsed partially paid order', () => {
+    const entry = { ...payment('cash', []), amountMinor: 4_800 }
+    const view = workbench([entry])
+    Object.assign(view.orders[0]!, { paymentStatus: 'partially_paid', outstandingAmountMinor: 2_000, tableSessionStatus: 'open' })
+    const html = render(view, auth().permissions, null)
+    expect(html).toContain('<small>待收</small><strong>¥20.00</strong><small>已收 ¥48.00</small>')
     expect(html).not.toContain('class="cashier-order-detail"')
   })
 
@@ -171,7 +180,7 @@ describe('CashierAfterSalesWorkbenchView', () => {
       quantity: 1, succeededRefundAmountMinor: 0,
     }]
     const html = render(view)
-    expect(html).toContain('原单 ¥1314.00')
+    expect(html).toContain('<small>原单</small><strong>¥1314.00</strong>')
     expect(html).toContain('已取消 · 未收款')
     expect(html).toContain('当前可收 ¥0.00')
     expect(html).toContain('没有保留可补收欠款，因此不能发起支付或退款')

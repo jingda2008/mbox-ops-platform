@@ -141,6 +141,22 @@ export class SongRequestRepository {
     return result.rows[0] === undefined ? null : mapSongRequest(result.rows[0])
   }
 
+  async listForStaff(status: SongRequest['status'] | null, search: string, queue: 'history' | 'active' | null): Promise<SongRequest[]> {
+    const { tenantId, storeId } = this.transaction.scope
+    const result = await this.transaction.query<SongRequestRow>(`
+      SELECT ${REQUEST_COLUMNS}
+      FROM mbox.song_requests
+      WHERE tenant_id=$1::uuid AND store_id=$2::uuid
+        AND ($3::text IS NULL OR status=$3)
+        AND ($4::text='' OR position(lower($4) IN lower(song_title))>0 OR position(lower($4) IN id::text)>0)
+        AND ($5::text IS DISTINCT FROM 'history' OR status NOT IN ('requested','confirming','accepted','paid'))
+        AND ($5::text IS DISTINCT FROM 'active' OR status IN ('requested','confirming','accepted','paid'))
+      ORDER BY CASE WHEN status IN ('requested','confirming','accepted','paid') THEN 0 ELSE 1 END,created_at DESC,id DESC
+      LIMIT 500
+    `, [tenantId, storeId, status, search, queue])
+    return result.rows.map(mapSongRequest)
+  }
+
   async submit(
     input: Readonly<SubmitSongRequestInput>,
     guestActorRef?: string,

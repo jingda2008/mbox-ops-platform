@@ -67,7 +67,8 @@ button { letter-spacing: 0; transition: transform 100ms ease, opacity 100ms ease
 .eyebrow { display: block; margin-bottom: 10rpx; color: #8a8177; font-size: 23rpx; letter-spacing: 1rpx; }
 .top-band .eyebrow { color: #c8bdb0; }
 .section { margin-top: 34rpx; }
-.section-title { display: flex; margin-bottom: 18rpx; align-items: center; justify-content: space-between; }
+.section-title { display: flex; margin-bottom: 18rpx; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8rpx 12rpx; }
+.section-title > text, .section-title > button { min-width: 0; max-width: 100%; }
 .section-title text:first-child { font-size: 30rpx; font-weight: 650; letter-spacing: .5rpx; }
 .section-link { min-height: 56rpx; color: #795934; font-size: 24rpx; line-height: 56rpx; }
 .panel { padding: 28rpx; border: 1rpx solid #e6ded2; border-radius: 22rpx; background: #fffdfa; box-shadow: 0 8rpx 28rpx rgba(57, 45, 31, .045); }

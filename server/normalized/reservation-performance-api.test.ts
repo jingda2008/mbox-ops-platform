@@ -184,7 +184,7 @@ function fixture(overrides: Partial<ReservationPerformanceApiOptions> = {}) {
   }
   const performerRepository = { findById: vi.fn(async () => performer) }
   const scheduleRepository = { getDailyView: vi.fn(async () => dailyView) }
-  const songRequestRepository = { findById: vi.fn(async () => songRequest) }
+  const songRequestRepository = { findById: vi.fn(async () => songRequest), listForStaff: vi.fn(async () => [songRequest]) }
   const reservations: ReservationPerformanceApiOptions['reservations'] = {
     create: vi.fn(async () => ({ value: reservation, replayed: false })),
     confirm: vi.fn(async () => ({ value: { ...reservation, status: 'confirmed' as const }, replayed: false })),
@@ -546,7 +546,7 @@ describe('reservationPerformanceApiPlugin staff reservation permissions', () => 
     expect(scopedCall?.[0]).toContain("reservation.status IN ('pending','confirmed')")
     expect(scopedCall?.[0]).toContain("($9::date + 1)::timestamp + reservation_store.business_day_cutoff")
     expect(scopedCall?.[1]).toEqual([
-      tenantId, storeId, null, null, null, false, [employeeId], [areaId], '2026-08-11', 'current',
+      tenantId, storeId, null, null, null, false, [employeeId], [areaId], '2026-08-11', 'current', '', 0,
     ])
   })
 

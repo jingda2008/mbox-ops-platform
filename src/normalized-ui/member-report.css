@@ -44,3 +44,18 @@
 }
 .member-filter-dirty { color: #81541e; grid-column: 1 / -1; }
 .member-applied { color: #335942; background: #edf3e9; padding: 4px 9px; border-radius: 6px; overflow-wrap: anywhere; }
+
+.member-report-mobile { display: none; }
+@media (max-width: 700px) {
+  .member-report > .member-report-scroll { display: none; }
+  .member-report-mobile { display: grid; gap: 8px; }
+  .member-report-mobile article { padding: 8px 10px 2px; border: 1px solid #d6dfd4; border-radius: 10px; background: #f9fbf7; }
+  .member-report-mobile header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .member-report-mobile header div { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+  .member-report-mobile header strong { color: #254d38; }
+  .member-report-mobile header button { flex-shrink: 0; min-height: 44px; }
+  .member-report-mobile details { border-top: 1px solid #d6dfd4; margin-top: 6px; }
+  .member-report-mobile dl { margin-block: 0 10px; }
+  .member-report-mobile dl > div { padding-block: 5px; display: grid; grid-template-columns: minmax(80px,.7fr) minmax(0,1fr); gap: 6px; }
+  .member-report-mobile dd { margin: 0; overflow-wrap: anywhere; }
+}

@@ -17,15 +17,15 @@
 .payment-line__button { width: 184rpx; min-height: 72rpx; margin: 8rpx 0; padding: 0 18rpx; border: 1rpx solid #315d46; border-radius: 999rpx; background: #315d46; color: #fff; font-size: 24rpx; font-weight: 700; line-height: 70rpx; box-shadow: 0 8rpx 20rpx rgba(49, 93, 70, .16); }
 .payment-line__button::after { border: 0; }
 @media (max-width: 390px) {
-  .order-card__head { display: block; }
-  .order-card__amount { margin-top: 14rpx; text-align: left; }
+  .page.page .order-card__head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10rpx; }
+  .page.page .order-card__amount { width: 100%; max-width: 100%; min-width: 0; text-align: left; }
   .payment-line { align-items: flex-start; flex-direction: column; padding: 14rpx 0; }
   .payment-line__button { width: 100%; margin: 0; }
 }
 .order-detail-meta { display: flex; flex-direction: column; gap: 6rpx; font-size: 23rpx; line-height: 1.5; color: #686b65; overflow-wrap: anywhere; margin-bottom: 14rpx; }
 .order-item-price { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8rpx 16rpx; font-size: 24rpx; line-height: 1.5; padding-top: 6rpx; }
 .order-card__head > view:first-child, .list-row__main { min-width: 0; }
-.order-card__amount { flex-shrink: 0; max-width: 45%; overflow-wrap: anywhere; }
+.order-card__amount { flex-shrink: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
 .points-receipt { padding: 14rpx 0; border-top: 1rpx solid #e5dfd5; }
 .points-receipt view { display: flex; justify-content: space-between; margin: 5rpx 0; font-size: 26rpx; }

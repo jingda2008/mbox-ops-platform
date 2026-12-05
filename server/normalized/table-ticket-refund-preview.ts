@@ -99,7 +99,7 @@ export async function ticketDiningHandoffs(tx:ScopedTransaction){
 }
 
 // One row per original ticket. Multiple tickets can share a payment.
-export async function ticketRefundReviewQueue(tx:ScopedTransaction,employeeId:string){
+export async function ticketRefundReviewQueue(tx:ScopedTransaction,employeeId:string,options:{page?:number;search?:string;lookahead?:boolean}={}){
   return (await tx.query(`SELECT f.ticket_id AS "ticketId",k.ticket_no AS "ticketNo",r.id AS "refundId",r.amount_minor::int AS "amountMinor",r.currency,
       r.requested_by_employee_id AS "requestedByEmployeeId",k.ordinal,p.quantity,o.name,r.reason,
       (r.provider_snapshot->>'submittedAfterDiningCollection')='true' AS automatic
@@ -111,5 +111,7 @@ export async function ticketRefundReviewQueue(tx:ScopedTransaction,employeeId:st
     LEFT JOIN (${refundApprovalLimitsSql('$3::uuid')}) limit_by_currency ON limit_by_currency.currency=r.currency
     WHERE f.tenant_id=$1 AND f.store_id=$2 AND f.status='requested' AND f.refund_id IS NOT NULL AND r.status='requested'
       AND r.requested_by_employee_id IS DISTINCT FROM $3::uuid
-    ORDER BY (r.amount_minor<=coalesce(limit_by_currency.amount_minor::bigint,0)) DESC,f.created_at,f.id LIMIT 50`,[tx.scope.tenantId,tx.scope.storeId,employeeId])).rows
+      AND ($4='' OR lower(k.ticket_no)=lower($4) OR k.id::text=$4)
+    ORDER BY (r.amount_minor<=coalesce(limit_by_currency.amount_minor::bigint,0)) DESC,f.created_at,f.id LIMIT $5 OFFSET $6`,
+    [tx.scope.tenantId,tx.scope.storeId,employeeId,options.search ?? '',options.lookahead ? 51 : 50,(options.page ?? 0)*50])).rows
 }

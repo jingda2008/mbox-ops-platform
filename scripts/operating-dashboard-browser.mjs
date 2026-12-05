@@ -17,7 +17,7 @@ async function assertPrintTouchTargets(page){
  assert.ok(targets.length>0)
  for(const target of targets)assert.ok(target.width>=44&&target.height>=44,`print/recovery touch target must be at least 44px: ${JSON.stringify(target)}`)
 }
-async function run(name,fn){const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));try{await page.goto(url);await page.locator('.operating-metrics').waitFor();await fn(page);assert.deepEqual(errors,[]);assert.equal((await page.evaluate(()=>window.dashboardHarness.writes)).length,0);results.push({name,status:'passed'});console.log('PASS',name)}catch(e){results.push({name,status:'failed',message:String(e)});await page.screenshot({path:join(output,`failure-${results.length}.png`),fullPage:true});console.error('FAIL',name,e)}finally{await context.close()}}
+async function run(name,fn){const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));try{await page.goto(url);await page.locator('.operating-metrics-primary').waitFor();await fn(page);assert.deepEqual(errors,[]);assert.equal((await page.evaluate(()=>window.dashboardHarness.writes)).length,0);results.push({name,status:'passed'});console.log('PASS',name)}catch(e){results.push({name,status:'failed',message:String(e)});await page.screenshot({path:join(output,`failure-${results.length}.png`),fullPage:true});console.error('FAIL',name,e)}finally{await context.close()}}
 try{
  await run('period selection coordinates finance sales and paginated sources without limiting totals',async page=>{
   await page.getByRole('button',{name:'本月',exact:true}).click();await page.getByLabel('经营期间选择').fill('2026-09');await page.getByText('2026-09-01 至 2026-09-30 · 北京时间',{exact:false}).waitFor()
@@ -27,7 +27,8 @@ try{
  })
  await run('late previous month response cannot overwrite the selected year',async page=>{
   await page.evaluate(()=>window.dashboardHarness.render({holdMonth:true}));await page.getByRole('button',{name:'本月',exact:true}).click();await page.getByRole('button',{name:'本年',exact:true}).click();await page.getByText('2026-01-01 至 2026-10-23 · 北京时间',{exact:false}).waitFor();await page.evaluate(()=>window.dashboardHarness.release());await page.waitForTimeout(60)
-  assert.equal(await page.getByText('2026-10-01 至 2026-10-23 · 北京时间',{exact:false}).count(),0);assert.ok((await page.locator('body').innerText()).includes('¥2026.00'))
+  assert.equal(await page.getByText('2026-10-01 至 2026-10-23 · 北京时间',{exact:false}).count(),0)
+  await page.getByText('经营收入、成本与利润',{exact:true}).click();await page.getByText('¥2026.00',{exact:true}).waitFor()
  })
  await run('profit failure preserves labeled old data while independent finance and sales remain usable',async page=>{
   await page.evaluate(()=>window.dashboardHarness.render({failProfit:true}));await page.getByRole('button',{name:'刷新经营数据',exact:true}).click();await page.getByText('经营接口读取中断',{exact:false}).waitFor();assert.ok((await page.locator('body').innerText()).includes('尚未更新'));await page.getByRole('region',{name:'财务仪表盘'}).waitFor();await page.locator('.employee-sales-group summary').click();await page.getByText('茶',{exact:true}).waitFor();assert.equal(await page.getByText('数据已完整核对',{exact:false}).count(),0)
@@ -56,11 +57,12 @@ try{
  })
  await run('unknown print survives page reload and failed report refresh with its original scope body and key',async page=>{
   await page.evaluate(()=>window.dashboardHarness.render({permissions:[...window.dashboardHarness.state.permissions,'order.bill.print'],printUnknown:true}));await assertPrintTouchTargets(page);await page.getByRole('button',{name:'打印经营汇总',exact:true}).click();await page.getByText('打印结果未知',{exact:false}).waitFor();const original=await page.evaluate(()=>window.dashboardHarness.printCalls[0]);assert.ok(original.options.idempotencyKey)
-  await page.reload();await page.locator('.operating-metrics').waitFor();await page.evaluate(()=>window.dashboardHarness.render({permissions:[...window.dashboardHarness.state.permissions,'order.bill.print'],failProfit:true}));await page.getByText('经营接口读取中断',{exact:false}).waitFor();await page.getByText('已保留的原打印请求仍可核对',{exact:false}).waitFor();await assertPrintTouchTargets(page);await page.getByRole('button',{name:'核对原打印请求',exact:true}).click();await page.getByText('已生成经营汇总打印任务',{exact:false}).waitFor()
+  await page.reload();await page.locator('.operating-metrics-primary').waitFor();await page.evaluate(()=>window.dashboardHarness.render({permissions:[...window.dashboardHarness.state.permissions,'order.bill.print'],failProfit:true}));await page.getByText('经营接口读取中断',{exact:false}).waitFor();await page.getByText('已保留的原打印请求仍可核对',{exact:false}).waitFor();await assertPrintTouchTargets(page);await page.getByRole('button',{name:'核对原打印请求',exact:true}).click();await page.getByText('已生成经营汇总打印任务',{exact:false}).waitFor()
   const recovered=await page.evaluate(()=>window.dashboardHarness.printCalls);assert.equal(recovered.length,1);assert.deepEqual(recovered[0],original);await page.getByText('原打印记录',{exact:true}).click();assert.equal(await page.getByRole('button',{name:'已核对原票，准备重新生成',exact:true}).isDisabled(),true);await assertPrintTouchTargets(page)
   await page.evaluate(()=>window.dashboardHarness.render({employee:'33333333-3333-4333-8333-333333333333',failProfit:false}));await page.getByRole('button',{name:'打印经营汇总',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'核对原打印请求',exact:true}).count(),0)
  })
  await run('phone dashboard remains within viewport with legible negative and provisional values',async page=>{
+  await page.getByText('经营收入、成本与利润',{exact:true}).click()
   assert.ok((await page.locator('body').innerText()).includes('¥-60.00'));assert.ok((await page.locator('body').innerText()).includes('已知部分暂估'));assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));await page.screenshot({path:join(output,'phone-dashboard.png'),fullPage:true})
   await page.getByRole('button',{name:'本月',exact:true}).click();await page.locator('.operating-trend svg').waitFor()
   await page.getByRole('button',{name:'本月',exact:true}).click();await page.locator('.operating-trend').waitFor()

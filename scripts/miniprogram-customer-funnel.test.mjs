@@ -600,7 +600,7 @@ test('tonight ordering keeps live service separate from recommendation and deleg
   assert.match(recommendationRepository, /component_price\.amount_minor IS NOT NULL[\s\S]*?component_price\.currency = price\.currency/)
   assert.doesNotMatch(orderView, /class="recommend-fit">更适合这一桌/)
   assert.match(orderLogic, /getServiceRequests/)
-  assert.match(orderLogic, /async function loadPerformanceView\(\)[\s\S]*?演出信息暂时未更新，请点一下重试/)
+  assert.match(orderLogic, /async function loadPerformanceView\([^)]*\)[\s\S]*?演出信息暂时未更新，请点一下重试/)
   assert.match(orderLogic, /async retryPerformance\(\)/)
   assert.match(orderView, /wx:elif="\{\{performanceError\}\}"[^>]*bindtap="retryPerformance"/)
   assert.match(orderStyle, /\.show-brief--retry/)

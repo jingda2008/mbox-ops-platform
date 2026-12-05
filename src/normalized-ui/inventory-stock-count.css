@@ -16,12 +16,14 @@
 
 
 .inventory-stock-counts { gap: 8px; padding: 8px 12px; }
-.inventory-stock-counts > header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; flex: 1; }
+.inventory-stock-counts > header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; flex: 1; min-width: 0; }
+.inventory-stock-counts > header > .inventory-stock-count-tools { align-items: center; flex: 0 0 auto; flex-wrap: nowrap; gap: 2px; }
 .inventory-stock-counts > header h2 { font-size: 17px; }
 .inventory-stock-counts > header small { color: #53675c; font-size: 12px; }
 .inventory-stock-counts > header button {
   display: grid; place-items: center; width: 44px; border: 0; border-radius: 6px; background: transparent; color: #315d46;
 }
+.inventory-stock-counts > header .inventory-stock-count-history { width: auto; min-width: 44px; padding-inline: 7px; white-space: nowrap; }
 .inventory-stock-counts > nav[aria-label="盘点状态"] {
   justify-content: flex-start; gap: 0; width: fit-content; max-width: 100%; border-radius: 6px; background: #e6eee8;
 }

@@ -228,6 +228,8 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
     <div ref={setPrintToolsHost} />
   </StaffPageTools>
   const permitted = staffNavigation?.some(item => item.code === normalizedStaffNavigationCode(locationUrl.pathname, locationUrl.hash))
+  const todo = locationUrl.searchParams.get('todo')
+  const serviceTodoId = staffRoute === 'tasks' && todo?.startsWith('service:') ? todo.slice('service:'.length) : null
   const moduleHeader = permitted && staffRoute !== null && !dedicatedScreen && staffRoute !== 'scan' && !isStaffActionsTab(staffRoute)
   const back = <nav className="staff-return-actions" aria-label="工作台导航">
     {window.history.state?.staffSession === auth.session.id && window.history.state?.staffReturnTo &&
@@ -242,7 +244,7 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
   const content = staffRoute !== null ? (
     <main className={`normalized-staff-action-shell${dedicatedScreen?' three-screen-shell':''}`}>
       {!dedicatedScreen && !moduleHeader && shellHeader}
-      {!dedicatedScreen&&<StaffObjectFocus route={staffLocation} />}
+      {!dedicatedScreen&&<StaffObjectFocus route={staffLocation} showMissing={!serviceTodoId} />}
       {!moduleHeader && navigation}
       {staffNavigation === null ? navigationError === null ? <StaffGateLoading /> : <div className="normalized-route-notice" role="alert"><p>{navigationError}</p><button type="button" onClick={() => setNavigationAttempt(value => value + 1)}>重新读取工作台</button></div> : !permitted
         ? <div className="normalized-route-notice" role="alert">当前账号没有这个页面的有效权限。请由管理员授权后刷新；</div>
@@ -261,7 +263,7 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
             staffSessionId={auth.session.id}
             initialTab={staffRoute}
             initialTableSessionId={new URLSearchParams(window.location.search).get('tableSessionId')}
-            initialFactId={new URLSearchParams(window.location.search).get('factId')}
+            initialFactId={locationUrl.searchParams.get('factId') ?? serviceTodoId}
             initialFocus={new URLSearchParams(window.location.search).get('focus')}
             initialReservationRange={new URLSearchParams(window.location.search).get('range')}
             onLoginRequired={loginRequired}

@@ -50,8 +50,8 @@ describe('print incident frontend policy', () => {
     expect(pending).toContain('核对原请求结果')
   })
   it('shows no false all-clear before the first successful fetch', () => {
-    expect(html({rows: [], fresh: false, error: '读取失败'})).not.toContain('暂无故障')
-    expect(html({rows: [], fresh: true})).toContain('暂无故障')
+    expect(html({rows: [], fresh: false, error: '读取失败'})).not.toContain('暂无待核验记录')
+    expect(html({rows: [], fresh: true})).toContain('暂无待核验记录')
   })
   it('retains original-request recovery when a pending incident is absent from the bounded list', () => {
     expect(html({rows: [], pending: {id: row.id, action: 'not_printed'}})).toContain('原请求仍需确认')

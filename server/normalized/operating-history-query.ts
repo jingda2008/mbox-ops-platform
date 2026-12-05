@@ -8,7 +8,7 @@ import type { ScopedTransaction } from './transaction-runner.js'
 import type { OperatingHistory,SharedDeliveryHistory } from '../../src/shared/operating-history.js'
 import type { PickupUnit } from '../../src/shared/pickup-workflow.js'
 import type { OperatingDaySummary } from '../../src/shared/operating-history.js'
-export interface OperatingHistoryFilter { businessDate: string; endDate?: string; table: string; employee: string; page: number; exportAll?:boolean; view?: 'orders' | 'summary';
+export interface OperatingHistoryFilter { businessDate: string; endDate?: string; table: string; employee: string; page: number; exportAll?:boolean; strictDates?:boolean; view?: 'orders' | 'summary';
   workKind?:'prepared'|'delivered'; workEmployeeId?:string; workStations?:string[];
   sharedDeliveryScope?:{employeeId:string;canViewAllTables:boolean};
   search?:string; paymentStatus?:string; area?:string;
@@ -90,7 +90,8 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
         THEN ${orderHasLegacyStockReturnSql('ordering')} ELSE false END` : ''}
     ) AS needs_attention) attention
     WHERE ordering.tenant_id=$1::uuid AND ordering.store_id=$2::uuid
-      AND (ordering.business_date BETWEEN $3::date AND $7::date OR (ordering.business_date<$3::date AND attention.needs_attention))
+      AND (ordering.business_date BETWEEN $3::date AND $7::date
+        ${input.strictDates ? '' : 'OR (ordering.business_date<$3::date AND attention.needs_attention)'})
       AND ($8::date IS NULL OR ordering.business_date>=$8::date OR attention.needs_attention)
       AND ordering.status<>'draft'
       AND ($12::text IS NULL OR EXISTS(SELECT 1 FROM mbox.order_items history_item JOIN mbox.kds_tasks history_task

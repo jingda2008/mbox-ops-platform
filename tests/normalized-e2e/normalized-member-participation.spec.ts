@@ -17,6 +17,7 @@ async function login(page: Page) {
   await page.getByRole('button', { name: /进入工作台/ }).click()
   await expect(page.getByTestId('normalized-workspace')).toBeVisible()
   await page.goto('/staff/tasks')
+  await page.getByText('查询会员活动与权益',{exact:true}).click()
 }
 function result(memberNo: string): MemberParticipation {
   return { memberNo, displayName: memberNo === 'MBX-AAAAAA' ? '会员甲' : '会员乙', checkedAt: new Date().toISOString(),

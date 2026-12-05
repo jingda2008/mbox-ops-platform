@@ -15,7 +15,7 @@ import './member-gift-campaign-panel.css'
 import './channel-workflow.css'
 
 type Directory = {
-  continuity:{tableSessionId:string;tableName:string;previousVisitId:string;customerId:string}[];claims:{id:string;title:string;status:string}[];employees:{id:string;name:string}[];limits:{claimLimit:number;capacityLimit:number;costLimitMinor:string}|null
+  continuity:{tableSessionId:string;tableName:string;previousVisitId:string;customerId:string}[];claims:{id:string;title:string;status:string;tableSessionId?:string|null;tableCode?:string|null}[];employees:{id:string;name:string}[];limits:{claimLimit:number;capacityLimit:number;costLimitMinor:string}|null
   partners: { id: string; name: string; settlementSubject: string; promoterId: string; promoterName: string; linked: boolean;status?:string;canConfirmStatement?:boolean;restaurantScope?:boolean;contactEmployeeId?:string|null;partnerStatus?:string;hasVerifiedAccount?:boolean }[]
   campaigns: { id: string; title: string; costLimitMinor?:string; acceptingClaims: boolean;staffEntryEnabled?:boolean;selfEntryEnabled?:boolean }[]
   batches: { id: string; promoterId: string; campaignId?:string; offerCode: string; rule: ChannelRule; acceptingClaims: boolean;createdBy?:string|null;approvedAt?:string|null;contract?:{version:string;terms:string;settlementSubject:string} }[]
@@ -139,10 +139,24 @@ export function ChannelManagementPanel({ api, auth }: { api: NormalizedApiClient
   const canDownload=!!currentBatch&&currentBatch.acceptingClaims&&partner?.status==='active'&&partner.partnerStatus==='active'&&campaign?.acceptingClaims===true&&(campaign.selfEntryEnabled===true||campaign.staffEntryEnabled===true)&&Date.parse(currentBatch.rule.claimUntil)>Date.now()
   const reviewBody=review?.body as {rule:ChannelRule;contract:{version:string;terms:string;settlementSubject:string};campaignId:string}|undefined
   const latestSent=data?.followups.find(f=>f.batchId===selectedBatchId&&f.promoterId===promoterId&&f.kind==='sent')
+  const approval = directoryFresh && canManage
+    ? data?.batches.find(batch => !batch.acceptingClaims && !batch.approvedAt && batch.createdBy && batch.createdBy !== auth.session.employeeId)
+    : undefined
+  const tableClaims = directoryFresh ? data?.claims.filter(claim => claim.status === 'active' && claim.tableSessionId) ?? [] : []
   if (!auth.permissions.includes('channel.view')) return null
   const disabled = busy || pending || !canManage || !directoryFresh
   return <section key={auth.session.id} className="member-gift-panel" aria-label="周边店合作">
     <header className="staff-control-heading"><h3>周边店合作</h3><button type="button" disabled={busy} onClick={() => void reload().catch(e => setError(message(e)))}>刷新周边店合作记录</button></header>
+    <div className="staff-inline-actions" aria-label="合作待办入口">
+      {approval && <button type="button" disabled={disabled} onClick={() => focusOperation('publish', approval.id)}>审批发券 · {approval.offerCode}</button>}
+      {auth.permissions.includes('channel.activate') && tableClaims.length === 0 && <a href="/staff/live">到现场桌台绑定优惠券</a>}
+      {auth.permissions.includes('channel.correct') && <button type="button" onClick={() => focusOperation('continuity')}>核对重开桌次</button>}
+      {auth.permissions.includes('channel.settle') && <button type="button" onClick={() => { if (financeSection.current) { financeSection.current.open = true; financeSection.current.scrollIntoView({ block: 'nearest' }) } }}>处理结算</button>}
+    </div>
+    {tableClaims.length > 0 && <details className="staff-control-notes" open>
+      <summary>已绑定待兑现 · {tableClaims.length} 张</summary>
+      <ul>{tableClaims.map(claim => <li key={claim.id}><a href={'/staff/live?'+new URLSearchParams({tableSessionId:claim.tableSessionId!,channelClaimId:claim.id})}>{claim.tableCode} · {claim.title} · 券尾号 {claim.id.slice(-8)}</a></li>)}</ul>
+    </details>}
     <details className="staff-control-notes"><summary>发券流程与分工</summary>
     <p className="channel-flow-heading">选商家 → 配优惠 → 核对并生成 → 独立审批 → 下载发图 → 登记发送</p>
     <p>日常发券沿下方顺序操作；首次配置收在页末，生成后自动保留本批次。审批由另一管理员在自己的账号完成。</p>

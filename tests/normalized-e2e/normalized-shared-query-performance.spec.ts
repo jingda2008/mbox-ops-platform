@@ -28,7 +28,7 @@ for(const account of ['chenfangyu','hugu','sanmu','ajin']){
       await disclosure.click()
       const retry=panel.getByRole('button',{name:'重读全店资金'})
       await expect(retry).toBeVisible()
-      await expect(panel.getByText('历史订单与送达状态',{exact:true})).toBeVisible()
+      await expect(panel.getByRole('heading',{name:'订单列表',exact:true})).toBeVisible()
       const response=page.waitForResponse(r=>summaryRequest.test(r.url()))
       await retry.click()
       const result=await response

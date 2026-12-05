@@ -67,6 +67,7 @@ import {PaymentRepository} from './payment-repository.js'
 import {PaymentCommandService} from './payment-command-service.js'
 import {NormalizedPaymentCapabilityAuthorization} from './payment-security-policy.js'
 import {PostgresCashierWorkbenchQuery} from './cashier-workbench-query.js'
+import {paymentApiPlugin} from './payment-api.js'
 const url=process.env.TEST_NORMALIZED_DATABASE_URL
 describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
   const scope={tenantId:randomUUID(),storeId:randomUUID()},employee=randomUUID(),customer=randomUUID(),activity=randomUUID(),area=randomUUID()
@@ -76,7 +77,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     await tx.query('SET LOCAL ROLE mbox_runtime')
     return callback(tx)
   })
-  async function placeDining(session:string,customer:string,ref:string,adopted:Awaited<ReturnType<typeof adoptAssistedPoints>>,transaction?:ScopedTransaction){
+  async function placeDining(session:string,customer:string,ref:string,adopted:Awaited<ReturnType<typeof adoptAssistedPoints>>,transaction?:ScopedTransaction, alreadyMade = true){
     const commerce=new CommerceCommandService(new NormalizedCommandExecutor(runner),new PostgresPricingAuthority())
     const submit=async(tx:ScopedTransaction)=>{
       const key=randomUUID(), cart=await new GuestSharedCartRepository(tx,customer).beginCheckout(session,'GSC'+randomUUID().replaceAll('-','').toUpperCase(),{
@@ -86,7 +87,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
         tableSessionId:session,channel:'guest_qr',settlementMode:'immediate_payment',lines:checkoutLinesWithNotes(cart.lines,[],true),
         pricingAuthorization:{sourceType:'checkout_quote',sourceId:adopted.quote.id}})).result.order
       // These reconciliation fixtures represent food that the venue has made.
-      await tx.query("UPDATE mbox.order_items SET status='ready' WHERE order_id=$1",[order.id])
+      if (alreadyMade) await tx.query("UPDATE mbox.order_items SET status='ready' WHERE order_id=$1",[order.id])
       return order
     }
     return transaction?submit(transaction):run(submit)
@@ -1843,6 +1844,158 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     const ref=await seedActiveGuestTableAuthority(admin,{...scope,tableSessionId:session,customerId:buyer})
 
     const reviewer=(await admin.query("SELECT id FROM mbox.employees WHERE tenant_id=$1 AND employee_code='AUD'",[scope.tenantId])).rows[0].id
+    await grantFixtureStaffPermissions(admin, scope, [employee, reviewer], ['refund.request','refund.approve','refund.execute'])
+    await admin.query(`INSERT INTO mbox.role_approval_limits(tenant_id,store_id,role_id,approval_code,amount_minor,currency)
+      SELECT tenant_id,store_id,role_id,'refund.approve',100000,'CNY' FROM mbox.employee_roles WHERE employee_id=$1 ON CONFLICT DO NOTHING`, [reviewer])
+    await run(async tx => {
+      await tx.query('SAVEPOINT whole_bundle_refund')
+      await tx.query('RESET ROLE')
+      const lotIds = tickets.map(ticket => ticket.point_lot_id)
+      const originalLots = (await tx.query(`UPDATE mbox.loyalty_point_lots SET original_points=1100,remaining_points=1100
+        WHERE id=ANY($1::uuid[]) RETURNING id,expires_at::text`, [lotIds])).rows
+      await tx.query('UPDATE mbox.loyalty_accounts SET available_points=2200 WHERE membership_id=$1', [member])
+      await tx.query('UPDATE mbox.customer_memberships SET points_balance=2200 WHERE id=$1', [member])
+      const bundle = randomUUID()
+      await tx.query(`INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,product_kind,fulfillment_station,inventory_control_mode)
+        VALUES($3,$1,$2,'FULL_BUNDLE_389','整单退分套餐','food','bundle','none','not_managed')`, [...args,bundle])
+      await tx.query(`INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,price_type,amount_minor,currency,valid_from)
+        VALUES($1,$2,$3,'standard',228800,'CNY',clock_timestamp()-interval '1 day')`, [...args,bundle])
+      await tx.query(`WITH children AS (
+        INSERT INTO mbox.products(tenant_id,store_id,code,name,category_code,product_kind,fulfillment_station,inventory_control_mode)
+          SELECT $1,$2,'FULL_BUNDLE_CHILD_'||n,'套餐商品'||n,'food','single','bar','not_managed' FROM generate_series(1,6)n
+          RETURNING id,code
+      ) INSERT INTO mbox.product_bundle_components(tenant_id,store_id,bundle_product_id,component_product_id,quantity,sort_order)
+          SELECT $1,$2,$3,id,1,row_number() OVER (ORDER BY code) FROM children`, [...args,bundle])
+      await tx.query(`INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,price_type,amount_minor,currency,valid_from)
+        SELECT $1,$2,id,'standard',40000,'CNY',clock_timestamp()-interval '1 day' FROM mbox.products
+        WHERE tenant_id=$1 AND store_id=$2 AND left(code,18)='FULL_BUNDLE_CHILD_'`, args)
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      const proposal = await staffPointsProposal(tx, employee, session, 'MBX-REFUND-MATRIX', [{ productId: bundle, quantity: 1 }], 2200)
+      const adopted = await adoptAssistedPoints(tx, { customerId: buyer, tableSessionId: session, actorRef: ref }, proposal.id!)
+      const original = await placeDining(session, buyer, ref, adopted, tx, false)
+      const payment = await collectDining(original.id, tx)
+      const root = original.items.find(item => item.parentOrderItemId === null)!
+      expect(original.items).toHaveLength(7)
+      expect(payment.amountMinor).toBe(8800)
+      const current = async () => (await tx.query(`SELECT h.restored_points, o.status, o.payment_status, a.available_points
+        FROM mbox.checkout_point_holds h JOIN mbox.checkout_coupon_order_links l USING(tenant_id,store_id,quote_id)
+        JOIN mbox.orders o ON (o.tenant_id,o.store_id,o.id)=(l.tenant_id,l.store_id,l.order_id)
+        JOIN mbox.loyalty_accounts a ON (a.tenant_id,a.store_id,a.membership_id)=(h.tenant_id,h.store_id,h.membership_id) WHERE h.quote_id=$1`, [adopted.quote.id])).rows[0]
+      const app = Fastify()
+      const unused = async () => { throw new Error('Unexpected test port') }
+      const permissions = ['refund.request','refund.approve','refund.execute']
+      const businessDate = (await tx.query('SELECT mbox.current_operating_business_date($1,$2)::text value', args)).rows[0].value
+      const workbench = new PostgresCashierWorkbenchQuery({
+        run:(_scope,fn)=>fn(tx),
+      })
+      const cashierOrder = async () => (await workbench.get({
+        scope,employeeId:employee,businessDate,capabilities:['refund.request','reconciliation.view'],
+        query:original.publicId,collectionScope:'history',limit:10,
+      })).orders.find(order=>order.id===original.id)
+      const projected = await cashierOrder()
+      expect(projected?.points).toMatchObject({used:2200,credited:0})
+      expect(projected?.items[0]?.refundComponents).toHaveLength(6)
+      const commands = new PaymentCommandService(new NormalizedCommandExecutor({ run: (_scope, fn) => fn(tx) }), new NormalizedPaymentCapabilityAuthorization())
+      await app.register(paymentApiPlugin, {
+        commands, providerVerifier:{verifyRefundCallback:unused,verifyPaymentCallback:unused},
+        providerObservations:{recordPayment:unused,recordRefund:unused}, reconciliationQuery:{list:unused},
+        cashierWorkbenchQuery:{get:unused},orderCancellation:{cancel:unused},orderSettlementException:{settle:unused},
+        resolveActorContext:unused,resolveProviderBusinessDate:unused,
+        resolveStaffContext(request) {
+          const employeeId = request.headers['x-fixture-reviewer'] ? reviewer : employee
+          return { scope, employeeId, actor:{type:'employee',employeeId}, businessDate, capabilities:permissions }
+        },
+      })
+      async function post(path:string, payload:object, expected:number, asReviewer=false, key=randomUUID()) {
+        const value = await app.inject({ method:'POST', url:path, payload,
+          headers:{'idempotency-key':key,...(asReviewer?{'x-fixture-reviewer':'yes'}:{})} })
+        expect(value.statusCode, value.body).toBe(expected)
+        return value.json().data
+      }
+      try {
+        const requestRefund = (amountMinor:number, purpose='return_goods') => post(`/payments/${payment.id}/refunds`, {
+          reason:'隔离原单退菜',purpose,allocations:[{orderItemId:root.id,amountMinor}],
+        }, 201)
+        async function pendingRefund(amountMinor:number,purpose?:string) {
+          const refund = await requestRefund(amountMinor,purpose)
+          await post(`/refunds/${refund.id}/approve`, {reason:'核对原单后独立复核'}, 200, true)
+          await post(`/refunds/${refund.id}/execute`, {}, 200, true)
+          return `/refunds/${refund.id}/manual-result`
+        }
+        await tx.query('SAVEPOINT refund_alternatives')
+        const failed = await pendingRefund(8800)
+        await post(failed, {succeeded:false}, 200, true)
+        expect(await current()).toMatchObject({restored_points:0, payment_status:'paid'})
+        await tx.query('ROLLBACK TO SAVEPOINT refund_alternatives')
+        const compensation = await pendingRefund(4400,'service_compensation')
+        await post(compensation,{succeeded:true},200,true)
+        expect(await current()).toMatchObject({restored_points:0,payment_status:'partially_refunded'})
+        await tx.query('ROLLBACK TO SAVEPOINT refund_alternatives')
+        await tx.query("UPDATE mbox.order_items SET status='delivered' WHERE order_id=$1 AND id<>$2",[original.id,root.id])
+        const served = await pendingRefund(8800)
+        await post(served,{succeeded:true},200,true)
+        expect(await current()).toMatchObject({restored_points:0,payment_status:'refunded'})
+        await tx.query('ROLLBACK TO SAVEPOINT refund_alternatives')
+        const partial = await pendingRefund(4400)
+        await post(partial,{succeeded:true},200,true)
+        expect(await current()).toMatchObject({restored_points:0,payment_status:'partially_refunded'})
+        await tx.query('ROLLBACK TO SAVEPOINT refund_alternatives')
+        const splitFirst = await pendingRefund(4400)
+        await post(splitFirst,{succeeded:true},200,true)
+        expect(await current()).toMatchObject({restored_points:0,payment_status:'partially_refunded'})
+        const splitLast = await pendingRefund(4400)
+        await post(splitLast,{succeeded:true},200,true)
+        expect(await current()).toMatchObject({restored_points:2200,status:'cancelled',payment_status:'refunded'})
+        await tx.query('ROLLBACK TO SAVEPOINT refund_alternatives')
+        const child = original.items.find(item => item.parentOrderItemId === root.id)!
+        const initialized = await new ItemQuantityRepository(tx).initialize(child.id)
+        expect(initialized.units).not.toHaveLength(0)
+        expect(initialized.units.every(unit => unit.production_state === 'unmade')).toBe(true)
+        await tx.query('SAVEPOINT refund_with_quantity')
+        const held = await new ItemQuantityRepository(tx).hold({
+          orderItemId:child.id,quantity:1,kind:'paid_return',employeeId:employee,businessDate,reason:'另一笔原售后待处理',
+        })
+        const heldResult = await pendingRefund(8800)
+        await post(heldResult,{succeeded:true},200,true)
+        expect(await current()).toMatchObject({restored_points:0,payment_status:'refunded'})
+        expect((await new ItemQuantityRepository(tx).readUnits(child.id))[0]).toMatchObject({
+          held_by_case_id:held.caseId,operationally_stopped:false,
+        })
+        const afterSales = new ItemAfterSalesCommandService(
+          new NormalizedCommandExecutor({run:(_scope,fn)=>fn(tx)}),new ItemAfterSalesOperatingEffects())
+        await afterSales.decide({
+          scope,employeeId:employee,businessDate,caseId:held.caseId,idempotencyKey:randomUUID(),
+          decision:'withdrawn',reason:'整单已退，撤回原单品申请',
+        })
+        expect(await current()).toMatchObject({restored_points:2200,status:'cancelled',payment_status:'refunded'})
+        expect((await new ItemQuantityRepository(tx).readUnits(child.id)).every(unit=>unit.operationally_stopped)).toBe(true)
+        await tx.query('ROLLBACK TO SAVEPOINT refund_with_quantity')
+        const confirmed = await pendingRefund(8800)
+        const key = randomUUID()
+        const receipt = await post(confirmed,{succeeded:true},200,true,key)
+        expect(await current()).toMatchObject({restored_points:2200,status:'cancelled',payment_status:'refunded'})
+        expect((await cashierOrder())?.points).toMatchObject({used:2200,restored:2200,credited:2200})
+        expect((await new ItemQuantityRepository(tx).readUnits(child.id)).every(unit => unit.operationally_stopped)).toBe(true)
+        expect((await tx.query(`SELECT count(*)::int AS count FROM mbox.order_cancellation_events
+          WHERE order_id=$1 AND reason_code='confirmed_goods_refund'`,[original.id])).rows[0].count).toBe(1)
+        await post(confirmed,{succeeded:true},200,true,key)
+        expect(await new CheckoutPointsRepository(tx).restoreRefund(original.id, receipt.id)).toBe(0)
+        const rows = (await tx.query('SELECT id,remaining_points,expires_at::text FROM mbox.loyalty_point_lots WHERE id=ANY($1::uuid[])', [lotIds])).rows
+        expect(rows).toEqual(expect.arrayContaining(originalLots.map(lot => ({ ...lot, remaining_points:1100 }))))
+        expect((await tx.query(`SELECT count(*)::int entries,sum(points_delta)::int points FROM mbox.loyalty_point_ledger
+          WHERE source_id=$1 AND entry_type='restore'`, [adopted.quote.id])).rows[0]).toEqual({entries:1,points:2200})
+        expect((await tx.query('SELECT count(*)::int cases FROM mbox.item_after_sales_cases WHERE order_id=$1',[original.id])).rows[0].cases).toBe(0)
+        const points = new CheckoutPointsRepository(tx)
+        expect((await points.available(buyer)).availablePoints).toBeGreaterThanOrEqual(2200)
+        const newQuote = await staffPointsProposal(tx, employee, session, 'MBX-REFUND-MATRIX', [{productId:bundle,quantity:1}],2200)
+        const next = await adoptAssistedPoints(tx, {customerId:buyer,tableSessionId:session,actorRef:ref},newQuote.id!)
+        const reordered = await placeDining(session,buyer,ref,next,tx,false)
+        expect(reordered.id).not.toBe(original.id)
+        expect((await tx.query('SELECT restored_points FROM mbox.checkout_point_holds WHERE quote_id=$1',[adopted.quote.id])).rows[0].restored_points).toBe(2200)
+      } finally { await app.close() }
+      await tx.query('ROLLBACK TO SAVEPOINT whole_bundle_refund')
+    })
+
     await run(async tx=>{
       await tx.query('SAVEPOINT earlier_regular_points')
       const ordinary=(await tx.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','regular-fifo',1,1,clock_timestamp()-interval '1 day',clock_timestamp()+interval '1 month') RETURNING id,expires_at::text",[...args,member,buyer])).rows[0]
@@ -1865,6 +2018,18 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await tx.query("UPDATE mbox.order_items SET status='preparing' WHERE id=$1",[items[0].id])
       expect((await requestTicketRefund(tx,sale.id,tickets[0].id,buyer,'两份仅一份制作完成')).consumedMinor).toBe(50)
       await tx.query('ROLLBACK TO SAVEPOINT partially_prepared')
+      await tx.query('SAVEPOINT partial_price_adjustment')
+      const priceAdjustments = new RefundRepository(tx)
+      const adjustment = await priceAdjustments.request({purpose:'price_adjustment', paymentId:pairedCash.id, publicId:randomUUID(),
+        reason:'保留原菜，仅退部分差价',requestedByEmployeeId:employee,allocations:[{orderItemId:items[0].id,amountMinor:1000}]})
+      await priceAdjustments.approve(adjustment.id,reviewer,'独立核对原菜仍提供')
+      await priceAdjustments.beginExecution(adjustment.id)
+      await priceAdjustments.completeManualExecution({refundId:adjustment.id,succeeded:true,receiptReference:randomUUID()})
+      const adjustmentBasis = await tx.query<{ amount: number }>(`SELECT coalesce(sum(returned_minor),0)::int amount
+        FROM mbox.ticket_returned_item_discounts($1,$2,$3)`,[...args,paired.id])
+      expect(adjustmentBasis.rows[0]?.amount).toBe(0)
+      expect(await new CheckoutPointsRepository(tx).restoreRefund(paired.id,adjustment.id)).toBe(0)
+      await tx.query('ROLLBACK TO SAVEPOINT partial_price_adjustment')
       for(const ordered of [items,[...items].reverse()]){
         await tx.query('SAVEPOINT fractional_order')
         const foodRefund=new RefundRepository(tx),points=new CheckoutPointsRepository(tx)

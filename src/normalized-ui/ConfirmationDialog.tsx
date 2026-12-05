@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import './confirmation-dialog.css'
+import {useModalKeyboard} from './use-modal-keyboard'
 
 export type ConfirmationTone = 'default' | 'danger'
 
@@ -79,18 +80,8 @@ function ConfirmationDialog({
   const descriptionId = useId()
   const cancelButton = useRef<HTMLButtonElement | null>(null)
 
-  useEffect(() => {
-    if (pending === null) return
-    cancelButton.current?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onResolve(false)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onResolve, pending])
+  const panel=useRef<HTMLElement>(null)
+  useModalKeyboard(panel,()=>onResolve(false),pending!==null,cancelButton)
 
   if (pending === null) return null
   const request = pending.request
@@ -98,6 +89,7 @@ function ConfirmationDialog({
     <div className="normalized-confirmation-mask" role="presentation" onMouseDown={() => onResolve(false)}>
       <section
         className="normalized-confirmation-dialog"
+        ref={panel} tabIndex={-1}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}

@@ -27,7 +27,7 @@ describe('staff mobile inventory scanning contract', () => {
     expect(source).toContain("receipt.status === 'draft'")
     expect(source).not.toContain('单件成本（元）')
     const receiptPayload = source.slice(
-      source.indexOf("const receipt = await api.postEndpoint<PurchaseReceiptCommandView>('/api/inventory/receipts'"),
+      source.indexOf('const body = {', source.indexOf('async function createReceipt(')),
       source.indexOf('setPendingReceipt(receipt)'),
     )
     expect(receiptPayload).toContain('totalCostMinor,')

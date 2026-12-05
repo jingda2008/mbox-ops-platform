@@ -5,6 +5,7 @@ import { orderReceivableSql } from './order-collection-sql.js'
 import type { JsonObject } from './command-executor.js'
 import { orderHistoryAccess } from './order-history-access.js'
 import { readOperatingHistory, type OperatingHistoryFilter } from './operating-history-query.js'
+import type { ServiceTaskStatus } from './service-task-repository.js'
 import {
   StaffAccessDeniedError,
   StaffAccessRepository,
@@ -162,7 +163,7 @@ interface TableRow extends Record<string, unknown> {
   opened_at: string | null
 }
 
-interface TaskRow extends Record<string, unknown> {
+interface TaskRow<Status extends ServiceTaskStatus> extends Record<string, unknown> {
   session_closed: boolean
   assigned_employee_name: string | null
   id: string
@@ -175,7 +176,7 @@ interface TaskRow extends Record<string, unknown> {
   title: string
   detail: string | null
   priority: OperationsTaskView['priority']
-  status: OperationsTaskView['status']
+  status: Status
   source: OperationsTaskView['source']
   requested_role_code: string | null
   assigned_employee_id: string | null
@@ -253,6 +254,18 @@ export class OperationsQueryService {
       )
       return { store, actor, tables, tasks }
     }, { isolation: 'repeatable-read', readOnly: true })
+  }
+
+  getServiceTaskReceipt(scope: Readonly<StoreScope>, employeeId: string, taskId: string) {
+    return this.transactions.run(scope, async transaction => {
+      const actor = await readStaffAccess(transaction, employeeId)
+      if (!actor) throw new StaffNotFoundError(employeeId)
+      const result = await readTasks<ServiceTaskStatus>(transaction, employeeId, actor.roleCodes, actor.capabilities.includes('table.view_all'),
+        actor.capabilities.includes('service.manage'), { taskId, includeClosed: true })
+      const task = result[0]
+      if (!task) return null
+      return { publicId: task.publicId, tableCode: task.tableCode, title: task.title, status: task.status }
+    }, { readOnly: true })
   }
 }
 
@@ -443,15 +456,15 @@ export async function readTables(
   return result.rows.map(mapTable)
 }
 
-async function readTasks(
+async function readTasks<Status extends ServiceTaskStatus = OperationsTaskView['status']>(
   transaction: ScopedTransaction,
   employeeId: string,
   roleCodes: readonly string[],
   includeAllTables: boolean,
   canManageService: boolean,
-  target?: { taskId: string; tableSessionId: string },
-): Promise<OperationsTaskView[]> {
-  const result = await transaction.query<TaskRow>(`
+  target?: { taskId: string; tableSessionId?: string; includeClosed?: boolean },
+): Promise<Array<Omit<OperationsTaskView, 'status'> & { status: Status }>> {
+  const result = await transaction.query<TaskRow<Status>>(`
     SELECT task.id, task.public_id, session.table_id, session.status='closed' AS session_closed, venue_table.code AS table_code,
       task.table_session_id, task.task_type, task.title, task.detail, task.priority,
       CASE WHEN task.task_type='guest.payment_handoff' THEN jsonb_build_object(
@@ -487,8 +500,9 @@ async function readTasks(
       AND venue_table.id = session.table_id
     WHERE task.tenant_id = $1::uuid
       AND task.store_id = $2::uuid
-      AND task.status IN ('pending', 'acknowledged', 'in_progress')
-      AND ($7::uuid IS NULL OR (task.id=$7::uuid AND task.table_session_id=$8::uuid AND session.status IN ('open','closing')))
+      AND ($9::boolean OR task.status IN ('pending', 'acknowledged', 'in_progress'))
+      AND ($7::uuid IS NULL OR task.id=$7::uuid)
+      AND ($8::uuid IS NULL OR (task.table_session_id=$8::uuid AND session.status IN ('open','closing')))
       AND (task.task_type <> 'guest.complaint' OR $6::boolean)
       AND (
         $5::boolean
@@ -497,7 +511,7 @@ async function readTasks(
         OR (task.assigned_employee_id IS NULL AND task.requested_role_code = ANY($4::text[]))
         OR (task.task_type='goods.redelivery'
           AND mbox.employee_has_effective_permission(task.tenant_id,task.store_id,$3::uuid,'kds.deliver'))
-        OR EXISTS (
+        OR (NOT $9::boolean AND EXISTS (
           SELECT 1 FROM mbox.table_assignments assignment
           WHERE assignment.tenant_id = task.tenant_id
             AND assignment.store_id = task.store_id
@@ -505,7 +519,7 @@ async function readTasks(
             AND assignment.employee_id = $3::uuid
             AND assignment.starts_at <= clock_timestamp()
             AND (assignment.ends_at IS NULL OR assignment.ends_at > clock_timestamp())
-        )
+        ))
       )
     ORDER BY
       CASE task.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
@@ -521,6 +535,7 @@ async function readTasks(
     canManageService,
     target?.taskId ?? null,
     target?.tableSessionId ?? null,
+    target?.includeClosed ?? false,
   ])
   return result.rows.map((row) => ({
     id: row.id,

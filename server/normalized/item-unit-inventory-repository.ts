@@ -99,7 +99,20 @@ export class ItemUnitInventoryRepository {
         WHERE tenant_id=$1 AND store_id=$2 AND order_id=$3 AND status NOT IN ('failed','closed')) AS found`,[...this.scope,target.order_id])).rows[0]?.found
       if(paid)throw new ItemQuantityConflict('QUANTITY_UNAVAILABLE','原付款仍有资金事实或在途结果，请先核对，不按未付款直接停止')
     }else if(target.status!=='approved')throw new ItemQuantityConflict('QUANTITY_UNAVAILABLE','先完成原申请的一次审核，再处理对应商品库存')
-    const stocks=await this.lockStocks(input.unitIds)
+    const result=await this.restoreUnmadeStock(input.itemId,input.unitIds,'quantity_unmade_return',input.caseId,input.employeeId)
+    await this.tx.query(`UPDATE mbox.order_item_quantity_units SET held_by_case_id=NULL,stopped_by_case_id=$4,updated_at=clock_timestamp()
+      WHERE tenant_id=$1 AND store_id=$2 AND id=ANY($3::uuid[])`,[...this.scope,input.unitIds,input.caseId])
+    return result
+  }
+
+  // The full-refund coordinator verifies the original receipt and locks all
+  // eligible unmade units. The order cancellation event closes those units.
+  async restoreUnmadeStockForFullRefund(itemId:string,unitIds:readonly string[],refundId:string){
+    return this.restoreUnmadeStock(itemId,unitIds,'refund_unmade',refundId,null)
+  }
+
+  private async restoreUnmadeStock(itemId:string,unitIds:readonly string[],referenceType:'refund_unmade'|'quantity_unmade_return',referenceId:string,employeeId:string|null){
+    const stocks=await this.lockStocks(unitIds)
     let released=0,returned=0
     for(const stock of stocks){
       if(['released','returned'].includes(stock.status))continue
@@ -113,18 +126,16 @@ export class ItemUnitInventoryRepository {
         if(!original)throw new ItemQuantityConflict('QUANTITY_FACTS_CONFLICT','未找到原扣减流水，不补造库存')
         const movement=(await this.tx.query<{id:string}>(`INSERT INTO mbox.inventory_movements(tenant_id,store_id,inventory_item_id,movement_type,quantity_delta,
           reference_type,reference_id,order_item_id,reason,created_by_employee_id,unit_cost_minor,metadata,quantity_unit_id)
-          SELECT $1,$2,$3,'return',$4::numeric,'quantity_unmade_return',$5,$6,'确认未制作，依原流水退回所选份数',$7,original.unit_cost_minor,
+          SELECT $1,$2,$3,'return',$4::numeric,$10,$5,$6,'确认未制作，依原流水退回所选份数',$7,original.unit_cost_minor,
             jsonb_build_object('originalMovementId',original.id,'quantityUnitId',$9::uuid),$9::uuid
           FROM mbox.inventory_movements original WHERE original.tenant_id=$1 AND original.store_id=$2 AND original.id=$8 AND original.inventory_item_id=$3 AND original.order_item_id=$6 AND original.quantity_delta<0 RETURNING id`,
-        [...this.scope,stock.inventory_item_id,stock.quantity,input.caseId,input.itemId,input.employeeId,original,stock.unit_id])).rows[0]?.id
+          [...this.scope,stock.inventory_item_id,stock.quantity,referenceId,itemId,employeeId,original,stock.unit_id,referenceType])).rows[0]?.id
         if(!movement)throw new ItemQuantityConflict('QUANTITY_FACTS_CONFLICT','原扣减流水归属不符，未增加库存')
         await restoreQuantityInventoryBalance(this.tx,{inventoryItemId:stock.inventory_item_id,movementId:movement,quantity:stock.quantity})
         await this.tx.query(`UPDATE mbox.order_item_unit_inventory SET status='returned',return_movement_id=$4,updated_at=clock_timestamp()
           WHERE tenant_id=$1 AND store_id=$2 AND id=$3`,[...this.scope,stock.id,movement]);returned++
       }else throw new ItemQuantityConflict('PRODUCTION_REVIEW_REQUIRED','已消耗物料不能还原成未制作库存')
     }
-    await this.tx.query(`UPDATE mbox.order_item_quantity_units SET held_by_case_id=NULL,stopped_by_case_id=$4,updated_at=clock_timestamp()
-      WHERE tenant_id=$1 AND store_id=$2 AND id=ANY($3::uuid[])`,[...this.scope,input.unitIds,input.caseId])
     return {releasedRecords:released,returnedRecords:returned}
   }
 

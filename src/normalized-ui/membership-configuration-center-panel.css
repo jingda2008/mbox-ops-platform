@@ -12,3 +12,7 @@
 .membership-version-picker { display:flex; align-items:center; gap:8px; }
 .membership-version-picker select { flex:1; min-width:0; min-height:44px; padding:0 8px; border:1px solid #bbc9bf; border-radius:8px; color:#244b37; background:white; font-size:14px; }
 .membership-version-picker button { width:44px; height:44px; border:0; background:transparent; color:#315d46; }
+
+.membership-version-picker > details { flex: 1 0 100%; }
+.membership-configuration-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; padding: 8px; border-top: 1px solid #d5e0d3; font-size: 13px; overflow-wrap: anywhere; }
+.membership-configuration-comparison strong { grid-column: 1 / -1; color: #284f39; }

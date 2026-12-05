@@ -28,6 +28,7 @@ export type CashierWorkbenchKdsStatus =
   | 'failed'
 
 export interface CashierWorkbenchItem {
+  refundComponents?: {id:string;name:string;quantity:number;status:string}[]
   ticketSupplementMinor?: number
   ticketPortions?: { first: number; total: number; states?: ('made' | 'unfinished' | 'stopped')[] }
   id: string

@@ -68,7 +68,7 @@ for (const width of [390, 1280]) test(`print incident recovery works at ${width}
   await page.screenshot({path: testInfo.outputPath('print-incidents.png'), fullPage: true})
   await panel.getByRole('combobox').selectOption('paper_confirmed')
   await panel.getByRole('button', {name: '确认保存现场核验'}).click()
-  await expect(panel).toContainText('暂无故障')
+  await expect(panel).toContainText('暂无待核验记录')
   // UI authorization downgrade is mocked; backend authorization is tested separately.
   incident.status = 'open'; incident.claimedBy = null; incident.resolution = null
   await page.route(/\/api\/auth\/(session|heartbeat)$/, async route => {

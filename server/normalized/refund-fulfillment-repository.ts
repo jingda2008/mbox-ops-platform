@@ -1,19 +1,34 @@
 import type { ScopedTransaction } from './transaction-runner.js'
 import { InventoryRepository } from './inventory-repository.js'
 import { restoreQuantityInventoryBalance } from './quantity-inventory-return-balance.js'
+import { ItemUnitInventoryRepository } from './item-unit-inventory-repository.js'
 
 /** Refund money is not a unit count: only fully returned lines (or a fully paid,
  * fully refunded bill) can cancel unstarted fulfilment automatically. */
 export class RefundFulfillmentRepository {
   constructor(private readonly tx: ScopedTransaction) {}
 
+  async findConfirmedGoodsRefundForCase(caseId: string) {
+    return (await this.tx.query<{id:string;order_id:string}>(`
+      SELECT refund.id,original.id AS order_id FROM mbox.item_after_sales_cases target
+      JOIN mbox.orders original ON (original.tenant_id,original.store_id,original.id)=(target.tenant_id,target.store_id,target.order_id)
+      JOIN mbox.order_refund_facts fact
+        ON (fact.tenant_id,fact.store_id,fact.order_id)=(original.tenant_id,original.store_id,original.id)
+      JOIN mbox.refunds refund ON (refund.tenant_id,refund.store_id,refund.id)=(fact.tenant_id,fact.store_id,fact.id)
+      WHERE (target.tenant_id,target.store_id,target.id)=($1,$2,$3)
+        AND original.payment_status='refunded' AND original.fulfillment_state<>'cancelled'
+        AND fact.status='succeeded' AND (refund.purpose IS NULL OR refund.purpose='return_goods')
+      ORDER BY fact.completed_at DESC NULLS LAST,refund.id LIMIT 1`,
+    [this.tx.scope.tenantId,this.tx.scope.storeId,caseId])).rows[0]
+  }
+
   async synchronize(orderId: string, refundId: string) {
     const scope = [this.tx.scope.tenantId, this.tx.scope.storeId]
     const purpose=(await this.tx.query<{purpose:string|null}>(`SELECT purpose FROM mbox.refunds
       WHERE tenant_id=$1 AND store_id=$2 AND id=$3`,[...scope,refundId])).rows[0]?.purpose
     if(purpose && purpose!=='return_goods')return {cancelledItemIds:[],restoredInventoryRecords:0}
-    const order = (await this.tx.query<{ payment_status: string; fully_refunded: boolean }>(`
-      SELECT o.payment_status,
+    const order = (await this.tx.query<{ status:string; payment_status: string; fully_refunded: boolean }>(`
+      SELECT o.status,o.payment_status,
         o.total_amount_minor>0 AND o.payment_status='refunded'
         AND COALESCE((SELECT sum(p.amount_minor) FROM mbox.order_payment_facts p
           WHERE p.tenant_id=o.tenant_id AND p.store_id=o.store_id AND p.order_id=o.id
@@ -42,13 +57,29 @@ export class RefundFulfillmentRepository {
             AND (r.purpose IS NULL OR r.purpose='return_goods')),0)>=item.total_amount_minor AS fully_refunded
       FROM mbox.order_items item WHERE item.tenant_id=$1 AND item.store_id=$2 AND item.order_id=$3
       ORDER BY item.id FOR UPDATE`, [...scope, orderId])).rows
-    const quantityManaged = new Set((await this.tx.query<{order_item_id:string}>(`SELECT DISTINCT unit.order_item_id FROM mbox.order_item_quantity_units unit JOIN mbox.order_items item ON item.tenant_id=unit.tenant_id AND item.store_id=unit.store_id AND item.id=unit.order_item_id WHERE item.tenant_id=$1 AND item.store_id=$2 AND item.order_id=$3`,scope.concat(orderId))).rows.map(unit=>unit.order_item_id))
-    // Quantity cases already own their exact inventory dispositions. A later
-    // whole-bill refund must never infer another full-line physical return.
-    const eligible = new Set(items.filter(item => !quantityManaged.has(item.id)&&(order.fully_refunded || item.fully_refunded)).map(item => item.id))
+    const unitsByItem = new Map<string, {id:string; safe:boolean; stopped:boolean; allocated:boolean}[]>()
+    const units = (await this.tx.query<{id:string; order_item_id:string; safe:boolean; stopped:boolean; allocated:boolean}>(`
+      SELECT unit.id,unit.order_item_id,unit.operationally_stopped AS stopped,unit.inventory_evidence_state='allocated' AS allocated,
+        unit.production_state='unmade' AND (unit.held_by_case_id IS NULL OR held.status IN ('rejected','withdrawn'))
+          AND NOT mbox.quantity_unit_has_delivery(unit.tenant_id,unit.store_id,unit.id)
+          AND NOT EXISTS(SELECT 1 FROM mbox.quantity_remake_units remake
+            WHERE (remake.tenant_id,remake.store_id,remake.unit_id)=(unit.tenant_id,unit.store_id,unit.id)
+              AND remake.cancelled_at IS NULL) AS safe
+      FROM mbox.order_item_quantity_units unit JOIN mbox.order_items item
+        ON (item.tenant_id,item.store_id,item.id)=(unit.tenant_id,unit.store_id,unit.order_item_id)
+      LEFT JOIN mbox.item_after_sales_cases held
+        ON (held.tenant_id,held.store_id,held.id)=(unit.tenant_id,unit.store_id,unit.held_by_case_id)
+      WHERE (item.tenant_id,item.store_id,item.order_id)=($1,$2,$3)
+      ORDER BY unit.order_item_id,unit.unit_index FOR UPDATE OF unit`, [...scope, orderId])).rows
+    for (const unit of units) {
+      const existing = unitsByItem.get(unit.order_item_id)
+      if (existing) existing.push(unit)
+      else unitsByItem.set(unit.order_item_id, [unit])
+    }
+    const eligible = new Set(items.filter(item => order.fully_refunded || item.fully_refunded).map(item => item.id))
     for (let pass = 0; pass < items.length; pass++) {
       let added = false
-      for (const item of items) if (!quantityManaged.has(item.id) && item.parent_order_item_id && eligible.has(item.parent_order_item_id) && !eligible.has(item.id)) {
+      for (const item of items) if (item.parent_order_item_id && eligible.has(item.parent_order_item_id) && !eligible.has(item.id)) {
         eligible.add(item.id); added = true
       }
       if (!added) break
@@ -58,14 +89,43 @@ export class RefundFulfillmentRepository {
         ON event.tenant_id=task.tenant_id AND event.store_id=task.store_id AND event.kds_task_id=task.id
       WHERE task.tenant_id=$1 AND task.store_id=$2 AND task.id=ANY($3::uuid[])
         AND (event.from_status IN ('preparing','ready') OR event.to_status IN ('preparing','ready'))`, [...scope, tasks.map(task => task.id)])).rows.map(row => row.order_item_id))
+    const tasksByItem = new Map<string, typeof tasks>()
+    for (const task of tasks) {
+      const existing = tasksByItem.get(task.order_item_id)
+      if (existing) existing.push(task)
+      else tasksByItem.set(task.order_item_id, [task])
+    }
+    const canStop = (item: typeof items[number]) => eligible.has(item.id)
+      && !['preparing', 'ready', 'delivered'].includes(item.status) && !produced.has(item.id)
+      && !(tasksByItem.get(item.id) ?? []).some(task => task.ready_at !== null || ['preparing', 'ready'].includes(task.status))
+    // A standalone full goods refund may take over unmade units only if
+    // there is no active case. A withdrawn or rejected case will close with the order.
+    const canCloseQuantityOrder = order.fully_refunded && order.status!=='completed' && unitsByItem.size > 0 && items.every(item =>
+      (item.status === 'cancelled' || canStop(item))
+      && (unitsByItem.get(item.id) ?? []).every(unit => unit.stopped || (unit.safe && canStop(item))))
+    if (canCloseQuantityOrder) {
+      // Different orders may share stock. Acquire all affected balances in
+      // the same order before either the legacy or the exact-unit path runs.
+      await this.tx.query(`SELECT balance.inventory_item_id FROM mbox.inventory_balances balance
+        WHERE (balance.tenant_id,balance.store_id)=($1,$2) AND balance.inventory_item_id IN (
+          SELECT reservation.inventory_item_id FROM mbox.inventory_order_reservations reservation
+          WHERE (reservation.tenant_id,reservation.store_id,reservation.order_id)=($1,$2,$3)
+          UNION
+          SELECT movement.inventory_item_id FROM mbox.inventory_movements movement
+          WHERE (movement.tenant_id,movement.store_id)=($1,$2) AND movement.order_item_id=ANY($4::uuid[])
+            AND movement.movement_type='sale'
+        ) ORDER BY balance.inventory_item_id FOR UPDATE`,[...scope,orderId,items.map(item=>item.id)])
+    }
     const cancelledItemIds: string[] = []
+    let cancelledTaskCount = 0
     let restoredInventoryRecords = 0
     for (const item of items) {
-      if (!eligible.has(item.id) || ['preparing', 'ready', 'delivered'].includes(item.status) || produced.has(item.id)) continue
-      const itemTasks = tasks.filter(task => task.order_item_id === item.id)
-      if (itemTasks.some(task => task.ready_at !== null || ['preparing', 'ready'].includes(task.status))) continue
+      const itemUnits = unitsByItem.get(item.id)
+      if (!canStop(item) || (itemUnits && !canCloseQuantityOrder)) continue
+      const itemTasks = tasksByItem.get(item.id) ?? []
       for (const task of itemTasks) {
         if (task.status === 'cancelled') continue
+        cancelledTaskCount++
         await this.tx.query(`UPDATE mbox.kds_tasks SET status='cancelled',cancelled_at=clock_timestamp(),
           worker_locked_by=NULL,worker_locked_at=NULL,updated_at=clock_timestamp()
           WHERE tenant_id=$1 AND store_id=$2 AND id=$3`, [...scope, task.id])
@@ -76,7 +136,14 @@ export class RefundFulfillmentRepository {
       }
       const changed = await this.tx.query(`UPDATE mbox.order_items SET status='cancelled',updated_at=clock_timestamp()
         WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND status<>'cancelled'`, [...scope, item.id])
-      const restored = await this.restoreReservations(item.id, refundId)
+      let restored: number
+      if (itemUnits?.some(unit => unit.allocated)) {
+        const result = await new ItemUnitInventoryRepository(this.tx).restoreUnmadeStockForFullRefund(
+          item.id, itemUnits.filter(unit => !unit.stopped).map(unit => unit.id), refundId)
+        restored = result.releasedRecords + result.returnedRecords
+      } else {
+        restored = await this.restoreReservations(item.id, refundId)
+      }
       restoredInventoryRecords += restored
       for (const task of itemTasks) await new InventoryRepository(this.tx).releaseRemakeMaterials(task.id, '退款确认成功，尚未制作的重做任务已取消')
       if (changed.rowCount || restored > 0) {
@@ -88,13 +155,17 @@ export class RefundFulfillmentRepository {
           FROM mbox.stores WHERE tenant_id=$1 AND id=$2`, [...scope, item.id, refundId, restored])
       }
     }
-    if (cancelledItemIds.length > 0) await this.tx.query(`UPDATE mbox.orders o SET
+    if (cancelledItemIds.length > 0 || canCloseQuantityOrder) await this.tx.query(`UPDATE mbox.orders o SET
       status=CASE WHEN o.status='completed' THEN o.status ELSE 'cancelled' END,
       cancelled_at=CASE WHEN o.status='completed' THEN o.cancelled_at ELSE COALESCE(o.cancelled_at,clock_timestamp()) END,
       fulfillment_state='cancelled',fulfillment_activated_at=NULL,fulfillment_expires_at=NULL,fulfillment_released_at=clock_timestamp(),updated_at=clock_timestamp()
-      WHERE o.tenant_id=$1 AND o.store_id=$2 AND o.id=$3
+      WHERE o.tenant_id=$1 AND o.store_id=$2 AND o.id=$3 AND o.fulfillment_state<>'cancelled'
         AND NOT EXISTS(SELECT 1 FROM mbox.order_items item WHERE item.tenant_id=o.tenant_id AND item.store_id=o.store_id
           AND item.order_id=o.id AND item.status<>'cancelled')`, [...scope, orderId])
+    if (canCloseQuantityOrder) await this.tx.query(
+      'SELECT mbox.record_refund_order_cancellation($1,$2,$3,$4,$5)',
+      [orderId, refundId, cancelledItemIds.length, cancelledTaskCount, restoredInventoryRecords],
+    )
     return { cancelledItemIds, restoredInventoryRecords }
   }
 

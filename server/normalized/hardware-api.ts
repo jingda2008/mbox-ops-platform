@@ -370,14 +370,15 @@ export const hardwareApiPlugin: FastifyPluginAsync<HardwareApiOptions> = async (
   app.get('/hardware/print-sources', async (request, reply) => handle(reply, async () => {
     const context=await options.resolveContext(request)
     requireAny(context,['hardware.manage','printer.manage'])
+    const page=optionalInteger(readObject(request.query).page,0,2000)??0
     const data=await options.transactions.run(context.scope,async tx=>(await tx.query(`
       SELECT id,ticket_kind AS "ticketKind",status,attempts,last_error_code AS "lastErrorCode",
         created_at::text AS "createdAt",next_attempt_at::text AS "nextAttemptAt",job_count AS "jobCount"
       FROM mbox.print_source_jobs WHERE tenant_id=$1 AND store_id=$2
         AND status IN ('pending','retry','dead','skipped')
-      ORDER BY CASE status WHEN 'dead' THEN 0 WHEN 'retry' THEN 1 ELSE 2 END,created_at DESC,id LIMIT 50`,
-      [context.scope.tenantId,context.scope.storeId])).rows,{readOnly:true})
-    return reply.send({data})
+      ORDER BY CASE status WHEN 'dead' THEN 0 WHEN 'retry' THEN 1 ELSE 2 END,created_at DESC,id LIMIT 51 OFFSET $3`,
+      [context.scope.tenantId,context.scope.storeId,page*50])).rows,{readOnly:true})
+    return reply.send({ data: data.slice(0, 50), ...(data.length > 50 ? { hasMore: true } : {}) })
   }))
 
   app.post('/hardware/print-sources/:sourceId/retry', async (request, reply) => handle(reply, async () => {

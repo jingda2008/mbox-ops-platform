@@ -1,1 +1,7 @@
-{ "navigationBarTitleText": "今晚点单", "usingComponents": { "order-call-contact": "/components/order-call-contact/index" } }
+{
+  "navigationBarTitleText": "今晚点单",
+  "usingComponents": {
+    "order-call-contact": "/components/order-call-contact/index",
+    "language-picker": "/components/language-picker/index"
+  }
+}

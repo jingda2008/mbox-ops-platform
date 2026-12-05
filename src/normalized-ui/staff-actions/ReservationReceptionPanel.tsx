@@ -15,8 +15,10 @@ export function ReservationReceptionPanel({api,employeeId,permissions,selected,o
   const [detailRead,setDetailRead]=useState<ScopedRead<ReceptionDetail>|null>(null),[candidatesRead,setCandidatesRead]=useState<ScopedRead<ReceptionCandidates>|null>(null),[chosen,setChosen]=useState<string[]>([]),[reason,setReason]=useState(''),[confirmed,setConfirmed]=useState(false)
   const [receipt,setReceipt]=useState<ReceptionReceipt|null>(null)
   const alive=useRef(true),lock=useRef(false)
+  const detailHeading=useRef<HTMLHeadingElement>(null)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
   const permissionKey=[...permissions].sort().join('|'),selectedId=selected?.id
+  useEffect(()=>{ if(selectedId) detailHeading.current?.focus() },[selectedId])
   // Advance before rendering controls: an A→B→A or permission round trip
   // must invalidate the original read, even before effect cleanup runs.
   const contextRef=useRef<ReadContext>({api,employeeId,permissionKey,selectedId})
@@ -39,7 +41,9 @@ export function ReservationReceptionPanel({api,employeeId,permissions,selected,o
   const arrival=arrivalDate&&arrivalTime?arrivalDate+'T'+arrivalTime:'',end=endDate&&endTime?endDate+'T'+endTime:''
   const optionsMatch=options!==null&&(()=>{try{return options.arrivalAt===localTime(arrival)&&options.expectedEndAt===localTime(end)}catch{return false}})()
   return <section className="staff-reception" aria-label="预约名额与实际接待">
-    <header><div><h2>预约名额与实际接待</h2></div></header>
+    <header><div><h2>预约名额与实际接待</h2></div>
+      {canManage&&caps?.create===true&&<button type="button" aria-expanded={creating} disabled={busy||pendingCreate} onClick={()=>setCreating(!creating)}>{creating?'收起代订表单':'登记电话或员工代订'}</button>}
+    </header>
     {capError&&<p role="alert">{capError} <button type="button" disabled={busy} onClick={()=>void loadCaps()}>重新读取接待能力</button></p>}
     {caps===null&&!capError&&<p role="status">正在读取接待能力…</p>}
     {caps&&!caps.create&&<p role="status">新预约登记暂未开放，仍可处理原预约及核对原请求。</p>}
@@ -47,7 +51,6 @@ export function ReservationReceptionPanel({api,employeeId,permissions,selected,o
     {pending.map(p=><div role="alert" className="staff-reception-pending" key={p.kind}><p>{p.message}</p>{p.kind==='create'&&<p>刷新后只查询原公开号；暂未查到不代表未提交，请勿重新代订。</p>}<button type="button" disabled={busy||!p.canRecover||!canManage} onClick={()=>void run(async()=>completed(await api.recover(p.kind)))}>核对原{p.kind==='create'?'预约创建':'入座'}请求</button></div>)}
     {message&&<p role="alert">{message}</p>}
     {receipt&&canManage&&<div role="status" className="staff-reception-receipt"><strong>{receipt.operation==='create'?'预约已登记，尚未安排实际桌位':'本组实际入座已确认'}</strong><p>预约编号：{receipt.reservation.publicId}</p>{receipt.maskedContact&&<p>联系方式：{receipt.maskedContact}</p>}{receipt.seating&&<p>{receipt.seating.sessions.map(s=>s.tableCodeAtSeating).join('、')} · 实际 {receipt.seating.seatedGuestCount} 人</p>}</div>}
-    {canManage&&caps?.create===true&&<button type="button" disabled={busy||pendingCreate} onClick={()=>setCreating(!creating)}>{creating?'收起代订表单':'登记电话或员工代订'}</button>}
     {creating&&canManage&&caps?.create===true&&<form onSubmit={event=>{event.preventDefault();void run(async()=>{if(!isCurrent(context)||!canManage||caps?.create!==true||!options||!optionsMatch||options.creationEnabled!==true)throw Error('请先按当前时间读取名额与规则');await completed(await api.create({customerName:name.trim(),contact:contact.trim(),guestCount:Number(count),arrivalAt:options.arrivalAt,expectedEndAt:options.expectedEndAt,source,initialStatus:initial,note:note.trim()||null,seatPreference:preference,reservationPolicyVersion:options.policy.version,preferredScheduleId:null}))})}}>
       <fieldset disabled={busy||pendingCreate||!canManage||caps?.create!==true}><legend>登记接待名额</legend><p>预约不预绑桌位。到店开台后，一次确认本组全部实际桌位。</p>
         <label>顾客称呼<input value={name} maxLength={120} required autoComplete="off" onChange={e=>setName(e.target.value)}/></label>
@@ -72,7 +75,7 @@ export function ReservationReceptionPanel({api,employeeId,permissions,selected,o
         <button type="submit" disabled={!optionsMatch||options?.creationEnabled!==true}>确认登记名额</button>
       </fieldset>
     </form>}
-    {selected&&<section className="staff-reception-detail" aria-label="实际接待详情"><header><h3>{detail?.reservation.customerName??'预约'} · 接待详情</h3><button type="button" onClick={onClose}>收起接待详情</button></header>
+    {selected&&<section className="staff-reception-detail" aria-label="实际接待详情"><header><h3 ref={detailHeading} tabIndex={-1}>{detail?.reservation.customerName??selected.customerName} · 接待详情</h3><button type="button" onClick={onClose}>收起接待详情</button></header>
       {!detail&&<p>正在读取当前预约与接待关系；失败时请重新读取。</p>}
       <button type="button" disabled={busy} onClick={()=>setRevision(n=>n+1)}>重新读取接待详情</button>
       {detail?.seating&&<><p>已确认整组入座：预约 {detail.seating.reservationGuestCount} 人，实际 {detail.seating.seatedGuestCount} 人。</p><p>核对说明：{detail.seating.reason}</p>{detail.seating.sessions.map(s=><p key={s.tableSessionId}>入座时 {s.tableCodeAtSeating} · {s.guestCountAtSeating} 人；当前 {s.currentTableCode??s.tableCodeAtSeating} · {s.currentStatus==='closed'?'已结束':s.currentStatus==='open'?'营业中':s.currentStatus??'请刷新核对'}</p>)}<p>同一预约仅确认一组完整接待，已关联桌次不能重复加入。</p></>}

@@ -206,12 +206,24 @@ test('home offers an explicit opt-in membership invitation', async () => {
   assert.match(configSource, /membershipInviteCooldownHours:\s*24/)
 })
 
-test('home has one language picker and ordering remains reachable from the tab bar', async () => {
+test('both direct entry pages have a language control identifiable before translation', async () => {
   const app = JSON.parse(await read('miniprogram/app.json'))
   assert.ok(app.tabBar.list.some(tab => tab.pagePath === 'pages/order/index'))
+  const picker = await read('miniprogram/components/language-picker/index.wxml')
+  assert.match(picker, /<text>Language\{\{busy/)
+  assert.match(picker, /range-key="name"/)
   for (const route of app.pages) {
     const view = await read('miniprogram/' + route + '.wxml')
-    assert.equal((view.match(/<language-picker\b/g) || []).length, route === 'pages/home/index' ? 1 : 0)
+    if (route === 'pages/order/index') {
+      const translated = await read('miniprogram/pages/order/localized.wxml')
+      for (const orderView of [view, translated]) {
+        assert.match(orderView, /class="order-language-loading"[^>]*>\s*<language-picker/)
+        assert.match(orderView, /class="browse-intro browse-intro--compact"[\s\S]*?<language-picker/)
+        assert.match(orderView, /class="order-language-live"><language-picker/)
+      }
+    } else {
+      assert.equal((view.match(/<language-picker\b/g) || []).length, route === 'pages/home/index' ? 1 : 0)
+    }
     if (route === 'pages/home/index') {
       assert.doesNotMatch(view, /home-browse-menu|primary-experience/)
       const orderEntries = view.match(/<button\b[^>]*data-url="\/pages\/order\/index"[^>]*>/g) || []

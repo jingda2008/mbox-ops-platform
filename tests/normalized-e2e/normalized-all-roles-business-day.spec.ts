@@ -368,6 +368,35 @@ test('future public reservation is confirmed by marketing and kept out of today 
   await greeter.context.close()
 })
 
+test('reservation search keeps historical completed and cancelled records findable', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 })
+  const data = await fixture()
+  await login(page, data, employee(data, 'wuya'))
+  const records = (['pending', 'completed', 'cancelled', 'no_show'] as const).map((status, index) => ({
+    id: `ux-reservation-${index}`, publicId: `E2E-RES-${index}`, status,
+    customerName: ['当前接待顾客', '已完成顾客', '已取消顾客', '未到店顾客'][index],
+    arrivalAt: '2026-12-01T12:00:00Z', expectedEndAt: '2026-12-01T14:00:00Z',
+    guestCount: 2, contactAvailable: false, source: 'employee', note: null, seatPreference: 'no_preference', tableLocks: [],
+  }))
+  await page.route(url => url.pathname === '/api/staff/reservations', route => route.fulfill({ json: { data: records } }))
+  await page.goto('/staff/reservations')
+  const workbench = page.getByRole('region', { name: '预约工作台' })
+  await expect(workbench.locator('article')).toHaveCount(1)
+  const search = workbench.getByRole('searchbox')
+  await search.fill('当前接待')
+  await expect(workbench.getByText('当前接待顾客')).toBeVisible()
+  await search.clear()
+  await workbench.getByRole('button', { name: '历史查询' }).click()
+  await workbench.getByLabel('开始日期').fill('2026-12-01')
+  await workbench.getByLabel('结束日期').fill('2026-12-01')
+  await expect(workbench.locator('article')).toHaveCount(4)
+  await search.fill('e2e-res-1')
+  await expect(workbench.locator('article')).toHaveCount(1)
+  await expect(workbench.getByText('已完成顾客')).toBeVisible()
+  await expect(workbench.getByRole('button', { name: '客人到店' })).toHaveCount(0)
+  await expectNoHorizontalOverflow(page)
+})
+
 test('manager completes a walk-in table lifecycle without leaving the mobile operations page', async ({ browser }) => {
   test.setTimeout(90_000)
   const data = await fixture()

@@ -414,6 +414,7 @@ export function StaffActionsPanel({
         api.loadReservations(query, controller.signal),
         api.loadReservationIntake === undefined ? Promise.resolve(null) : api.loadReservationIntake(controller.signal),
       ])
+      if (controller.signal.aborted) return
       const results = splitReservationLoadResults(reservationResult, priorityResult)
       if (results.reservationError !== null) throw results.reservationError
       if (results.priorityError instanceof StaffActionsApiError && results.priorityError.code === 'ABORTED') return
@@ -1522,7 +1523,10 @@ export function StaffActionsPanel({
           {permissions.includes('kds.prepare')&&fulfillment?.actor.allowedStations.includes('kitchen')&&<button type="button" onClick={()=>onNavigate?.('/staff/fulfillment?screen=kitchen')}>后厨制作屏</button>}
           {(permissions.includes('kds.deliver')||permissions.includes('staff.access.configure'))&&<button type="button" onClick={()=>onNavigate?.('/staff/fulfillment?screen=pickup')}>吧台取餐屏</button>}
         </nav>}
-        {threeScreenEnabled&&fulfillment?.actor.pickupDeviceConfigured===false&&<p role="alert">尚未启用取餐设备，取走记录不会自动产生。请管理员在门店实际取餐平板打开“吧台取餐屏”，完成本机设置，再由取餐账号确认实物取走。</p>}
+        {threeScreenEnabled&&fulfillment?.actor.pickupDeviceConfigured===false&&<details className="staff-pickup-device-note">
+          <summary>取餐设备未启用，取走记录未联动</summary>
+          <p>请管理员在实际取餐平板打开「吧台取餐屏」完成本机设置，再由取餐账号确认实物取走。</p>
+        </details>}
         {threeScreenEnabled&&fulfillment?.actor.pickupDeviceConfigured!==false&&fulfillmentHistory==='delivery'&&<p role="status">在吧台取餐屏确认取走后，这里自动更新，无需手机再次确认。</p>}
         {!threeScreenEnabled&&kitchenEnabled&&fulfillmentHistory==='active'&&<KitchenProductionBoard key={operations.actor.id} api={api} employeeId={operations.actor.id}
           blocked={fulfillmentStale||pendingFulfillment.size>0||pendingKds.length>0||legacyKdsTaskIds.length>0}
@@ -1628,10 +1632,7 @@ export function StaffActionsPanel({
       )}
 
       {tab === 'reservations' && (
-        <>{(permissions.includes('community.activity.verify') || permissions.includes('community.activity.manage')) && <ReservationTicketInbox api={api}/>}
-        <PriorityQueue entries={priorityQueue} canManage={permissions.includes('reservation.manage')}
-          pendingAction={pendingAction} onOverride={(entry, mode) => void overridePriority(entry, mode)} />
-        {api.reservationReception&&operations?.actor.id&&<ReservationReceptionPanel key={operations.actor.id} api={api.reservationReception} employeeId={operations.actor.id} permissions={permissions} selected={receptionSelected} onClose={()=>setReceptionSelected(null)} onOpenTables={()=>setTab('tables')} onChanged={loadReservations}/>}
+        <>
         <ReservationList
           reservations={reservations}
           contactApi={api} canViewContact={permissions.includes('reservation.contact.view')} canOverrideCancel={permissions.includes('reservation.cancel.override')}
@@ -1641,13 +1642,18 @@ export function StaffActionsPanel({
           range={reservationRange}
           historyFrom={reservationHistoryFrom}
           historyTo={reservationHistoryTo}
-          onRangeChange={setReservationRange}
-          onHistoryFromChange={setReservationHistoryFrom}
-          onHistoryToChange={setReservationHistoryTo}
-          onReception={api.reservationReception ? setReceptionSelected : undefined}
+          onRangeChange={range => { if (range !== reservationRange) { setReservations(null); setReservationMessage(null); setReservationRange(range) } }}
+          onHistoryFromChange={value => { setReservations(null); setReservationMessage(null); setReservationHistoryFrom(value) }}
+          onHistoryToChange={value => { setReservations(null); setReservationMessage(null); setReservationHistoryTo(value) }}
+          onReception={api.reservationReception && permissions.includes('reservation.manage') ? setReceptionSelected : undefined}
           onAction={(reservation, action) => void actOnReservation(reservation, action)}
           onRefresh={() => void loadReservations()}
-        /></>
+        />
+        {api.reservationReception&&operations?.actor.id&&<ReservationReceptionPanel key={operations.actor.id} api={api.reservationReception} employeeId={operations.actor.id} permissions={permissions} selected={receptionSelected} onClose={()=>setReceptionSelected(null)} onOpenTables={()=>setTab('tables')} onChanged={loadReservations}/>}
+        <PriorityQueue entries={priorityQueue} canManage={permissions.includes('reservation.manage')}
+          pendingAction={pendingAction} onOverride={(entry, mode) => void overridePriority(entry, mode)} />
+        {(permissions.includes('community.activity.verify') || permissions.includes('community.activity.manage')) && <ReservationTicketInbox api={api}/>}
+        </>
       )}
 
       <span className="staff-actions-announcer" aria-live="polite" data-action-reveal="off">
@@ -1857,34 +1863,39 @@ function ReservationList({
   onAction(reservation: StaffReservation, action: 'confirm' | 'arrive' | 'complete'): void
   onRefresh(): void
 }) {
-  if (reservations === null) {
-    return <div className="staff-reservation-empty"><LoaderCircle className="is-spinning" size={20} /> 正在读取预约</div>
-  }
-  const active = reservations
-    .filter((item) => !['completed', 'cancelled', 'no_show'].includes(item.status))
+  const [query, setQuery] = useState('')
+  const keyword = query.trim().toLowerCase()
+  const isUpdating = pendingAction?.startsWith('reservation:') === true
+  const matches = (reservations ?? [])
+    .filter((item) => range === 'history' || !['completed', 'cancelled', 'no_show'].includes(item.status))
+    .filter((item) => !keyword || [item.customerName, item.publicId, ...item.tableLocks.flatMap(lock => [lock.tableCode, lock.tableDisplayName])]
+      .some(value => value.toLowerCase().includes(keyword)))
     .sort((left, right) => Date.parse(left.arrivalAt) - Date.parse(right.arrivalAt))
-  return <section className="staff-reservations" aria-label="预约工作台">
+  return <section className="staff-reservations staff-reservations--list" aria-label="预约工作台">
     <header>
-      <div><CalendarDays size={20} /><span><strong>预约与到店</strong><small>{range === 'carryover' ? '跨日仍未闭环的预约' : range === 'history' ? '按原日期查询历史预约' : '待确认预约和未来到店安排'}</small></span></div>
+      <div><CalendarDays size={20} /><strong>预约与到店</strong></div>
       <button type="button" onClick={onRefresh}><RefreshCw size={17} /> 刷新</button>
     </header>
     <div className="staff-reservation-ranges" aria-label="预约范围">
-      <button type="button" className={range === 'current' ? 'is-active' : ''} aria-pressed={range === 'current'} onClick={() => onRangeChange('current')}>当前营业日</button>
-      <button type="button" className={range === 'carryover' ? 'is-active' : ''} aria-pressed={range === 'carryover'} onClick={() => onRangeChange('carryover')}>跨日未闭环</button>
-      <button type="button" className={range === 'history' ? 'is-active' : ''} aria-pressed={range === 'history'} onClick={() => onRangeChange('history')}>历史查询</button>
+      <button type="button" disabled={isUpdating} className={range === 'current' ? 'is-active' : ''} aria-pressed={range === 'current'} onClick={() => onRangeChange('current')}>当前营业日</button>
+      <button type="button" disabled={isUpdating} className={range === 'carryover' ? 'is-active' : ''} aria-pressed={range === 'carryover'} onClick={() => onRangeChange('carryover')}>跨日未闭环</button>
+      <button type="button" disabled={isUpdating} className={range === 'history' ? 'is-active' : ''} aria-pressed={range === 'history'} onClick={() => onRangeChange('history')}>历史查询</button>
     </div>
-    {range === 'history' && <div className="staff-reservation-history-range">
+    {range === 'history' && <fieldset className="staff-reservation-history-range" disabled={isUpdating} aria-label="历史预约日期">
       <label>开始日期<input type="date" value={historyFrom} onChange={(event) => onHistoryFromChange(event.target.value)} /></label>
       <label>结束日期<input type="date" min={historyFrom || undefined} value={historyTo} onChange={(event) => onHistoryToChange(event.target.value)} /></label>
-      <button type="button" disabled={historyFrom === '' || historyTo === ''} onClick={onRefresh}>查询</button>
-    </div>}
+      <button type="button" disabled={historyFrom === '' || historyTo === '' || historyFrom > historyTo} onClick={onRefresh}>查询</button>
+    </fieldset>}
+    <label className="staff-reservation-search"><Search size={17} aria-hidden="true" /><input type="search" aria-label="筛选当前预约列表" placeholder="称呼、预约编号或桌号" value={query} onChange={event => setQuery(event.target.value)} /></label>
     {message !== null && <p className="staff-reservation-message">{message}</p>}
-    {active.length === 0 ? <p className="staff-reservation-empty">当前没有待处理预约</p> : active.map((reservation) => {
+    {reservations === null && <p className="staff-reservation-empty" role="status"><LoaderCircle className="is-spinning" size={18} /> 正在读取预约</p>}
+    {reservations !== null && matches.length === 0 && message === null && <p className="staff-reservation-empty" role="status">{keyword ? '没有匹配的预约' : range === 'history' ? '该日期范围暂无预约' : '当前没有待处理预约'}</p>}
+    {matches.map((reservation) => {
       const pending = pendingAction?.startsWith(`reservation:${reservation.id}:`) === true
       const tableLabel = reservation.tableLocks
-        .filter((lock) => lock.status === 'held' || lock.status === 'confirmed')
+        .filter((lock) => range === 'history' || lock.status === 'held' || lock.status === 'confirmed')
         .map((lock) => lock.tableCode)
-        .join('、') || '待安排桌位'
+        .join('、') || (range === 'history' ? '无桌位记录' : '待安排桌位')
       return <article className="staff-reservation-card" key={reservation.id}>
         <div className="staff-reservation-time">
           <strong>{formatReservationTime(reservation.arrivalAt)}</strong>

@@ -635,7 +635,7 @@ function PerformanceModule({ api, auth, view, performers, performerState, reques
   }, [api, needsSongLookup, songScope, songSearch, songResultKey, requests])
   const visibleSongs = needsSongLookup
     ? (songResult?.key === songResultKey ? songResult.rows ?? [] : [])
-    : requests.filter(request => ['requested', 'accepted', 'paid'].includes(request.status))
+    : requests.filter(request => ['requested', 'confirming', 'accepted', 'paid'].includes(request.status))
   const [startsAt, setStartsAt] = useState('')
   const [endsAt, setEndsAt] = useState('')
   const [quotes, setQuotes] = useState<Record<string, string>>({})
@@ -869,7 +869,7 @@ function PerformanceModule({ api, auth, view, performers, performerState, reques
         <button type="submit">搜索点歌</button>
       </form>
       {visibleSongs.length === 0 && <p role="status">{needsSongLookup && songResult?.key !== songResultKey ? '正在读取点歌…' : needsSongLookup && songResult?.rows === null ? '点歌列表暂未读取，请重新搜索' : '暂无匹配的点歌记录'}</p>}
-      {visibleSongs.map((request) => <article key={request.id}><div><strong>{request.songTitle}</strong><span>{songStatus(request.status)}</span></div>{canManage && request.status === 'requested' && <div className="staff-song-actions"><label>报价<NumberInputWithUnit inputMode="decimal" unit="元" value={quotes[request.id] ?? ''} onChange={(event) => setQuotes((current) => ({ ...current, [request.id]: event.target.value }))} placeholder="0" /></label><button type="button" disabled={busyKey !== null} onClick={() => transitionSong(request, 'confirm')}>接受</button><button type="button" className="is-danger" disabled={busyKey !== null} onClick={() => transitionSong(request, 'reject')}>拒绝</button></div>}{canManage && request.status === 'paid' && <button type="button" disabled={busyKey !== null} onClick={() => transitionSong(request, 'performed')}>已演唱</button>}{canManage && request.status === 'accepted' && <button type="button" className="is-danger" disabled={busyKey !== null} onClick={() => transitionSong(request, 'cancel')}>取消</button>}</article>)}</section>}
+      {visibleSongs.map((request) => <article key={request.id}><div><strong>{request.songTitle}</strong><span>{songStatus(request.status)}</span></div>{canManage && ['requested','confirming'].includes(request.status) && <div className="staff-song-actions"><label>报价<NumberInputWithUnit inputMode="decimal" unit="元" value={quotes[request.id] ?? ''} onChange={(event) => setQuotes((current) => ({ ...current, [request.id]: event.target.value }))} placeholder="0" /></label><button type="button" disabled={busyKey !== null} onClick={() => transitionSong(request, 'confirm')}>接受</button><button type="button" className="is-danger" disabled={busyKey !== null} onClick={() => transitionSong(request, 'reject')}>拒绝</button></div>}{canManage && request.status === 'paid' && <button type="button" disabled={busyKey !== null} onClick={() => transitionSong(request, 'performed')}>已演唱</button>}{canManage && request.status === 'accepted' && <button type="button" className="is-danger" disabled={busyKey !== null} onClick={() => transitionSong(request, 'cancel')}>取消</button>}</article>)}</section>}
     {performerState === 'loading' && <p role="status">正在读取演员档案…</p>}
     {performerState === 'error' && <p role="status">演员档案暂未读到。<button type="button" onClick={() => void onChanged()}>重新读取演员档案</button></p>}
     {canManage && <div className="staff-module-actions"><button type="button" onClick={() => setForm(form === 'performer' ? null : 'performer')}>新增演员</button><button type="button" disabled={performerState !== null || performers.length === 0} onClick={openPerformerEdit}>编辑演员</button><button type="button" disabled={performerState !== null || performers.length === 0} onClick={() => setForm(form === 'songs' ? null : 'songs')}>维护歌单</button><button type="button" onClick={() => setForm(form === 'schedule' ? null : 'schedule')}>新增演出场次</button></div>}
@@ -2191,7 +2191,7 @@ function performancePhaseCodeLabel(value: PerformancePhaseCode): string {
   } as Record<PerformancePhaseCode, string>)[value]
 }
 function scheduleStatus(value: string): string { return ({ scheduled: '待演出', performing: '演出中', completed: '已结束', cancelled: '已取消' } as Record<string, string>)[value] ?? '状态待确认' }
-function songStatus(value: string): string { return ({ requested: '待确认', accepted: '已接受', rejected: '未接受', paid: '已收费', performed: '已演唱', cancelled: '已取消' } as Record<string, string>)[value] ?? '状态待确认' }
+function songStatus(value: string): string { return ({ requested: '待确认', confirming: '待确认', accepted: '已接受', rejected: '未接受', paid: '已收费', performed: '已演唱', cancelled: '已取消' } as Record<string, string>)[value] ?? '状态待确认' }
 function hardwareType(value: string): string { return ({ printer: '打印机', kds_display: '出品屏', cash_drawer: '钱箱', headset: '耳机', controller: '控制器' } as Record<string, string>)[value] ?? '其他设备' }
 function hardwareStationLabel(value: string): string { return ({ bar: '吧台', kitchen: '后厨', cashier: '收银台' } as Record<string, string>)[value] ?? '位置待核对' }
 function connectivityLabel(value: string): string { return ({ online: '在线', offline: '离线', degraded: '需检查', unknown: '未检测' } as Record<string, string>)[value] ?? '未检测' }

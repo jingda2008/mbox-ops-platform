@@ -20,9 +20,18 @@ test('staff songs load from PostgreSQL while performer records are delayed', asy
     await deferred
     await route.fulfill({ status: 503, json: { error: { message: '隔离档案失败' } } })
   })
+  await page.route('**/api/staff/song-requests?queue=active', async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    if (body.data?.length) body.data.push({ ...body.data[0], id:'custom-song-approval', songTitle:'顾客定制点歌', status:'confirming' })
+    await route.fulfill({ response, json:body })
+  })
   try {
     await page.goto('/staff/performance')
     await expect(page.getByText('后来', {exact:true}).first()).toBeVisible()
+    const custom = page.locator('.staff-song-requests article').filter({hasText:'顾客定制点歌'})
+    await expect(custom.getByRole('button',{name:'接受',exact:true})).toBeEnabled()
+    await expect(custom.getByRole('button',{name:'拒绝',exact:true})).toBeEnabled()
     const rows = await (await page.request.get('/api/staff/song-requests?queue=active&search=后来')).json()
     expect(rows.data[0]).toMatchObject({ songTitle:'后来', status:'requested' })
     const original = await (await page.request.get(`/api/staff/song-requests?queue=active&search=${rows.data[0].id}`)).json()

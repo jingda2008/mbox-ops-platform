@@ -1035,7 +1035,7 @@
 
 .inventory-low-stock-filter[aria-pressed=true] { color: #254e37; background: #e8f1e8; border-color: #8da692; }
 .inventory-maintenance .staff-module-actions { padding: 0 10px 8px; }
-.inventory-item-cost > summary { color: #4d695b; cursor: pointer; font-size: 12px; }
+.inventory-item-cost > summary { min-height: 44px; min-width: 44px; display: flex; align-items: center; color: #4d695b; cursor: pointer; font-size: 12px; }
 .inventory-item-cost[open] > small { display: block; margin-top: 4px; }
 .inventory-stock-counts.is-quiet { padding-block: 6px; }
 .print-queue-quiet { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 11px; border: 1px solid #d9e1d8; border-radius: 10px; background: #f7faf5; }

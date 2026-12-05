@@ -408,8 +408,11 @@ test('320px live table and cashier show the three VIP8 money snapshots without r
     if(state.refund) {
       const original=page.locator('[data-cashier-order-id="order-321"]')
       await expect(original.getByRole('button',{name:'收款',exact:true})).toHaveCount(0)
-      await expect(original.getByRole('button',{name:'查看退款记录'})).toBeVisible()
-      await expect(original).toContainText('本单已收 ¥321.00 · 已退 ¥321.00 · 净收 ¥0.00')
+      await expect(original.getByText('实付款已退',{exact:false})).toBeVisible()
+      await original.getByRole('button',{name:'查看退款记录'}).click()
+      const totals=original.locator('.cashier-original-money')
+      await expect(totals).toBeVisible()
+      await expect(totals).toContainText('本单已收 ¥321.00 · 已退 ¥321.00 · 净收 ¥0.00')
     }
   }
 

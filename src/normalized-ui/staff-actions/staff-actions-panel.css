@@ -865,7 +865,7 @@ nav.staff-history-tabs[aria-label="出品队列"] button[aria-pressed=true] { co
 .staff-fulfillment-card-title > b { white-space: nowrap; color: #315d46; font-variant-numeric: tabular-nums; }
 .staff-fulfillment-card-state > b { color: #345742; }
 .staff-fulfillment-card-details { margin-top: 1px; }
-.staff-fulfillment-card-details > summary { min-height: 32px; display: flex; align-items: center; gap: 5px; color: #4d695b; cursor: pointer; font-size: 12px; }
+.staff-fulfillment-card-details > summary { min-height: 44px; display: flex; align-items: center; gap: 5px; color: #4d695b; cursor: pointer; font-size: 12px; }
 .staff-fulfillment-card-details > summary::before { content: '▸'; }
 .staff-fulfillment-card-details[open] > summary::before { content: '▾'; }
 .staff-fulfillment-card-details small { display: block; }
@@ -873,3 +873,4 @@ nav.staff-history-tabs[aria-label="出品队列"] button[aria-pressed=true] { co
 .staff-reservation-queue-group > h3 { display: flex; gap: 8px; align-items: baseline; margin: 0; color: #284b37; font-size: 15px; }
 .staff-reservation-queue-group > h3 small { color: #567363; font-size: 12px; font-weight: 550; }
 .staff-reservation-queue-card .staff-reservation-time > strong { color: #234a34; font-variant-numeric: tabular-nums; }
+.staff-reservation-secondary > summary { min-height: 44px; min-width: 44px; display: flex; align-items: center; cursor: pointer; }

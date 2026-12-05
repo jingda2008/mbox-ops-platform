@@ -1325,6 +1325,7 @@ export function StaffActionsPanel({
                         <em className="staff-table-spend staff-table-due">待收 ¥{(session.outstandingAmountMinor / 100).toFixed(2)}</em>
                       )}
                       {session && !collectible && !hasFinancialAttention && <em className="staff-table-spend">{tableDiningPaidLabel(session)}</em>}
+                      {session && (session.orderCount > 0 || !!session.prepaidReceivedMinor) && <SessionMoneySummary money={session}/>}
                       {notices.length > 0 && <em className="staff-table-financial-detail staff-table-notices">
                         {notices.map(notice => <span key={notice}>{notice}</span>)}
                       </em>}

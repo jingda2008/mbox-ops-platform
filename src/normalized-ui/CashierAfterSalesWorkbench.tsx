@@ -1106,7 +1106,9 @@ export function CashierAfterSalesWorkbenchView({
                         onToggleRefundItem={toggleRefundItem}
                         onRefundAmount={updateRefundAmount}
                         onRefundReason={(reason) => setRefundDraft((current) => current === null ? current : { ...current, reason })}
-                        onRefundPurpose={(purpose) => setRefundDraft(current=>current===null?current:{...current,purpose,scope:'partial',amounts:{}})}
+                        onRefundPurpose={(purpose) => setRefundDraft(current => current === null ? null : {
+                          ...current, purpose, scope:'partial', amounts:current.scope === 'whole' ? {} : current.amounts,
+                        })}
                         onSubmitRefund={submitRefund}
                         onDecisionReason={(refundId, reason) => setDecisionReasons((current) => ({ ...current, [refundId]: reason }))}
                         onManualReceipt={(refundId, receipt) => setManualReceipts((current) => ({ ...current, [refundId]: receipt }))}

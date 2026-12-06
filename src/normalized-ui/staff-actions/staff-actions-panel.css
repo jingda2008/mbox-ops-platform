@@ -95,6 +95,7 @@
 }
 
 .staff-actions-panel .staff-table-tile.is-open {
+  --staff-muted: #465247;
   border-color: #83aa91;
   background: linear-gradient(145deg, #edf6f0, #e2eee6);
   box-shadow: 0 6px 16px rgb(49 93 70 / 9%), inset 0 1px 0 #fff;
@@ -289,7 +290,7 @@
 .staff-table-quick-payment { min-height: 44px !important; padding: 4px; border-radius: 6px; color: #fff; border-color: #176c4d; background: #176c4d; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 12px; font-weight: 800; }
 .staff-actions-panel .staff-table-quick-payment { padding-inline: 4px; font-size: 12px; white-space: nowrap; }
 .staff-table-quick-payment svg { flex: none; }
-.staff-table-tile strong { font-size: 16px; }
+.staff-table-tile strong { color: var(--staff-ink); font-size: 16px; }
 .staff-table-tile span, .staff-table-tile small { font-size: 11px; color: var(--staff-muted); }
 .staff-table-tile.is-open { background: #edf3f7; border-color: #8a9fac; }
 .staff-table-tile.is-financial-no_order { border-color: #8a9fac; background: #edf3f7; }

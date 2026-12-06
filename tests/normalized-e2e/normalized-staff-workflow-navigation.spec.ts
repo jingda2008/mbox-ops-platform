@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import type { StaffOperationsData } from '../../src/normalized-ui/staff-actions/types'
 
 async function login(page: Page, employeeCode = 'liyan') {
@@ -490,6 +491,8 @@ test('mobile floor keeps paid tables compact and pending amounts actionable', as
   await page.screenshot({path: testInfo.outputPath('operating-payment-390.png')})
   await expect(tile('A11')).toContainText('已结清')
   await expect(tile('A12').getByText('待收 ¥22.00', { exact: true })).toBeVisible()
+  const tableContrast = await new AxeBuilder({page}).include('.staff-table-grid').withRules(['color-contrast']).analyze()
+  expect(tableContrast.violations).toEqual([])
   await filters.getByRole('button', { name: /^待支付/ }).click()
   await page.screenshot({path: testInfo.outputPath('unpaid-payment-390.png')})
   await expect(page.locator('.staff-table-tile')).toHaveCount(4)

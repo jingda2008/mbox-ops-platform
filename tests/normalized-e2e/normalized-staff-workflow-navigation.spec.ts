@@ -579,6 +579,29 @@ test('mobile floor keeps paid tables compact and pending amounts actionable', as
   await page.getByRole('button', { name: '关闭本桌收款' }).click()
   await page.setViewportSize({ width: 1024, height: 768 })
   await expect(tile('A6').getByLabel('本桌次收退款')).toBeVisible()
+  await page.setViewportSize({ width: 1512, height: 827 })
+  await page.goto('/staff/live')
+  await filters.getByRole('button', { name: /^待支付/ }).click()
+  await expect(page.locator('.staff-table-tile')).toHaveCount(4)
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+  await page.screenshot({path: testInfo.outputPath('unpaid-payment-1512.png'), scale:'css'})
+  const pendingTile = tile('A9')
+  await expect(pendingTile).toContainText('部分付款')
+  await expect(pendingTile.getByText('待收 ¥156.00', {exact: true})).toBeVisible()
+  await expect(pendingTile.getByText('净收 ¥60.00', {exact: true})).toBeVisible()
+  await expect(pendingTile.getByLabel('本桌次收退款')).toHaveCount(0)
+  await expect(page.getByRole('button', {name:'A9查原付款'})).toBeVisible()
+  const geometry = (await pendingTile.boundingBox())!
+  expect(geometry.width).toBeGreaterThanOrEqual(190)
+  expect(geometry.height).toBeLessThanOrEqual(125)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1512)
+  await testInfo.attach('payment-tile-desktop-size', {
+    body: JSON.stringify({width: geometry.width, height: geometry.height}), contentType: 'application/json',
+  })
+  await pendingTile.click()
+  const desktopDetail = page.getByRole('dialog', {name: 'A9桌台操作'})
+  await expect(desktopDetail.getByLabel('本桌次收退款')).toContainText('净收 ¥60.00 · 待收 ¥156.00')
+  await desktopDetail.getByRole('button', {name:'关闭桌台操作'}).click()
 })
 
 test('会员号可在其他模块未加载时输入，刷新辅助状态保留焦点与输入', async ({ page }) => {

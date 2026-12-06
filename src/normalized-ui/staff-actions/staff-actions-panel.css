@@ -305,7 +305,7 @@
 .staff-table-tile.is-financial-refund_pending .staff-table-financial-detail,
 .staff-table-tile.is-financial-payment_exception .staff-table-financial-detail { color: #84232b; }
 .staff-table-spend { color: #173f30; font-size: 11px; font-style: normal; font-weight: 800; }
-.staff-table-due { display: none; }
+.staff-table-due, .staff-table-payment-net { max-width: 100%; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .staff-table-attention-badge { position: absolute; top: 5px; right: 5px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 999px; color: #fff; background: #b52f37; font-size: 11px !important; }
 .staff-table-tile.is-selected { outline: 2px solid var(--staff-gold); outline-offset: 1px; }
 .staff-table-tile small { color: var(--staff-green); font-weight: 700; }
@@ -681,9 +681,7 @@
 @media (max-width: 719px) {
   .staff-table-grid { align-items: start; }
   .staff-table-tile-shell { grid-template-rows: auto; }
-  .staff-table-tile .session-money-summary,
-  .staff-table-due + .staff-table-spend { display: none; }
-  .staff-table-due { display: block; }
+  .staff-table-tile .session-money-summary { display: none; }
   .staff-table-tile.is-financial-paid { padding-block: 5px; }
   .staff-table-spend { max-width: 100%; overflow-wrap: anywhere; }
   .staff-table-state { display: inline-block; max-width: 100%; }
@@ -696,6 +694,9 @@
 @media (min-width: 720px) {
   .staff-actions-panel { max-width: 920px; margin: 0 auto; }
   .staff-table-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .staff-table-workspace.is-payment-view .staff-table-area h2 { margin: 0 0 8px; font-size: 18px; }
+  .staff-table-workspace.is-payment-view .staff-table-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .staff-table-workspace.is-payment-view .staff-table-tile { align-items: flex-start; padding: 8px 12px; text-align: left; }
   .staff-action-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .staff-reservations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .staff-reservations > header, .staff-reservation-message, .staff-reservation-ranges, .staff-reservation-history-range, .staff-reservation-search { grid-column: 1 / -1; }

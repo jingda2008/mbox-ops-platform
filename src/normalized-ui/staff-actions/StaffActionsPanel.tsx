@@ -1255,7 +1255,7 @@ export function StaffActionsPanel({
       {phase === 'error' && operations !== null && <p className="staff-actions-stale">刷新失败，当前显示上次成功数据。</p>}
 
       {tab === 'tables' && operations !== null && (
-        <div className="staff-table-workspace">
+        <div className={`staff-table-workspace${tableScope === 'unpaid' ? ' is-payment-view' : ''}`}>
           {initialTableSessionId && !operations.tables.some(table=>table.activeSession?.id===initialTableSessionId) &&
             <p role="status" className="staff-actions-stale">原桌次已结束或当前不可见。请按原单核对，当前桌台可能已接待新客。
               {canOpenCashier&&onNavigate&&
@@ -1314,6 +1314,10 @@ export function StaffActionsPanel({
                   const reviewPayment = session !== null && hasTablePendingPayment(session)
                   const collectible = session !== null && hasTableOutstandingPayment(session)
                   const quickLabel = reviewPayment ? '查原付款' : collectible ? '收款' : '查看账单'
+                  const needsPaymentAttention = reviewPayment || collectible
+                  const netCollected = session?.netCollectedAmountMinor
+                  const partiallyPaid = collectible && (netCollected ?? 0) > 0
+                    && (session.financialState === 'unpaid' || session.financialState === 'payment_pending')
                   const notices = session ? [
                     collectible && session.unpaidOrderCount > 0 && `${session.unpaidOrderCount}笔未收`,
                     session.refundAttentionCount > 0 && `${session.refundAttentionCount}笔${(session.refundActionCount ?? session.refundAttentionCount) > 0 ? '退款待办' : '退款核对中'}`,
@@ -1328,13 +1332,16 @@ export function StaffActionsPanel({
                     >
                       <span className="staff-table-name"><strong>{table.code}</strong>{session?.diningTicket && <small aria-label="持票桌">票</small>}</span>
                       <span>{table.activeSession ? <>
-                        {table.activeSession.guestCount}人 · {table.activeSession.status === 'closing' && '结台中 · '}<span className="staff-table-state">{tableFinancialLabel(table.activeSession.financialState)}</span>
+                        {table.activeSession.guestCount}人 · {table.activeSession.status === 'closing' && '结台中 · '}<span className="staff-table-state">{partiallyPaid ? '部分付款' : tableFinancialLabel(table.activeSession.financialState)}</span>
                       </> : `${table.capacity}人 · 空台`}</span>
                       {session?.outstandingAmountMinor !== undefined && session.outstandingAmountMinor > 0 && (
                         <em className="staff-table-spend staff-table-due">待收 ¥{(session.outstandingAmountMinor / 100).toFixed(2)}</em>
                       )}
-                      {session && !collectible && !hasFinancialAttention && <em className="staff-table-spend">{tableDiningPaidLabel(session)}</em>}
-                      {session && (session.orderCount > 0 || !!session.prepaidReceivedMinor) && <SessionMoneySummary money={session}/>}
+                      {needsPaymentAttention && netCollected !== undefined && netCollected !== 0 && (
+                        <span className="staff-table-payment-net">净收 ¥{(netCollected / 100).toFixed(2)}</span>
+                      )}
+                      {session && !needsPaymentAttention && !hasFinancialAttention && <em className="staff-table-spend">{tableDiningPaidLabel(session)}</em>}
+                      {session && !needsPaymentAttention && (session.orderCount > 0 || !!session.prepaidReceivedMinor) && <SessionMoneySummary money={session}/>}
                       {(reviewPayment || notices.length > 0) && <em className="staff-table-financial-detail staff-table-notices">
                         {reviewPayment && <span className="staff-table-payment-review">
                           {session.pendingPaymentCount > 0 ? `${session.pendingPaymentCount}笔` : ''}付款待核对

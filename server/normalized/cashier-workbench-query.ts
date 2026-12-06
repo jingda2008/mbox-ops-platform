@@ -54,12 +54,14 @@ interface OrderRow extends Record<string, unknown> {
   matched_count?:string
   matched_due_minor?:string
   points?:CheckoutPointsView
+  carryover_followups?:CashierWorkbenchOrder['carryoverFollowups']
   carryover_debt?:{eligibility:string;receivableMinor:number;reviewReason:string|null}|null
   closed_debt_eligible?:boolean
   closed_debt_pending_payment_ids?:string[]
   closable_unpresented_payments?:CashierClosableUnpresentedPayment[]
   persistent_due_minor?:string|number
   coupon_refund_review_count?:number
+  uncollectible_review?:boolean
   id: string
   public_id: string
   table_code: string
@@ -163,6 +165,8 @@ interface SettlementExceptionRow extends Record<string, unknown> {
   reason_code: 'manager_comp' | 'uncollectible' | 'test_cleanup' | 'automatic_cutoff' | 'customer_left'
   settled_amount_minor: string | number
   occurred_at: string
+  reason_note?: string
+  employee_name?: string|null
 }
 
 interface RecollectionAuthorizationRow extends Record<string, unknown> {
@@ -370,7 +374,11 @@ export class PostgresCashierWorkbenchQuery {
           ${tabReviewBasis} AS tab_review_basis,
           ${directCollectionSchema?"CASE WHEN session.status='closed' THEN mbox.employee_can_collect_carryover(orders.tenant_id,orders.store_id,$6::uuid,orders.id) ELSE false END":'NULL::boolean'} AS carryover_collection_allowed,
           ${pendingReview} AS tab_review_pending,
-          ${reviewSchema ? "(SELECT jsonb_build_object('amountMinor',decision.amount_minor,'reason',decision.reason,'createdAt',decision.created_at) FROM mbox.order_carryover_review_decisions decision WHERE (decision.tenant_id,decision.store_id,decision.order_id)=(orders.tenant_id,orders.store_id,orders.id))" : 'NULL::jsonb'} AS tab_review_decision,
+          exception_review.eligible AS uncollectible_review,
+          ${reviewSchema ? `(SELECT jsonb_build_object('amountMinor',decision.amount_minor,'reason',decision.reason,'createdAt',decision.created_at,'employeeName',employee.display_name)
+            FROM mbox.order_carryover_review_decisions decision
+            LEFT JOIN mbox.employees employee ON (employee.tenant_id,employee.store_id,employee.id)=(decision.tenant_id,decision.store_id,decision.employee_id)
+            WHERE (decision.tenant_id,decision.store_id,decision.order_id)=(orders.tenant_id,orders.store_id,orders.id))` : 'NULL::jsonb'} AS tab_review_decision,
           count(*) OVER()::text AS matched_count,sum(CASE WHEN dr.order_id IS NULL THEN orders.amount ELSE 0 END) OVER()::text AS matched_due_minor,
           (SELECT jsonb_build_object('eligibility',mbox.carryover_collection_eligibility(d.tenant_id,d.store_id,d.order_id),'receivableMinor',d.receivable_minor,'reviewReason',COALESCE(d.review_reason,'存在退款或关桌后金额调整，请核对原单及实收后处理')) FROM mbox.order_carryover_debts d WHERE (d.tenant_id,d.store_id,d.order_id)=(orders.tenant_id,orders.store_id,orders.id)) AS carryover_debt,
           CASE WHEN session.status='closed' THEN ${closedDebtEligibilitySql()} ELSE false END AS closed_debt_eligible,
@@ -424,6 +432,19 @@ export class PostgresCashierWorkbenchQuery {
           WHERE (t.tenant_id,t.store_id,t.id)=($1,$2,session.table_id) OFFSET 0
         ) table_row ON true
         JOIN mbox.areas area ON (area.tenant_id,area.store_id,area.id)=($1,$2,table_row.area_id)
+        CROSS JOIN LATERAL (SELECT CASE WHEN orders.business_date<$3::date AND session.status='closed'
+          AND orders.status='cancelled' AND orders.payment_status='unpaid'
+          AND orders.amount>0 AND orders.amount=orders.delivered_minor
+          AND orders.carryover_eligibility IS NULL AND orders.adjustment_count=0
+          AND orders.effective_minor=orders.total_amount_minor AND orders.received_minor=0
+          THEN NOT EXISTS (SELECT 1 FROM mbox.order_items item
+            WHERE (item.tenant_id,item.store_id,item.order_id)=(orders.tenant_id,orders.store_id,orders.id)
+              AND item.status NOT IN ('delivered','cancelled'))
+          AND NOT EXISTS (SELECT 1 FROM mbox.order_payment_facts payment
+            WHERE (payment.tenant_id,payment.store_id,payment.order_id)=(orders.tenant_id,orders.store_id,orders.id))
+          AND NOT EXISTS (SELECT 1 FROM mbox.order_refund_facts refund
+            WHERE (refund.tenant_id,refund.store_id,refund.order_id)=(orders.tenant_id,orders.store_id,orders.id))
+          ELSE false END AS eligible OFFSET 0) exception_review
         WHERE orders.tenant_id = $1::uuid
           AND orders.store_id = $2::uuid
           AND (
@@ -434,7 +455,7 @@ export class PostgresCashierWorkbenchQuery {
             OR (($4::text <> '' OR $9::text IS NOT NULL)
               AND orders.business_date < $3::date)
             OR (orders.business_date < $3::date AND (
-              dr.order_id IS NOT NULL OR ${pendingReview} OR ${bulkOrderFinancialAttentionSql('orders')} OR
+              dr.order_id IS NOT NULL OR ${pendingReview} OR exception_review.eligible OR ${bulkOrderFinancialAttentionSql('orders')} OR
               ${cashierCouponRefundReviewCountSql}>0 OR
               ${bulkOrderNeedsCollectionSql('orders')}
               -- Keep a just-collected carryover visible long enough for the
@@ -453,7 +474,7 @@ export class PostgresCashierWorkbenchQuery {
           -- late capture is intentionally retained here for refund handling.
           AND (
             orders.status <> 'cancelled'
-            OR dr.order_id IS NOT NULL OR $13::text='history' OR ${carryoverDebtSql('orders')} OR ${pendingReview}
+            OR dr.order_id IS NOT NULL OR $13::text='history' OR ${carryoverDebtSql('orders')} OR ${pendingReview} OR exception_review.eligible
             OR ($4::text<>'' AND orders.channel='staff_assisted' AND orders.settlement_mode='table_tab')
             OR EXISTS (
               SELECT 1 FROM mbox.order_payment_facts abandoned_payment
@@ -487,7 +508,7 @@ export class PostgresCashierWorkbenchQuery {
           )
           AND (
             $9::text IS NULL
-            OR ($9='unpaid' AND (${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview} OR (${tabReviewBasis}) IS NOT NULL))
+            OR ($9='unpaid' AND (${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview} OR (${tabReviewBasis}) IS NOT NULL OR exception_review.eligible))
             OR ($9='processing' AND EXISTS (SELECT 1 FROM mbox.order_payment_facts filter_payment
                 WHERE filter_payment.tenant_id=orders.tenant_id AND filter_payment.store_id=orders.store_id
                   AND filter_payment.order_id=orders.id AND filter_payment.status IN ('created','pending')
@@ -496,7 +517,7 @@ export class PostgresCashierWorkbenchQuery {
               OR (orders.total_amount_minor=0 AND orders.status NOT IN ('draft','cancelled'))))
             OR ($9='refunded' AND orders.payment_status IN ('partially_refunded','refunded'))
           )
-          AND ($13::text<>'unsettled' OR dr.order_id IS NOT NULL OR ${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview})
+          AND ($13::text<>'unsettled' OR dr.order_id IS NOT NULL OR ${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview} OR exception_review.eligible)
         ORDER BY ${bulkOrderNeedsCollectionSql('orders')} DESC,
           (orders.id IN (SELECT order_id FROM cashier_recent_captured_orders)) DESC,
           (orders.business_date = $3::date) DESC,
@@ -893,10 +914,11 @@ export class PostgresCashierWorkbenchQuery {
           ORDER BY task.created_at, task.id
         `, [input.scope.tenantId, input.scope.storeId, orderIds])
       const settlementExceptionResult = await transaction.query<SettlementExceptionRow>(`
-          SELECT order_id,reason_code,settled_amount_minor,occurred_at::text
-          FROM mbox.order_settlement_exception_events
-          WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND order_id=ANY($3::uuid[])
-          ORDER BY occurred_at,id
+          SELECT event.order_id,event.reason_code,event.settled_amount_minor,event.occurred_at::text,event.reason_note,employee.display_name AS employee_name
+          FROM mbox.order_settlement_exception_events event LEFT JOIN mbox.employees employee
+            ON (employee.tenant_id,employee.store_id,employee.id)=(event.tenant_id,event.store_id,event.actor_employee_id)
+          WHERE event.tenant_id=$1::uuid AND event.store_id=$2::uuid AND event.order_id=ANY($3::uuid[])
+          ORDER BY event.occurred_at,event.id
         `, [input.scope.tenantId, input.scope.storeId, orderIds])
       const recollectionResult = await transaction.query<RecollectionAuthorizationRow>(`
           SELECT id,order_id,amount_minor,expires_at::text
@@ -909,6 +931,25 @@ export class PostgresCashierWorkbenchQuery {
 
       const points=await readCheckoutPoints(transaction,orderIds)
       for(const row of orderResult.rows)if(points.has(row.id))row.points=points.get(row.id)
+      const followupOrders=orderResult.rows.filter(row=>row.table_session_status==='closed'&&row.business_date<input.businessDate)
+      if(input.capabilities.includes('reconciliation.view')&&followupOrders.length){
+        const followups=await transaction.query<{order_id:string;records:NonNullable<CashierWorkbenchOrder['carryoverFollowups']>}>(`
+          SELECT source.order_id,jsonb_agg(entry.record ORDER BY entry.occurred_at DESC,entry.id DESC) AS records
+          FROM unnest($3::uuid[]) AS source(order_id)
+          CROSS JOIN LATERAL (
+            SELECT event.id,event.occurred_at,jsonb_build_object(
+              'id',event.id,'recordedAt',event.occurred_at,'recordedBy',employee.display_name,'note',event.reason,
+              'status',event.after_snapshot->>'status','outstandingMinor',event.after_snapshot->'outstandingMinor') AS record
+            FROM mbox.audit_events event
+            LEFT JOIN mbox.employees employee ON (employee.tenant_id,employee.store_id,employee.id)=(event.tenant_id,event.store_id,event.actor_employee_id)
+            WHERE event.tenant_id=$1 AND event.store_id=$2 AND event.object_type='order' AND event.object_id=source.order_id::text
+              AND event.action='payment.carryover_followup.recorded'
+            ORDER BY event.occurred_at DESC,event.id DESC LIMIT 5
+          ) entry GROUP BY source.order_id
+        `,[input.scope.tenantId,input.scope.storeId,followupOrders.map(row=>row.id)])
+        const byOrder=new Map(followups.rows.map(row=>[row.order_id,row.records]))
+        for(const order of followupOrders)order.carryover_followups=byOrder.get(order.id)
+      }
       const quantityRefundOrderIds = input.capabilities.includes('refund.request') ? orderResult.rows
         .filter(order=>order.points?.state==='consumed'&&(order.table_session_status==='open'||order.table_session_status==='closing'))
         .map(order=>order.id) : []
@@ -1073,6 +1114,8 @@ function assembleView(
         canCollect:!!order.tab_review_basis&&order.carryover_collection_allowed===true,
         canConfirm:!!order.tab_review_basis && ['payment.history.collect','reconciliation.view'].every(code=>input.capabilities.includes(code))}} : {}),
       ...(order.tab_review_decision?{carryoverReviewDecision:order.tab_review_decision}:{}),
+      ...(order.carryover_followups?{carryoverFollowups:order.carryover_followups}:{}),
+      ...(order.uncollectible_review?{uncollectibleReview:true}:{}),
       ...(Number(order.coupon_refund_review_count)>0?{couponRefundReviewCount:Number(order.coupon_refund_review_count)}:{}),
       publicId: order.public_id,
       tableCode: order.table_code,
@@ -1104,6 +1147,7 @@ function assembleView(
       ...(order.dining_review?{ticketDiningReview:order.dining_review}:{}),
       ...(!order.dining_review && order.ticket_dining_minor!=null?{ticketDiningConfirmationId:order.ticket_dining_id??undefined,confirmedTicketDiningMinor:asSafeMinor(order.ticket_dining_minor,'confirmed dining supplement')}:{}),
       outstandingAmountMinor: order.dining_review ? 0 : asSafeMinor(order.ticket_dining_minor??order.collection_due_minor, 'collectible balance'),
+      ...(order.persistent_due_minor==null?{}:{accountingOutstandingMinor:asSafeMinor(order.persistent_due_minor,'booking balance')}),
       overCollectedAmountMinor: order.carryover_debt?.eligibility==='review_required'?0:Math.max(0, netCollectedMinor - totalAmountMinor),
       currency: order.currency,
       submittedAt: order.submitted_at,
@@ -1118,6 +1162,8 @@ function assembleView(
               'settlement exception amount',
             ),
             occurredAt: settlementExceptionByOrder.get(order.id)!.occurred_at,
+            reasonNote:settlementExceptionByOrder.get(order.id)!.reason_note,
+            employeeName:settlementExceptionByOrder.get(order.id)!.employee_name,
           }
         : null,
       recollectionAuthorization: recollectionByOrder.has(order.id)

@@ -270,3 +270,51 @@ test('order center can advance to the last page and return to the same orders', 
   await expect(previous).toBeDisabled()
   await expect(next).toBeEnabled()
 })
+
+test('order center shows mixed settlement and opens the exact historical cashier order at 360px', async ({ page }, testInfo) => {
+  const fixture = JSON.parse(await readFile('artifacts/normalized-browser/fixture.json', 'utf8'))
+  const cashier = fixture.employees.find((employee: {roleNames:string[]}) => employee.roleNames.includes('收银员'))
+  const orderId='3dd31657-dc73-40b2-bc11-3e80bff15592'
+  const originalId='TEST-VIP7-PARTIAL'
+  await page.setViewportSize({width:360,height:820})
+  await page.route('**/api/operations/history?*',async route=>{
+    if(new URL(route.request().url()).searchParams.get('view')!=='orders')return route.continue()
+    const response=await route.fetch()
+    if(!response.ok())return route.fulfill({response})
+    const result=await response.json()
+    const {businessDate}=result.data
+    const base={tableCode:'VIP7',employeeName:null,status:'submitted',submittedAt:`${businessDate}T12:00:00Z`,items:[]}
+    const orders=[
+      {...base,businessDate,id:'test-points',publicId:'TEST-VIP7-POINTS',paymentStatus:'paid',totalMinor:0,
+        payment:{receivedMinor:0,refundedMinor:0,outstandingMinor:0,points:{used:468,credited:0,state:'consumed'}}},
+      {...base,businessDate:'2026-11-20',submittedAt:'2026-11-20T12:00:00Z',id:orderId,publicId:originalId,paymentStatus:'partially_paid',totalMinor:161800,
+        items:[{id:'test-cancelled-item',name:'示例菜品',quantity:1,unitPriceMinor:161800,totalMinor:161800,status:'cancelled',note:null}],
+        payment:{receivedMinor:37200,refundedMinor:0,outstandingMinor:124600},
+        attention:{collection:true,refundStatuses:[],stockReturn:false}},
+    ]
+    return route.fulfill({json:{...result,data:{...result.data,orders}}})
+  })
+  await page.goto('/staff/orders')
+  await page.getByLabel('门店口令').fill(fixture.dailyCredential)
+  await page.getByRole('button',{name:/验证设备/}).click()
+  await page.getByLabel('员工账号').fill(cashier.code)
+  await page.getByLabel('四位 PIN').fill(fixture.employeePin)
+  await page.getByRole('button',{name:/进入工作台/}).click()
+  const points=page.locator('summary').filter({hasText:'TEST-VIP7-POINTS'})
+  await expect(points).toContainText('积分已结清')
+  await expect(points).toContainText('积分抵扣 468 分')
+  await expect(points).toContainText('待收 ¥0.00')
+  await page.getByRole('button',{name:'本页跨日待办 1 单'}).click()
+  const oldOrder=page.getByRole('region',{name:'跨日待办'}).locator('summary').filter({hasText:originalId})
+  await expect(oldOrder).toContainText('实收 ¥372.00')
+  await expect(oldOrder).toContainText('账差待核对 ¥1246.00')
+  await expect(oldOrder).toContainText('商品已取消')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+  await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}))
+  await page.screenshot({path:testInfo.outputPath('跨日待办-360.png'),fullPage:true})
+  await page.getByRole('region',{name:'跨日待办'}).screenshot({path:testInfo.outputPath('跨日待办处理卡-360.png')})
+  await page.getByRole('button',{name:'到收银核对原单'}).click()
+  await expect(page).toHaveURL(url=>url.pathname==='/staff/payments'&&url.searchParams.get('collectionScope')==='history'
+    &&url.searchParams.get('orderId')===orderId&&url.searchParams.get('query')===originalId)
+  await expect(page.getByRole('button',{name:'历史账单'})).toHaveAttribute('aria-pressed','true')
+})

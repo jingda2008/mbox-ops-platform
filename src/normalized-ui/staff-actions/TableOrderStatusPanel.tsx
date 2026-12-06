@@ -127,7 +127,7 @@ function TableOrderStatusContent({ api, table, onOpenAfterSales }: TableOrderSta
                 <header><strong title={order.publicId}>{shortOrderLabel(order.publicId)}</strong><small>{order.paymentStatus === 'refunded' ? '已退款 · ' : order.paymentStatus === 'partially_refunded' ? '含退款 · ' : ''}{order.items.length} 个商品</small></header>
                 {order.hasCallContact && api.revealOrderCallContact && <OrderCallContact key={order.publicId}
                   load={() => api.revealOrderCallContact!(table.activeSession.id,order.publicId)} />}
-                {order.receipts && <p>实际付款 ¥{(order.receipts.reduce((sum,r)=>sum+r.amountMinor,0)/100).toFixed(2)}</p>}
+                <TableOrderFunds order={order}/>
                 {order.receipts?.map(r=><p key={r.publicId}>{({cash:'现金（收银登记）',physical_pos:'实体POS登记',external_manual:'其他线下登记',wechat:'微信支付',postar:'星驿支付',simulation:'模拟支付'})[r.provider]}
                   {' · '}{shortOrderLabel(r.publicId)} · {r.shared?'本单分摊':'已收'} ¥{(r.amountMinor/100).toFixed(2)} · 已退 ¥{(r.refundMinor/100).toFixed(2)} · 净收 ¥{((r.amountMinor-r.refundMinor)/100).toFixed(2)}{r.paidAt ? ' · 收款 '+formatReceiptTime(r.paidAt) : ''}</p>)}
                 {order.releasedAt && <p><small>放行出品 {formatReceiptTime(order.releasedAt)}</small></p>}
@@ -150,6 +150,23 @@ function TableOrderStatusContent({ api, table, onOpenAfterSales }: TableOrderSta
           </>}
     {afterSalesItem&&afterSalesAccess&&<ItemAfterSalesPanel itemId={afterSalesItem} employeeId={afterSalesAccess.employeeId} onClose={()=>setAfterSalesItem(null)} onChanged={retry}/>}
   </section>
+}
+
+function TableOrderFunds({order}:{order:StaffTableOrderDetail}) {
+  if(!order.receipts && order.outstandingAmountMinor===undefined)return null
+  const received=order.receipts?.reduce((sum,receipt)=>sum+receipt.amountMinor,0)
+  const refunded=order.receipts?.reduce((sum,receipt)=>sum+receipt.refundMinor,0)??0
+  const pointsValue=order.items.reduce((sum,item)=>sum+(item.pointsMinor??0),0)
+  const due=order.outstandingAmountMinor
+  const review=due!==undefined&&due>0&&(refunded>0||order.items.every(item=>item.fulfillmentStatus==='cancelled'))
+  return <p aria-label="本单收款明细">
+    {[
+      received===undefined?null:`实收 ¥${(received/100).toFixed(2)}`,
+      pointsValue>0?`积分抵扣 ¥${(pointsValue/100).toFixed(2)}`:null,
+      refunded>0?`已退款 ¥${(refunded/100).toFixed(2)}`:null,
+      due===undefined?null:review?'账差请收银核对':`待收 ¥${(due/100).toFixed(2)}`,
+    ].filter(Boolean).join(' · ')}
+  </p>
 }
 
 interface TableOrderStatusError {

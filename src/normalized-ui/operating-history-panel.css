@@ -88,6 +88,38 @@
 .is-order-center .history-order-preview,.is-order-center .history-order-date { grid-column: 1/-1; color: #53665a; font-size: 12px; font-weight: 500; }
 .is-order-center .history-order-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .is-order-center .history-order-date { color: #795b25; }
+.history-order-funds {
+  grid-column: 1/-1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #eef3ed;
+  color: #445a4e;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.history-order-funds > span { white-space: nowrap; }
+.history-order-funds strong { color: #263e30; }
+.history-order-funds [data-due=true], .history-order-funds [data-due=true] strong { color: #795313; }
+.history-carryover-heading { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.history-carryover-heading h4 { margin: 0; color: #694d24; }
+.history-carryover-heading small { color: #59665d; }
+.history-carryover-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 5px 10px;
+  border-top: 1px solid #ece1ca;
+  background: #faf4e7;
+  color: #6d5124;
+  font-size: 12px;
+}
+.history-carryover-actions > span { flex-grow: 1; }
+.history-carryover-actions button { min-height: 44px; border-color: #d0bd93; background: #fffdf8; color: #614721; font-size: 13px; }
+#history-carryover-orders { scroll-margin-top: 72px; }
 .history-order-body { padding: 0 11px 4px; border-top: 1px solid #e4e9e0; }
 .is-order-center .history-store-totals { margin-top: 12px; background: #edf3eb; padding-inline: 10px; border-radius: 8px; }
 .is-order-center .history-store-totals > summary { min-height: 44px; box-sizing: border-box; padding-block: 12px; color: #315442; }

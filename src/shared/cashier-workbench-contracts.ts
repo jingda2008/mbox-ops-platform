@@ -228,9 +228,25 @@ export interface TableSessionMoney {
   cashAmountMinor: number
 }
 
+export interface CarryoverFollowup {
+  id: string
+  status: 'awaiting_collection' | 'finance_review'
+  outstandingMinor: number
+  note: string
+  recordedBy: string | null
+  recordedAt: string
+}
+
+export function canRecordCarryoverFollowup(permissions: readonly string[]): boolean {
+  return permissions.includes('reconciliation.view') &&
+    (permissions.includes('payment.history.collect') || permissions.includes('reconciliation.manage'))
+}
+
 export interface CashierWorkbenchOrder {
   carryoverReview?: {basis:CarryoverTabReviewBasis|null;canConfirm:boolean;canCollect?:boolean}
-  carryoverReviewDecision?: {amountMinor:number;reason:string;createdAt:string}
+  carryoverReviewDecision?: {amountMinor:number;reason:string;createdAt:string;employeeName?:string|null}
+  carryoverFollowups?: CarryoverFollowup[]
+  uncollectibleReview?: boolean
 
   points?:{used:number;restored:number;credited:number;state:'held'|'consumed'|'released'}
   /** Closed sessions retain their original table/day; only proven old debt may be collected. */
@@ -269,6 +285,8 @@ export interface CashierWorkbenchOrder {
   ticketDiningConfirmationId?: string
   confirmedTicketDiningMinor?: number
   outstandingAmountMinor: number
+  /** Booking balance before any optional authorization to recollect refunded money. */
+  accountingOutstandingMinor?: number
   /** Confirmed net receipts above the order total; resolve from this order's refund controls. */
   overCollectedAmountMinor: number
   currency: string
@@ -281,6 +299,8 @@ export interface CashierWorkbenchOrder {
     reasonCode: 'manager_comp' | 'uncollectible' | 'test_cleanup' | 'automatic_cutoff' | 'customer_left'
     settledAmountMinor: number
     occurredAt: string
+    reasonNote?: string
+    employeeName?: string|null
   } | null
   /** A short-lived cashier approval required before a completed refund can be collected again. */
   recollectionAuthorization?: {

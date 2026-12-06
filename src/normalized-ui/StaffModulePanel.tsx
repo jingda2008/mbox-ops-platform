@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { NormalizedApiClient, NormalizedApiError, type StaffAuthView } from '../normalized-api'
 import type { BusinessDayBlockerFact, BusinessDayNavigationContext } from '../shared/business-day-closure-contracts'
+import {staffModuleForRoute} from '../shared/staff-module-access'
 import type { CustomerExperienceDashboard } from './CustomerExperienceManagementPanel'
 import { paymentPolicyPresentation } from './payment-policy-presentation'
 import { StaffModuleFrame, type StaffModuleToolbar } from './StaffModuleFrame'
@@ -513,7 +514,10 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
   }, [load, module])
 
   const content = useMemo(() => {
-    if(module==='orders')return <OrderCenterPanel key={orderRefreshToken} api={api} employeeId={auth.employee.id} onLoginRequired={onLoginRequired} printEmployeeId={auth.permissions.includes('order.bill.print')?auth.employee.id:undefined} inventoryEmployeeId={auth.permissions.includes('inventory.receive')?auth.employee.id:undefined}/>
+    if(module==='orders'){
+      const canOpenCashier=staffModuleForRoute('/staff/payments')?.permissionCodes.some(code=>auth.permissions.includes(code))
+      return <OrderCenterPanel key={orderRefreshToken} api={api} employeeId={auth.employee.id} onLoginRequired={onLoginRequired} printEmployeeId={auth.permissions.includes('order.bill.print')?auth.employee.id:undefined} inventoryEmployeeId={auth.permissions.includes('inventory.receive')?auth.employee.id:undefined} onOpenCashier={canOpenCashier?onNavigate:undefined}/>
+    }
     if (module === 'payments') {
       return <><CashierAfterSalesWorkbench
         api={api}

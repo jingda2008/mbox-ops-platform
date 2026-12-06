@@ -4,8 +4,9 @@ import {currentRefundAttemptSql} from './refund-attempt-sql.js'
 import {canonicalTableCode} from '../../src/shared/table-code-alias.js'
 import {historyTableIdSql} from './history-table-filter.js'
 import {legacyStockReturnCapabilitySql,orderHasLegacyStockReturnSql} from './order-stock-return-capability.js'
+import {readCheckoutPoints} from './checkout-points-view.js'
 import type { ScopedTransaction } from './transaction-runner.js'
-import type { OperatingHistory,SharedDeliveryHistory } from '../../src/shared/operating-history.js'
+import type { HistoryOrderAttention,OperatingHistory,SharedDeliveryHistory } from '../../src/shared/operating-history.js'
 import type { PickupUnit } from '../../src/shared/pickup-workflow.js'
 import type { OperatingDaySummary } from '../../src/shared/operating-history.js'
 export interface OperatingHistoryFilter { businessDate: string; endDate?: string; table: string; employee: string; page: number; exportAll?:boolean; strictDates?:boolean; view?: 'orders' | 'summary';
@@ -56,13 +57,15 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
       AND ($11='' OR area.name ILIKE '%'||$11||'%')
     ),`
   const orders=await tx.query<{id:string;business_date:string;has_call_contact?:boolean;public_id:string;table_code:string;employee_name:string|null;
-    submitted_at:string;status:string;payment_status:string;total_amount_minor:string;effective_amount_minor?:string;table_session_id:string;session_public_id:string;area_name:string}>(`
+    submitted_at:string;status:string;payment_status:string;total_amount_minor:string;effective_amount_minor?:string;table_session_id:string;session_public_id:string;area_name:string;
+    received_minor?:string;refunded_minor?:string;due_minor?:string;needs_collection:boolean;refund_statuses:HistoryOrderAttention['refundStatuses']|null;needs_stock_return:boolean}>(`
     WITH ${lookupOrders} ${orderCollectionBalancesSql(filtered ? 'lookup' : pageOrderIds ? 'historyPage' : 'store')},
       open_refund_orders AS MATERIALIZED (
-        SELECT DISTINCT payment.order_id FROM mbox.refunds refund
+        SELECT payment.order_id,array_agg(DISTINCT refund.status ORDER BY refund.status) AS statuses FROM mbox.refunds refund
         JOIN mbox.order_payment_facts payment ON (payment.tenant_id,payment.store_id,payment.id)=(refund.tenant_id,refund.store_id,refund.payment_id)
         WHERE refund.tenant_id=$1 AND refund.store_id=$2 AND refund.status IN ('requested','approved','processing','failed')
           AND (refund.order_id IS NULL OR refund.order_id=payment.order_id) AND ${currentRefundAttemptSql('refund')}
+        GROUP BY payment.order_id
       )
       ${input.includeStockReturnWork ? `, refunds_with_goods AS MATERIALIZED (
         SELECT DISTINCT COALESCE(refund.order_id,payment.order_id) AS order_id
@@ -75,6 +78,8 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
       ${input.includeCallContact ? `EXISTS(SELECT 1 FROM mbox.guest_order_call_contacts c
         WHERE (c.tenant_id,c.store_id,c.order_id)=(ordering.tenant_id,ordering.store_id,ordering.id)) AS has_call_contact,` : ''}
       COALESCE(ordering.submitted_at,ordering.created_at)::text AS submitted_at,
+      ${input.view === 'orders' ? `ordering.received_minor::text,ordering.refunded_minor::text,ordering.amount::text AS due_minor,
+      work.needs_collection, open_refund.statuses AS refund_statuses, work.needs_stock_return,` : ''}
       ordering.status,ordering.payment_status,ordering.total_amount_minor::text,ordering.effective_minor::text AS effective_amount_minor,ordering.table_session_id,session.public_id AS session_public_id,area.name AS area_name
     FROM collection_balances ordering
     JOIN mbox.table_sessions session
@@ -83,12 +88,11 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
     JOIN mbox.areas area ON area.tenant_id=venue.tenant_id AND area.store_id=venue.store_id AND area.id=venue.area_id
     LEFT JOIN mbox.employees employee ON employee.tenant_id=ordering.tenant_id AND employee.store_id=ordering.store_id
       AND employee.id=ordering.created_by_employee_id
-    CROSS JOIN LATERAL (SELECT (
-      ${bulkOrderNeedsCollectionSql('ordering')}
-      OR ordering.id IN (SELECT order_id FROM open_refund_orders)
-      ${input.includeStockReturnWork ? `OR CASE WHEN ordering.id IN (SELECT order_id FROM refunds_with_goods)
-        THEN ${orderHasLegacyStockReturnSql('ordering')} ELSE false END` : ''}
-    ) AS needs_attention) attention
+    LEFT JOIN open_refund_orders open_refund ON open_refund.order_id=ordering.id
+    CROSS JOIN LATERAL (SELECT ${bulkOrderNeedsCollectionSql('ordering')} AS needs_collection,
+      ${input.includeStockReturnWork ? `CASE WHEN ordering.id IN (SELECT order_id FROM refunds_with_goods)
+        THEN ${orderHasLegacyStockReturnSql('ordering')} ELSE false END` : 'false'} AS needs_stock_return) work
+    CROSS JOIN LATERAL (SELECT (work.needs_collection OR open_refund.order_id IS NOT NULL OR work.needs_stock_return) AS needs_attention) attention
     WHERE ordering.tenant_id=$1::uuid AND ordering.store_id=$2::uuid
       AND (ordering.business_date BETWEEN $3::date AND $7::date
         ${input.strictDates ? '' : 'OR (ordering.business_date<$3::date AND attention.needs_attention)'})
@@ -192,15 +196,25 @@ export async function readOperatingHistory(tx: ScopedTransaction, input: Operati
        financialSummaryDeferred: input.allowFinancialSummary !== false}
     : await readHistoryFinancials(tx, input)
   const shared=input.workKind==='delivered'&&input.sharedDeliveryScope?await readSharedDeliveryHistory(tx,input):undefined
+  const points=input.view==='orders'&&!input.exportAll ? await readCheckoutPoints(tx,page.map(row=>row.id)) : undefined
   return {businessDate:input.businessDate,endDate:input.endDate??input.businessDate,generatedAt:new Date().toISOString(),page:input.exportAll?0:input.page,hasMore:!input.exportAll&&(orders.rows.length>50||shared?.hasMore===true),
     ...(shared?{sharedDeliveries:shared.records}:{}),
     ...financials,
-    orders:page.map(row=>({...(row.has_call_contact ? {hasCallContact:true} : {}),id:row.id,businessDate:row.business_date,publicId:row.public_id,tableCode:row.table_code,employeeName:row.employee_name,
+    orders:page.map(row=>{
+      const pointsFact=points?.get(row.id)
+      return {...(row.has_call_contact ? {hasCallContact:true} : {}),id:row.id,businessDate:row.business_date,publicId:row.public_id,tableCode:row.table_code,employeeName:row.employee_name,
       tableSessionId:row.table_session_id,sessionPublicId:row.session_public_id,areaName:row.area_name,
       submittedAt:row.submitted_at,status:row.status,paymentStatus:row.payment_status,totalMinor:minor(row.total_amount_minor),effectiveAmountMinor:minor(row.effective_amount_minor??row.total_amount_minor),stoppedAmountMinor:Math.max(0,minor(row.total_amount_minor)-minor(row.effective_amount_minor??row.total_amount_minor)),...(minor(row.effective_amount_minor??row.total_amount_minor)>minor(row.total_amount_minor)?{receivableIncreaseMinor:minor(row.effective_amount_minor??row.total_amount_minor)-minor(row.total_amount_minor)}:{}),
+      ...(row.received_minor !== undefined ? {
+        payment:{receivedMinor:minor(row.received_minor),refundedMinor:minor(row.refunded_minor ?? '0'),
+          outstandingMinor:row.needs_collection ? minor(row.due_minor ?? '0') : 0,
+          ...(pointsFact ? {points:{used:pointsFact.used,credited:pointsFact.credited,state:pointsFact.state}} : {})},
+        attention:{collection:row.needs_collection,refundStatuses:row.refund_statuses??[],stockReturn:row.needs_stock_return},
+      } : {}),
       items:items.rows.filter(item=>item.order_id===row.id).map(item=>({id:item.id,name:item.name,quantity:item.quantity,...(item.fulfillment_closure_note?{fulfillmentClosureNote:item.fulfillment_closure_note}:{}),...(item.work_quantity==null?{}:{workQuantity:item.work_quantity}),productId:item.product_id,categoryLabel:item.category_label??null,unitLabel:item.unit_label??null,bundleParentId:item.parent_order_item_id,
         unitPriceMinor:minor(item.unit_price_minor),totalMinor:minor(item.total_amount_minor),includedInBundle:item.parent_order_item_id!=null,status:item.status,note:item.note,returnedQuantity:item.returned_quantity??0,...(item.stock_return_capability?{stockReturn:item.stock_return_capability}:{}),...(item.quantity_facts?{quantities:item.quantity_facts}:{}),
-        deliveredAt:item.delivered_at??null,deliveredBy:item.delivered_by??null,preparedAt:item.prepared_at??null,preparedBy:item.prepared_by??null}))}))}
+        deliveredAt:item.delivered_at??null,deliveredBy:item.delivered_by??null,preparedAt:item.prepared_at??null,preparedBy:item.prepared_by??null}))}
+    })}
 }
 async function readHistoryFinancials(tx: ScopedTransaction, input: OperatingHistoryFilter) {
   const receipts=input.allowFinancialSummary===false?{rows:[]}:await tx.query<{provider:string;received:string;refunded:string;net:string;historical_received?:string}>(`

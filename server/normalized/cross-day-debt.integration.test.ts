@@ -141,6 +141,26 @@ const url=process.env.TEST_NORMALIZED_DATABASE_URL,runtimeUrl=process.env.TEST_N
     expect((await pool.query('SELECT count(*)::int n FROM mbox.order_carryover_debts WHERE order_id=$1',[f.order])).rows[0].n).toBe(0)
     await expect(money.recordManual(cash(f.order,10000))).rejects.toThrow()
   })
+  it('records follow-up before and after a debt decision, without posting money or hiding the unpaid order',async()=>{
+    const f=await fixture({delivered:false})
+    const note='原单和渠道均已核对，客人约定下次到店支付'
+    await expect(money.recordCarryoverFollowup({...meta(other),orderId:f.order,note})).rejects.toThrow('跟进权限')
+    const first=await money.recordCarryoverFollowup({...meta(),orderId:f.order,note:'原单取消情况待与经办人和财务核对'})
+    expect(first.value).toMatchObject({status:'finance_review',outstandingMinor:0})
+    await money.confirmCarryoverReview(await reviewCommand(f.order,6800))
+    const input={...meta(),orderId:f.order,note}
+    expect((await money.recordCarryoverFollowup(input)).value).toMatchObject({status:'awaiting_collection',outstandingMinor:6800})
+    expect((await money.recordCarryoverFollowup(input)).replayed).toBe(true)
+    const open=(await view(f.order,{collectionScope:'unsettled'})).orders[0]
+    expect(open).toMatchObject({outstandingAmountMinor:6800,carryoverReviewDecision:{amountMinor:6800,employeeName:cashier},
+      carryoverFollowups:[{status:'awaiting_collection',outstandingMinor:6800,note,recordedBy:cashier},{status:'finance_review'}]})
+    expect((await pool.query('SELECT count(*)::int AS n FROM mbox.payments WHERE order_id=$1',[f.order])).rows[0].n).toBe(0)
+    await money.recordManual(cash(f.order,6800))
+    expect((await view(f.order,{collectionScope:'unsettled'})).orders).toHaveLength(0)
+    expect((await view(f.order,{collectionScope:'history'})).orders[0]).toMatchObject({outstandingAmountMinor:0,paymentStatus:'paid',
+      carryoverFollowups:[{note},{status:'finance_review'}]})
+    await expect(money.recordCarryoverFollowup({...meta(),orderId:f.order,note})).rejects.toThrow('已没有跨日应收')
+  })
   it('rejects stale evidence, excessive amounts, unauthorized actors and another store',async()=>{
     const f=await fixture({delivered:false}),input=await reviewCommand(f.order,10000)
     await expect(money.confirmCarryoverReview({...input,basis:{...input.basis,maximumAmountMinor:20000},idempotencyKey:randomUUID()})).rejects.toThrow()

@@ -228,6 +228,9 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
     <div ref={setPrintToolsHost} />
   </StaffPageTools>
   const permitted = staffNavigation?.some(item => item.code === normalizedStaffNavigationCode(locationUrl.pathname, locationUrl.hash))
+  const reservationRange = locationUrl.searchParams.get('range')
+  const reservationInbox = staffRoute === 'reservations' && locationUrl.searchParams.get('status') === 'pending'
+    && (reservationRange === 'carryover' || reservationRange === 'current')
   const todo = locationUrl.searchParams.get('todo')
   const serviceTodoId = staffRoute === 'tasks' && todo?.startsWith('service:') ? todo.slice('service:'.length) : null
   const moduleHeader = permitted && staffRoute !== null && !dedicatedScreen && staffRoute !== 'scan' && !isStaffActionsTab(staffRoute)
@@ -265,7 +268,8 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
             initialTableSessionId={new URLSearchParams(window.location.search).get('tableSessionId')}
             initialFactId={locationUrl.searchParams.get('factId') ?? serviceTodoId}
             initialFocus={new URLSearchParams(window.location.search).get('focus')}
-            initialReservationRange={new URLSearchParams(window.location.search).get('range')}
+            initialReservationRange={reservationRange}
+            reservationInbox={reservationInbox}
             onLoginRequired={loginRequired}
             onNavigate={navigate}
           /></Suspense>
@@ -290,7 +294,7 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
     <StaffRouteRestoration route={staffLocation} />
     <StaffPrintAlertNotice key={staffWorkspaceIdentityKey(auth)} api={api} permissions={auth.permissions} roleCodes={auth.employee.roleCodes} toolsHost={printToolsHost} compact={dedicatedScreen !== null} canOpenDevices={staffNavigation?.some(item => item.code === 'devices') === true} onNavigate={navigate}/>
     {!dedicatedScreen&&<StaffReadyNotice key={staffWorkspaceIdentityKey(auth)} employeeId={auth.employee.id} sessionId={auth.session.id} canDeliver={initialBootstrap?.access.permissions.includes('kds.deliver')===true} usesActionQueue={staffRoute!==null&&isStaffActionsTab(staffRoute)} onNavigate={navigate}/>}
-    {!dedicatedScreen&&<StaffReservationNotice key={staffWorkspaceIdentityKey(auth)} sessionId={auth.session.id} enabled={auth.permissions.includes('reservation.view')} onNavigate={navigate}/>}
+    {!dedicatedScreen&&<StaffReservationNotice key={staffWorkspaceIdentityKey(auth)} sessionId={auth.session.id} enabled={!reservationInbox && auth.permissions.includes('reservation.view')} onNavigate={navigate}/>}
     {serviceHistorySessionId === auth.session.id && <TableServiceDirectory key={auth.session.id} staffSessionId={auth.session.id} canHandover={auth.permissions.includes('table.assignment.manage')} onClose={() => setServiceHistorySessionId(null)} />}
     {content}
     {staffNavigation !== null && !dedicatedScreen && <StaffBottomNavigation

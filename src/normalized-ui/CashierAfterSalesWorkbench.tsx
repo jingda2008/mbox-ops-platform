@@ -1540,7 +1540,7 @@ function canQueryOriginalPayment(payment: CashierWorkbenchPayment, actions: Cash
 function refundNeedingAttention(order:CashierWorkbenchOrder) {
   const refunds=order.payments.flatMap(payment=>payment.refunds)
   return refunds.find(refund=>refund.status==='processing'||refund.status==='approved'||refund.status==='requested'&&Boolean(refund.afterSalesCase))
-    ?? refunds.find(refund=>refund.status==='failed' && (!refund.afterSalesCase||refund.afterSalesCase.status==='approved'))
+    ?? refunds.find(refund=>refund.status==='failed' && !refund.superseded && (!refund.afterSalesCase||refund.afterSalesCase.status==='approved'))
 }
 
 function requiresCarryoverVerification(order:CashierWorkbenchOrder) {
@@ -2399,7 +2399,7 @@ function RefundBlock({
         onClose={()=>setCaseOpen(false)} onChanged={()=>window.dispatchEvent(new Event('mbox:after-sales-changed'))}/>}
     </section>}
     <div className="cashier-refund-heading">
-      <span><b>退款 ¥{formatAmount(refund.amountMinor)}</b><small>{refundStatusLabel(refund.status)} · {refund.requestedByEmployeeName}发起</small></span>
+      <span><b>退款 ¥{formatAmount(refund.amountMinor)}</b><small>{refund.superseded ? '原尝试失败，已有后续退款记录' : refundStatusLabel(refund.status)} · {refund.requestedByEmployeeName}发起</small></span>
       <Clock3 size={17} />
     </div>
     <p>{refund.reason}</p>

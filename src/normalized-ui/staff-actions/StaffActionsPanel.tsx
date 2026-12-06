@@ -106,6 +106,7 @@ export interface StaffActionsPanelProps {
   initialTableSessionId?: string | null
   initialFactId?: string | null
   initialReservationRange?: string | null
+  reservationInbox?: boolean
   initialFocus?: string | null
   onLoginRequired?: () => void
   onNavigate?: (route: string) => void
@@ -186,6 +187,7 @@ export function StaffActionsPanel({
   initialFactId = null,
   initialFocus = null,
   initialReservationRange = null,
+  reservationInbox = false,
   onLoginRequired,
   onNavigate,
 }: StaffActionsPanelProps) {
@@ -211,11 +213,15 @@ export function StaffActionsPanel({
   const [priorityQueue, setPriorityQueue] = useState<StaffReservationIntakeEntry[] | null>(null)
   const [priorityError, setPriorityError] = useState(false)
   const [reservationMessage, setReservationMessage] = useState<string | null>(null)
-  const [reservationRange, setReservationRange] = useStaffViewState<'current' | 'carryover' | 'history'>('reservations:range', 'current')
-  useEffect(()=>{if(initialReservationRange==='carryover'||initialReservationRange==='current')setReservationRange(initialReservationRange)},[initialReservationRange,setReservationRange])
+  const [savedReservationRange, setReservationRange] = useStaffViewState<'current' | 'carryover' | 'history'>('reservations:range', 'current')
+  const reservationRange = reservationInbox ? (initialReservationRange === 'carryover' ? 'carryover' : 'current') : savedReservationRange
+  useEffect(()=>{if(!reservationInbox && (initialReservationRange==='carryover'||initialReservationRange==='current'))setReservationRange(initialReservationRange)},[reservationInbox,initialReservationRange,setReservationRange])
   const [reservationHistoryFrom, setReservationHistoryFrom] = useStaffViewState('reservations:from', '')
   const [reservationHistoryTo, setReservationHistoryTo] = useStaffViewState('reservations:to', '')
-  const [reservationSearch,setReservationSearch] = useStaffViewState('reservations:search','')
+  const [savedSearch, setSavedSearch] = useStaffViewState('reservations:search','')
+  const [inboxSearch, setInboxSearch] = useState('')
+  const reservationSearch = reservationInbox ? inboxSearch : savedSearch
+  const setReservationSearch = reservationInbox ? setInboxSearch : setSavedSearch
   const [reservationPage, setReservationPage] = useState(0)
   const [hasMoreReservations, setHasMoreReservations] = useState(false)
   const [appliedReservationDates,setAppliedReservationDates]=useStaffViewState('reservations:applied-dates',{from:'',to:''})
@@ -419,7 +425,7 @@ export function StaffActionsPanel({
       return
     }
     setReservationMessage(null)
-    if (reservationRange === 'current') void api.loadReservationIntake?.(controller.signal).then(queue=>{
+    if (!reservationInbox && reservationRange === 'current') void api.loadReservationIntake?.(controller.signal).then(queue=>{
       if (!controller.signal.aborted) { setPriorityQueue(queue); setPriorityError(false) }
     }).catch(error=>{
       if(controller.signal.aborted)return
@@ -428,13 +434,19 @@ export function StaffActionsPanel({
       else setPriorityError(true)
     })
     try {
-      const options = {...query,search:reservationSearch}
-      const result = query.range === 'history' && api.loadReservationPage
+      const options: StaffReservationListOptions = {...query, search:reservationSearch, status:reservationInbox ? 'pending' : undefined}
+      const result = (reservationInbox || query.range === 'history') && api.loadReservationPage
         ? await api.loadReservationPage(options, reservationPage, controller.signal)
         : { data: await api.loadReservations(options, controller.signal), hasMore: false }
-      if (!controller.signal.aborted) { setReservations(result.data); setHasMoreReservations(result.hasMore) }
+      if (controller.signal.aborted) return
+      if (reservationInbox && reservationPage > 0 && !result.data.length) {
+        setReservationPage(page => page - 1)
+        return
+      }
+      setReservations(result.data)
+      setHasMoreReservations(result.hasMore)
     } catch (error) {
-      if (error instanceof StaffActionsApiError && error.code === 'ABORTED') return
+      if (controller.signal.aborted || (error instanceof StaffActionsApiError && error.code === 'ABORTED')) return
       if (error instanceof StaffActionsApiError && error.status === 401) {
         onLoginRequired?.()
         return
@@ -447,7 +459,7 @@ export function StaffActionsPanel({
       setReservations([])
       setReservationMessage('预约信息暂时无法读取，请刷新重试')
     }
-  }, [api, onLoginRequired, appliedReservationDates, reservationSearch, reservationRange, reservationPage])
+  }, [api, onLoginRequired, appliedReservationDates, reservationSearch, reservationRange, reservationPage, reservationInbox])
 
   useEffect(() => {
     void load()
@@ -1238,9 +1250,9 @@ export function StaffActionsPanel({
       <header className="staff-actions-header">
         <div>
           <p>{tab === 'tables' ? '现场调度' : tab === 'tasks' ? '服务执行' : tab === 'fulfillment' ? '制作与送达' : '预约接待'}</p>
-          <h1>{tab === 'tables' ? '找到桌台，直接处理' : tab === 'tasks' ? '只看需要服务的事' : tab === 'fulfillment' ? '只做当前下一步' : '确认预约与到店'}</h1>
+          <h1>{tab === 'tables' ? '找到桌台，直接处理' : tab === 'tasks' ? '只看需要服务的事' : tab === 'fulfillment' ? '只做当前下一步' : reservationInbox ? '待确认预约' : '确认预约与到店'}</h1>
         </div>
-        <button type="button" className="staff-actions-icon" aria-label="刷新现场" onClick={() => void load()}>
+        <button type="button" className="staff-actions-icon" aria-label={reservationInbox ? '刷新待确认预约' : '刷新现场'} onClick={() => reservationInbox ? void loadReservations() : void load()}>
           <RefreshCw size={18} className={phase === 'loading' ? 'is-spinning' : ''} />
         </button>
       </header>
@@ -1674,7 +1686,7 @@ export function StaffActionsPanel({
 
       {tab === 'reservations' && (
         <>
-        {api.reservationReception&&operations?.actor.id&&permissions.includes('reservation.manage')&&<ReservationReceptionPanel key={operations.actor.id} api={api.reservationReception} employeeId={operations.actor.id} permissions={permissions} selected={receptionSelected} onClose={()=>setReceptionSelected(null)} onOpenTables={()=>setTab('tables')} onChanged={async result=>{
+        {!reservationInbox && api.reservationReception&&operations?.actor.id&&permissions.includes('reservation.manage')&&<ReservationReceptionPanel key={operations.actor.id} api={api.reservationReception} employeeId={operations.actor.id} permissions={permissions} selected={receptionSelected} onClose={()=>setReceptionSelected(null)} onOpenTables={()=>setTab('tables')} onChanged={async result=>{
           if(result.operation==='create'&&(reservationRange!=='current'||reservationSearch!=='')){
             setReservations(null)
             setReservationMessage(null)
@@ -1693,10 +1705,21 @@ export function StaffActionsPanel({
           pendingAction={pendingAction}
           canManage={permissions.includes('reservation.manage')}
           range={reservationRange}
+          inbox={reservationInbox}
+          onExitInbox={() => {
+            setSavedSearch('')
+            setReservationRange(reservationRange)
+            onNavigate?.(`/staff/reservations?range=${reservationRange}`)
+          }}
           appliedSearch={reservationSearch}
           historyFrom={reservationHistoryFrom}
           historyTo={reservationHistoryTo}
-          onRangeChange={range => { if (range !== reservationRange) { setReservations(null); setReservationMessage(null); setReservationPage(0); setHasMoreReservations(false); setReservationRange(range) } }}
+          onRangeChange={range => {
+            if (reservationInbox) {
+              if (range !== reservationRange) onNavigate?.(`/staff/reservations?range=${range}&status=pending`)
+              return
+            }
+            if (range !== reservationRange) { setReservations(null); setReservationMessage(null); setReservationPage(0); setHasMoreReservations(false); setReservationRange(range) } }}
           onHistoryFromChange={setReservationHistoryFrom}
           onHistoryToChange={setReservationHistoryTo}
           onSearch={search=>{
@@ -1706,26 +1729,26 @@ export function StaffActionsPanel({
             setReservationSearch(search)
             if(reservationRange==='history'&&!sameDates)setAppliedReservationDates({from:reservationHistoryFrom,to:reservationHistoryTo})
           }}
-          windowSettings={api.reservationReception&&operations?.actor.id&&permissions.includes('reservation.config.manage')
+          windowSettings={!reservationInbox && api.reservationReception&&operations?.actor.id&&permissions.includes('reservation.config.manage')
             ? <ReservationWindowSettings key={operations.actor.id} api={api.reservationReception}/> : undefined}
           onReception={api.reservationReception && permissions.includes('reservation.manage') ? setReceptionSelected : undefined}
           onAction={(reservation, action) => void actOnReservation(reservation, action)}
           onRefresh={() => void loadReservations()}
         />
-        {reservationRange === 'history' && (reservationPage > 0 || hasMoreReservations) && <nav className="history-result-pages" aria-label="历史预约分页">
+        {(reservationInbox || reservationRange === 'history') && (reservationPage > 0 || hasMoreReservations) && <nav className="history-result-pages" aria-label={reservationInbox ? "待确认预约分页" : "历史预约分页"}>
           <button type="button" disabled={reservations === null || reservationPage === 0} onClick={() => { setReservations(null); setReservationPage(page => page - 1) }}>上一页</button>
           <span>第 {reservationPage + 1} 页</span>
           <button type="button" disabled={reservations === null || !hasMoreReservations} onClick={() => { setReservations(null); setReservationPage(page => page + 1) }}>下一页</button>
         </nav>}
-        {reservationRange === 'current' && (priorityError
+        {!reservationInbox && reservationRange === 'current' && (priorityError
           ? <p className="staff-reservation-message" role="status">优先安排队列暂未读取。 <button type="button" onClick={() => void loadReservations()}>重读安排队列</button></p>
           : <PriorityQueue entries={priorityQueue} canManage={permissions.includes('reservation.manage')}
             pendingAction={pendingAction} onOverride={(entry, mode) => void overridePriority(entry, mode)} />)}
-        {(permissions.includes('community.activity.verify') || permissions.includes('community.activity.manage')) && <ReservationTicketInbox api={api}/>}
+        {!reservationInbox && (permissions.includes('community.activity.verify') || permissions.includes('community.activity.manage')) && <ReservationTicketInbox api={api}/>}
         </>
       )}
 
-      {(tab === 'reservations' || tab === 'fulfillment') && ((permissions.includes('reconciliation.view')||((permissions.includes('refund.request')||permissions.includes('table.minimum_spend.adjust'))&&permissions.includes('table.view_all')))&&<TablePrepaymentDirectory staffSessionId={staffSessionId} permissions={permissions}/>)}
+      {((tab === 'reservations' && !reservationInbox) || tab === 'fulfillment') && ((permissions.includes('reconciliation.view')||((permissions.includes('refund.request')||permissions.includes('table.minimum_spend.adjust'))&&permissions.includes('table.view_all')))&&<TablePrepaymentDirectory staffSessionId={staffSessionId} permissions={permissions}/>)}
 
       <span className="staff-actions-announcer" aria-live="polite" data-action-reveal="off">
         {pendingAction === null ? '' : '操作正在后台确认'}
@@ -1919,7 +1942,7 @@ function PriorityQueue({ entries, canManage, pendingAction, onOverride }: {
 
 function ReservationList({
   reservations, message, pendingAction, canManage, range, historyFrom, historyTo, contactApi, canViewContact, canOverrideCancel, appliedSearch,
-  onRangeChange, onHistoryFromChange, onHistoryToChange, onAction, onRefresh, onReception, onSearch, windowSettings,
+  onRangeChange, onHistoryFromChange, onHistoryToChange, onAction, onRefresh, onReception, onSearch, windowSettings, inbox, onExitInbox,
 }: {
   reservations: StaffReservation[] | null
   contactApi: StaffActionsApiPort
@@ -1929,6 +1952,8 @@ function ReservationList({
   pendingAction: string | null
   canManage: boolean
   range: 'current' | 'carryover' | 'history'
+  inbox: boolean
+  onExitInbox(): void
   historyFrom: string
   historyTo: string
   appliedSearch: string
@@ -1946,6 +1971,7 @@ function ReservationList({
   const keyword = query.trim().toLowerCase()
   const isUpdating = pendingAction?.startsWith('reservation:') === true
   const matches = (reservations ?? [])
+    .filter((item) => !inbox || item.status === 'pending')
     .filter((item) => range === 'history' || !['completed', 'cancelled', 'no_show'].includes(item.status))
     .filter((item) => !keyword || [item.customerName, item.publicId, ...item.tableLocks.flatMap(lock => [lock.tableCode, lock.tableDisplayName])]
       .some(value => value.toLowerCase().includes(keyword)))
@@ -1956,16 +1982,17 @@ function ReservationList({
     { title: '待到店', status: 'confirmed' },
     { title: '已排桌', status: 'seated' },
   ].map(queue => ({ title: queue.title, rows: matches.filter(row => row.status === queue.status) }))
-  return <section className="staff-reservations staff-reservations--list" aria-label="预约工作台">
-    <header>
+  return <section className={`staff-reservations staff-reservations--list${inbox ? ' is-inbox' : ''}`} aria-label="预约工作台">
+    {!inbox && <header>
       <div><CalendarDays size={20} /><strong>预约与到店</strong></div>
       <button type="button" onClick={onRefresh}><RefreshCw size={17} /> 刷新</button>
-    </header>
+    </header>}
     {windowSettings}
     <div className="staff-reservation-ranges" aria-label="预约范围">
-      <button type="button" disabled={isUpdating} className={range === 'current' ? 'is-active' : ''} aria-pressed={range === 'current'} onClick={() => onRangeChange('current')}>当前营业日</button>
-      <button type="button" disabled={isUpdating} className={range === 'carryover' ? 'is-active' : ''} aria-pressed={range === 'carryover'} onClick={() => onRangeChange('carryover')}>跨日未闭环</button>
-      <button type="button" disabled={isUpdating} className={range === 'history' ? 'is-active' : ''} aria-pressed={range === 'history'} onClick={() => onRangeChange('history')}>历史查询</button>
+      <button type="button" disabled={isUpdating} className={range === 'current' ? 'is-active' : ''} aria-pressed={range === 'current'} onClick={() => onRangeChange('current')}>{inbox ? '当前及以后' : '当前营业日'}</button>
+      <button type="button" disabled={isUpdating} className={range === 'carryover' ? 'is-active' : ''} aria-pressed={range === 'carryover'} onClick={() => onRangeChange('carryover')}>{inbox ? '跨日待确认' : '跨日未闭环'}</button>
+      {inbox ? <button type="button" className="reservation-inbox-exit" disabled={isUpdating} onClick={onExitInbox}>查看全部状态</button>
+        : <button type="button" disabled={isUpdating} className={range === 'history' ? 'is-active' : ''} aria-pressed={range === 'history'} onClick={() => onRangeChange('history')}>历史查询</button>}
     </div>
     {range === 'history' && <fieldset className="staff-reservation-history-range" disabled={isUpdating} aria-label="历史预约日期">
       <label>开始日期<input type="date" value={historyFrom} onChange={(event) => onHistoryFromChange(event.target.value)} /></label>
@@ -1980,9 +2007,9 @@ function ReservationList({
     </form>
     {message !== null && <p className="staff-reservation-message">{message}</p>}
     {reservations === null && <p className="staff-reservation-empty" role="status"><LoaderCircle className="is-spinning" size={18} /> 正在读取预约</p>}
-    {reservations !== null && matches.length === 0 && message === null && <p className="staff-reservation-empty" role="status">{keyword ? '没有匹配的预约' : range === 'history' ? '该日期范围暂无预约' : '当前没有待处理预约'}</p>}
+    {reservations !== null && matches.length === 0 && message === null && <p className="staff-reservation-empty" role="status">{keyword ? '没有匹配的预约' : range === 'history' ? '该日期范围暂无预约' : inbox ? '该范围暂无待确认预约' : '当前没有待处理预约'}</p>}
     {queues.filter(queue => queue.rows.length > 0).map(queue => <section className="staff-reservation-queue-group" aria-label={queue.title || '历史预约结果'} key={queue.title}>
-    {queue.title && <h3>{queue.title} <small>{queue.rows.length} 组</small></h3>}
+    {queue.title && !inbox && <h3>{queue.title} <small>{queue.rows.length} 组</small></h3>}
     {queue.rows.map((reservation) => {
       const pending = pendingAction?.startsWith(`reservation:${reservation.id}:`) === true
       const tableLabel = reservation.tableLocks
@@ -2000,7 +2027,7 @@ function ReservationList({
           {reservation.seatPreference !== 'no_preference' && <small>位置偏好：{staffSeatPreferenceLabel(reservation.seatPreference)}</small>}
           {reservation.note !== null && <small>备注：{reservation.note}</small>}
         </div>
-        <span className={`staff-reservation-status is-${reservation.status}`}>{reservationStatusLabel(reservation.status)}</span>
+        {!inbox && <span className={`staff-reservation-status is-${reservation.status}`}>{reservationStatusLabel(reservation.status)}</span>}
         {canManage && reservation.status === 'pending' && (
           <button type="button" disabled={pending} onClick={() => onAction(reservation, 'confirm')}>
             {pending ? '确认中…' : '确认预约'}

@@ -903,6 +903,36 @@ postgresIntegration('reservationPerformanceApiPlugin PostgreSQL privacy and data
     await pool?.end()
   })
 
+  it('counts pending reservations across the store cutoff and keeps later pages inside the same employee scope', async () => {
+    const previous = staffAccess
+    try {
+      staffAccess = scopedAccess({employeeId: scopedEmployeeId, roleCodes: ['SERVICE'], permissions: ['reservation.view'], dataScopes: []})
+      await pool.query(`
+        INSERT INTO mbox.reservations
+          (tenant_id,store_id,owner_employee_id,public_id,customer_name,contact_token,guest_count,source,arrival_at,expected_end_at)
+        SELECT $1, $2, CASE WHEN n=503 THEN $4::uuid ELSE $3::uuid END, 'inbox-count-' || n,
+          '测试预约', 'test-contact', 2, 'phone', starts_at + offset_time, starts_at + offset_time + interval '1 hour'
+        FROM mbox.stores CROSS JOIN generate_series(1,503) n
+        CROSS JOIN LATERAL (SELECT ('2026-08-11'::date + business_day_cutoff) AT TIME ZONE timezone AS starts_at) cutoff
+        CROSS JOIN LATERAL (SELECT CASE WHEN n=502 THEN interval '-1 second' ELSE (n-1) * interval '1 day' END AS offset_time) offsets
+        WHERE tenant_id=$1 AND id=$2
+      `, [scope.tenantId, scope.storeId, scopedEmployeeId, otherEmployeeId])
+      const read = async (path: string) => {
+        const result = await app.inject({method:'GET', url:'/api/staff/reservations' + path})
+        expect(result.statusCode).toBe(200)
+        return result.json()
+      }
+      expect(await read('/pending-counts')).toEqual({data:{current:501, carryover:1}})
+      expect((await read('?status=pending&page=10')).data).toHaveLength(1)
+      expect((await read('?range=carryover&status=pending&page=0')).data.map((r: Reservation) => r.publicId)).toEqual(['inbox-count-502'])
+      staffAccess = {...staffAccess, permissions:['reservation.view','reservation.view.all']}
+      expect((await read('/pending-counts')).data).toEqual({current:502, carryover:1})
+    } finally {
+      staffAccess = previous
+      await pool.query("DELETE FROM mbox.reservations WHERE tenant_id=$1 AND store_id=$2 AND public_id LIKE 'inbox-count-%'", [scope.tenantId,scope.storeId])
+    }
+  })
+
   it('uses strict public DTOs and enforces owner, area, manager and contact scopes', async () => {
     const staffUrl = '/api/staff/reservations?from=2026-08-12T00%3A00%3A00.000Z&to=2026-08-13T00%3A00%3A00.000Z'
     const guest = await app.inject({ method: 'GET', url: '/api/guest/reservations' })

@@ -122,6 +122,7 @@ interface PaymentRow extends Record<string, unknown> {
 }
 
 interface RefundRow extends Record<string, unknown> {
+  superseded?: boolean
   after_sales_case?:CashierWorkbenchRefund['afterSalesCase']
   approved_failed_amount_reserved?:boolean
   purpose?: import('../../src/shared/refund-purpose.js').RefundPurpose|null
@@ -857,6 +858,7 @@ export class PostgresCashierWorkbenchQuery {
           SELECT refund.id, refund.payment_id, COALESCE(refund.order_id,payment.order_id) AS order_id, refund.public_id, refund.provider_refund_id,
             refund.amount_minor, refund.currency, refund.status, refund.provider_submission_state,refund.purpose,
             ${approvedFailedRefundReservesSql('refund')} AS approved_failed_amount_reserved,
+            (refund.status='failed' AND NOT ${currentRefundAttemptSql('refund')}) AS superseded,
             (SELECT jsonb_build_object('caseId',link.case_id,'status',target.status,'orderItemId',(
               SELECT unit.order_item_id FROM mbox.item_after_sales_case_units selected JOIN mbox.order_item_quantity_units unit
                 ON unit.tenant_id=selected.tenant_id AND unit.store_id=selected.store_id AND unit.id=selected.unit_id
@@ -1261,6 +1263,7 @@ function mapRefund(
   return {
     ...(row.purpose?{purpose:row.purpose}:{}),
     afterSalesCase:row.after_sales_case??null,
+    ...(row.superseded ? {superseded:true} : {}),
     id: row.id,
     publicId: row.public_id,
     paymentId: row.payment_id,

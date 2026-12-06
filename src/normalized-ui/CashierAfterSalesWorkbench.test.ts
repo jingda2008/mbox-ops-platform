@@ -51,6 +51,16 @@ describe('CashierAfterSalesWorkbenchView', () => {
     expect(html).toContain('净收 ¥68.00')
   })
 
+  it('keeps a replaced failure in the receipt history without sending staff to handle it again', () => {
+    const prior = refund('older-failure', 'failed', employeeId)
+    const view = workbench([payment('cash', [prior])])
+    expect(render(view)).toContain('核对退款失败</button>')
+    prior.superseded = true
+    const html = render(view)
+    expect(html).not.toContain('核对退款失败</button>')
+    expect(html).toContain('原尝试失败，已有后续退款记录')
+  })
+
   it('keeps a different actual receipt visible on a collapsed paid order', () => {
     const entry = payment('cash', [])
     entry.amountMinor = 4_800

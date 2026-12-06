@@ -50,7 +50,7 @@ async function loadApi(state, requestHandler) {
       }
       if (specifier === './table-request-scope') return { tableRequestScope: tableScope }
       if (specifier === './auth') return {
-        ensureCustomerSession: async () => true,
+        ensureCustomerSession: state.ensureCustomerSession || (async () => true),
         renewReservationSessionOnly: () => undefined,
         isCustomerSessionInvalid: () => false,
         isWechatIdentityUnavailable: () => false,
@@ -215,4 +215,27 @@ test('first-page preview is emitted once, only for a validated multi-page menu',
   assert.equal((await single.api.getMenu({ onFirstPage: unexpectedPreview })).length, 1)
   const invalid = await loadApi({ session }, async () => ({ data: [product(1)], meta: { totalCount: 2, nextOffset: 0 } }))
   await assert.rejects(invalid.api.getPublicMenu({ onFirstPage: unexpectedPreview }), { code: 'MENU_CATALOG_RESPONSE_INVALID' })
+})
+
+test('public reservation schedule and capacity reads proceed when WeChat identity is unavailable', async () => {
+  let identityReads = 0
+  const state = {
+    session: { tableCode: '' },
+    ensureCustomerSession: async () => {
+      identityReads += 1
+      throw new Error('identity unavailable')
+    },
+  }
+  const { api, calls } = await loadApi(state, async () => ({ data: { available: true } }))
+  const [shows, capacity] = await Promise.all([
+    api.getReservationPerformances('2026-12-07'),
+    api.getReservationAvailability('2026-12-07T20:00:00+08:00', 2),
+  ])
+  assert.equal(shows.available, true)
+  assert.equal(capacity.available, true)
+  assert.equal(identityReads, 0)
+  assert.deepEqual(calls.map(({ path, options }) => [path.split('?')[0], options.credentialDomain]), [
+    ['/api/public/reservation/performances', 'none'],
+    ['/api/public/reservation/availability', 'none'],
+  ])
 })

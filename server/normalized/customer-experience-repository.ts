@@ -975,6 +975,16 @@ export class CustomerExperienceRequestError extends Error {
   }
 }
 
+export function customerExperienceFeatureEnabledSql(codeParameter: '$3' | '$4'): string {
+  return `EXISTS (
+    SELECT 1 FROM mbox.customer_experience_features
+    WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND feature_code = ${codeParameter}
+      AND rollout_state IN ('pilot', 'enabled')
+      AND (effective_from IS NULL OR effective_from <= clock_timestamp())
+      AND (effective_until IS NULL OR effective_until > clock_timestamp())
+  )`
+}
+
 export class CustomerExperienceRepository {
   constructor(
     private readonly transaction: ScopedTransaction,
@@ -4060,13 +4070,7 @@ export class CustomerExperienceRepository {
 
   private async featureEnabled(code: string): Promise<boolean> {
     const result = await this.transaction.query<{ enabled: boolean }>(`
-      SELECT EXISTS (
-        SELECT 1 FROM mbox.customer_experience_features
-        WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND feature_code = $3
-          AND rollout_state IN ('pilot', 'enabled')
-          AND (effective_from IS NULL OR effective_from <= clock_timestamp())
-          AND (effective_until IS NULL OR effective_until > clock_timestamp())
-      ) AS enabled
+      SELECT ${customerExperienceFeatureEnabledSql('$3')} AS enabled
     `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, code])
     return result.rows[0]?.enabled === true
   }

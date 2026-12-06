@@ -49,6 +49,7 @@ import Fastify, {
   LogController,
 } from 'fastify'
 import { Pool } from 'pg'
+import { customerExperienceFeatureEnabledSql } from './customer-experience-repository.js'
 import { wechatApiPlugin } from '../wechat-api.js'
 import {
   OfficialWechatCodeSessionProvider,
@@ -650,8 +651,10 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
             guest_count: number
             primary_service_name: string | null
             guest_cart_protocol_version: number
+            recommendation_enabled: boolean
           }>(`
             SELECT table_session.guest_count,table_session.guest_cart_protocol_version,
+              ${customerExperienceFeatureEnabledSql('$4')} AS recommendation_enabled,
               CASE WHEN count(public_profile.id) = 1 THEN min(public_profile.public_display_name) ELSE NULL END
                 AS primary_service_name
             FROM mbox.table_sessions AS table_session
@@ -678,13 +681,14 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
               AND table_session.id = $3::uuid
               AND table_session.status = 'open'
             GROUP BY table_session.id, table_session.guest_count,table_session.guest_cart_protocol_version
-          `, [transaction.scope.tenantId, transaction.scope.storeId, tableSessionId])
+          `, [transaction.scope.tenantId, transaction.scope.storeId, tableSessionId, 'recommendation.engine'])
           const row = selected.rows[0]
           if (row === undefined) throw new GuestTableSessionEndedError()
           return {
             guestCount: Number(row.guest_count),
             prepayment:await new TablePrepaymentRepository(transaction).snapshot(tableSessionId),
             primaryServiceName: row.primary_service_name,
+            recommendationEnabled: row.recommendation_enabled,
             cartProtocolVersion: Number(row.guest_cart_protocol_version) as 1 | 2,
           }
         },

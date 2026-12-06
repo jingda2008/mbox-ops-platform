@@ -54,7 +54,7 @@ afterEach(async () => {
 
 function fixture(
   result: TableScanResult = { status: 'active', sessionToken, session },
-  overview: { guestCount: number; primaryServiceName: string | null; cartProtocolVersion: 1 | 2 } = {
+  overview: Awaited<ReturnType<GuestSessionApiOptions['loadTableOverview']>> = {
     guestCount: 4,
     primaryServiceName: '李艳',
     cartProtocolVersion: 2,
@@ -223,6 +223,24 @@ describe('guestSessionApiPlugin', () => {
       sessionToken,
       deviceFingerprint: deviceKey,
     })
+  })
+
+  it.each([true, false])('reports recommendation availability on scan and reconnect when enabled is %s', async recommendationEnabled => {
+    const value = fixture(undefined, { guestCount: 4, primaryServiceName: null, cartProtocolVersion: 2, recommendationEnabled })
+    const responses = await Promise.all([
+      value.app.inject({
+        method: 'POST', url: '/api/guest/session/scan',
+        headers: { [GUEST_DEVICE_HEADER]: deviceKey }, payload: { tableQrToken, deviceKey },
+      }),
+      value.app.inject({
+        url: '/api/guest/session',
+        headers: { authorization: `Bearer ${sessionToken}`, [GUEST_DEVICE_HEADER]: deviceKey },
+      }),
+    ])
+    for (const response of responses) {
+      expect(response.statusCode).toBe(200)
+      expect(response.json().data.recommendationEnabled).toBe(recommendationEnabled)
+    }
   })
 
   it('returns null instead of inventing a primary service employee', async () => {

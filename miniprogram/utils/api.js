@@ -442,11 +442,15 @@ async function readReservations() {
 }
 
 async function getReservationPerformances(date) {
-  return (await publicRequest(`/api/public/reservation/performances?date=${encodeURIComponent(date)}`)).data
+  return (await request(`/api/public/reservation/performances?date=${encodeURIComponent(date)}`, {
+    requireTableSession: false, credentialDomain: 'none',
+  })).data
 }
 
 async function getReservationAvailability(arrivalAt, guestCount) {
-  return (await publicRequest(`/api/public/reservation/availability?arrivalAt=${encodeURIComponent(arrivalAt)}&guestCount=${encodeURIComponent(guestCount)}`)).data
+  return (await request(`/api/public/reservation/availability?arrivalAt=${encodeURIComponent(arrivalAt)}&guestCount=${encodeURIComponent(guestCount)}`, {
+    requireTableSession: false, credentialDomain: 'none',
+  })).data
 }
 
 async function createCustomerReservation(input) {

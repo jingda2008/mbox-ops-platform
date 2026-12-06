@@ -5,8 +5,8 @@ export function deferred() { let resolve, reject; const promise = new Promise((a
 export const tick = () => new Promise(resolve => setImmediate(resolve))
 export function pageFixture(name, overrides = {}) {
   let page
-  const root = resolve('miniprogram'), cache = new Map(), calls = [], storage = new Map(), timers = []
-  const state = { session: {tableCode:'W01',tableToken:'table-one',cartScope:'session-one'}, calls,storage,timers }
+  const root = resolve('miniprogram'), cache = new Map(), calls = [], storage = new Map(), timers = [], timerDelays = []
+  const state = { session: {tableCode:'W01',tableToken:'table-one',cartScope:'session-one'}, calls,storage,timers,timerDelays }
   const api = new Proxy(overrides, {get(target,key) { return key in target ? target[key] : async()=>{throw Error('Unexpected API '+String(key))} }})
   const wx = {
     getStorageSync:k=>storage.get(k),setStorageSync:(k,v)=>storage.set(k,v),removeStorageSync:k=>storage.delete(k),
@@ -19,7 +19,7 @@ export function pageFixture(name, overrides = {}) {
     const module={exports:{}};cache.set(file,module)
     vm.runInNewContext(readFileSync(file,'utf8'),{module,exports:module.exports,Page:p=>{page=p},wx,Date,Intl,console,
       getApp:()=>({globalData:{}}),getCurrentPages:()=>[page],
-      setTimeout:callback=>{timers.push(callback);return timers.length},clearTimeout:id=>{timers[id-1]=null},
+      setTimeout:(callback,delay)=>{timers.push(callback);timerDelays.push(delay);return timers.length},clearTimeout:id=>{timers[id-1]=null},
       setInterval:()=>0,clearInterval:()=>{},
       require:specifier=>{
         const target=resolve(dirname(file),specifier+'.js')

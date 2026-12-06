@@ -50,6 +50,7 @@ export type CashierRefundProviderSubmissionState =
   | 'manual_review'
 
 export interface CashierWorkbenchRefund {
+  superseded?: boolean
   ticketNo?: string
   activityDisposition?: 'retain_fulfillment' | 'stop_unstarted' | null
   activityCustomerConfirmed?: boolean

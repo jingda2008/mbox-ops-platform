@@ -278,7 +278,7 @@ describe('PostgresCashierWorkbenchQuery', () => {
     expect(runner.calls[0]?.sql).toContain('mbox.order_collection_due_amount(')
     expect(runner.calls[0]?.sql).toContain('mbox.order_collection_due_amount(')
     expect(runner.calls[0]?.sql).not.toContain('carryover_payment.retry_released_at IS NULL')
-    expect(runner.calls[0]?.sql).toContain("carryover_refund.status IN ('requested','approved','processing')")
+    expect(runner.calls[0]?.sql).toContain("carryover_refund.status IN ('requested','approved','processing','failed')")
   })
 
   it('keeps recent carryover collections visible while old terminal history requires explicit search', async () => {
@@ -707,6 +707,43 @@ integration('PostgresCashierWorkbenchQuery PostgreSQL integration', () => {
     expect(stale.orders).toHaveLength(1)
     expect(stale.orders[0]).toMatchObject({ id: integrationCarryoverOrderId, carryover: false })
     expect(stale.summary.carryoverPendingPaymentCount).toBe(0)
+  })
+
+  it('finds unresolved channel attempts in the explicit unsettled filter even after the order is covered', async () => {
+    const attempt = randomUUID()
+    await pool.query(`INSERT INTO mbox.payments (
+      id,tenant_id,store_id,order_id,public_id,provider,provider_transaction_id,method,amount_minor,currency,status
+    ) VALUES ($1,$2,$3,$4,$5,'postar',$6,'native_qr',1000,'CNY','pending')`,
+    [attempt,integrationTenantId,integrationStoreId,integrationOrderId,`cw-attempt-${suffix}`,`cw-attempt-channel-${suffix}`])
+    const input = { scope:{tenantId:integrationTenantId,storeId:integrationStoreId},employeeId:integrationApproverId,
+      businessDate:'2026-08-13',capabilities:['reconciliation.view'],query:'VIP1',limit:20,collectionScope:'unsettled' as const }
+    try {
+      expect((await query.get(input)).orders).toEqual([])
+      const matched = await query.get({...input,paymentState:'processing'})
+      expect(matched.orders).toMatchObject([{id:integrationOrderId,outstandingAmountMinor:0}])
+      expect(matched.orders[0]?.payments).toContainEqual(expect.objectContaining({id:attempt,status:'pending'}))
+      await pool.query('UPDATE mbox.payments SET provider_transaction_id=NULL WHERE id=$1',[attempt])
+      expect((await query.get({...input,paymentState:'processing'})).orders).toEqual([])
+      expect((await query.get({...input,collectionScope:'workbench',paymentState:'processing'})).orders).toEqual([])
+    } finally {
+      await pool.query('DELETE FROM mbox.payments WHERE id=$1',[attempt])
+    }
+  })
+
+  it('keeps an older failed refund visible after the original sale is fully covered', async () => {
+    const input = { scope:{tenantId:integrationTenantId,storeId:integrationStoreId},employeeId:integrationApproverId,
+      businessDate:'2026-08-14',capabilities:['reconciliation.view'],limit:20 }
+    await pool.query("UPDATE mbox.refunds SET status='failed',provider_refund_id=$2,completed_at=clock_timestamp() WHERE id=$1",[integrationRefundId,`cw-failed-refund-${suffix}`])
+    try {
+      const view=await query.get(input)
+      const original=view.orders.find(order=>order.id===integrationOrderId)
+      expect(original?.outstandingAmountMinor).toBe(0)
+      expect(original?.payments.flatMap(payment=>payment.refunds)).toContainEqual(
+        expect.objectContaining({id:integrationRefundId,status:'failed'}),
+      )
+    } finally {
+      await pool.query("UPDATE mbox.refunds SET status='approved',provider_refund_id=NULL,completed_at=NULL WHERE id=$1",[integrationRefundId])
+    }
   })
 
   it('does not mix activity payment IDs into a complete table lookup',async()=>{

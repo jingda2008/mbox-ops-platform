@@ -60,15 +60,20 @@ test('后厨超过轮询间隔的请求不会被取消，出品不等待慢桌�
   const hold = gate(); let operations = 0
   await page.route('**/api/operations', async route => { operations++; const actual = await route.fetch(); await hold.promise; await route.fulfill({ response: actual }) })
   const before = state.reads
-  await page.clock.install()
-  await refresh(page)
-  await expect.poll(() => state.reads).toBeGreaterThan(before)
-  await page.clock.runFor(6000)
-  expect(operations).toBe(1)
-  hold.release()
-  await expect(page.locator('.staff-actions-stale')).toHaveCount(0)
-  await page.clock.runFor(5000)
-  await expect.poll(() => operations).toBeGreaterThan(1)
+  try {
+    await page.clock.install()
+    await refresh(page)
+    await expect.poll(() => state.reads).toBeGreaterThan(before)
+    await page.clock.runFor(6000)
+    expect(operations).toBe(1)
+    hold.release()
+    await expect(page.locator('.staff-actions-stale')).toHaveCount(0)
+    await page.clock.runFor(5000)
+    await expect.poll(() => operations).toBeGreaterThan(1)
+  } finally {
+    hold.release()
+    await page.unrouteAll({ behavior: 'wait' })
+  }
 })
 
 test('按份制作确认后锁住旧数量，读回失败也不会再次制作剩余份数', async ({ page }) => {
@@ -260,5 +265,8 @@ test('制作确认后的读回不排在未完成的桌台刷新后面',async({pa
   // finish independently, with the original command sent only once.
   await expect(card).toHaveCount(0,{timeout:2500})
   expect(commands).toBe(1)
- }finally{hold.release()}
+ } finally {
+  hold.release()
+  await page.unrouteAll({ behavior: 'wait' })
+ }
 })

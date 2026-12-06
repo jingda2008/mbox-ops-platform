@@ -689,6 +689,14 @@ export class StaffActionsApi implements StaffActionsApiPort {
     return this.command(`/api/staff/reservations/${encodeURIComponent(id)}/cancel`, {reason, overridePolicy}, 'idempotency-key')
   }
 
+  async loadPendingReservationCounts(signal?: AbortSignal) {
+    const counts = await this.getData<{current: number; carryover: number}>('/api/staff/reservations/pending-counts', signal)
+    if (!counts || ![counts.current, counts.carryover].every(value => Number.isSafeInteger(value) && value >= 0)) {
+      throw new StaffActionsApiError('预约数量暂时无法读取', 'INVALID_RESPONSE', 200)
+    }
+    return counts
+  }
+
   async loadReservations(options: StaffReservationListOptions = {}, signal?: AbortSignal): Promise<StaffReservation[]> {
     return (await this.loadReservationPage(options, undefined, signal)).data
   }

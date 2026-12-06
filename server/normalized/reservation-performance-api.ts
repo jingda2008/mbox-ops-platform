@@ -405,6 +405,28 @@ export const reservationPerformanceApiPlugin: FastifyPluginAsync<ReservationPerf
     return reply.code(execution.replayed?200:201).send({data:staffReservation(execution.value,context.access.permissions.includes('reservation.contact.view')),meta:{replayed:execution.replayed}})
   }))
 
+  app.get('/staff/reservations/pending-counts', async (request, reply) => handleRoute(reply, async () => {
+    const context = await authorizedStaff(options, request, 'reservation.view', createAccess)
+    const visibility = reservationVisibility(context)
+    const counts = await options.transactions.run(context.scope, async transaction => {
+      const result = await transaction.query<{ current: number; carryover: number }>(`
+        SELECT count(*) FILTER (WHERE reservation.arrival_at >= boundary.starts_at)::int AS current,
+               count(*) FILTER (WHERE reservation.arrival_at < boundary.starts_at)::int AS carryover
+        FROM mbox.reservations AS reservation
+        JOIN (
+          SELECT id, ($3::date + business_day_cutoff) AT TIME ZONE timezone AS starts_at
+          FROM mbox.stores WHERE tenant_id = $1 AND id = $2
+        ) AS boundary ON boundary.id = reservation.store_id
+        WHERE reservation.tenant_id = $1 AND reservation.store_id = $2
+          AND reservation.status = 'pending'
+          AND ${reservationListVisibilitySql('$4', '$5', '$6')}
+      `, [context.scope.tenantId, context.scope.storeId, context.businessDate,
+        visibility.all, visibility.ownerEmployeeIds, visibility.areaIds])
+      return result.rows[0]!
+    }, { readOnly: true })
+    return reply.send({ data: counts })
+  }))
+
   app.get('/staff/reservations', async (request, reply) => handleRoute(reply, async () => {
     const context = await authorizedStaff(options, request, 'reservation.view', createAccess)
     const query = readQuery(request)
@@ -464,30 +486,7 @@ export const reservationPerformanceApiPlugin: FastifyPluginAsync<ReservationPerf
               )
             ))
           )
-          AND (
-            $6::boolean
-            OR reservation.owner_employee_id = ANY($7::uuid[])
-            OR EXISTS (
-              SELECT 1
-              FROM mbox.reservation_table_locks AS table_lock
-              JOIN mbox.tables AS venue_table
-                ON venue_table.tenant_id = table_lock.tenant_id
-                AND venue_table.store_id = table_lock.store_id
-                AND venue_table.id = table_lock.table_id
-              WHERE table_lock.tenant_id = reservation.tenant_id
-                AND table_lock.store_id = reservation.store_id
-                AND table_lock.reservation_id = reservation.id
-                AND venue_table.area_id = ANY($8::uuid[])
-            )
-            OR EXISTS (
-              SELECT 1 FROM mbox.reservation_seating_batches reception
-              JOIN mbox.reservation_seating_sessions link ON (link.tenant_id,link.store_id,link.batch_id)=(reception.tenant_id,reception.store_id,reception.id)
-              JOIN mbox.table_sessions session ON (session.tenant_id,session.store_id,session.id)=(link.tenant_id,link.store_id,link.table_session_id)
-              JOIN mbox.tables venue_table ON (venue_table.tenant_id,venue_table.store_id,venue_table.id)=(session.tenant_id,session.store_id,session.table_id)
-              WHERE (reception.tenant_id,reception.store_id,reception.reservation_id)=(reservation.tenant_id,reservation.store_id,reservation.id)
-                AND venue_table.area_id=ANY($8::uuid[])
-            )
-          )
+          AND ${reservationListVisibilitySql('$6', '$7', '$8')}
           AND ($11 = '' OR position(lower($11) in lower(reservation.public_id)) > 0
             OR position(lower($11) in lower(reservation.customer_name)) > 0
             OR EXISTS (
@@ -1171,6 +1170,33 @@ function nativeReservationAuthorization(context: AuthorizedStaffContext, reserva
     // Redact the response using the same current authority, not the route preflight snapshot.
     context.access=access
   }
+}
+
+function reservationListVisibilitySql(all: string, owners: string, areas: string) {
+  return `(
+  ${all}::boolean
+  OR reservation.owner_employee_id = ANY(${owners}::uuid[])
+  OR EXISTS (
+    SELECT 1
+    FROM mbox.reservation_table_locks AS table_lock
+    JOIN mbox.tables AS venue_table
+      ON venue_table.tenant_id = table_lock.tenant_id
+      AND venue_table.store_id = table_lock.store_id
+      AND venue_table.id = table_lock.table_id
+    WHERE table_lock.tenant_id = reservation.tenant_id
+      AND table_lock.store_id = reservation.store_id
+      AND table_lock.reservation_id = reservation.id
+      AND venue_table.area_id = ANY(${areas}::uuid[])
+  )
+  OR EXISTS (
+    SELECT 1 FROM mbox.reservation_seating_batches reception
+    JOIN mbox.reservation_seating_sessions link ON (link.tenant_id,link.store_id,link.batch_id)=(reception.tenant_id,reception.store_id,reception.id)
+    JOIN mbox.table_sessions session ON (session.tenant_id,session.store_id,session.id)=(link.tenant_id,link.store_id,link.table_session_id)
+    JOIN mbox.tables venue_table ON (venue_table.tenant_id,venue_table.store_id,venue_table.id)=(session.tenant_id,session.store_id,session.table_id)
+    WHERE (reception.tenant_id,reception.store_id,reception.reservation_id)=(reservation.tenant_id,reservation.store_id,reservation.id)
+      AND venue_table.area_id=ANY(${areas}::uuid[])
+  )
+)`
 }
 
 export function reservationVisibility(context: AuthorizedStaffContext) {

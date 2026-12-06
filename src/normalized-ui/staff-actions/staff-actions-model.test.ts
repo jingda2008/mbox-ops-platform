@@ -109,7 +109,7 @@ describe('staff actions model', () => {
       .toEqual(['W01'])
     const refundOnly = {
       ...active,
-      activeSession: { ...active.activeSession, financialState: 'refund_pending' as const },
+      activeSession: { ...active.activeSession, financialState: 'refund_pending' as const, unpaidOrderCount: 0 },
     }
     expect(visibleStaffTables([refundOnly], 'unpaid', '', attention)).toEqual([])
   })
@@ -137,15 +137,22 @@ describe('staff actions model', () => {
     })
     const captureOnly = withSession('late', 'payment_exception', 0, 0, 0)
     expect(visibleStaffTables([captureOnly], 'unpaid', '')).toEqual([])
-    expect(staffTableFinancialSummary([
+    const rows = [
       withSession('unpaid', 'unpaid', 1, 0, 0),
       withSession('processing', 'payment_pending', 0, 2, 0),
+      withSession('settled-with-pending-attempt', 'paid', 0, 1, 0),
+      withSession('refund-with-receivable', 'refund_pending', 1, 0, 1),
       withSession('payment-error', 'payment_exception', 0, 0, 0),
       withSession('refund', 'refund_pending', 0, 0, 2),
       withSession('refund-processing', 'refund_pending', 0, 0, 1, 0, 1),
       withSession('paid', 'paid', 0, 0, 0),
       table,
-    ])).toEqual({ paymentDue: 2, refunds: 2, refundActions: 1, refundsProcessing: 1, exceptions: 3 })
+    ]
+    const remaining = visibleStaffTables(rows, 'unpaid', '')
+    expect(remaining.map(row => row.id)).toEqual(['unpaid','processing','settled-with-pending-attempt','refund-with-receivable'])
+    expect(staffTableFinancialSummary(rows)).toEqual({
+      paymentDue: remaining.length, refunds: 3, refundActions: 2, refundsProcessing: 1, exceptions: 4,
+    })
   })
 
   it('builds one busy-time queue: complaint, overdue, delivery, assigned service, production', () => {

@@ -288,6 +288,11 @@ Page({
     restrictionBusyId: '', preferenceBusyId: '', showPreferenceEvidence: false, showPreferenceEditor: false,
     preferenceTypeOptions: PREFERENCE_TYPE_OPTIONS, ...preferenceEditorState(0),
     hasTableContext: false, avatarUrl: '', displayName: '', loginSheetVisible: false, loginError: '',
+    miniProgramVersion: '',
+  },
+
+  onLoad() {
+    this.setData({ miniProgramVersion: getRuntimeConfig().miniProgramVersion || '' })
   },
 
   onShow() {

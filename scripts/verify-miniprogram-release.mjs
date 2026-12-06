@@ -68,6 +68,8 @@ export async function verifyMiniProgramRelease(input) {
 
     const upload = objectOrEmpty(evidence.upload)
     if (!meaningful(upload.version)) failures.push('缺少有效微信平台上传版本')
+    const packageVersion = candidate?.manifest.runtime?.miniProgramVersion
+    if (packageVersion && packageVersion !== upload.version) failures.push('微信平台上传版本与包内版本不一致')
     if (!meaningful(upload.receiptId)) failures.push('缺少有效微信平台上传回执编号')
     validPastIsoTime(upload.uploadedAt, '微信平台上传时间', failures)
     await verifyEvidenceRef(evidenceRoot, upload.evidenceRef, '微信平台上传回执', failures)

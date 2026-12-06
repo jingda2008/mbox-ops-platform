@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { pageFixture, deferred, tick } from './miniprogram-full-page-fixture.mjs'
 const hide = page => {page.onHide?.()}
@@ -396,4 +397,17 @@ test('table songs use the trading-day lineup, restrict extensions and recover a 
   assert.equal(writes[0].requestExtension,false)
   assert.equal(page.data.songTitle,'测试歌曲')
   assert.equal(page.data.schedules.length,0)
+})
+
+test('profile footer reads the current package before member requests and stays below the legal links in both languages', () => {
+  let reads = 0
+  const { page, state } = pageFixture('profile', { getMiniBootstrap: async () => { reads += 1 } })
+  state.miniProgramVersion = '1.0.0-rc.336-ui.2'
+  page.onLoad()
+  assert.equal(page.data.miniProgramVersion, state.miniProgramVersion)
+  assert.equal(reads, 0)
+  for (const filename of ['index.wxml', 'localized.wxml']) {
+    const template = readFileSync(new URL(`../miniprogram/pages/profile/${filename}`, import.meta.url), 'utf8')
+    assert.match(template, /class="profile-legal-links"[\s\S]*?<text wx:if="{{miniProgramVersion}}" class="profile-version">v{{miniProgramVersion}}<\/text>/)
+  }
 })

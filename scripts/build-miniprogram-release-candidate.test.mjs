@@ -19,7 +19,7 @@ test('builds an isolated non-secret upload candidate with formal identity and UR
   const outputRoot = resolve(root, 'candidate')
   const result = await buildMiniProgramReleaseCandidate({
     sourceRoot: resolve('miniprogram'), outputRoot, runtime,
-    sourceCommitSha: 'a'.repeat(40), createdAt: '2026-08-16T10:00:00.000Z',
+    sourceCommitSha: 'a'.repeat(40), releaseVersion: '1.0.0-rc.336-ui.2', createdAt: '2026-08-16T10:00:00.000Z',
   })
   const project = JSON.parse(await readFile(resolve(result.packageRoot, 'project.config.json'), 'utf8'))
   const generated = await readFile(resolve(result.packageRoot, 'config/release-config.generated.js'), 'utf8')
@@ -30,6 +30,8 @@ test('builds an isolated non-secret upload candidate with formal identity and UR
   assert.doesNotMatch(generated, /appSecret|tableToken.*[A-Za-z0-9_-]{32}/i)
   assert.ok(result.manifest.files.some((entry) => entry.path === 'app.json'))
 
+  assert.equal(result.manifest.runtime.miniProgramVersion, '1.0.0-rc.336-ui.2')
+  let accountInfo = { envVersion: 'develop' }
   const releaseModule = { exports: {} }
   vm.runInNewContext(generated, { module: releaseModule, exports: releaseModule.exports })
   const configModule = { exports: {} }
@@ -38,7 +40,7 @@ test('builds an isolated non-secret upload candidate with formal identity and UR
     module: configModule, exports: configModule.exports,
     require: () => releaseModule.exports,
     wx: {
-      getAccountInfoSync: () => ({ miniProgram: { envVersion: 'develop' } }),
+      getAccountInfoSync: () => ({ miniProgram: accountInfo }),
       getExtConfigSync: () => ({ mbox: { apiBaseUrl: 'http://ext.invalid', storeId: 'wrong-ext' } }),
       getStorageSync: () => ({ apiBaseUrl: 'http://stored.invalid', storeId: 'wrong-stored' }),
     },
@@ -48,6 +50,11 @@ test('builds an isolated non-secret upload candidate with formal identity and UR
   assert.equal(resolved.storeId, runtime.storeId)
   assert.equal(resolved.wechatAppId, runtime.wechatAppId)
   assert.equal(resolved.membershipInviteCooldownHours, 24)
+  assert.equal(resolved.miniProgramVersion, '1.0.0-rc.336-ui.2')
+  accountInfo = { envVersion: 'trial' }
+  assert.equal(configModule.exports.getRuntimeConfig().miniProgramVersion, '1.0.0-rc.336-ui.2')
+  accountInfo = { envVersion: 'release', version: '1.0.0-rc.336-ui.3' }
+  assert.equal(configModule.exports.getRuntimeConfig().miniProgramVersion, '1.0.0-rc.336-ui.3')
 })
 
 test('rejects empty identity, IP origins, development fallback and output overwrite', async () => {

@@ -604,7 +604,7 @@ test('tonight ordering keeps live service separate from recommendation and deleg
   assert.match(orderLogic, /async retryPerformance\(\)/)
   assert.match(orderView, /wx:elif="\{\{performanceError\}\}"[^>]*bindtap="retryPerformance"/)
   assert.match(orderStyle, /\.show-brief--retry/)
-  assert.match(orderLogic, /scheduleServicePoll\(request\)[\s\S]*?\}, 6000\)/)
+  assert.match(orderLogic, /scheduleServicePoll\(request\)[\s\S]*?\}, this\.data\.serviceSummary\.hasActiveTask \? 6000 : 15000\)/)
   assert.match(orderLogic, /async requestQuickService/)
   assert.match(orderLogic, /createTableRequestGuard/)
   assert.match(orderLogic, /beginTableRequest\(session\)/)

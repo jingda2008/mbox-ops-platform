@@ -382,7 +382,7 @@ async function loadOrderPage(state) {
   page.updateCart = () => undefined
   page.applyFilters = () => undefined
   page.startSharedCartPolling = () => undefined
-  page.startServicePolling = () => undefined
+  page.scheduleServicePoll = () => undefined
   page.ensureInitialRecommendations = () => undefined
   return { page, calls, updateCart: definition.updateCart }
 }

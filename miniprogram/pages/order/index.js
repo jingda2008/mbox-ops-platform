@@ -1014,7 +1014,7 @@ Page({
       if (!this.isCurrentTableRequest(expected)) return
       await this.refreshServiceSummary(true, expected)
       if (this.isCurrentTableRequest(expected)) this.scheduleServicePoll(expected)
-    }, 6000)
+    }, this.data.serviceSummary.hasActiveTask ? 6000 : 15000)
   },
 
   startServicePolling(request) { this.scheduleServicePoll(request) },
@@ -1243,7 +1243,7 @@ Page({
         const stored = wx.getStorageSync(key)
         if (stored && stored.tableScope !== confirmedScope) wx.removeStorageSync(key)
       })
-      await this.loadActiveData(request)
+      await this.loadActiveData(request, connected.recommendationEnabled)
     } catch (error) {
       if (this.isCurrentTableRequest(request)) {
         const temporaryConnectionFailure = error && (error.code === 'NETWORK_ERROR'
@@ -1335,7 +1335,7 @@ Page({
     }
   },
 
-  async loadActiveData(request) {
+  async loadActiveData(request, recommendationEnabled) {
     // Selection requires the verified menu/cart. Read the bill in parallel,
     // but keep payment confirmation as a separate prerequisite for checkout.
     const performanceRead = this.readTablePerformance(request)
@@ -1370,7 +1370,7 @@ Page({
     this.setData({ orderReady: true }, () => {
       if (!request || this.isCurrentTableRequest(request)) this.recordOrderTiming('ready', this.orderLoadStartedAt, true)
     })
-    this.loadOrderExtras(request, performanceRead)
+    this.loadOrderExtras(request, performanceRead, recommendationEnabled)
     this.startMenuWindowRefresh(request)
     this.startSharedCartPolling(request)
     this.startServicePolling(request)
@@ -1488,9 +1488,24 @@ Page({
 
   },
 
-  loadOrderExtras(request, performanceRead) {
-    const extras = ['benefits', 'membership', 'order_checkout', 'order_selection', 'service', 'recommendation']
+  loadOrderExtras(request, performanceRead, recommendationEnabled) {
+    const extras = ['benefits', 'membership', 'order_checkout', 'order_selection', 'service']
+    if (recommendationEnabled === false) {
+      this.hideUnavailableRecommendation()
+    } else {
+      extras.push('recommendation')
+    }
     this.orderExtrasPending = Promise.all([performanceRead, ...extras.map(name => this.loadOrderExtra(name, request))])
+  },
+
+  hideUnavailableRecommendation() {
+    this.recommendationFeatureDisabled = true
+    if (this.orderExtraErrors) delete this.orderExtraErrors.recommendation
+    this.setData({
+      recommendations: [], recommendationAttribution: null,
+      recommendationConfiguration: EMPTY_RECOMMENDATION_CONFIGURATION,
+      recommendationError: '门店暂未开放推荐，请直接从菜单选择。', recommendationQuestionVisible: false,
+    })
   },
   async loadOrderExtra(name, request) {
     const current = () => !request || this.isCurrentTableRequest(request)
@@ -1521,15 +1536,14 @@ Page({
       this.setData(update)
       if (name === 'order_checkout') rememberPresentationOptions(name, update.wechatNotificationPromptOptions)
       if (name === 'order_selection') rememberPresentationOptions(name, update.wechatOrderSelectionPromptOptions)
+      if (name === 'service') this.scheduleServicePoll(request)
       if (name === 'recommendation') { this.recommendationFeatureDisabled = false; this.ensureInitialRecommendations(request) }
       if (this.orderExtraErrors) delete this.orderExtraErrors[name]
     } catch (_error) {
       if (!current()) return
       if (!this.orderExtraErrors) this.orderExtraErrors = {}
       if (name === 'recommendation' && _error && _error.code === 'RECOMMENDATION_FEATURE_NOT_ENABLED') {
-        this.recommendationFeatureDisabled = true
-        delete this.orderExtraErrors[name]
-        this.setData({ recommendationError: '门店暂未开放推荐，请直接从菜单选择。', recommendationQuestionVisible: false })
+        this.hideUnavailableRecommendation()
         return
       }
       if (name === 'membership') this.setData({ membershipStatus: 'unknown' })
@@ -1827,7 +1841,9 @@ Page({
     } catch (error) {
       if (!this.isCurrentTableRequest(expected)) return false
       if (!silent) this.setData({ error: customerErrorMessage(error, '服务进度暂时无法读取') })
-      this.setData({ serviceSummary: serviceSummaryView(null, this.data.serviceStaffName) })
+      if (!this.data.serviceSummary.hasActiveTask) {
+        this.setData({ serviceSummary: serviceSummaryView(null, this.data.serviceStaffName) })
+      }
       return false
     }
   },
@@ -1850,6 +1866,7 @@ Page({
         serviceSummary: serviceSummaryView([{ status: task.taskStatus || 'pending', detail: request.detail, requestType: request.requestType }], this.data.serviceStaffName),
       })
       await this.refreshServiceSummary(true, tableRequest)
+      if (writeGuard.isCurrentWrite(write)) this.scheduleServicePoll(tableRequest)
     } catch (error) {
       if (writeGuard.isCurrentWrite(write)) this.setData({ error: customerErrorMessage(error, '请求暂时没有送达，请稍后重试') })
     } finally { if (writeGuard.finishWrite(write)) this.setData({ quickServiceBusy: '' }) }

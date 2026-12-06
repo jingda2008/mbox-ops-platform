@@ -411,3 +411,41 @@ test('profile footer reads the current package before member requests and stays 
     assert.match(template, /class="profile-legal-links"[\s\S]*?<text wx:if="{{miniProgramVersion}}" class="profile-version">v{{miniProgramVersion}}<\/text>/)
   }
 })
+
+test('order skips an unavailable recommendation read and supports reconnecting to old and enabled servers', async () => {
+  let recommendationReads = 0
+  const { page } = pageFixture('order', {
+    getRecommendationConfiguration: async () => {
+      recommendationReads += 1
+      return { inputConfiguration: { questions: [] } }
+    },
+  })
+  page.ensureInitialRecommendations = () => {}
+  page.loadOrderExtras(undefined, Promise.resolve(), false)
+  await page.orderExtrasPending
+  assert.equal(recommendationReads, 0)
+  assert.equal(page.recommendationFeatureDisabled, true)
+  for (const enabled of [undefined, true]) {
+    page.loadOrderExtras(undefined, Promise.resolve(), enabled)
+    await page.orderExtrasPending
+    assert.equal(page.recommendationFeatureDisabled, false)
+  }
+  assert.equal(recommendationReads, 2)
+})
+
+test('order checks idle service less often and switches to six-second updates for live requests', async () => {
+  const statuses = [ [{ status: 'acknowledged' }], [] ]
+  const { page, state } = pageFixture('order', {
+    getServiceRequests: async () => statuses.shift(),
+  })
+  const request = {}
+  page.isCurrentTableRequest = () => true
+  page.data.connectionState = 'active'
+  page.scheduleServicePoll(request)
+  assert.equal(state.timerDelays.at(-1), 15000)
+  await state.timers.at(-1)()
+  assert.equal(state.timerDelays.at(-1), 6000)
+  assert.equal(page.data.serviceSummary.status, 'acknowledged')
+  await state.timers.at(-1)()
+  assert.equal(state.timerDelays.at(-1), 15000)
+})

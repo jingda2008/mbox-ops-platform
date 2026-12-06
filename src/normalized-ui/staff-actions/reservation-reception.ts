@@ -7,6 +7,8 @@ export interface ReceptionCreateInput {
   seatPreference:'no_preference'|'stage_atmosphere'|'quiet_chat'|'comfortable_booth'|'outdoor_view'
   reservationPolicyVersion:number;preferredScheduleId:string|null
 }
+export type ReceptionCreateDraft = Omit<ReceptionCreateInput,'expectedEndAt'|'reservationPolicyVersion'> & {expectedEndAt?:string}
+export interface ReservationWindow {version:number;maxAdvanceDays:number}
 export interface ReceptionOptions {protocol:1;creationEnabled:boolean;arrivalAt:string;expectedEndAt:string;policy:{version:number;maxAdvanceDays:number;defaultDurationMinutes:number;arrivalGraceMinutes:number};capacity:{totalGuests:number;committedGuests:number};physicalTablesPreassigned:false}
 export interface ReceptionSession {tableSessionId:string;tableId:string;tableCode:string;locationVersion:number;guestCount:number;businessDate:string;openedAt:string}
 export interface ReceptionCandidates {protocol:1;reservationId:string;reservationVersion:number;reservationGuestCount:number;reservationStatus:string;ticketGuidance?:string|null;sessions:ReceptionSession[];partialSeatingSupported:false}
@@ -30,6 +32,10 @@ const validKey=(v:unknown):v is string=>typeof v==='string'&&v.length>=8&&v.leng
 export function receptionTime(value:string):number{return Date.parse(value.replace(' ','T').replace(/([+-]\d{2})$/,'$1:00'))}
 function reject(message='接待回执或数据无法核实，请保留原操作重新读取'):never{throw new Error(message)}
 function data(raw:unknown):Record<string,unknown>{if(!object(raw)||!object(raw.data)||raw.data.protocol!==1)return reject();return raw.data}
+function reservationWindow(value:Record<string,unknown>):ReservationWindow{
+  if(!int(value.version,1)||!int(value.maxAdvanceDays,1)||value.maxAdvanceDays>365)return reject()
+  return {version:value.version,maxAdvanceDays:value.maxAdvanceDays}
+}
 function reservation(raw:unknown):ReceptionReservation{
   if(!object(raw)||!uuid(raw.id)||!str(raw.publicId)||!int(raw.guestCount,1)||!int(raw.aggregateVersion,1)||(raw.customerName!==undefined&&!str(raw.customerName))||!['pending','confirmed','arrived','seated','completed','cancelled','no_show'].includes(String(raw.status)))return reject()
   return raw as unknown as ReceptionReservation
@@ -87,15 +93,58 @@ export class ReservationReception {
   private owns(attempt:Attempt){return attempt.employeeId===this.owner()&&attempt.scope===this.scope}
   private clear(attempt:Attempt){try{const current=this.read(attempt.kind);if(current?.key!==attempt.key||!this.owns(current))throw Error();this.storage!.removeItem(prefix+attempt.kind);if(this.storage!.getItem(prefix+attempt.kind)!==null)throw Error();this.memoryBodies.delete(attempt.key)}catch{reject('原接待请求已核实，但本机记录未能清除，请继续核对原请求')}}
   pending():ReceptionPending[]{return (['create','seat']as const).flatMap(kind=>{try{const a=this.read(kind);return a?[{kind,canRecover:this.owns(a),message:!this.owns(a)?'本机有其他员工或门店的接待请求，请回到原员工核对':a.confirmed?'原接待结果已确认，本机记录仍需清理':kind==='create'?'原预约创建结果待确认，请核对原请求后再创建':'原入座结果待确认，请恢复原桌次集合后继续'}]:[]}catch(error){return[{kind,canRecover:false,message:(error as Error).message}]}})}
-  async capabilities():Promise<{create:boolean;seat:boolean}>{const actor=this.currentOwner(),raw=await this.request('/api/staff/native-reservation-capabilities');this.assertOwner(actor);if(!object(raw)||!object(raw.data))return reject();return{create:raw.data.admissionCreateV1===true,seat:raw.data.receptionSeatV1===true}}
-  async options(arrivalAt:string,expectedEndAt:string):Promise<ReceptionOptions>{const actor=this.currentOwner(),v=data(await this.request(root+'/options?'+new URLSearchParams({arrivalAt,expectedEndAt})));this.assertOwner(actor);if(v.physicalTablesPreassigned!==false||v.arrivalAt!==arrivalAt||v.expectedEndAt!==expectedEndAt||!object(v.policy)||!int(v.policy.version,1)||!int(v.policy.maxAdvanceDays,1)||!int(v.policy.defaultDurationMinutes,1)||!int(v.policy.arrivalGraceMinutes)||!object(v.capacity)||!int(v.capacity.totalGuests)||!int(v.capacity.committedGuests))return reject();return {...v,creationEnabled:v.creationEnabled===true} as unknown as ReceptionOptions}
+  async capabilities():Promise<{create:boolean;seat:boolean}>{const actor=this.currentOwner(),raw=await this.request('/api/staff/native-reservation-capabilities');this.assertOwner(actor);if(!object(raw)||!object(raw.data))return reject();return{create:(Object.hasOwn(raw.data,'staffPhoneCreateV1')?raw.data.staffPhoneCreateV1:raw.data.admissionCreateV1)===true,seat:raw.data.receptionSeatV1===true}}
+  async readWindow():Promise<ReservationWindow>{
+    const actor=this.currentOwner()
+    const value=data(await this.request('/api/staff/reservation-policy/window'))
+    this.assertOwner(actor)
+    return reservationWindow(value)
+  }
+  async saveWindow(policy:ReservationWindow,key:string):Promise<ReservationWindow>{
+    const actor=this.currentOwner()
+    const value=data(await this.request('/api/staff/reservation-policy/window',{method:'POST',body:JSON.stringify(policy),key}))
+    this.assertOwner(actor)
+    const result=reservationWindow(value)
+    if(result.maxAdvanceDays!==policy.maxAdvanceDays||result.version<policy.version||result.version>policy.version+1)return reject()
+    return result
+  }
+  async options(arrivalAt:string,expectedEndAt?:string):Promise<ReceptionOptions>{
+    const actor=this.currentOwner()
+    const query=new URLSearchParams({arrivalAt})
+    if(expectedEndAt!==undefined)query.set('expectedEndAt',expectedEndAt)
+    const v=data(await this.request(root+'/options?'+query))
+    this.assertOwner(actor)
+    if(v.physicalTablesPreassigned!==false||v.arrivalAt!==arrivalAt||!object(v.policy)||!int(v.policy.version,1)
+      ||!int(v.policy.maxAdvanceDays,1)||!int(v.policy.defaultDurationMinutes,1)||!int(v.policy.arrivalGraceMinutes)
+      ||!object(v.capacity)||!int(v.capacity.totalGuests)||!int(v.capacity.committedGuests))return reject()
+    const expectedEnd=expectedEndAt??new Date(Date.parse(arrivalAt)+v.policy.defaultDurationMinutes*60_000).toISOString()
+    if(v.expectedEndAt!==expectedEnd)return reject()
+    return {...v,creationEnabled:v.creationEnabled===true} as unknown as ReceptionOptions
+  }
   async candidates(id:string):Promise<ReceptionCandidates>{if(!uuid(id))return reject();const actor=this.currentOwner(),v=data(await this.request(root+'/'+id+'/table-sessions'));this.assertOwner(actor);if(v.reservationId!==id||!int(v.reservationVersion,1)||!int(v.reservationGuestCount,1)||!str(v.reservationStatus)||(v.ticketGuidance!=null&&!str(v.ticketGuidance))||v.partialSeatingSupported!==false||!Array.isArray(v.sessions))return reject();const ids=new Set<string>();for(const row of v.sessions){if(!object(row)||!uuid(row.tableSessionId)||ids.has(row.tableSessionId)||!uuid(row.tableId)||!str(row.tableCode)||!int(row.locationVersion)||!int(row.guestCount,1)||!str(row.businessDate)||!str(row.openedAt)||!Number.isFinite(receptionTime(row.openedAt)))return reject();ids.add(row.tableSessionId)}return v as unknown as ReceptionCandidates}
   async detail(id:string):Promise<ReceptionDetail>{if(!uuid(id))return reject();const actor=this.currentOwner(),v=data(await this.request(root+'/'+id));this.assertOwner(actor);const r=reservation(v.reservation);if(r.id!==id)return reject();return{protocol:1,reservation:r,seating:v.seating===null?null:seating(v.seating)}}
   async create(input:ReceptionCreateInput):Promise<ReceptionReceipt>{
     const actor=this.currentOwner();if(this.read('create'))return reject('请先核对原预约请求，不会创建新的预约')
     if(!(await this.capabilities()).create)return reject('新预约登记暂未开放，原预约仍可处理');this.assertOwner(actor)
     if((await this.options(input.arrivalAt,input.expectedEndAt)).creationEnabled!==true)return reject('新预约登记暂未开放，原预约仍可处理');this.assertOwner(actor)
-    // A second click may have completed the capability read concurrently.
+    return this.submitCreate(actor,input)
+  }
+
+  async createFromDraft(draft:ReceptionCreateDraft,isCurrent:()=>boolean):Promise<ReceptionReceipt>{
+    const actor=this.currentOwner()
+    if(this.read('create'))return reject('请先核对原预约请求')
+    const options=await this.options(draft.arrivalAt,draft.expectedEndAt)
+    this.assertOwner(actor)
+    if(!isCurrent())return reject('预约表单已变化，请重新核对')
+    if(!options.creationEnabled)return reject('新预约登记暂未开放，原预约仍可处理')
+    if(options.capacity.committedGuests+draft.guestCount>options.capacity.totalGuests)return reject('该时段接待名额不足，请重新选择')
+    return this.submitCreate(actor,{
+      ...draft,arrivalAt:options.arrivalAt,expectedEndAt:options.expectedEndAt,reservationPolicyVersion:options.policy.version,
+    })
+  }
+
+  private submitCreate(actor:string,input:ReceptionCreateInput):Promise<ReceptionReceipt>{
+    // A second click may have completed the capacity or capability read concurrently.
     if(this.read('create'))return reject('请先核对原预约请求')
     if(!input.customerName.trim()||input.customerName.trim().length>120||input.contact.trim().length<3||input.contact.trim().length>256||!int(input.guestCount,1)||input.guestCount>200||!Number.isFinite(receptionTime(input.arrivalAt))||!Number.isFinite(receptionTime(input.expectedEndAt))||receptionTime(input.expectedEndAt)<=receptionTime(input.arrivalAt)||!int(input.reservationPolicyVersion,1))return reject('请核对姓名、联系方式、人数与预约时间')
     const a:CreateAttempt={version:1,kind:'create',employeeId:actor,scope:this.scope,key:'reception-create-'+this.makeId(),publicId:'reception-'+this.makeId(),confirmed:false}

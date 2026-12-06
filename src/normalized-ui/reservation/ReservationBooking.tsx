@@ -89,6 +89,7 @@ export function ReservationBooking({
   const [recoveryReady, setRecoveryReady] = useState(false)
   const [pendingReservation, setPendingReservation] = useState<PendingReservationSubmission | null>(null)
   const [availability, setAvailability] = useState<ReservationAvailability | null>(null)
+  const [maxAdvanceDays,setMaxAdvanceDays] = useState(90)
   const [performance, setPerformance] = useState<PublicDailyPerformance | null>(null)
   const [performanceLoading, setPerformanceLoading] = useState(false)
   const [performanceError, setPerformanceError] = useState<string | null>(null)
@@ -192,7 +193,10 @@ export function ReservationBooking({
     setPerformanceLoading(true)
     setPerformanceError(null)
     try {
-      setPerformance(await api.performance(date, controller.signal))
+      const view = await api.performance(date, controller.signal)
+      if (performanceRequest.current !== controller) return
+      setPerformance(view)
+      if (view.maxAdvanceDays !== undefined) setMaxAdvanceDays(view.maxAdvanceDays)
     } catch (error) {
       if (error instanceof PublicReservationApiError && error.kind === 'aborted') return
       setPerformance(null)
@@ -494,7 +498,7 @@ export function ReservationBooking({
       performanceLoading={performanceLoading}
       performanceError={performanceError}
       minDate={today}
-      maxDate={addCalendarDays(today, 90)}
+      maxDate={addCalendarDays(today, maxAdvanceDays)}
       onDraftChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
       onContinueDetails={continueToDetails}
       onLoadAvailability={() => void loadAvailability()}
@@ -621,6 +625,7 @@ function ScheduleStep(props: ReservationBookingViewProps & { busy: boolean }) {
       <div className="reservation-schedule-grid">
         <label>日期
           <select
+            aria-label="日期"
             value={props.draft.date}
             onChange={(event) => props.onDraftChange({ date: event.target.value, time: '' })}
           >

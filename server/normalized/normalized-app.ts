@@ -857,9 +857,10 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
         await businessClock.current(merchant.scope)
       ).businessDate,
     })
-    instance.register(reservationReceptionApiPlugin,{prefix:'/api',reservationReceptionCreateEnabled:options.config.reservationReceptionCreateEnabled,transactions,commands:commandExecutor,resolveStaffContext:staffReservationContext,protectContact:value=>activityContactProtection.protect(value)})
+    instance.register(reservationReceptionApiPlugin,{prefix:'/api',reservationReceptionCreateEnabled:options.config.reservationReceptionCreateEnabled,reservationStaffCreateEnabled:options.config.reservationStaffCreateEnabled,transactions,commands:commandExecutor,resolveStaffContext:staffReservationContext,protectContact:value=>activityContactProtection.protect(value)})
     instance.register(reservationPerformanceApiPlugin, {
       contactProtection: activityContactProtection,
+      reservationStaffCreateEnabled:options.config.reservationStaffCreateEnabled,
       reservationReceptionCreateEnabled:options.config.reservationReceptionCreateEnabled,
       prefix: '/api',
       transactions,

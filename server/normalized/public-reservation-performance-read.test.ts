@@ -65,7 +65,7 @@ describe('public reservation performance view', () => {
 
     expect(response.statusCode).toBe(200)
     expect(response.json().data).toMatchObject({
-      phase: 'upcoming', next: { performerStageName: '李艳', performerProfile: { genres: ['流行'] } },
+      maxAdvanceDays: 90, phase: 'upcoming', next: { performerStageName: '李艳', performerProfile: { genres: ['流行'] } },
     })
     expect(JSON.stringify(response.json())).not.toContain('internalNote')
     expect(run.mock.calls[0]?.[2]).toEqual({ readOnly: true })

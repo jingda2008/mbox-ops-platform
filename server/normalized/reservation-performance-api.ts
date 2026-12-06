@@ -3,7 +3,7 @@ import { ticketCapacityConflict } from './reservation-policy-lock.js'
 import { appendAuditEvent } from './command-executor.js'
 import type { ActivityContactProtectionKeyring } from './personal-contact-protection.js'
 import { NativeCommandNotCommittedError } from './command-executor.js'
-import { capacityAccepts, readReservationCapacity } from './public-reservation-api.js'
+import { capacityAccepts, readPolicy, readReservationCapacity } from './public-reservation-api.js'
 import {readMonthlySchedule,previewMonthlySchedule} from './monthly-schedule.js'
 import { randomUUID, createHash } from 'node:crypto'
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
@@ -140,9 +140,9 @@ export interface ReservationPerformanceApiOptions {
   createSongRequestRepository?(transaction: ScopedTransaction): SongRequestRepositoryPort
   createPublicId?: (kind: 'reservation') => string
   reservationReceptionCreateEnabled?: boolean
+  reservationStaffCreateEnabled?: boolean
   now?: () => string
   reservationHoldTtlMinutes?: number
-  reservationMaxAdvanceDays?: number
   customerCancellationCutoffMinutes?: number
 }
 
@@ -183,13 +183,6 @@ export const reservationPerformanceApiPlugin: FastifyPluginAsync<ReservationPerf
     20,
     5,
     30,
-  )
-  const maxAdvanceDays = boundedConfiguration(
-    options.reservationMaxAdvanceDays,
-    'reservationMaxAdvanceDays',
-    90,
-    1,
-    365,
   )
   const cancellationCutoffMinutes = boundedConfiguration(
     options.customerCancellationCutoffMinutes,
@@ -362,7 +355,7 @@ export const reservationPerformanceApiPlugin: FastifyPluginAsync<ReservationPerf
 
   app.get('/staff/native-reservation-capabilities', async (request, reply) => handleRoute(reply, async () => {
     await authorizedStaff(options, request, 'reservation.view', createAccess)
-    return reply.send({data:{durableTransitions:true,durablePriority:true,durableCreate:true,admissionCreateV1:options.reservationReceptionCreateEnabled===true,receptionSeatV1:true,tableBoundCreate:options.reservationReceptionCreateEnabled!==true}})
+    return reply.send({data:{durableTransitions:true,durablePriority:true,durableCreate:true,admissionCreateV1:options.reservationReceptionCreateEnabled===true,staffPhoneCreateV1:options.reservationStaffCreateEnabled??options.reservationReceptionCreateEnabled===true,receptionSeatV1:true,tableBoundCreate:options.reservationReceptionCreateEnabled!==true}})
   }))
 
   app.get('/staff/native-reservation-tables', async (request, reply) => handleRoute(reply, async () => {
@@ -397,7 +390,8 @@ export const reservationPerformanceApiPlugin: FastifyPluginAsync<ReservationPerf
       authorizeNative:async tx=>{context.access=await createAccess(tx).assertPermission(context.employeeId,'reservation.manage')},
       prepareNative:async tx=>{
         // Timing and current capacity apply only to a new command, never to receipt replay.
-        const timing=serverReservationTiming(input.arrivalAt,now(),holdTtlMinutes,maxAdvanceDays,cancellationCutoffMinutes)
+        const policy=await readPolicy(tx)
+        const timing=serverReservationTiming(input.arrivalAt,now(),holdTtlMinutes,policy.max_advance_days,cancellationCutoffMinutes)
         // ReservationCommandService holds the shared policy/capacity lock before this hook.
         if(!capacityAccepts(await readReservationCapacity(tx,input.arrivalAt,input.expectedEndAt),input.guestCount))throw new ApiRequestError('该时间段接待名额不足，请重新选择')
         const tables=await tx.query<{id:string;capacity:number}>(`SELECT id,capacity FROM mbox.tables

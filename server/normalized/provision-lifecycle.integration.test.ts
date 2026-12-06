@@ -22,7 +22,7 @@ integration('new configuration versions preserve independent lifecycle decisions
     const tenantId=randomUUID(),storeId=randomUUID(),scope={tenantId,storeId}
     const store=parseStoreProvisionConfig({version:'lifecycle-v1',tenant:{id:tenantId,code:tenantId,name:'Lifecycle test'},store:{id:storeId,code:storeId,name:'Test store'},
       areas:[{code:'A',name:'Area A',type:'indoor'}],tables:[{code:'T1',name:'Table 1',areaCode:'A',capacity:4}],
-      roles:[{code:'SERVER',name:'Server',permissions:['table.open'],navigation:[{code:'live',label:'Live',route:'/staff/live'}]}],
+      roles:[{code:'SERVER',name:'Server',permissions:['table.open','reservation.config.manage'],navigation:[{code:'live',label:'Live',route:'/staff/live'}]}],
       employees:[{code:'staff',name:'Staff',pinEnv:'MBOX_EMPLOYEE_PIN_TEST',roleCodes:['SERVER']}],
       reservationPolicy:{holdMinutes:20,arrivalGraceMinutes:10,maxAdvanceDays:90,defaultDurationMinutes:240,customerCancelCutoffMinutes:120,depositMode:'disabled'},
     })
@@ -41,10 +41,14 @@ integration('new configuration versions preserve independent lifecycle decisions
     }
     try{
       await permission()
+      expect((await transactions.run(scope,tx=>tx.query(
+        'SELECT * FROM mbox.set_reservation_advance_days($1,1,14)',[initial.store.employeeIds.staff!],
+      ))).rows[0]).toMatchObject({version:2,max_advance_days:14})
       await client.query(`UPDATE mbox.${table} SET status=$2 WHERE tenant_id=$1 AND code=$3`,[tenantId,status,code])
       if(table==='roles'||table==='staff_permission_definitions')await expect(permission()).rejects.toBeInstanceOf(StaffAccessDeniedError)
       const before=await protectedFacts()
       const next=structuredClone(store);next.version='lifecycle-v2';next.store.name='Explicit store update'
+      next.reservationPolicy.maxAdvanceDays=45
       // Unrelated new resources must still be initialized with their safe defaults.
       next.areas.push({...next.areas[0]!,code:'B',name:'New area'})
       next.tables.push({...next.tables[0]!,code:'T2',name:'New table',areaCode:'B'})
@@ -61,6 +65,10 @@ integration('new configuration versions preserve independent lifecycle decisions
         (SELECT status FROM mbox.staff_permission_definitions WHERE tenant_id=$1 AND code='lifecycle.test') permission,
         (SELECT name FROM mbox.stores WHERE id=$2) name`,[tenantId,storeId])).rows[0]
       expect(defaults).toEqual({area:'active',table:'available',role:'active',permission:'active',name:'Explicit store update'})
+      expect((await client.query(
+        'SELECT max_advance_days,policy_version FROM mbox.public_reservation_policies WHERE tenant_id=$1 AND store_id=$2',
+        [tenantId,storeId],
+      )).rows[0]).toEqual({max_advance_days:14,policy_version:2})
       const finalStatuses=await lifecycle()
       await Promise.all([provisionNormalizedRelease({...input,storeConfig:next,sourceCommitSha:'c'.repeat(40)}),provisionNormalizedRelease({...input,storeConfig:next,sourceCommitSha:'c'.repeat(40)})])
       expect(await lifecycle()).toEqual(finalStatuses)

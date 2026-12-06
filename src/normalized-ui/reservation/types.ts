@@ -68,6 +68,7 @@ export interface PublicPerformanceSchedule {
 }
 
 export interface PublicDailyPerformance {
+  maxAdvanceDays?: number
   timezone: string
   localDate: string
   phase: PublicPerformancePhase

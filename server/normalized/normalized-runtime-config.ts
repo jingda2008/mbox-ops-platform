@@ -97,6 +97,7 @@ export interface NormalizedRuntimeConfig {
   nativeUpdatesDir?: string | null
   startWorkers: boolean
   reservationReceptionCreateEnabled?: boolean
+  reservationStaffCreateEnabled?: boolean
   kitchenBatchBoardEnabled?: boolean
   threeScreenWorkflowEnabled?: boolean
   quantityAfterSalesEnabled?: boolean
@@ -222,6 +223,7 @@ export function loadNormalizedRuntimeConfig(
   if (nativeUpdatesDir !== null && (!isAbsolute(nativeUpdatesDir) || nativeUpdatesDir.split('/').includes('..')
     || (nodeEnv === 'production' && nativeUpdatesDir !== '/run/mbox-native-updates'))) errors.push('MBOX_NATIVE_UPDATES_DIR')
   const reservationReceptionCreateEnabled = readBoolean(environment.MBOX_RESERVATION_RECEPTION_CREATE_ENABLED, false, 'MBOX_RESERVATION_RECEPTION_CREATE_ENABLED', errors)
+  const reservationStaffCreateEnabled = readBoolean(environment.MBOX_RESERVATION_STAFF_CREATE_ENABLED, true, 'MBOX_RESERVATION_STAFF_CREATE_ENABLED', errors)
   const kitchenBatchBoardEnabled = readBoolean(environment.MBOX_KITCHEN_BATCH_BOARD_ENABLED, false, 'MBOX_KITCHEN_BATCH_BOARD_ENABLED', errors)
   const threeScreenWorkflowEnabled = readBoolean(environment.MBOX_THREE_SCREEN_WORKFLOW_ENABLED, false, 'MBOX_THREE_SCREEN_WORKFLOW_ENABLED', errors)
   const quantityAfterSalesEnabled = readBoolean(
@@ -292,6 +294,7 @@ export function loadNormalizedRuntimeConfig(
     getuiPush,
     startWorkers,
     reservationReceptionCreateEnabled,
+    reservationStaffCreateEnabled,
     kitchenBatchBoardEnabled,
     threeScreenWorkflowEnabled,
     quantityAfterSalesEnabled,

@@ -18,3 +18,12 @@
 .staff-reception-time-pair { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 10px; grid-column: 1 / -1; }
 .staff-reception-time-pair input { box-sizing: border-box; width: 100%; min-width: 0; }
 .staff-reception-overnight { grid-column: 1 / -1; margin: 0; color: #655024; }
+
+.staff-reception .staff-reception-primary{background:#1e513f;border-color:#1e513f;color:#fff;font-weight:700}
+.staff-reception-more{grid-column:1/-1;border-top:1px solid var(--line,#deded6);padding-top:6px}
+.staff-reception-more summary{display:flex;min-height:44px;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;font-size:14px;color:#28503f}
+.staff-reception-more summary span{color:#52655b;font-size:12px}
+.staff-reception-more[open]{display:grid;gap:10px}
+.staff-reception-more[open] > :not(summary){margin-bottom:8px}
+.staff-reception-identity{grid-template-columns:minmax(0,1fr) minmax(5rem,.36fr)}
+.staff-reception-contact{grid-column:1/-1}

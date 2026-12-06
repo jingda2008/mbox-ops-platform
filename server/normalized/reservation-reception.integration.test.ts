@@ -18,7 +18,7 @@ const integration=adminUrl&&runtimeUrl?describe:describe.skip
 integration('reservation admission and actual multi-table reception (real restricted PostgreSQL)',()=>{
   let admin:Pool,runtime:Pool,app:FastifyInstance,transactions:ScopedPostgresTransactionRunner
   let tenantId:string,storeId:string,employee:string,other:string,actor:string,customer:string,area:string,tables:string[]
-  let now:Date,legacyFixture:boolean,businessDate:string,creationEnabled:boolean
+  let now:Date,legacyFixture:boolean,businessDate:string,creationEnabled:boolean,staffCreationEnabled:boolean|undefined
   let payload:Record<string,unknown>
   const scope=()=>({tenantId,storeId})
   const protect=(contact:string)=>({hash:createHash('sha256').update(contact).digest('hex'),encryptedBase64:Buffer.from(`test-encrypted:${contact}`).toString('base64'),keyId:'test',masked:'138****8000'})
@@ -26,7 +26,7 @@ integration('reservation admission and actual multi-table reception (real restri
   afterAll(async()=>{await runtime?.end();await admin?.end()})
   afterEach(async()=>{await app?.close()})
   beforeEach(async()=>{
-    tenantId=randomUUID();storeId=randomUUID();employee=randomUUID();other=randomUUID();actor=employee;customer=randomUUID();area=randomUUID();tables=[randomUUID(),randomUUID(),randomUUID()];now=new Date();businessDate=now.toISOString().slice(0,10);legacyFixture=false;creationEnabled=true
+    tenantId=randomUUID();storeId=randomUUID();employee=randomUUID();other=randomUUID();actor=employee;customer=randomUUID();area=randomUUID();tables=[randomUUID(),randomUUID(),randomUUID()];now=new Date();businessDate=now.toISOString().slice(0,10);legacyFixture=false;creationEnabled=true;staffCreationEnabled=undefined
     await admin.query("INSERT INTO mbox.tenants(id,code,name) VALUES($1::uuid,$1::text,'Reception test')",[tenantId])
     await admin.query("INSERT INTO mbox.stores(id,tenant_id,code,name) VALUES($1,$2,'test','Test')",[storeId,tenantId])
     await admin.query('INSERT INTO mbox.public_reservation_policies(tenant_id,store_id) VALUES($1,$2)',[tenantId,storeId])
@@ -34,16 +34,16 @@ integration('reservation admission and actual multi-table reception (real restri
     for(let index=0;index<tables.length;index++)await admin.query('INSERT INTO mbox.tables(id,tenant_id,store_id,area_id,code,display_name,capacity) VALUES($1,$2,$3,$4,$5,$5,4)',[tables[index],tenantId,storeId,area,`A${index+1}`])
     await admin.query("INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1,$3,$4,'FIRST','First'),($2,$3,$4,'SECOND','Second')",[employee,other,tenantId,storeId])
     await admin.query("INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($1::uuid,$2,$3,$1::text)",[customer,tenantId,storeId])
-    for(const code of ['reservation.manage','reservation.view','reservation.view.all','table.open','table.view_all','table.transfer']){
+    for(const code of ['reservation.config.manage','reservation.manage','reservation.view','reservation.view.all','table.open','table.view_all','table.transfer']){
       const permission=(await admin.query('INSERT INTO mbox.staff_permission_definitions(tenant_id,store_id,code,name) VALUES($1,$2,$3,$3) ON CONFLICT(tenant_id,store_id,code) DO UPDATE SET name=EXCLUDED.name RETURNING id',[tenantId,storeId,code])).rows[0].id
-      for(const id of [employee,other])await admin.query("INSERT INTO mbox.employee_permission_overrides(tenant_id,store_id,employee_id,permission_id,effect,reason,configured_by_employee_id) VALUES($1,$2,$3,$4,'grant','Integration fixture',$3)",[tenantId,storeId,id,permission])
+      for(const id of code==='reservation.config.manage'?[employee]:[employee,other])await admin.query("INSERT INTO mbox.employee_permission_overrides(tenant_id,store_id,employee_id,permission_id,effect,reason,configured_by_employee_id) VALUES($1,$2,$3,$4,'grant','Integration fixture',$3)",[tenantId,storeId,id,permission])
     }
     transactions=new ScopedPostgresTransactionRunner(runtime)
     const commands=new NormalizedCommandExecutor(transactions),reservations=new ReservationCommandService(commands)
     app=Fastify()
     const resolveStaffContext=()=>({scope:scope(),employeeId:actor,businessDate})
-    await app.register(reservationReceptionApiPlugin,{get reservationReceptionCreateEnabled(){return creationEnabled},transactions,commands,resolveStaffContext,protectContact:protect,now:()=>now})
-    await app.register(reservationPerformanceApiPlugin,{get reservationReceptionCreateEnabled(){return creationEnabled},transactions,reservations:{create:input=>reservations.create(legacyFixture?{...input,retireTableBoundCreate:false,holdExpiresAt:new Date(Date.now()+20*60000).toISOString()}:input),confirm:input=>reservations.confirm(input),arrive:input=>reservations.arrive(input),complete:input=>reservations.complete(input),cancel:input=>reservations.cancel(input)},performance:new PerformanceCommandService(commands),resolveStaffContext,resolveGuestContext:()=>({scope:scope(),customerId:customer,tableSessionId:null,businessDate,actorRef:`guest:${customer}`}),now:()=>now.toISOString()})
+    await app.register(reservationReceptionApiPlugin,{get reservationReceptionCreateEnabled(){return creationEnabled},get reservationStaffCreateEnabled(){return staffCreationEnabled},transactions,commands,resolveStaffContext,protectContact:protect,now:()=>now})
+    await app.register(reservationPerformanceApiPlugin,{get reservationReceptionCreateEnabled(){return creationEnabled},get reservationStaffCreateEnabled(){return staffCreationEnabled},transactions,reservations:{create:input=>reservations.create(legacyFixture?{...input,retireTableBoundCreate:false,holdExpiresAt:new Date(Date.now()+20*60000).toISOString()}:input),confirm:input=>reservations.confirm(input),arrive:input=>reservations.arrive(input),complete:input=>reservations.complete(input),cancel:input=>reservations.cancel(input)},performance:new PerformanceCommandService(commands),resolveStaffContext,resolveGuestContext:()=>({scope:scope(),customerId:customer,tableSessionId:null,businessDate,actorRef:`guest:${customer}`}),now:()=>now.toISOString()})
     await app.register(publicReservationApiPlugin,{get reservationReceptionCreateEnabled(){return creationEnabled},transactions,commands,waitlists:new WaitlistCommandService(commands),reservationSessions:{issue:async()=>{throw Error('not used')}},resolveTrustedScope:scope,resolveGuest:()=>({scope:scope(),sessionId:'test-session',customerId:customer,actorRef:`customer:${customer}`,businessDate,capabilities:['guest.reservation.read','guest.reservation.update','guest.waitlist.manage']}),resolveStaff:()=>{throw Error('not used')},protectContact:protect,currentBusinessDate:()=>businessDate,now:()=>now})
     await app.ready()
     payload={protocol:1,publicId:`reception-${randomUUID()}`,customerName:'Reception customer',contact:'13800138000',guestCount:4,arrivalAt:new Date(now.getTime()+86400000).toISOString(),expectedEndAt:new Date(now.getTime()+86400000+7200000).toISOString(),source:'phone',initialStatus:'confirmed',note:null,seatPreference:'no_preference',reservationPolicyVersion:1,preferredScheduleId:null}
@@ -60,6 +60,85 @@ integration('reservation admission and actual multi-table reception (real restri
   const nativeCreate=(body=nativeBody(),key=`native-business-${randomUUID()}`)=>app.inject({method:'POST',url:'/staff/native-reservations',headers:{'idempotency-key':key},payload:body})
   const nativeAction=(id:string,action:string,key=`native-business-${randomUUID()}`)=>app.inject({method:'POST',url:`/staff/native-reservations/${id}/${action}`,headers:{'idempotency-key':key},payload:{}})
   const publicCreate=(key=randomUUID(),overrides:Record<string,unknown>={})=>app.inject({method:'POST',url:'/public/reservations',headers:{'idempotency-key':key},payload:{mode:'direct',publicId:`public-${randomUUID()}`,customerName:'Public customer',contact:'13900139000',guestCount:4,arrivalAt:payload.arrivalAt,expectedEndAt:payload.expectedEndAt,reservationPolicyVersion:1,...overrides}})
+
+  it('enables phone reservations independently, using the store default duration and existing receipt recovery',async()=>{
+    creationEnabled=false
+    staffCreationEnabled=true
+    const caps=await app.inject('/staff/native-reservation-capabilities')
+    expect(caps.json().data).toMatchObject({admissionCreateV1:false,staffPhoneCreateV1:true,tableBoundCreate:true})
+    const options=await app.inject(`/staff/reservation-receptions/options?arrivalAt=${encodeURIComponent(String(payload.arrivalAt))}`)
+    expect(options.statusCode,options.body).toBe(200)
+    const checked=options.json().data
+    expect(checked.creationEnabled).toBe(true)
+    expect(Date.parse(checked.expectedEndAt)-Date.parse(checked.arrivalAt)).toBe(240*60_000)
+    const key=randomUUID(),body={...payload,expectedEndAt:checked.expectedEndAt,reservationPolicyVersion:checked.policy.version}
+    const saved=await create(key,body)
+    expect(saved.statusCode,saved.body).toBe(201)
+    expect(saved.json().data.reservation).toMatchObject({source:'phone',status:'confirmed',tableLocks:[]})
+    staffCreationEnabled=false
+    expect((await create(key,body)).json().meta.replayed).toBe(true)
+    expect((await create(randomUUID(),{...body,publicId:`reception-${randomUUID()}`})).json().error.code).toBe('RESERVATION_RECEPTION_CREATE_DISABLED')
+    expect((await counts()).reservations).toBe(1)
+  })
+
+  it('applies one audited reservation window to new customer and employee bookings',async()=>{
+    const windowUrl='/staff/reservation-policy/window'
+    const save=(version:number,maxAdvanceDays:number,key=randomUUID())=>app.inject({
+      method:'POST',url:windowUrl,headers:{'idempotency-key':key},payload:{version,maxAdvanceDays},
+    })
+    const distant={
+      arrivalAt:new Date(now.getTime()+10*86400000).toISOString(),
+      expectedEndAt:new Date(now.getTime()+10*86400000+7200000).toISOString(),
+    }
+    const original=await create(randomUUID(),{...payload,...distant})
+    expect(original.statusCode,original.body).toBe(201)
+    const originalId=original.json().data.reservation.id
+    actor=other
+    expect((await app.inject(windowUrl)).statusCode).toBe(403)
+    expect((await save(1,7)).statusCode).toBe(403)
+    await expect(transactions.run(scope(),tx=>tx.query(
+      'SELECT * FROM mbox.set_reservation_advance_days($1,1,7)',[other],
+    ))).rejects.toMatchObject({code:'42501'})
+    await expect(transactions.run(scope(),tx=>tx.query(
+      'UPDATE mbox.public_reservation_policies SET max_advance_days=7 WHERE tenant_id=$1 AND store_id=$2',
+      [tenantId,storeId],
+    ))).rejects.toMatchObject({code:'42501'})
+
+    actor=employee
+    expect((await app.inject(windowUrl)).json().data).toEqual({protocol:1,version:1,maxAdvanceDays:90})
+    expect((await save(1,366)).statusCode).toBe(400)
+    expect((await save(1,0)).statusCode).toBe(400)
+    const key=randomUUID(),saved=await save(1,7,key)
+    expect(saved.statusCode,saved.body).toBe(200)
+    expect(saved.json().data).toEqual({protocol:1,version:2,maxAdvanceDays:7})
+    expect((await save(1,7,key)).json()).toMatchObject({data:saved.json().data,meta:{replayed:true}})
+    const stale=await save(1,14)
+    expect(stale.statusCode,stale.body).toBe(409)
+    expect(stale.json().error.code).toBe('RESERVATION_WINDOW_CHANGED')
+    expect((await save(2,7)).json().data).toEqual(saved.json().data)
+    expect((await query(`SELECT actor_employee_id,before_snapshot,after_snapshot FROM mbox.audit_events
+      WHERE tenant_id=$1 AND store_id=$2 AND action='reservation.policy.window.updated'`)).rows).toEqual([{
+      actor_employee_id:employee,before_snapshot:{version:1,maxAdvanceDays:90},after_snapshot:{version:2,maxAdvanceDays:7},
+    }])
+    await revoke('reservation.config.manage')
+    expect((await save(1,7,key)).statusCode).toBe(403)
+
+    const date=distant.arrivalAt.slice(0,10)
+    const performances=await app.inject(`/public/reservation/performances?date=${date}`)
+    expect(performances.statusCode,performances.body).toBe(400)
+    expect(performances.json().error.message).toContain('7天')
+    const availability=await app.inject(`/public/reservation/availability?arrivalAt=${encodeURIComponent(distant.arrivalAt)}&guestCount=4`)
+    expect(availability.statusCode,availability.body).toBe(400)
+    expect((await publicCreate(randomUUID(),{...distant,reservationPolicyVersion:2})).statusCode).toBe(400)
+    expect((await create(randomUUID(),{...payload,...distant,publicId:`reception-${randomUUID()}`,reservationPolicyVersion:2})).statusCode).toBe(400)
+    creationEnabled=false
+    const nativeOutside=await nativeCreate(nativeBody(distant))
+    expect([400,409],nativeOutside.body).toContain(nativeOutside.statusCode)
+    expect(nativeOutside.body).toContain('7天')
+    expect((await query('SELECT status,reservation_policy_version,arrival_at FROM mbox.reservations WHERE tenant_id=$1 AND store_id=$2 AND id=$3',[originalId])).rows).toEqual([{
+      status:'confirmed',reservation_policy_version:1,arrival_at:new Date(distant.arrivalAt),
+    }])
+  })
 
   it('runs the unchanged build9 create/confirm/arrive/complete contract without invented protocol or table sessions',async()=>{
     creationEnabled=false

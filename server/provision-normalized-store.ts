@@ -398,13 +398,16 @@ export async function provisionNormalizedStore(input: {
     await client.query(`SELECT set_config('app.tenant_id', $1, true), set_config('app.store_id', $2, true)`, [tenant.id, store.id])
 
     const policy = input.config.reservationPolicy
-    await client.query(`INSERT INTO mbox.public_reservation_policies(
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended(
+      'reservation-policy:'||$1::uuid::text||':'||$2::uuid::text,0))`,[tenant.id,store.id])
+    await client.query(`INSERT INTO mbox.public_reservation_policies AS policy_at_store(
         tenant_id, store_id, hold_minutes, arrival_grace_minutes, max_advance_days, default_duration_minutes,
         customer_cancel_cutoff_minutes, deposit_mode, deposit_minor, deposit_ratio_bps, deposit_rule_text)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
       ON CONFLICT (tenant_id, store_id) DO UPDATE SET
         hold_minutes=EXCLUDED.hold_minutes, arrival_grace_minutes=EXCLUDED.arrival_grace_minutes,
-        max_advance_days=EXCLUDED.max_advance_days,
+        max_advance_days=CASE WHEN policy_at_store.staff_configured_advance_days
+          THEN policy_at_store.max_advance_days ELSE EXCLUDED.max_advance_days END,
         default_duration_minutes=EXCLUDED.default_duration_minutes,
         customer_cancel_cutoff_minutes=EXCLUDED.customer_cancel_cutoff_minutes,
         deposit_mode=EXCLUDED.deposit_mode, deposit_minor=EXCLUDED.deposit_minor,

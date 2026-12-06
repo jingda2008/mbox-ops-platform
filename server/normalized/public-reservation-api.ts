@@ -285,9 +285,10 @@ export const publicReservationApiPlugin: FastifyPluginAsync<PublicReservationApi
     const view = await options.transactions.run(scope, async (transaction) => {
       const policy = await readPolicy(transaction)
       validatePublicPerformanceDate(businessDate, currentBusinessDate, policy.max_advance_days)
-      return createSchedules(transaction).getDailyView(businessDate, now().toISOString())
+      const daily = await createSchedules(transaction).getDailyView(businessDate, now().toISOString())
+      return { ...publicDailyPerformance(daily), maxAdvanceDays: policy.max_advance_days }
     }, { readOnly: true })
-    return reply.send({ data: publicDailyPerformance(view) })
+    return reply.send({ data: view })
   }))
 
   app.post('/public/reservations', async (request, reply) => handle(reply, async () => {
@@ -511,7 +512,7 @@ export const publicReservationApiPlugin: FastifyPluginAsync<PublicReservationApi
           throw new PublicReservationPolicyVersionConflictError()
         }
         await assertPreferredSchedule(transaction, preferredScheduleId, arrivalAt)
-        validateReservationWindow(arrivalAt, expectedEndAt, now(), policy.max_advance_days)
+        validateReservationWindow(arrivalAt, expectedEndAt, now(), arrivalChanged ? policy.max_advance_days : null)
         const capacity = await readReservationCapacity(
           transaction,
           arrivalAt,
@@ -1696,14 +1697,14 @@ function setSessionCookie(reply: FastifyReply, result: ReservationGuestSessionIs
   ].join('; '))
 }
 
-export function validateReservationWindow(arrivalAt: string, expectedEndAt: string, current: Date, maxDays: number): void {
+export function validateReservationWindow(arrivalAt: string, expectedEndAt: string, current: Date, maxDays: number | null): void {
   const start = Date.parse(arrivalAt)
   const end = Date.parse(expectedEndAt)
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
     throw new PublicReservationRequestError('预计结束时间必须晚于到店时间')
   }
   if (start <= current.getTime()) throw new PublicReservationRequestError('到店时间必须晚于当前时间')
-  if (start > current.getTime() + maxDays * 86_400_000) {
+  if (maxDays !== null && start > current.getTime() + maxDays * 86_400_000) {
     throw new PublicReservationRequestError(`最多可提前${maxDays}天预约`)
   }
 }

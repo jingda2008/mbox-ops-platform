@@ -32,6 +32,13 @@ describe('loadNormalizedRuntimeConfig', () => {
     for (const value of ['typo', '1', 'yes']) expect(() => loadNormalizedRuntimeConfig({...base, MBOX_RESERVATION_RECEPTION_CREATE_ENABLED:value})).toThrow(/MBOX_RESERVATION_RECEPTION_CREATE_ENABLED/)
   })
 
+  it('opens web staff reservations independently of the native and public reception rollout', () => {
+    const config = loadNormalizedRuntimeConfig(base)
+    expect(config.reservationReceptionCreateEnabled).toBe(false)
+    expect(config.reservationStaffCreateEnabled).toBe(true)
+    expect(loadNormalizedRuntimeConfig({...base,MBOX_RESERVATION_STAFF_CREATE_ENABLED:'false'}).reservationStaffCreateEnabled).toBe(false)
+    expect(()=>loadNormalizedRuntimeConfig({...base,MBOX_RESERVATION_STAFF_CREATE_ENABLED:'typo'})).toThrow(/MBOX_RESERVATION_STAFF_CREATE_ENABLED/)
+  })
   it('keeps native updates disabled by default and accepts only an absolute public directory', () => {
     expect(loadNormalizedRuntimeConfig(base).nativeUpdatesDir).toBeNull()
     expect(loadNormalizedRuntimeConfig({ ...base, MBOX_NATIVE_UPDATES_DIR: '/run/mbox-native-updates' }).nativeUpdatesDir).toBe('/run/mbox-native-updates')

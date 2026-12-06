@@ -407,7 +407,10 @@ function parseDailyPerformance(value: unknown): PublicDailyPerformance {
   const record = object(value, '演出信息')
   const phase = text(record.phase, '演出状态')
   if (!['no_schedule', 'upcoming', 'live', 'between', 'ended'].includes(phase)) invalid('演出状态')
+  const maxAdvanceDays = record.maxAdvanceDays
   return {
+    ...(typeof maxAdvanceDays === 'number' && Number.isInteger(maxAdvanceDays) && maxAdvanceDays >= 1 && maxAdvanceDays <= 365
+      ? {maxAdvanceDays} : {}),
     timezone: text(record.timezone, '时区'),
     localDate: text(record.localDate, '演出日期'),
     phase: phase as PublicDailyPerformance['phase'],

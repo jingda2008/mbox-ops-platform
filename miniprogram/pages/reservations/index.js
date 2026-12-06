@@ -98,14 +98,14 @@ Page({
     impactsError: '', impactBusyId: '', impactNotice: '',
     expandedImpactId: '', impactAttempts: {},
     notificationBusyId: '', notificationNotice: '',
-    customerName: '', contact: '', partySize: 2, reservationDate: '', reservationTime: '20:00', minimumDate: '',
+    customerName: '', contact: '', partySize: 2, reservationDate: '', reservationTime: '20:00', minimumDate: '', maximumDate: '',
     seatOptions: DEFAULT_SEATS, seatIndex: 0, occasionOptions: DEFAULT_OCCASIONS, occasionIndex: 0, occasionNote: '',
     performances: [], selectedPerformanceId: '', selectedPerformance: null,
     availability: null, availabilityText: '选择时间和人数后确认容量', depositText: '', maxGuestCount: 200,
   },
 
   onLoad() {
-    this.setData({ isDevelopment: getRuntimeConfig().isDevelopment, minimumDate: shanghaiDate(0), reservationDate: shanghaiDate(1) })
+    this.setData({ isDevelopment: getRuntimeConfig().isDevelopment, minimumDate: shanghaiDate(0), maximumDate: shanghaiDate(90), reservationDate: shanghaiDate(1) })
   },
   onShow() {
     if (typeof getApp === 'function') getApp()?.language?.show(this);
@@ -340,7 +340,10 @@ Page({
       if (!current()) return
       const performances = performanceRows(view, date)
       const selectedPerformanceId = performances.some((item) => item.id === this.data.selectedPerformanceId) ? this.data.selectedPerformanceId : ''
+      const maxAdvanceDays = view.maxAdvanceDays
       this.setData({
+        ...(Number.isInteger(maxAdvanceDays) && maxAdvanceDays >= 1 && maxAdvanceDays <= 365
+          ? { maximumDate: shanghaiDate(maxAdvanceDays) } : {}),
         performances,
         selectedPerformanceId,
         selectedPerformance: performances.find((item) => item.id === selectedPerformanceId) || null,

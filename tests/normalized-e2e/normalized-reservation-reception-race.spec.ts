@@ -23,8 +23,8 @@ test.beforeAll(async () => {
       const request=async(path,init)=>{
         f.calls.push({path,method:init?.method??'GET',body:init?.body});
         if(path.includes('/by-public-id/'))return{data:{protocol:1,operation:'create',employeeId:id(1),requestKey:'reception-create-original',reservation:{...reservation(3),publicId:'reception-'+id(100),status:'confirmed',ownerEmployeeId:id(1),customerId:id(9),reservationSnapshot:{receptionProtocol:1,physicalTablesPreassigned:false}},maskedContact:'138****5678'},meta:{replayed:true}};
-        if(path.endsWith('native-reservation-capabilities'))return{data:{admissionCreateV1:f.admissionEnabled,receptionSeatV1:true}};
-        if(path.includes('/options?')){const query=new URL(path,'http://fixture').searchParams;return new Promise(resolve=>f.pendingOptions.push(()=>resolve({data:{protocol:1,creationEnabled:f.creationEnabled,arrivalAt:query.get('arrivalAt'),expectedEndAt:query.get('expectedEndAt'),policy:{version:1,maxAdvanceDays:36500,defaultDurationMinutes:120,arrivalGraceMinutes:10},capacity:{totalGuests:40,committedGuests:6},physicalTablesPreassigned:false}})))};
+        if(path.endsWith('native-reservation-capabilities'))return{data:{admissionCreateV1:false,staffPhoneCreateV1:f.admissionEnabled,receptionSeatV1:true}};
+        if(path.includes('/options?')){const query=new URL(path,'http://fixture').searchParams;return new Promise(resolve=>f.pendingOptions.push(()=>resolve({data:{protocol:1,creationEnabled:f.creationEnabled,arrivalAt:query.get('arrivalAt'),expectedEndAt:query.get('expectedEndAt')??new Date(Date.parse(query.get('arrivalAt'))+120*60000).toISOString(),policy:{version:1,maxAdvanceDays:365,defaultDurationMinutes:120,arrivalGraceMinutes:10},capacity:{totalGuests:40,committedGuests:6},physicalTablesPreassigned:false}})))};
         if(path.endsWith('/table-sessions')){const n=path.includes(id(3))?3:4;return new Promise(resolve=>f.pendingCandidates.push(()=>resolve({data:candidate(n)})))};
         if(init?.method==='POST')throw Object.assign(Error('已记录测试提交，未写业务'),{status:409,code:'RESERVATION_CAPACITY_UNAVAILABLE',commitDisposition:'not_committed'});
         const n=path.endsWith(id(3))?3:4;return{data:{protocol:1,reservation:reservation(n),seating:null}};
@@ -115,36 +115,43 @@ test('an employee switch cannot republish the former employee candidates or erro
   await expect(page.getByText(/员工已切换/)).toHaveCount(0)
 })
 
-test('late capacity options cannot survive permission removal and restoration', async ({ page }) => {
-  await page.getByRole('button', { name: '登记电话或员工代订', exact: true }).click()
-  await page.getByLabel('到店日期（上海）', { exact: true }).fill('2099-10-05')
-  await page.getByLabel('到店时间（上海）', { exact: true }).fill('18:00')
-  await page.getByLabel('预计结束日期（上海）', { exact: true }).fill('2099-10-05')
-  await page.getByLabel('预计结束时间（上海）', { exact: true }).fill('20:00')
-  await page.getByRole('button', { name: '读取名额与规则', exact: true }).click()
-  await page.getByRole('button', { name: '撤销当前权限' }).click()
-  await page.getByRole('button', { name: '恢复当前权限' }).click()
-  await page.evaluate(() => (window as unknown as { fixture: { pendingOptions: Array<() => void> } }).fixture.pendingOptions.shift()!())
-  await expect(page.getByRole('button', { name: '登记电话或员工代订', exact: true })).toBeEnabled()
-  await page.getByRole('button', { name: '登记电话或员工代订', exact: true }).click()
-  await expect(page.getByText(/该时段总接待容量/)).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '确认登记名额', exact: true })).toBeDisabled()
+async function fillQuickReservation(page:Page){
+  await page.getByRole('button',{name:'登记预约',exact:true}).click()
+  const form=page.getByRole('form',{name:'电话预约登记'})
+  await form.getByLabel('顾客称呼').fill('隔离电话预约')
+  await form.getByLabel('手机号或微信').fill('13800138000')
+  await form.getByLabel('到店日期（上海）',{exact:true}).fill('2099-10-05')
+  await form.getByLabel('到店时间（上海）',{exact:true}).fill('18:00')
+  await form.getByRole('button',{name:'登记预约',exact:true}).click()
+}
+async function releaseOptions(page:Page){
+  await page.evaluate(()=>(window as unknown as {fixture:{pendingOptions:Array<()=>void>}}).fixture.pendingOptions.shift()!())
+}
+
+test('late capacity cannot submit the old draft after permission removal and restoration', async ({ page }) => {
+  await fillQuickReservation(page)
+  await page.getByRole('button',{name:'撤销当前权限'}).click()
+  await page.getByRole('button',{name:'恢复当前权限'}).click()
+  await releaseOptions(page)
+  await expect(page.getByRole('button',{name:'登记预约',exact:true})).toBeEnabled()
+  expect(await page.evaluate(()=>(window as unknown as {fixture:{calls:Array<{method:string}>}}).fixture.calls.filter(c=>c.method==='POST'))).toHaveLength(0)
 })
 
-for (const creationEnabled of [true, false, undefined]) {
-  test(`only explicit creationEnabled=true permits a new registration: ${creationEnabled}`, async ({ page }) => {
-    await page.evaluate(value => { (window as unknown as {fixture:{creationEnabled:boolean|undefined}}).fixture.creationEnabled=value }, creationEnabled)
-    await page.getByRole('button', { name: '登记电话或员工代订', exact: true }).click()
-    await page.getByLabel('到店日期（上海）', { exact: true }).fill('2099-10-05')
-    await page.getByLabel('到店时间（上海）', { exact: true }).fill('18:00')
-    await page.getByLabel('预计结束日期（上海）', { exact: true }).fill('2099-10-05')
-    await page.getByLabel('预计结束时间（上海）', { exact: true }).fill('20:00')
-    await page.getByRole('button', { name: '读取名额与规则', exact: true }).click()
-    await page.evaluate(() => (window as unknown as { fixture: { pendingOptions: Array<() => void> } }).fixture.pendingOptions.shift()!())
-    const submit=page.getByRole('button', { name:'确认登记名额',exact:true })
-    if (creationEnabled===true) await expect(submit).toBeEnabled()
-    else {await expect(submit).toBeDisabled();await expect(page.getByText('新预约登记暂未开放，仍可处理原预约及核对原请求。',{exact:true})).toBeVisible()}
-    expect(await page.evaluate(()=>(window as unknown as {fixture:{calls:Array<{method:string}>}}).fixture.calls.filter(c=>c.method==='POST'))).toHaveLength(0)
+for (const creationEnabled of [true,false,undefined]) {
+  test(`one-step registration rechecks the current creation gate: ${creationEnabled}`,async({page})=>{
+    await page.evaluate(value=>{(window as unknown as {fixture:{creationEnabled:boolean|undefined}}).fixture.creationEnabled=value},creationEnabled)
+    await fillQuickReservation(page)
+    await releaseOptions(page)
+    await expect(page.getByRole('form',{name:'电话预约登记'}).getByRole('alert')).toContainText(
+      creationEnabled===true?'已记录测试提交':'新预约登记暂未开放',
+    )
+    const calls=await page.evaluate(()=>(window as unknown as {fixture:{calls:Array<{method:string;path:string;body:string}>}}).fixture.calls)
+    const posts=calls.filter(c=>c.method==='POST')
+    expect(posts).toHaveLength(creationEnabled===true?1:0)
+    expect(calls.filter(c=>c.path.includes('/options?'))).toHaveLength(1)
+    if(creationEnabled===true)expect(JSON.parse(posts[0].body)).toMatchObject({
+      source:'phone',initialStatus:'confirmed',reservationPolicyVersion:1,expectedEndAt:'2099-10-05T12:00:00.000Z',
+    })
   })
 }
 
@@ -154,7 +161,7 @@ test('closed creation hides the form while existing reception remains usable at 
   await page.addStyleTag({content:css+' body {zoom:2} '})
   await page.addScriptTag({content:javascript})
   await expect(page.getByText('新预约登记暂未开放，仍可处理原预约及核对原请求。',{exact:true})).toBeVisible()
-  await expect(page.getByRole('button',{name:'登记电话或员工代订',exact:true})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'登记预约',exact:true})).toHaveCount(0)
   await expect(page.getByRole('group',{name:'登记接待名额',exact:true})).toHaveCount(0)
   await page.getByRole('button',{name:'读取可关联实际桌次',exact:true}).click()
   await releaseCandidates(page)

@@ -13,6 +13,7 @@ import {ReservationCancel} from './ReservationCancel'
 import {ReservationContact} from './ReservationContact'
 import {canCompleteReservation} from './reservation-reception'
 import {ReservationReceptionPanel} from './ReservationReceptionPanel'
+import {ReservationWindowSettings} from './ReservationWindowSettings'
 import {KitchenProductionBoard} from './KitchenProductionBoard'
 import { MemberParticipationCard } from './MemberParticipationCard'
 import {productionEntry} from './three-screen-route'
@@ -1657,6 +1658,18 @@ export function StaffActionsPanel({
 
       {tab === 'reservations' && (
         <>
+        {api.reservationReception&&operations?.actor.id&&permissions.includes('reservation.manage')&&<ReservationReceptionPanel key={operations.actor.id} api={api.reservationReception} employeeId={operations.actor.id} permissions={permissions} selected={receptionSelected} onClose={()=>setReceptionSelected(null)} onOpenTables={()=>setTab('tables')} onChanged={async result=>{
+          if(result.operation==='create'&&(reservationRange!=='current'||reservationSearch!=='')){
+            setReservations(null)
+            setReservationMessage(null)
+            setReservationPage(0)
+            setHasMoreReservations(false)
+            setReservationRange('current')
+            setReservationSearch('')
+            return
+          }
+          await loadReservations()
+        }}/>}
         <ReservationList
           reservations={reservations}
           contactApi={api} canViewContact={permissions.includes('reservation.contact.view')} canOverrideCancel={permissions.includes('reservation.cancel.override')}
@@ -1677,6 +1690,8 @@ export function StaffActionsPanel({
             setReservationSearch(search)
             if(reservationRange==='history'&&!sameDates)setAppliedReservationDates({from:reservationHistoryFrom,to:reservationHistoryTo})
           }}
+          windowSettings={api.reservationReception&&operations?.actor.id&&permissions.includes('reservation.config.manage')
+            ? <ReservationWindowSettings key={operations.actor.id} api={api.reservationReception}/> : undefined}
           onReception={api.reservationReception && permissions.includes('reservation.manage') ? setReceptionSelected : undefined}
           onAction={(reservation, action) => void actOnReservation(reservation, action)}
           onRefresh={() => void loadReservations()}
@@ -1686,7 +1701,6 @@ export function StaffActionsPanel({
           <span>第 {reservationPage + 1} 页</span>
           <button type="button" disabled={reservations === null || !hasMoreReservations} onClick={() => { setReservations(null); setReservationPage(page => page + 1) }}>下一页</button>
         </nav>}
-        {api.reservationReception&&operations?.actor.id&&<ReservationReceptionPanel key={operations.actor.id} api={api.reservationReception} employeeId={operations.actor.id} permissions={permissions} selected={receptionSelected} onClose={()=>setReceptionSelected(null)} onOpenTables={()=>setTab('tables')} onChanged={loadReservations}/>}
         {reservationRange === 'current' && (priorityError
           ? <p className="staff-reservation-message" role="status">优先安排队列暂未读取。 <button type="button" onClick={() => void loadReservations()}>重读安排队列</button></p>
           : <PriorityQueue entries={priorityQueue} canManage={permissions.includes('reservation.manage')}
@@ -1889,7 +1903,7 @@ function PriorityQueue({ entries, canManage, pendingAction, onOverride }: {
 
 function ReservationList({
   reservations, message, pendingAction, canManage, range, historyFrom, historyTo, contactApi, canViewContact, canOverrideCancel, appliedSearch,
-  onRangeChange, onHistoryFromChange, onHistoryToChange, onAction, onRefresh, onReception, onSearch,
+  onRangeChange, onHistoryFromChange, onHistoryToChange, onAction, onRefresh, onReception, onSearch, windowSettings,
 }: {
   reservations: StaffReservation[] | null
   contactApi: StaffActionsApiPort
@@ -1906,6 +1920,7 @@ function ReservationList({
   onHistoryFromChange(value: string): void
   onHistoryToChange(value: string): void
   onSearch(value:string):void
+  windowSettings?: React.ReactNode
   onReception?(reservation: StaffReservation): void
   onAction(reservation: StaffReservation, action: 'confirm' | 'arrive' | 'complete'): void
   onRefresh(): void
@@ -1930,6 +1945,7 @@ function ReservationList({
       <div><CalendarDays size={20} /><strong>预约与到店</strong></div>
       <button type="button" onClick={onRefresh}><RefreshCw size={17} /> 刷新</button>
     </header>
+    {windowSettings}
     <div className="staff-reservation-ranges" aria-label="预约范围">
       <button type="button" disabled={isUpdating} className={range === 'current' ? 'is-active' : ''} aria-pressed={range === 'current'} onClick={() => onRangeChange('current')}>当前营业日</button>
       <button type="button" disabled={isUpdating} className={range === 'carryover' ? 'is-active' : ''} aria-pressed={range === 'carryover'} onClick={() => onRangeChange('carryover')}>跨日未闭环</button>

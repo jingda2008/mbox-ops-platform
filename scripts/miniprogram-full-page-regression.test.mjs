@@ -47,6 +47,20 @@ test('reservation: cards distinguish a show crossing midnight from one starting 
   assert.equal(page.data.performances[0].timeText, '11-22 23:45–次日 00:30')
   assert.equal(page.data.performances[1].shortTimeText, '11-23 00:45–01:30')
 })
+test('reservation: calendar uses the current store booking window', async () => {
+  let maxAdvanceDays = 7
+  const {page} = pageFixture('reservations', {getReservationPerformances: async () => ({schedules: [], maxAdvanceDays})})
+  page.onLoad()
+  const windowDays = () => (Date.parse(page.data.maximumDate) - Date.parse(page.data.minimumDate)) / 86400000
+  await page.loadPerformances()
+  assert.equal(windowDays(), 7)
+  maxAdvanceDays = 120
+  await page.loadPerformances()
+  assert.equal(windowDays(), 120)
+  maxAdvanceDays = undefined
+  await page.loadPerformances()
+  assert.equal(windowDays(), 120)
+})
 test('reservation: retry clears the schedule error independently of other booking messages', async () => {
   let offline = true
   const {page} = pageFixture('reservations', {getReservationPerformances: async () => {

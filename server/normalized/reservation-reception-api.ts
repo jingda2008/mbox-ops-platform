@@ -19,6 +19,7 @@ export interface ReservationReceptionApiOptions {
   resolveStaffContext(request:FastifyRequest):Promise<StaffReservationPerformanceContext>|StaffReservationPerformanceContext
   protectContact(value:string):Promise<ProtectedContact>|ProtectedContact
   reservationReceptionCreateEnabled?:boolean
+  reservationStaffCreateEnabled?:boolean
   now?:()=>Date
 }
 export class ReservationReceptionError extends Error {
@@ -41,20 +42,61 @@ const preference=['no_preference','stage_atmosphere','quiet_chat','comfortable_b
 
 export const reservationReceptionApiPlugin:FastifyPluginAsync<ReservationReceptionApiOptions>=async(app,options)=>{
   const now=options.now??(()=>new Date())
+  const staffCreateEnabled=()=>options.reservationStaffCreateEnabled??options.reservationReceptionCreateEnabled===true
   async function context(request:FastifyRequest,permission='reservation.manage') {
     const context=await options.resolveStaffContext(request)
     const access=await options.transactions.run(context.scope,tx=>new StaffAccessRepository(tx).assertPermission(context.employeeId,permission),{readOnly:true})
     return {...context,access}
   }
+  app.get('/staff/reservation-policy/window',async(request,reply)=>handle(reply,async()=>{
+    const ctx=await context(request,'reservation.config.manage')
+    const policy=await options.transactions.run(ctx.scope,tx=>readPolicy(tx),{readOnly:true})
+    return reply.header('cache-control','no-store').send({data:{protocol:1,version:policy.policy_version,maxAdvanceDays:policy.max_advance_days}})
+  }))
+  app.post('/staff/reservation-policy/window',async(request,reply)=>handle(reply,async()=>{
+    const ctx=await context(request,'reservation.config.manage')
+    const body=object(request.body)
+    exact(body,['version','maxAdvanceDays'])
+    const version=integer(body.version,'规则版本',1,2_147_483_647)
+    const maxAdvanceDays=integer(body.maxAdvanceDays,'最多可提前的天数',1,365)
+    const authorize=async(tx:ScopedTransaction)=>{
+      await new StaffAccessRepository(tx).assertPermission(ctx.employeeId,'reservation.config.manage')
+    }
+    const execution=await options.commands.execute({
+      scope:ctx.scope,operationScope:'reservation.policy.window.update',idempotencyKey:requestKey(request),
+      requestFingerprint:hash({employeeId:ctx.employeeId,version,maxAdvanceDays}),retainReceipt:true,resultCodec:codec,
+    },async tx=>{
+      await authorize(tx)
+      const updated=(await tx.query<{version:number;max_advance_days:number;previous_days:number}>(
+        'SELECT * FROM mbox.set_reservation_advance_days($1::uuid,$2::integer,$3::integer)',
+        [ctx.employeeId,version,maxAdvanceDays],
+      )).rows[0]
+      if(!updated)return fail('预约范围已被更新，请重新读取后再保存','RESERVATION_WINDOW_CHANGED')
+      return {
+        result:{protocol:1,version:updated.version,maxAdvanceDays:updated.max_advance_days},
+        auditEvents:updated.previous_days===updated.max_advance_days?[]:[{
+          actor:{type:'employee',employeeId:ctx.employeeId},action:'reservation.policy.window.updated',
+          objectType:'reservation_policy',objectId:ctx.scope.storeId,businessDate:ctx.businessDate,
+          beforeData:{version,maxAdvanceDays:updated.previous_days},
+          afterData:{version:updated.version,maxAdvanceDays:updated.max_advance_days},
+        }],
+        outboxMessages:[],
+      }
+    },authorize)
+    return reply.header('cache-control','no-store').send({data:execution.value,meta:{replayed:execution.replayed}})
+  }))
   app.get('/staff/reservation-receptions/options',async(request,reply)=>handle(reply,async()=>{
     const ctx=await context(request),query=object(request.query)
     exact(query,['arrivalAt','expectedEndAt'])
-    const arrivalAt=timestamp(query.arrivalAt,'到店时间'),expectedEndAt=timestamp(query.expectedEndAt,'预计结束时间')
+    const arrivalAt=timestamp(query.arrivalAt,'到店时间')
     const data=await options.transactions.run(ctx.scope,async tx=>{
       const policy=await readPolicy(tx)
+      const expectedEndAt=query.expectedEndAt===undefined
+        ? new Date(Date.parse(arrivalAt)+policy.default_duration_minutes*60_000).toISOString()
+        : timestamp(query.expectedEndAt,'预计结束时间')
       validateReservationWindow(arrivalAt,expectedEndAt,now(),policy.max_advance_days)
       const capacity=await readReservationCapacity(tx,arrivalAt,expectedEndAt)
-      return {protocol:1,creationEnabled:options.reservationReceptionCreateEnabled===true,arrivalAt,expectedEndAt,policy:{version:policy.policy_version,maxAdvanceDays:policy.max_advance_days,defaultDurationMinutes:policy.default_duration_minutes,arrivalGraceMinutes:policy.arrival_grace_minutes},capacity:{totalGuests:Number(capacity.total_capacity),committedGuests:Number(capacity.committed_guests)},physicalTablesPreassigned:false}
+      return {protocol:1,creationEnabled:staffCreateEnabled(),arrivalAt,expectedEndAt,policy:{version:policy.policy_version,maxAdvanceDays:policy.max_advance_days,defaultDurationMinutes:policy.default_duration_minutes,arrivalGraceMinutes:policy.arrival_grace_minutes},capacity:{totalGuests:Number(capacity.total_capacity),committedGuests:Number(capacity.committed_guests)},physicalTablesPreassigned:false}
     },{readOnly:true})
     return reply.send({data})
   }))
@@ -76,7 +118,7 @@ export const reservationReceptionApiPlugin:FastifyPluginAsync<ReservationRecepti
         return {result:createReceipt(existing,ctx.employeeId,key,protectedContact.masked),auditEvents:[],outboxMessages:[]}
       }
       // Existing receipts/public IDs recover before this rollout gate. Never downgrade their protocol.
-      if(options.reservationReceptionCreateEnabled!==true)fail('本轮暂未开放新接待登记，原预约和未确认操作仍可核对恢复','RESERVATION_RECEPTION_CREATE_DISABLED')
+      if(!staffCreateEnabled())fail('本轮暂未开放新接待登记，原预约和未确认操作仍可核对恢复','RESERVATION_RECEPTION_CREATE_DISABLED')
       const policy=await readPolicy(tx,true)
       if(policy.policy_version!==input.reservationPolicyVersion)fail('预约规则已变化，请重新读取名额和规则','RESERVATION_POLICY_CHANGED')
       validateReservationWindow(input.arrivalAt,input.expectedEndAt,now(),policy.max_advance_days)

@@ -874,3 +874,31 @@ nav.staff-history-tabs[aria-label="出品队列"] button[aria-pressed=true] { co
 .staff-reservation-queue-group > h3 small { color: #567363; font-size: 12px; font-weight: 550; }
 .staff-reservation-queue-card .staff-reservation-time > strong { color: #234a34; font-variant-numeric: tabular-nums; }
 .staff-reservation-secondary > summary { min-height: 44px; min-width: 44px; display: flex; align-items: center; cursor: pointer; }
+
+.staff-reservation-window {
+  grid-column: 1 / -1;
+  border: 1px solid var(--staff-line);
+  border-radius: 12px;
+  background: #f5f8f4;
+  color: var(--staff-green);
+}
+.staff-reservation-window summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 12px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+.staff-reservation-window summary::-webkit-details-marker { display: none; }
+.staff-reservation-window summary span { margin-inline-start: auto; font-size: .84rem; color: var(--staff-muted); }
+.staff-reservation-window summary > svg:last-child { flex: none; }
+.staff-reservation-window[open] summary > svg:last-child { transform: rotate(180deg); }
+.staff-reservation-window form { display: grid; gap: 10px; padding: 10px 12px 12px; border-top: 1px solid var(--staff-line); }
+.staff-reservation-window label { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 700; }
+.staff-reservation-window input { width: 7rem; min-height: 40px; padding: 6px 10px; border: 1px solid var(--staff-line); border-radius: 8px; }
+.staff-reservation-window p { margin: 0; color: var(--staff-muted); font-size: .85rem; }
+.staff-reservation-window [role="alert"] { color: #8b351b; }
+.staff-reservation-window form button { justify-self: start; min-height: 44px; padding: 6px 14px; border: 0; border-radius: 8px; color: #fff; background: var(--staff-green); }
+.staff-reservation-window form button:disabled { opacity: .5; }

@@ -3,6 +3,7 @@ import { NativeCommandNotCommittedError } from './command-executor.js'
 import {lockReservationPolicy,ticketCapacityConflict} from './reservation-policy-lock.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
+import { shiftDateKey, venueDateKey } from '../../src/shared/venue-time.js'
 import type { JsonCodec, JsonObject } from './command-executor.js'
 import {
   IdempotencyConflictError,
@@ -282,10 +283,15 @@ export const publicReservationApiPlugin: FastifyPluginAsync<PublicReservationApi
     const query = readQuery(request)
     const businessDate = readBusinessDate(query.date, '演出日期')
     const currentBusinessDate = await options.currentBusinessDate(scope)
+    const currentTime = now()
+    const today = venueDateKey(currentTime)
     const view = await options.transactions.run(scope, async (transaction) => {
       const policy = await readPolicy(transaction)
-      validatePublicPerformanceDate(businessDate, currentBusinessDate, policy.max_advance_days)
-      const daily = await createSchedules(transaction).getDailyView(businessDate, now().toISOString())
+      const lastBookableDate = shiftDateKey(today, policy.max_advance_days)
+      if (businessDate < currentBusinessDate || businessDate > lastBookableDate) {
+        throw new PublicReservationRequestError(`仅可查询今天起${policy.max_advance_days}天内的演出`)
+      }
+      const daily = await createSchedules(transaction).getDailyView(businessDate, currentTime.toISOString())
       return { ...publicDailyPerformance(daily), maxAdvanceDays: policy.max_advance_days }
     }, { readOnly: true })
     return reply.send({ data: view })
@@ -1706,18 +1712,6 @@ export function validateReservationWindow(arrivalAt: string, expectedEndAt: stri
   if (start <= current.getTime()) throw new PublicReservationRequestError('到店时间必须晚于当前时间')
   if (maxDays !== null && start > current.getTime() + maxDays * 86_400_000) {
     throw new PublicReservationRequestError(`最多可提前${maxDays}天预约`)
-  }
-}
-
-function validatePublicPerformanceDate(value: string, currentBusinessDate: string, maxDays: number): void {
-  const requested = Date.parse(`${value}T00:00:00.000Z`)
-  const current = Date.parse(`${currentBusinessDate}T00:00:00.000Z`)
-  if (!Number.isFinite(requested) || !Number.isFinite(current)) {
-    throw new PublicReservationRequestError('演出日期格式无效')
-  }
-  const days = Math.round((requested - current) / 86_400_000)
-  if (days < 0 || days > maxDays) {
-    throw new PublicReservationRequestError(`仅可查询今天起${maxDays}天内的演出`)
   }
 }
 

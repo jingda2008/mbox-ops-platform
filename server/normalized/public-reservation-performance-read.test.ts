@@ -14,7 +14,10 @@ const scope: StoreScope = {
 afterEach(() => vi.restoreAllMocks())
 
 describe('public reservation performance view', () => {
-  it('returns only the published performance view in a read-only transaction', async () => {
+  it.each([
+    { label: 'during the business day', now: '2026-08-11T11:30:00.000Z', maxDays: 90, rejectedDate: '2026-11-10' },
+    { label: 'after midnight before the business day rolls over', now: '2026-08-11T18:30:00.000Z', maxDays: 1, firstDate: '2026-08-11', lastDate: '2026-08-13', rejectedDate: '2026-08-14' },
+  ])('returns the published performance view and enforces the booking calendar $label', async (scenario) => {
     const schedule = {
       id: '33333333-3333-4333-8333-333333333333',
       performerId: '44444444-4444-4444-8444-444444444444',
@@ -34,7 +37,7 @@ describe('public reservation performance view', () => {
       schedules: [schedule],
     }))
     const query = vi.fn(async () => ({ rows: [{
-      hold_minutes: 20, arrival_grace_minutes: 10, max_advance_days: 90,
+      hold_minutes: 20, arrival_grace_minutes: 10, max_advance_days: scenario.maxDays,
       default_duration_minutes: 240, customer_cancel_cutoff_minutes: 120,
       deposit_mode: 'disabled', deposit_minor: null, deposit_ratio_bps: null, deposit_rule_text: null,
     }] }))
@@ -54,7 +57,7 @@ describe('public reservation performance view', () => {
       resolveStaff: () => { throw new Error('staff session must not be required') },
       protectContact: () => { throw new Error('contact protection must not be called') },
       currentBusinessDate: () => '2026-08-11',
-      now: () => new Date('2026-08-11T11:30:00.000Z'),
+      now: () => new Date(scenario.now),
       createScheduleRepository: () => ({ getDailyView }),
     })
 
@@ -65,11 +68,19 @@ describe('public reservation performance view', () => {
 
     expect(response.statusCode).toBe(200)
     expect(response.json().data).toMatchObject({
-      maxAdvanceDays: 90, phase: 'upcoming', next: { performerStageName: '李艳', performerProfile: { genres: ['流行'] } },
+      maxAdvanceDays: scenario.maxDays, phase: 'upcoming', next: { performerStageName: '李艳', performerProfile: { genres: ['流行'] } },
     })
     expect(JSON.stringify(response.json())).not.toContain('internalNote')
     expect(run.mock.calls[0]?.[2]).toEqual({ readOnly: true })
-    expect(getDailyView).toHaveBeenCalledWith('2026-08-12', '2026-08-11T11:30:00.000Z')
+    expect(getDailyView).toHaveBeenCalledWith('2026-08-12', scenario.now)
+    if (scenario.firstDate && scenario.lastDate) {
+      for (const date of [scenario.firstDate, scenario.lastDate]) {
+        expect((await app.inject(`/public/reservation/performances?date=${date}`)).statusCode).toBe(200)
+      }
+    }
+    const denied = await app.inject(`/public/reservation/performances?date=${scenario.rejectedDate}`)
+    expect(denied.statusCode).toBe(400)
+    expect(getDailyView).not.toHaveBeenCalledWith(scenario.rejectedDate, scenario.now)
     await app.close()
   })
 })

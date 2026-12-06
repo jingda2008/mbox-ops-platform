@@ -307,7 +307,7 @@ test('one business-day order and guest requests flow through bartender, kitchen,
   const cashier = await staffPage(browser, data, 'sanmu')
   await cashier.page.goto('/staff/live')
   await expect(cashier.page.getByRole('heading', { name: '找到桌台，直接处理' })).toBeVisible()
-  await expect(cashier.page.getByRole('group', { name: '桌台显示范围' }).getByLabel('1桌待支付')).toBeVisible()
+  await expect(cashier.page.getByRole('group', { name: '桌台显示范围' }).getByLabel('1桌待收或付款待核对')).toBeVisible()
   const cashierTable = cashier.page.getByRole('button', { name: /^W1 \d+人 · / })
   await expect(cashierTable).toContainText(/待支付|支付确认中|支付异常/)
   await cashierTable.click()

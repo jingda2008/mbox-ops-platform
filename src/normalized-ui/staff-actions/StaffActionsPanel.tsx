@@ -68,6 +68,8 @@ import {
   actionableServiceTasks,
   guidanceForPermission,
   hasPermission,
+  hasTableOutstandingPayment,
+  hasTablePendingPayment,
   OPEN_TABLE_RECOMMENDATION_SCENES,
   recommendationSceneSnapshot,
   requiresCapacityReason,
@@ -357,7 +359,7 @@ export function StaffActionsPanel({
           const newRefunds = Math.max(0, refunds - previousFinancialAttention.refunds)
           const newPaymentDue = Math.max(0, paymentDue - previousFinancialAttention.paymentDue)
           if (newRefunds > 0) showNotice({ kind: 'attention', message: `新增 ${newRefunds} 张桌有退款待办，请立即进入收银与退款处理。` })
-          else if (newPaymentDue > 0) showNotice({ kind: 'attention', message: `新增 ${newPaymentDue} 张桌待收款，请核对桌台付款状态。` })
+          else if (newPaymentDue > 0) showNotice({ kind: 'attention', message: `新增 ${newPaymentDue} 张桌有未收款或付款待核对，请查看桌台状态。` })
         }
         const canRead = FULFILLMENT_READ_PERMISSIONS.some(permission => nextOperations.actor.capabilities.includes(permission))
         if (!canRead) {
@@ -591,11 +593,17 @@ export function StaffActionsPanel({
   const tableAreas = useMemo(() => [...new Map((operations?.tables ?? []).map((table) => (
     [table.areaId, table.areaName] as const
   ))).entries()], [operations?.tables])
-  const visibleTables = useMemo(() => visibleStaffTables(
-    operations?.tables ?? [], tableScope, tableQuery, attentionTableIds,
-  ).filter((table) => tableAreaId === 'all' || table.areaId === tableAreaId), [
-    attentionTableIds, operations?.tables, tableAreaId, tableQuery, tableScope,
-  ])
+  const { visibleTables, tablePaymentDueCount } = useMemo(() => {
+    const tables = operations?.tables ?? []
+    const inSelectedArea = (table: StaffActionTable) => tableAreaId === 'all' || table.areaId === tableAreaId
+    const paymentTables = visibleStaffTables(tables, 'unpaid', tableQuery).filter(inSelectedArea)
+    return {
+      visibleTables: tableScope === 'unpaid'
+        ? paymentTables
+        : visibleStaffTables(tables, tableScope, tableQuery, attentionTableIds).filter(inSelectedArea),
+      tablePaymentDueCount: paymentTables.length,
+    }
+  }, [attentionTableIds, operations?.tables, tableAreaId, tableQuery, tableScope])
   const tableFinancialSummary = useMemo(() => staffTableFinancialSummary(
     operations?.tables ?? [],
   ), [operations?.tables])
@@ -604,7 +612,6 @@ export function StaffActionsPanel({
   const hasMatchOutsideScope = visibleTables.length === 0 && tableQuery.trim() !== ''
     && visibleStaffTables(operations?.tables ?? [], 'all', tableQuery).length > 0
   const tableExceptionCount = tableFinancialSummary.exceptions
-  const tablePaymentDueCount = tableFinancialSummary.paymentDue
   const tableRefundCount = tableFinancialSummary.refunds
   const tableRefundActionCount = tableFinancialSummary.refundActions
   const tableRefundProcessingCount = tableFinancialSummary.refundsProcessing
@@ -1264,7 +1271,7 @@ export function StaffActionsPanel({
             </select></label>
             <div role="group" aria-label="桌台显示范围">
               <button type="button" aria-pressed={tableScope === 'attention'} className={tableScope === 'attention' ? 'is-active' : ''} onClick={() => setTableScope('attention')}>营业中</button>
-              <button type="button" aria-pressed={tableScope === 'unpaid'} className={`${tableScope === 'unpaid' ? 'is-active' : ''}${tablePaymentDueCount > 0 ? ' has-payment-due' : ''}`} onClick={() => setTableScope('unpaid')}>待支付{tablePaymentDueCount > 0 && <i aria-label={`${tablePaymentDueCount}桌待支付`}>{tablePaymentDueCount}</i>}</button>
+              <button type="button" aria-pressed={tableScope === 'unpaid'} className={`${tableScope === 'unpaid' ? 'is-active' : ''}${tablePaymentDueCount > 0 ? ' has-payment-due' : ''}`} onClick={() => setTableScope('unpaid')}>待支付{tablePaymentDueCount > 0 && <i aria-label={`${tablePaymentDueCount}桌待收或付款待核对`}>{tablePaymentDueCount}</i>}</button>
               <button type="button" aria-pressed={tableScope === 'mine'} className={tableScope === 'mine' ? 'is-active' : ''} onClick={() => setTableScope('mine')}>负责桌</button>
               <button type="button" aria-pressed={tableScope === 'all'} className={`${tableScope === 'all' ? 'is-active' : ''}${tableExceptionCount > 0 ? ' has-attention' : ''}`} onClick={() => setTableScope('all')}>全部{tableExceptionCount > 0 && <i aria-label={`${tableExceptionCount}桌有支付或退款异常`}>{tableExceptionCount}</i>}</button>
             </div>
@@ -1282,7 +1289,7 @@ export function StaffActionsPanel({
             {tableRefundCount > 0 && canOpenCashier && onNavigate !== undefined && <button type="button" className={tableRefundActionCount > 0 ? 'is-danger' : ''} onClick={() => onNavigate('/staff/payments')}>{tableRefundActionCount > 0 ? '处理退款' : '查看退款进度'}</button>}
           </div>}
           {visibleTables.length === 0 && <div className="staff-table-empty">
-            <strong>{hasMatchOutsideScope ? '当前筛选范围没有匹配的桌台' : '当前范围没有桌台'}</strong>
+            <strong>{tableScope === 'unpaid' ? '当前范围无待收或付款待核对的桌台' : hasMatchOutsideScope ? '当前筛选范围没有匹配的桌台' : '当前范围没有桌台'}</strong>
             <button type="button" onClick={() => {
               if (!hasMatchOutsideScope) setTableQuery('')
               setTableAreaId('all')
@@ -1304,12 +1311,11 @@ export function StaffActionsPanel({
                     && (table.activeSession.refundAttentionCount > 0
                       || table.activeSession.financialState === 'payment_exception')
                   const session = table.activeSession
-                  const reviewPayment = !!session && (session.pendingPaymentCount > 0 || session.financialState === 'payment_pending')
-                  const collectible = !!session && (session.outstandingAmountMinor === undefined ? session.unpaidOrderCount > 0 : session.outstandingAmountMinor > 0)
+                  const reviewPayment = session !== null && hasTablePendingPayment(session)
+                  const collectible = session !== null && hasTableOutstandingPayment(session)
                   const quickLabel = reviewPayment ? '查原付款' : collectible ? '收款' : '查看账单'
                   const notices = session ? [
-                    session.unpaidOrderCount > 0 && `${session.unpaidOrderCount}笔未收`,
-                    session.pendingPaymentCount > 0 && `${session.pendingPaymentCount}笔确认中`,
+                    collectible && session.unpaidOrderCount > 0 && `${session.unpaidOrderCount}笔未收`,
                     session.refundAttentionCount > 0 && `${session.refundAttentionCount}笔${(session.refundActionCount ?? session.refundAttentionCount) > 0 ? '退款待办' : '退款核对中'}`,
                   ].filter((notice): notice is string => typeof notice === 'string') : []
                   return (
@@ -1329,7 +1335,10 @@ export function StaffActionsPanel({
                       )}
                       {session && !collectible && !hasFinancialAttention && <em className="staff-table-spend">{tableDiningPaidLabel(session)}</em>}
                       {session && (session.orderCount > 0 || !!session.prepaidReceivedMinor) && <SessionMoneySummary money={session}/>}
-                      {notices.length > 0 && <em className="staff-table-financial-detail staff-table-notices">
+                      {(reviewPayment || notices.length > 0) && <em className="staff-table-financial-detail staff-table-notices">
+                        {reviewPayment && <span className="staff-table-payment-review">
+                          {session.pendingPaymentCount > 0 ? `${session.pendingPaymentCount}笔` : ''}付款待核对
+                        </span>}
                         {notices.map(notice => <span key={notice}>{notice}</span>)}
                       </em>}
                       {hasFinancialAttention && <b className="staff-table-attention-badge" aria-label="支付或退款待办">!</b>}

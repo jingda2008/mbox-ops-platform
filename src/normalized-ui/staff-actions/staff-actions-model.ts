@@ -2,6 +2,7 @@ import {tableSearchMatcher} from '../../shared/table-search.js'
 import type {
   StaffActionPermission,
   StaffActionTable,
+  StaffActionTableSession,
   StaffFulfillmentItem,
   StaffServiceTask,
 } from './types.js'
@@ -202,13 +203,27 @@ export interface StaffTableFinancialSummary {
   exceptions: number
 }
 
+export function hasTableOutstandingPayment(session: StaffActionTableSession): boolean {
+  return session.outstandingAmountMinor === undefined
+    ? session.unpaidOrderCount > 0
+    : session.outstandingAmountMinor > 0
+}
+
+export function hasTablePendingPayment(session: StaffActionTableSession): boolean {
+  return session.pendingPaymentCount > 0 || session.financialState === 'payment_pending'
+}
+
+function needsTablePaymentAttention(session: StaffActionTableSession): boolean {
+  return hasTableOutstandingPayment(session) || hasTablePendingPayment(session)
+}
+
 export function staffTableFinancialSummary(
   tables: readonly StaffActionTable[],
 ): StaffTableFinancialSummary {
   return tables.reduce<StaffTableFinancialSummary>((summary, table) => {
     const session = table.activeSession
     if (session === null) return summary
-    if (session.unpaidOrderCount > 0 || session.pendingPaymentCount > 0) summary.paymentDue += 1
+    if (needsTablePaymentAttention(session)) summary.paymentDue += 1
     if (session.refundAttentionCount > 0) summary.refunds += 1
     if ((session.refundActionCount ?? session.refundAttentionCount) > 0) summary.refundActions += 1
     if ((session.refundProcessingCount ?? 0) > 0) summary.refundsProcessing += 1
@@ -229,9 +244,7 @@ export function visibleStaffTables(
     const matchesQuery = matches(table.code,table.displayName,table.areaName)
     if (!matchesQuery) return false
     if (scope === 'all') return true
-    if (scope === 'unpaid') return table.activeSession !== null
-      && (['unpaid', 'payment_pending'].includes(table.activeSession.financialState)
-        || (table.activeSession.financialState === 'payment_exception' && table.activeSession.unpaidOrderCount > 0))
+    if (scope === 'unpaid') return table.activeSession !== null && needsTablePaymentAttention(table.activeSession)
     if (scope === 'mine') return table.assignedToActor
     return table.activeSession !== null || table.assignedToActor || attentionTableIds.has(table.id)
   })

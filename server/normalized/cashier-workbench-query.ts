@@ -1,6 +1,6 @@
 import type {ActivityRefundHold} from '../../src/shared/activity-service.js'
 import {ticketDiningAvailableSql} from './pending-ticket-dining.js'
-import {sessionMoneySql} from './session-money-sql.js'
+import {pendingTablePaymentSql,sessionMoneySql} from './session-money-sql.js'
 import {readRefundApprovalLimits} from './refund-approval-limits.js'
 import {pendingTabReviewSql} from './carryover-tab-review.js'
 import {carryoverDebtSql} from './carryover-debt.js'
@@ -9,7 +9,7 @@ import {readCheckoutPoints,type CheckoutPointsView} from './checkout-points-view
 import {closedDebtEligibilitySql,localUnpresentedPaymentSql} from './closed-debt-recovery.js'
 import {canonicalTableCode} from '../../src/shared/table-code-alias.js'
 import {historyTableIdSql} from './history-table-filter.js'
-import {approvedFailedRefundReservesSql,failedActivityRefundReservesSql} from './refund-attempt-sql.js'
+import {approvedFailedRefundReservesSql,currentRefundAttemptSql,failedActivityRefundReservesSql} from './refund-attempt-sql.js'
 import {settledPackageCompensationSql,packageAdmittedCountSql,packageRefundHoldSql} from './activity-package-summary-sql.js'
 import {fullyWaivedQuantityItemSql,unreservedOrderExcessSql} from './quantity-late-capture-refund.js'
 import type {
@@ -359,7 +359,8 @@ export class PostgresCashierWorkbenchQuery {
               AND (carryover_refund.order_id=payment.order_id OR (carryover_refund.order_id IS NULL AND payment.payable_kind='order')) OFFSET 0
           ) carryover_payment ON true
           WHERE carryover_refund.tenant_id=$1 AND carryover_refund.store_id=$2
-            AND carryover_refund.status IN ('requested','approved','processing')
+            AND carryover_refund.status IN ('requested','approved','processing','failed')
+            AND ${currentRefundAttemptSql('carryover_refund')}
         ), dining_reviews AS MATERIALIZED (
           ${schema?.dining_attention ? `SELECT DISTINCT ON(order_id) order_id,
             jsonb_build_object('ticket',ticket,'step',step,'previousMinor',previous_minor,'currentMinor',current_minor) AS review
@@ -509,15 +510,17 @@ export class PostgresCashierWorkbenchQuery {
           AND (
             $9::text IS NULL
             OR ($9='unpaid' AND (${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview} OR (${tabReviewBasis}) IS NOT NULL OR exception_review.eligible))
-            OR ($9='processing' AND EXISTS (SELECT 1 FROM mbox.order_payment_facts filter_payment
-                WHERE filter_payment.tenant_id=orders.tenant_id AND filter_payment.store_id=orders.store_id
-                  AND filter_payment.order_id=orders.id AND filter_payment.status IN ('created','pending')
-                  AND filter_payment.retry_released_at IS NULL))
+            OR ($9='processing' AND EXISTS (SELECT 1 FROM mbox.order_payment_facts p
+                WHERE (p.tenant_id,p.store_id,p.order_id)=(orders.tenant_id,orders.store_id,orders.id)
+                  AND ${pendingTablePaymentSql}))
             OR ($9='completed' AND (orders.payment_status='paid'
               OR (orders.total_amount_minor=0 AND orders.status NOT IN ('draft','cancelled'))))
             OR ($9='refunded' AND orders.payment_status IN ('partially_refunded','refunded'))
           )
-          AND ($13::text<>'unsettled' OR dr.order_id IS NOT NULL OR ${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview} OR exception_review.eligible)
+          -- When staff explicitly check a channel attempt, keep its original
+          -- visible even if another receipt already covered the order.
+          AND ($13::text<>'unsettled' OR $9::text='processing'
+            OR dr.order_id IS NOT NULL OR ${bulkOrderNeedsCollectionSql('orders')} OR ${pendingReview} OR exception_review.eligible)
         ORDER BY ${bulkOrderNeedsCollectionSql('orders')} DESC,
           (orders.id IN (SELECT order_id FROM cashier_recent_captured_orders)) DESC,
           (orders.business_date = $3::date) DESC,

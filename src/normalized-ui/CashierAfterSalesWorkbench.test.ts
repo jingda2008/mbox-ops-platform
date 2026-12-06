@@ -399,7 +399,7 @@ describe('CashierAfterSalesWorkbenchView', () => {
     expect(html).toContain('全部区域')
     expect(html).toContain('室内区')
     expect(html).toContain('外摆区')
-    expect(html).toContain('支付中')
+    expect(html).toContain('付款待核对')
     expect(html).toContain('已退款')
     const css = readFileSync(new URL('./cashier-after-sales-workbench.css', import.meta.url), 'utf8')
     const source = readFileSync(new URL('./CashierAfterSalesWorkbench.tsx', import.meta.url), 'utf8')

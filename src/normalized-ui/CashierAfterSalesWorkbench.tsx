@@ -943,7 +943,7 @@ export function CashierAfterSalesWorkbenchView({
       <label><span>支付状态</span><select value={paymentState} onChange={(event) => onPaymentState?.(event.target.value as typeof paymentState)}>
         <option value="all">全部状态</option>
         <option value="unpaid">待支付</option>
-        <option value="processing">支付中</option>
+        <option value="processing">付款待核对</option>
         <option value="completed">已完成</option>
         <option value="refunded">已退款</option>
       </select></label>

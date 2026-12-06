@@ -9,7 +9,7 @@ export async function buildMiniProgramReleaseCandidate(input) {
   const sourceRoot = resolve(input.sourceRoot)
   const outputRoot = resolve(input.outputRoot)
   await assertNewDirectory(outputRoot)
-  const runtime = releaseRuntime(input.runtime)
+  const runtime = releaseRuntime(input.runtime, input.releaseVersion)
   const sourceCommitSha = commitSha(input.sourceCommitSha)
   const createdAt = isoTime(input.createdAt ?? new Date().toISOString(), 'candidate createdAt')
   const sourceProject = object(JSON.parse(await readFile(resolve(sourceRoot, 'project.config.json'), 'utf8')), 'project config')
@@ -56,7 +56,7 @@ export async function buildMiniProgramReleaseCandidate(input) {
   return { manifestPath, packageRoot, manifest }
 }
 
-function releaseRuntime(value) {
+function releaseRuntime(value, releaseVersion) {
   const input = object(value, 'runtime config')
   const appId = formalAppId(input.wechatAppId)
   const apiBaseUrl = httpsOrigin(input.apiBaseUrl)
@@ -74,12 +74,17 @@ function releaseRuntime(value) {
   if (!Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 1_000 || requestTimeoutMs > 30_000) {
     throw new Error('requestTimeoutMs无效')
   }
+  const miniProgramVersion = text(releaseVersion)
+  if (miniProgramVersion && !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?(?:\+[a-z0-9.-]+)?$/i.test(miniProgramVersion)) {
+    throw new Error('小程序版本号格式无效')
+  }
   return Object.freeze({
     mode: 'production', apiBaseUrl, storeId,
     defaultTableCode: '', defaultTableToken: '', developmentActorId: '', developmentMemberId: '',
     allowDevDataFallback: false, requestTimeoutMs, wechatIdentityEnabled: true,
     membershipInviteCooldownHours: Number(input.membershipInviteCooldownHours ?? 24),
     identityTenantId, identityStoreId, wechatAppId: appId,
+    ...(miniProgramVersion ? { miniProgramVersion } : {}),
   })
 }
 
@@ -167,6 +172,7 @@ async function main() {
     sourceRoot: process.env.MBOX_MINIPROGRAM_SOURCE_ROOT?.trim() || 'miniprogram',
     outputRoot,
     sourceCommitSha: process.env.APP_COMMIT_SHA,
+    releaseVersion: process.env.MBOX_MINIPROGRAM_RELEASE_VERSION,
     runtime: runtimeSource.mbox ?? runtimeSource,
   })
   process.stdout.write(`mini-program candidate built: ${basename(result.manifestPath)}\n`)

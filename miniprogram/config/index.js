@@ -49,12 +49,13 @@ function compact(object) {
 }
 
 function getRuntimeConfig() {
-  let envVersion = 'develop'
+  let miniProgram = {}
   try {
-    envVersion = wx.getAccountInfoSync().miniProgram.envVersion || 'develop'
+    miniProgram = wx.getAccountInfoSync().miniProgram || {}
   } catch (_error) {
-    envVersion = 'develop'
+    // Old base libraries still use the version embedded in the package.
   }
+  const envVersion = miniProgram.envVersion || 'develop'
   let extConfig = {}
   try {
     extConfig = wx.getExtConfigSync ? wx.getExtConfigSync() : {}
@@ -69,6 +70,8 @@ function getRuntimeConfig() {
   merged.apiBaseUrl = String(merged.apiBaseUrl || '').replace(/\/$/, '')
   merged.isDevelopment = merged.mode === 'development'
   merged.envVersion = envVersion
+  merged.miniProgramVersion = (envVersion === 'release' && typeof miniProgram.version === 'string' ? miniProgram.version.trim() : '')
+    || RELEASE_CONFIG.miniProgramVersion || ''
   return merged
 }
 

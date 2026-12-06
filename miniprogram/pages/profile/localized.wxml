@@ -196,6 +196,7 @@
     <text class="profile-legal-link" bindtap="showMembershipTerms">{{i.t(uiLabels, '用户服务协议')}}</text>
     <text class="profile-legal-link" bindtap="openPrivacy">{{i.t(uiLabels, '隐私政策')}}</text>
   </view>
+  <text wx:if="{{miniProgramVersion}}" class="profile-version">v{{miniProgramVersion}}</text>
   <view wx:if="{{loginSheetVisible}}" class="login-sheet-mask" style="bottom: {{(customTabBarHeight || 50) + 1}}px" bindtap="closeLoginSheet">
     <scroll-view scroll-y class="login-sheet-scroll">
       <view class="login-sheet-frame" style="min-height: calc(100vh - {{(customTabBarHeight || 50) + 1}}px)">

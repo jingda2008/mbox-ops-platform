@@ -24,7 +24,7 @@ export function pageFixture(name, overrides = {}) {
       require:specifier=>{
         const target=resolve(dirname(file),specifier+'.js')
         if(target===resolve(root,'utils/api.js'))return api
-        if(target===resolve(root,'config/index.js'))return {getRuntimeConfig:()=>({isDevelopment:false,apiBaseUrl:'https://mbox.shmbox.com'})}
+        if(target===resolve(root,'config/index.js'))return {getRuntimeConfig:()=>({isDevelopment:false,apiBaseUrl:'https://mbox.shmbox.com',miniProgramVersion:state.miniProgramVersion})}
         if(target===resolve(root,'utils/session.js'))return {getTableSession:()=>state.session,tableSessionCacheScope:()=>JSON.stringify(state.session)}
         return load(target)
       },

@@ -1134,6 +1134,16 @@
   text-align: center;
 }
 
+.profile-version {
+  display: block;
+  padding: 2rpx 0 8rpx;
+  color: #657268;
+  font-size: 22rpx;
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 .login-sheet .login-recover-link { display: flex; width: auto; min-height: 44px; align-items: center; justify-content: center; margin: 0 auto; padding: 0 12rpx; font-size: 24rpx; color: #53685b; text-decoration: none; }
 
 .page.profile-page { padding-top: 24rpx; }

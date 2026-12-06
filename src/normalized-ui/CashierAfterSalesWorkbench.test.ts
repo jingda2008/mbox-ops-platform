@@ -51,6 +51,16 @@ describe('CashierAfterSalesWorkbenchView', () => {
     expect(html).toContain('净收 ¥68.00')
   })
 
+  it('keeps a replaced failure in the receipt history without sending staff to handle it again', () => {
+    const prior = refund('older-failure', 'failed', employeeId)
+    const view = workbench([payment('cash', [prior])])
+    expect(render(view)).toContain('核对退款失败</button>')
+    prior.superseded = true
+    const html = render(view)
+    expect(html).not.toContain('核对退款失败</button>')
+    expect(html).toContain('原尝试失败，已有后续退款记录')
+  })
+
   it('keeps a different actual receipt visible on a collapsed paid order', () => {
     const entry = payment('cash', [])
     entry.amountMinor = 4_800
@@ -399,7 +409,7 @@ describe('CashierAfterSalesWorkbenchView', () => {
     expect(html).toContain('全部区域')
     expect(html).toContain('室内区')
     expect(html).toContain('外摆区')
-    expect(html).toContain('支付中')
+    expect(html).toContain('付款待核对')
     expect(html).toContain('已退款')
     const css = readFileSync(new URL('./cashier-after-sales-workbench.css', import.meta.url), 'utf8')
     const source = readFileSync(new URL('./CashierAfterSalesWorkbench.tsx', import.meta.url), 'utf8')

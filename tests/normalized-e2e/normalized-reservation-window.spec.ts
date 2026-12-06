@@ -73,3 +73,47 @@ test('a phone booking takes a single confirmation and appears in the staff list'
   const record=page.getByRole('region',{name:'预约工作台'}).locator('.staff-reservation-card').filter({hasText:customer})
   await expect(record).toContainText('已确认')
 })
+
+test('carryover reminder opens only pending reservations across pages and clears a previous search',async({page})=>{
+  const fixture = JSON.parse(await readFile(process.env.NORMALIZED_E2E_FIXTURE_FILE ?? 'artifacts/normalized-browser/fixture.json', 'utf8'))
+  const rows = Array.from({length:52}, (_, i) => ({
+    id:`inbox-${i}`, publicId:`INBOX-E2E-${i}`, customerName:`预约顾客${i}`,
+    status:i === 51 ? 'confirmed' : 'pending', arrivalAt:'2026-12-01T12:00:00Z',
+    expectedEndAt:'2026-12-01T15:00:00Z', guestCount:2, contactAvailable:false, source:'employee',
+    seatPreference:'no_preference', note:null, tableLocks:[],
+  }))
+  await page.route('**/api/staff/reservations/pending-counts', route => route.fulfill({json:{data:{current:0,carryover:51}}}))
+  await page.route(url=>url.pathname === '/api/staff/reservations', route=>{
+    const params = new URL(route.request().url()).searchParams
+    let matching = params.get('range') === 'carryover' ? rows : []
+    if (params.has('status')) matching = matching.filter(r => r.status === params.get('status'))
+    if (params.has('search')) matching = matching.filter(r => r.customerName.includes(params.get('search')!))
+    const start = Number(params.get('page') ?? 0) * 50
+    const size = params.has('page') ? 50 : 500
+    return route.fulfill({json:{data:matching.slice(start,start+size),hasMore:matching.length > start+size}})
+  })
+  await page.setViewportSize({width:320,height:844})
+  await page.goto('/staff/reservations')
+  await page.getByLabel('门店口令').fill(fixture.dailyCredential)
+  await page.getByRole('button',{name:/验证设备/}).click()
+  await page.getByLabel('员工账号').fill('liyan')
+  await page.getByLabel('四位 PIN').fill(fixture.employeePin)
+  await page.getByRole('button',{name:/进入工作台/}).click()
+  const list=page.getByRole('region',{name:'预约工作台'})
+  await list.getByRole('searchbox').fill('之前的查询')
+  await list.getByRole('button',{name:'搜索预约'}).click()
+  const notice=page.getByLabel('新预约待接单提醒')
+  await expect(notice.getByRole('button')).toHaveCount(1)
+  await notice.getByRole('button',{name:/跨日.*51/}).click()
+  await expect(list.getByRole('searchbox')).toHaveValue('')
+  await expect(list.locator('article')).toHaveCount(50)
+  const pages=page.getByRole('navigation',{name:'待确认预约分页'})
+  await pages.getByRole('button',{name:'下一页'}).click()
+  await expect(list.locator('article')).toHaveCount(1)
+  await expect(list.getByText('预约顾客50',{exact:true})).toBeVisible()
+  await list.getByRole('button',{name:'查看全部状态'}).click()
+  await expect(list.getByRole('searchbox')).toHaveValue('')
+  await expect(list.locator('article')).toHaveCount(52)
+  await expect(list.getByText('预约顾客51',{exact:true})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBe(0)
+})

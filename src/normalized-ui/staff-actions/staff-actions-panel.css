@@ -95,6 +95,7 @@
 }
 
 .staff-actions-panel .staff-table-tile.is-open {
+  --staff-muted: #465247;
   border-color: #83aa91;
   background: linear-gradient(145deg, #edf6f0, #e2eee6);
   box-shadow: 0 6px 16px rgb(49 93 70 / 9%), inset 0 1px 0 #fff;
@@ -287,22 +288,25 @@
 .staff-table-tile { min-height: 76px !important; padding: 7px 4px; border-width: 2px; border-radius: 6px; display: flex; flex-direction: column; justify-content: center; gap: 2px; position: relative; }
 .staff-table-tile-shell .staff-table-tile { width: 100%; min-width: 0; }
 .staff-table-quick-payment { min-height: 44px !important; padding: 4px; border-radius: 6px; color: #fff; border-color: #176c4d; background: #176c4d; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 12px; font-weight: 800; }
-.staff-table-tile strong { font-size: 16px; }
+.staff-actions-panel .staff-table-quick-payment { padding-inline: 4px; font-size: 12px; white-space: nowrap; }
+.staff-table-quick-payment svg { flex: none; }
+.staff-table-tile strong { color: var(--staff-ink); font-size: 16px; }
 .staff-table-tile span, .staff-table-tile small { font-size: 11px; color: var(--staff-muted); }
 .staff-table-tile.is-open { background: #edf3f7; border-color: #8a9fac; }
 .staff-table-tile.is-financial-no_order { border-color: #8a9fac; background: #edf3f7; }
 .staff-table-tile.is-financial-paid { border-color: #4c956f; background: #dff1e6; }
-.staff-table-tile.is-financial-unpaid { border-color: #ad6900; background: #ffe3a1; box-shadow: inset 0 0 0 1px rgb(173 105 0 / 16%); }
-.staff-table-tile.is-financial-payment_pending { border-color: #b35300; background: #ffd3a6; box-shadow: inset 0 0 0 1px rgb(179 83 0 / 16%); }
-.staff-table-tile.is-financial-refund_pending,
-.staff-table-tile.is-financial-payment_exception { border-color: #a62630; background: #ffd2d5; box-shadow: inset 0 0 0 1px rgb(166 38 48 / 18%); }
+.staff-actions-panel .staff-table-tile.is-financial-unpaid { border-color: #ad6900; background: #ffe3a1; box-shadow: inset 0 0 0 1px rgb(173 105 0 / 16%); }
+.staff-actions-panel .staff-table-tile.is-financial-payment_pending { border-color: #b35300; background: #ffd3a6; box-shadow: inset 0 0 0 1px rgb(179 83 0 / 16%); }
+.staff-actions-panel .staff-table-tile.is-financial-refund_pending,
+.staff-actions-panel .staff-table-tile.is-financial-payment_exception { border-color: #a62630; background: #ffd2d5; box-shadow: inset 0 0 0 1px rgb(166 38 48 / 18%); }
 .staff-table-financial-detail { max-width: 100%; overflow: hidden; color: #6b3e00; font-size: 10px; font-style: normal; font-weight: 800; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
 .staff-table-notices { display: flex; flex-wrap: wrap; gap: 2px 5px; }
 .staff-table-notices > span { max-width: 100%; font: inherit; color: inherit; }
+.staff-table-notices > .staff-table-payment-review { padding: 2px 4px; border-radius: 4px; background: #f9e1ae; color: #5c360b; }
 .staff-table-tile.is-financial-refund_pending .staff-table-financial-detail,
 .staff-table-tile.is-financial-payment_exception .staff-table-financial-detail { color: #84232b; }
 .staff-table-spend { color: #173f30; font-size: 11px; font-style: normal; font-weight: 800; }
-.staff-table-due { display: none; }
+.staff-table-due, .staff-table-payment-net { max-width: 100%; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .staff-table-attention-badge { position: absolute; top: 5px; right: 5px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 999px; color: #fff; background: #b52f37; font-size: 11px !important; }
 .staff-table-tile.is-selected { outline: 2px solid var(--staff-gold); outline-offset: 1px; }
 .staff-table-tile small { color: var(--staff-green); font-weight: 700; }
@@ -678,9 +682,7 @@
 @media (max-width: 719px) {
   .staff-table-grid { align-items: start; }
   .staff-table-tile-shell { grid-template-rows: auto; }
-  .staff-table-tile .session-money-summary,
-  .staff-table-due + .staff-table-spend { display: none; }
-  .staff-table-due { display: block; }
+  .staff-table-tile .session-money-summary { display: none; }
   .staff-table-tile.is-financial-paid { padding-block: 5px; }
   .staff-table-spend { max-width: 100%; overflow-wrap: anywhere; }
   .staff-table-state { display: inline-block; max-width: 100%; }
@@ -693,6 +695,9 @@
 @media (min-width: 720px) {
   .staff-actions-panel { max-width: 920px; margin: 0 auto; }
   .staff-table-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .staff-table-workspace.is-payment-view .staff-table-area h2 { margin: 0 0 8px; font-size: 18px; }
+  .staff-table-workspace.is-payment-view .staff-table-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .staff-table-workspace.is-payment-view .staff-table-tile { align-items: flex-start; padding: 8px 12px; text-align: left; }
   .staff-action-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .staff-reservations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .staff-reservations > header, .staff-reservation-message, .staff-reservation-ranges, .staff-reservation-history-range, .staff-reservation-search { grid-column: 1 / -1; }
@@ -786,7 +791,7 @@
 .staff-guest-count-buttons .is-payment { grid-column: auto; }
 .staff-guest-count-confirmed { grid-column: 1 / -1; margin: 0; color: var(--staff-green); }
 
-.staff-actions-panel .staff-table-tile.has-pending-payment { background: #fff0cc; border-color: #b8781b; }
+.staff-actions-panel .staff-table-tile.has-pending-payment:not(.is-financial-refund_pending, .is-financial-payment_exception) { background: #fff0cc; border-color: #b8781b; }
 .staff-table-read-sheet article { padding-block: .6rem; border-bottom: 1px solid #ddd; overflow-wrap: anywhere; }
 .staff-table-read-sheet section > button, .staff-table-read-sheet article > button { min-height: 44px; }
 
@@ -874,6 +879,30 @@ nav.staff-history-tabs[aria-label="出品队列"] button[aria-pressed=true] { co
 .staff-reservation-queue-group > h3 small { color: #567363; font-size: 12px; font-weight: 550; }
 .staff-reservation-queue-card .staff-reservation-time > strong { color: #234a34; font-variant-numeric: tabular-nums; }
 .staff-reservation-secondary > summary { min-height: 44px; min-width: 44px; display: flex; align-items: center; cursor: pointer; }
+
+.is-inbox .staff-reservation-ranges { align-items: center; gap: 4px; }
+.is-inbox .staff-reservation-ranges button { padding-inline: 8px; font-size: 13px; }
+.is-inbox .reservation-inbox-exit { margin-inline-start: auto; border-color: transparent; background: transparent; color: var(--staff-green); }
+.is-inbox .staff-reservation-queue-group {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  align-items: start;
+  margin: 2px 0 8px;
+}
+.is-inbox .staff-reservation-queue-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'guest time' 'more confirm';
+  gap: 8px;
+  border-left: 3px solid #b79b59;
+  border-radius: 12px;
+}
+.is-inbox .staff-reservation-copy { grid-area: guest; overflow-wrap: anywhere; }
+.is-inbox .staff-reservation-time { grid-area: time; text-align: right; }
+.is-inbox .staff-reservation-secondary { grid-area: more; }
+.is-inbox .staff-reservation-secondary[open] { grid-column: 1 / -1; grid-row: 3; }
+.is-inbox .staff-reservation-queue-card > button { grid-area: confirm; align-self: start; border-radius: 8px; }
+.is-inbox .reservation-contact button { min-height: 44px; padding-inline: 4px; background: transparent; color: var(--staff-green); border: 0; }
+.is-inbox .staff-reservation-secondary > summary { width: fit-content; color: var(--staff-muted); font-size: 13px; }
 
 .staff-reservation-window {
   grid-column: 1 / -1;

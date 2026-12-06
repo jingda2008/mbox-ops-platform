@@ -1574,6 +1574,11 @@ integration('quantity after-sales PostgreSQL candidate',()=>{
     expect((await pool.query("SELECT count(*)::int n,sum(amount_minor)::int amount FROM mbox.reconciliation_entries WHERE refund_id=ANY($1::uuid[]) AND entry_type='refund'",[[cashRefund,onlineRefund,replacement]])).rows[0]).toEqual({n:2,amount:-1600})
     expect((await pool.query('SELECT count(*)::int n FROM mbox.item_after_sales_notices WHERE case_id=$1',[caseId])).rows[0].n).toBe(2)
     expect((await runner.run(scope,tx=>new ItemQuantityRefundRepository(tx).prepare(caseId,[{paymentId:cash,amountMinor:800},{paymentId:online,amountMinor:800}]))).refundIds.sort()).toEqual([cashRefund,replacement].sort())
+    const cashier = await new PostgresCashierWorkbenchQuery(runner).get({scope, employeeId:reviewerId, businessDate,
+      collectionScope:'history', capabilities:['refund.request','refund.execute'], query:`quantity-${row.orderId}`, limit:20})
+    const receipts = cashier.orders.flatMap(order=>order.payments.flatMap(payment=>payment.refunds))
+    expect(receipts.find(refund=>refund.id===onlineRefund)).toMatchObject({status:'failed',superseded:true})
+    expect(receipts.find(refund=>refund.id===replacement)).toMatchObject({status:'succeeded'})
     const closedHistory=await runner.run(scope,tx=>readOperatingHistory(tx,{businessDate:nextBusinessDate,earliestBusinessDate:nextBusinessDate,search:`quantity-${row.orderId}`,table:'',employee:'',page:0,allowFinancialSummary:false}))
     expect(closedHistory.orders).toHaveLength(0)
     await expect(service.retryRefund({...input,refundId:cashRefund,idempotencyKey:`retry-success-${randomUUID()}`})).rejects.toThrow('尚未确认失败')

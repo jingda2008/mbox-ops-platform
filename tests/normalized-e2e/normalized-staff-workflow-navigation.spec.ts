@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import type { StaffOperationsData } from '../../src/normalized-ui/staff-actions/types'
 
 async function login(page: Page, employeeCode = 'liyan') {
@@ -454,11 +455,16 @@ test('mobile floor keeps paid tables compact and pending amounts actionable', as
   }
   const neighbours = operations.tables.filter(table => table.id !== source.id).slice(0, 7)
   const tables = [source, ...neighbours].map((table, i) => ({
-    ...table, code: 'A' + (6 + i), areaId: source.areaId, areaName: source.areaName, assignedToActor: false,
+    ...table, code: 'A' + (6 + i), assignedToActor: false,
+    areaId: i === 7 ? 'empty-area' : source.areaId,
+    areaName: i === 7 ? '空桌区域' : source.areaName,
     activeSession: i === 0 ? settled : i === 3 ? {
       ...settled, id: 'pending-test-session', financialState: 'payment_pending' as const,
       grossCollectedAmountMinor: 6000, refundedAmountMinor: 0, netCollectedAmountMinor: 6000, outstandingAmountMinor: 15600, pendingPaymentCount: 1, unpaidOrderCount: 1,
-    } : i === 4 ? { ...settled, id: 'collect-test-session', financialState: 'unpaid' as const, grossCollectedAmountMinor: 0, refundedAmountMinor: 0, netCollectedAmountMinor: 0, outstandingAmountMinor: 4500, unpaidOrderCount: 1 } : null,
+    } : i === 4 ? { ...settled, id: 'collect-test-session', financialState: 'unpaid' as const, grossCollectedAmountMinor: 0, refundedAmountMinor: 0, netCollectedAmountMinor: 0, outstandingAmountMinor: 4500, unpaidOrderCount: 1 }
+      : i === 5 ? { ...settled, id: 'settled-review-test-session', pendingPaymentCount: 1 }
+      : i === 6 ? { ...settled, id: 'refund-with-due-test-session', financialState: 'refund_pending' as const, outstandingAmountMinor: 2200, unpaidOrderCount: 1, refundAttentionCount: 1 }
+      : null,
   }))
   await page.route('**/api/operations', route => route.fulfill({ json: { data: { ...operations, tables } } }))
   const clean = {id: 'clean-order', publicId: '单独可收原单', currency: 'CNY', paymentStatus: 'unpaid', outstandingAmountMinor: 4500, hasOnlinePaymentInProgress: false, unresolvedOnlinePaymentId: null}
@@ -468,13 +474,50 @@ test('mobile floor keeps paid tables compact and pending amounts actionable', as
     if (req.method() !== 'GET' && /\/api\/(payments|commerce)\//.test(req.url())) writes.push(req.url())
   })
   let newlyPending = false
-  await page.route('**/payment-orders?view=review', route => route.fulfill({json:{data:{
-    attempts: newlyPending || route.request().url().includes('pending-test-session') ? [pending] : [],
-    collectibleOrders: [clean],
-  }}}))
+  await page.route('**/payment-orders?view=review', route => {
+    const path = route.request().url()
+    const settledReview = path.includes('settled-review-test-session')
+    return route.fulfill({ json: { data: {
+      attempts: newlyPending || path.includes('pending-test-session') || settledReview ? [pending] : [],
+      collectibleOrders: settledReview ? [] : [clean],
+    } } })
+  })
   await page.goto('/staff/live')
-  await page.getByRole('group', { name: '桌台显示范围' }).getByRole('button', { name: /^全部/ }).click()
+  const filters = page.getByRole('group', { name: '桌台显示范围' })
   const tile = (code: string) => page.locator('.staff-table-tile').filter({ has: page.getByText(code, { exact: true }) })
+  await filters.getByRole('button', { name: '营业中', exact: true }).click()
+  await expect(tile('A11')).toBeVisible()
+  await tile('A11').scrollIntoViewIfNeeded()
+  await page.screenshot({path: testInfo.outputPath('operating-payment-390.png')})
+  await expect(tile('A11')).toContainText('已结清')
+  await expect(tile('A12').getByText('待收 ¥22.00', { exact: true })).toBeVisible()
+  const tableContrast = await new AxeBuilder({page}).include('.staff-table-grid').withRules(['color-contrast']).analyze()
+  expect(tableContrast.violations).toEqual([])
+  await filters.getByRole('button', { name: /^待支付/ }).click()
+  await page.screenshot({path: testInfo.outputPath('unpaid-payment-390.png')})
+  await expect(page.locator('.staff-table-tile')).toHaveCount(4)
+  await expect(filters.getByLabel('4桌待收或付款待核对')).toBeVisible()
+  await expect(tile('A11').getByText('1笔付款待核对')).toBeVisible()
+  await expect(tile('A11').getByText(/^待收/)).toBeHidden()
+  await expect(tile('A12')).toBeVisible()
+  await expect(tile('A6')).toBeHidden()
+  await expect(page.getByRole('button', {name:'A11直接收款'})).toHaveCount(0)
+  await page.getByRole('button', {name:'A11查原付款'}).click()
+  const settledReview = page.getByRole('dialog', {name:'A11查原付款'})
+  await expect(settledReview).toContainText('原付款编号001')
+  await expect(settledReview.getByRole('button',{name:'调出付款二维码'})).toHaveCount(0)
+  await settledReview.getByRole('button',{name:'关闭',exact:true}).click()
+  const search = page.getByRole('textbox', {name:'搜索桌号或区域'})
+  await search.fill('A11')
+  await expect(filters.getByLabel('1桌待收或付款待核对')).toBeVisible()
+  await expect(page.locator('.staff-table-tile')).toHaveCount(1)
+  await search.clear()
+  const area = page.getByLabel('按区域筛选桌台')
+  await area.selectOption('empty-area')
+  await expect(page.getByText('当前范围无待收或付款待核对的桌台')).toBeVisible()
+  await expect(filters.getByRole('button', {name:'待支付', exact:true})).toBeVisible()
+  await area.selectOption('all')
+  await filters.getByRole('button', { name: /^全部/ }).click()
   const collect = page.getByRole('button', { name: 'A10直接收款', exact: true })
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 })
@@ -490,7 +533,10 @@ test('mobile floor keeps paid tables compact and pending amounts actionable', as
     await expect(tile('A6').getByLabel('持票桌')).toBeVisible()
     await expect(tile('A6').getByLabel('本桌次收退款')).toBeHidden()
     await expect(tile('A9').getByText('待收 ¥156.00', { exact: true })).toBeVisible()
-    await expect(tile('A9')).toContainText('1笔确认中')
+    await expect(tile('A9')).toContainText('1笔付款待核对')
+    await expect(tile('A10')).toHaveCSS('background-color', 'rgb(255, 227, 161)')
+    await expect(tile('A12')).toHaveCSS('background-color', 'rgb(255, 210, 213)')
+    await expect(page.getByRole('button', {name:'A11查原付款'})).toHaveCSS('white-space','nowrap')
     expect((await collect.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
   }
@@ -536,6 +582,29 @@ test('mobile floor keeps paid tables compact and pending amounts actionable', as
   await page.getByRole('button', { name: '关闭本桌收款' }).click()
   await page.setViewportSize({ width: 1024, height: 768 })
   await expect(tile('A6').getByLabel('本桌次收退款')).toBeVisible()
+  await page.setViewportSize({ width: 1512, height: 827 })
+  await page.goto('/staff/live')
+  await filters.getByRole('button', { name: /^待支付/ }).click()
+  await expect(page.locator('.staff-table-tile')).toHaveCount(4)
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+  await page.screenshot({path: testInfo.outputPath('unpaid-payment-1512.png'), scale:'css'})
+  const pendingTile = tile('A9')
+  await expect(pendingTile).toContainText('部分付款')
+  await expect(pendingTile.getByText('待收 ¥156.00', {exact: true})).toBeVisible()
+  await expect(pendingTile.getByText('净收 ¥60.00', {exact: true})).toBeVisible()
+  await expect(pendingTile.getByLabel('本桌次收退款')).toHaveCount(0)
+  await expect(page.getByRole('button', {name:'A9查原付款'})).toBeVisible()
+  const geometry = (await pendingTile.boundingBox())!
+  expect(geometry.width).toBeGreaterThanOrEqual(190)
+  expect(geometry.height).toBeLessThanOrEqual(125)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1512)
+  await testInfo.attach('payment-tile-desktop-size', {
+    body: JSON.stringify({width: geometry.width, height: geometry.height}), contentType: 'application/json',
+  })
+  await pendingTile.click()
+  const desktopDetail = page.getByRole('dialog', {name: 'A9桌台操作'})
+  await expect(desktopDetail.getByLabel('本桌次收退款')).toContainText('净收 ¥60.00 · 待收 ¥156.00')
+  await desktopDetail.getByRole('button', {name:'关闭桌台操作'}).click()
 })
 
 test('会员号可在其他模块未加载时输入，刷新辅助状态保留焦点与输入', async ({ page }) => {

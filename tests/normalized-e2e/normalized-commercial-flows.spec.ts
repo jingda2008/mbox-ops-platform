@@ -766,9 +766,9 @@ test('cashier pagination stays aligned as results and page boundaries change', a
   failRead = false
   count = pageSize
   await retry.click()
-  await expect(footer).toContainText('筛选结果 2 单')
-  await expect(pager).toHaveCount(0)
   await expect(page.getByRole('button', { name: /VIP1.*¥88\.00/ })).toBeVisible()
+  await expect(page.locator('.cashier-order')).toHaveCount(pageSize)
+  await expect(footer).toHaveCount(0)
   count = 0
   await refresh()
   await expect(footer).toHaveCount(0)

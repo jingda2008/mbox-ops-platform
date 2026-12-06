@@ -1,5 +1,7 @@
 import {settleTableCreditOrders} from './table-credit-settlement.js'
-import {confirmCarryoverTabReview,prepareDirectCarryoverCollection,type DirectCarryoverCollection} from './carryover-tab-review.js'
+import {confirmCarryoverTabReview,pendingTabReviewSql,prepareDirectCarryoverCollection,type DirectCarryoverCollection} from './carryover-tab-review.js'
+import {canRecordCarryoverFollowup} from '../../src/shared/cashier-workbench-contracts.js'
+import {StaffAccessDeniedError,StaffAccessRepository} from './staff-access-repository.js'
 import {readCarryoverDebt} from './carryover-debt.js'
 import {CheckoutPointsRepository} from './checkout-points-repository.js'
 import {lockClosedDebtRecovery,lockClosedDebtPaymentTargets,assertClosedDebtWritable} from './closed-debt-recovery.js'
@@ -631,6 +633,32 @@ export class PaymentCommandService {
         await this.authorization.assertEmployeeCapability({transaction,employeeId,capability})
       }
     }).catch(rethrowFinancialCommandError)
+  }
+
+  recordCarryoverFollowup(input: Readonly<CommandMetadata & {orderId:string;note:string}>): Promise<CommandExecution<JsonObject>> {
+    const employeeId=requireEmployee(input.actor,'Carryover follow-up')
+    const note=input.note.trim()
+    if(note.length<4||note.length>500)throw new TypeError('跟进说明须填写4至500字')
+    const authorize=async(transaction:ScopedTransaction)=>{
+      const access=await new StaffAccessRepository(transaction).resolve(employeeId)
+      if(!canRecordCarryoverFollowup(access.permissions))throw new StaffAccessDeniedError('当前账号没有跨日欠款跟进权限')
+    }
+    const codec:JsonCodec<JsonObject>={encode:value=>value,decode:value=>value as JsonObject}
+    return this.commands.execute({...command(input,'payment.carryover_followup.record',codec),retainReceipt:true},async transaction=>{
+      const recovery=await lockClosedDebtRecovery(transaction,input.orderId)
+      if(!recovery||recovery.originalBusinessDate>=input.businessDate)throw new RecollectionAuthorizationConflictError('请从跨日已关桌原单登记跟进')
+      const pendingReview=(await transaction.query<{pending:boolean}>(`
+        SELECT (${pendingTabReviewSql('ordering')} OR mbox.carryover_tab_review_basis(ordering.tenant_id,ordering.store_id,ordering.id) IS NOT NULL) AS pending
+        FROM mbox.orders ordering
+        WHERE (ordering.tenant_id,ordering.store_id,ordering.id)=($1,$2,$3)
+      `,[transaction.scope.tenantId,transaction.scope.storeId,input.orderId])).rows[0]?.pending
+      if(recovery.outstandingAmountMinor<=0&&!pendingReview)throw new RecollectionAuthorizationConflictError('原单已没有跨日应收或待核对挂账，请刷新查看历史')
+      const status=recovery.eligible&&recovery.outstandingAmountMinor>0&&recovery.pendingPaymentIds.length===0
+        ? 'awaiting_collection':'finance_review'
+      const result:JsonObject={orderId:input.orderId,status,outstandingMinor:recovery.outstandingAmountMinor}
+      return {result,auditEvents:[{actor:input.actor,action:'payment.carryover_followup.recorded',objectType:'order',objectId:input.orderId,
+        businessDate:input.businessDate,afterData:result,reason:note}],outboxMessages:[]}
+    },authorize).catch(rethrowFinancialCommandError)
   }
 
   authorizeRecollection(

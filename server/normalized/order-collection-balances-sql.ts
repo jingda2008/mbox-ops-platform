@@ -31,9 +31,11 @@ export function orderCollectionBalancesSql(scope: 'store' | 'historyPage' | 'loo
     UNION SELECT order_id FROM mbox.tab_points_requests WHERE tenant_id=$1 AND store_id=$2 AND state='applied' ${factScope}
   ), collection_balances AS MATERIALIZED (
     SELECT o.*,o.total_amount_minor AS original_minor,COALESCE(p.amount,0)::bigint AS received_minor,
+      COALESCE(r.amount,0)::bigint AS refunded_minor,
       CASE WHEN revised.order_id IS NOT NULL OR debt.eligibility='confirmed' THEN mbox.order_financial_receivable_amount(o.tenant_id,o.store_id,o.id)
         ELSE (o.total_amount_minor-COALESCE(a.amount,0))::bigint END AS effective_minor,
       debt.eligibility AS carryover_eligibility,
+      COALESCE(d.amount,0)::bigint AS delivered_minor,
       COALESCE(a.adjustment_count,0)::bigint AS adjustment_count,
       CASE WHEN revised.order_id IS NOT NULL OR debt.order_id IS NOT NULL THEN ${orderCollectionDueSql('o')} WHEN (CASE WHEN o.status='cancelled' THEN COALESCE(d.amount,0)
         ELSE o.total_amount_minor-COALESCE(a.amount,0) END)

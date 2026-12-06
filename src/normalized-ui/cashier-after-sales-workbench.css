@@ -315,20 +315,77 @@
 
 .cashier-action-row.cashier-scope-tabs {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 3px;
-  max-width: 42rem;
-  padding: 3px;
-  border-radius: 10px;
-  background: #e6ebe4;
+  gap: 4px;
+  margin: 10px 10px 0;
+  padding: 4px;
+  border-radius: 13px;
+  background: #e7ece4;
 }
 .cashier-scope-tabs button {
+  min-width: 0;
+  min-height: 44px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 9px;
   background: transparent;
   color: #3e5145;
   box-shadow: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
 }
-.cashier-scope-tabs button[aria-pressed="true"] { background: #315d46; color: white; }
+.cashier-scope-tabs button[aria-pressed="true"] { background: #285540; color: #fff; box-shadow: 0 2px 6px #183d2930; }
+.cashier-scope-overview {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 11px 13px;
+  border: 1px solid #d2e0d3;
+  border-radius: 11px;
+  background: #edf4eb;
+  color: #254534;
+}
+.cashier-scope-overview h2 { margin: 0 0 2px; font-size: 17px; }
+.cashier-scope-overview small { color: #475f51; font-size: 12px; overflow-wrap: anywhere; }
+.cashier-scope-amount { display: grid; justify-items: end; max-width: 100%; gap: 3px; font-size: 13px; }
+.cashier-scope-amount strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.cashier-scope-jump { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid #d5c49f; border-radius: 7px; background: #fff9eb; color: #604923; }
+.cashier-date-filter, .cashier-reference-orders { border: 1px solid #d9e1d6; border-radius: 8px; background: #f8faf5; }
+.cashier-date-filter > summary, .cashier-reference-orders > summary { min-height: 44px; padding: 11px 12px; box-sizing: border-box; color: #365743; font-size: 13px; font-weight: 650; cursor: pointer; }
+.cashier-date-range { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; padding: 0 10px 10px; }
+.cashier-date-range input { min-width: 0; width: 100%; }
+.cashier-active-summary { grid-template-columns: repeat(auto-fit,minmax(96px,1fr)); }
+.cashier-verify-note { margin: 0; padding: 7px 10px; border-left: 3px solid #b48b3e; background: #faf3e4; color: #634d29; font-size: 12px; }
+.cashier-order-section { min-width: 0; scroll-margin-top: 108px; }
+.cashier-order-section > h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px 12px; margin: 0 0 7px; color: #274731; font-size: 15px; }
+.cashier-order-section small { min-width: 0; }
+.cashier-order-section > h3 small, .cashier-reference-orders > summary small { color: #506457; font-size: 12px; font-weight: 500; }
+.cashier-reference-orders > .cashier-order-list { padding: 0 8px 8px; }
+.cashier-carryover-amount { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px; }
+.cashier-debt-actions { justify-content: flex-end; flex-wrap: wrap; }
+.cashier-debt-last-followup { margin: 0; padding: 6px 10px; background: #eef4ec; color: #435c4c; font-size: 12px; }
+.cashier-debt-followup { min-width: 0; padding: 10px; border: 1px solid #d1ddd1; border-radius: 8px; background: #f8faf5; }
+.cashier-debt-followup summary { display: flex; align-items: center; min-height: 44px; color: #345843; cursor: pointer; }
+.cashier-debt-followup summary::after { content: '›'; margin-left: auto; }
+.cashier-debt-followup details[open] summary::after { transform: rotate(90deg); }
+.cashier-debt-followup-form { display: grid; gap: 6px; }
+.cashier-debt-followup-form button { justify-self: start; }
+.cashier-debt-followup ol { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.cashier-debt-followup li { border-top: 1px solid #d8e1d8; padding-top: 7px; }
+.cashier-debt-followup li p { margin: 3px 0; overflow-wrap: anywhere; }
+.cashier-debt-followup li small { color: #52665a; }
+.cashier-order-toggle .cashier-order-identity > small { font-size: 12px; }
+.cashier-order-toggle .cashier-order-amount em { font-size: 11px; }
+.cashier-workbench [tabindex="-1"] { scroll-margin-block: 72px; }
+@media (min-width: 760px) {
+  .cashier-action-row.cashier-scope-tabs { width: calc(100% - 36px); max-width: 824px; margin-inline: auto; }
+}
+@media (max-width: 380px) {
+  .cashier-action-row.cashier-scope-tabs { margin-inline: 8px; }
+  .cashier-scope-amount { justify-items: start; }
+}
 
 .cashier-table-orders { min-width: 0; overflow: hidden; border: 1px solid #cbdacb; border-radius: 12px; background: #f3f8f2; }
 .cashier-table-orders > summary { min-height: 48px; padding: 10px 12px; display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; cursor: pointer; color: #234b37; }

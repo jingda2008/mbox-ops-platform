@@ -1722,6 +1722,10 @@ export function StaffActionsPanel({
         }}/>}
       {tablePaymentOpen && operations !== null && selectedTable?.activeSession && (!cardCollection || cardCollection.sessionId === selectedTable.activeSession.id) && (
         <TablePaymentSheet key={selectedTable.activeSession.id} api={api} cardCollection={cardCollection}
+          onViewBill={permissions.includes('order.view')||permissions.includes('service.execute') ? () => {
+            setTablePaymentOpen(false)
+            setCardRead({sessionId:selectedTable.activeSession!.id,mode:'bill'})
+          } : undefined}
           onReview={() => {
             setTablePaymentOpen(false)
             setCardRead({sessionId: selectedTable.activeSession!.id, mode: 'review'})

@@ -111,6 +111,7 @@ type PaymentCommandPort = Pick<
   | 'recordProviderRefundResult'
   | 'recordManualRefundResult'
   | 'confirmCarryoverReview'
+  | 'recordCarryoverFollowup'
   | 'authorizeRecollection'
   | 'authorizeActivityRecollection'
   | 'releaseUnresolvedForRetry'
@@ -538,6 +539,20 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
       orderId,amountMinor,basis,reason,
     })
     return reply.code(execution.replayed ? 200 : 201).send(executionResponse(execution))
+  }))
+
+  app.post<{ Params: { orderId: string } }>('/orders/:orderId/carryover-followup', async(request,reply)=>handleRoute(reply,async()=>{
+    const context=await resolveStaffContext(options,request)
+    requireStaffCapability(context,'reconciliation.view')
+    if(!context.capabilities.includes('payment.history.collect'))requireStaffCapability(context,'reconciliation.manage')
+    const body=readObject(request.body,'请求正文')
+    assertActorBinding(body,context.actor)
+    const orderId=readUuid(request.params.orderId,'orderId')
+    const note=readString(body.note,'跟进说明',500,4)
+    const execution=await options.commands.recordCarryoverFollowup({
+      ...metadata(request,context,readIdempotencyKey(request),{orderId,note}),orderId,note,
+    })
+    return reply.code(execution.replayed?200:201).send(executionResponse(execution))
   }))
 
   app.post<{ Params: { orderId: string } }>('/orders/:orderId/recollection-authorizations', async (request, reply) => handleRoute(reply, async () => {

@@ -136,7 +136,8 @@ integration('unpaid order cancellation', () => {
     expect(order.rows[0]?.status).toBe('submitted')
   })
 
-  it('lets a manager close a delivered unpaid receivable only after explicit exception evidence', async () => {
+  it.each([['manager_comp','店长确认已送达部分免单结清'],['uncollectible','核对客户已离店，原已送达金额无法收回']] as const)(
+    'lets a manager close a delivered unpaid receivable for %s with explicit evidence', async (reasonCode,reasonNote) => {
     const fixture = await createOrder('unpaid', null, true)
     await repository.cancel({
       scope: { tenantId, storeId }, orderId: fixture.orderId, employeeId, businessDate: actionBusinessDate,
@@ -145,7 +146,7 @@ integration('unpaid order cancellation', () => {
     })
     const input = {
       scope: { tenantId, storeId }, orderId: fixture.orderId, employeeId, businessDate: actionBusinessDate,
-      reasonCode: 'manager_comp' as const, reasonNote: '店长确认已送达部分免单结清',
+      reasonCode, reasonNote,
       idempotencyKey: `settlement-exception:${randomUUID()}`,
     }
     const first = await settlementRepository.settle(input)
@@ -155,8 +156,10 @@ integration('unpaid order cancellation', () => {
       settledAmountMinor: 100, replayed: false,
     })
     expect(replay).toEqual({ ...first, replayed: true })
-    const evidence = await pool.query(`SELECT reason_code,settled_amount_minor::text FROM mbox.order_settlement_exception_events WHERE order_id=$1`, [fixture.orderId])
-    expect(evidence.rows[0]).toEqual({ reason_code: 'manager_comp', settled_amount_minor: '100' })
+    const evidence = await pool.query(`SELECT reason_code,reason_note,actor_employee_id,settled_amount_minor::text
+      FROM mbox.order_settlement_exception_events WHERE order_id=$1`, [fixture.orderId])
+    expect(evidence.rows[0]).toEqual({reason_code:reasonCode,reason_note:reasonNote,actor_employee_id:employeeId,settled_amount_minor:'100'})
+    expect((await pool.query('SELECT count(*)::int AS n FROM mbox.payments WHERE order_id=$1',[fixture.orderId])).rows[0].n).toBe(0)
   })
 
   it('keeps test cleanup owner-only even when another role can settle an exception', async () => {

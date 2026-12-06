@@ -69,6 +69,38 @@ integration('order history SQL scope and session identity',()=>{
   expect(result.orders).toHaveLength(2)
   expect(result.hasMore).toBe(false)
  })
+ it('shows the actual partial receipt and removes the old order from pending after the remainder is posted',async()=>{
+  const rollback=new Error('roll back partial payment fixture')
+  await expect(transactions.run(scope,async tx=>{
+   const order=(await tx.query<{id:string}>(`
+    WITH session AS (
+      INSERT INTO mbox.table_sessions(tenant_id,store_id,table_id,public_id,business_date,guest_count)
+      SELECT tenant_id,store_id,table_id,'history-partial-session',business_date,2 FROM mbox.table_sessions
+      WHERE tenant_id=$1 AND store_id=$2 AND public_id='history-session-2'
+      RETURNING id,tenant_id,store_id
+    )
+    INSERT INTO mbox.orders(tenant_id,store_id,table_session_id,public_id,channel,status,payment_status,subtotal_amount_minor,total_amount_minor,submitted_at)
+    SELECT tenant_id,store_id,id,'history-partial-order','staff_assisted','fulfilling','unpaid',13600,13600,clock_timestamp() FROM session
+    RETURNING id`,[scope.tenantId,scope.storeId])).rows[0]!
+   const capture=(minor:number,reference:string)=>tx.query(`INSERT INTO mbox.payments
+    (tenant_id,store_id,order_id,public_id,provider,method,amount_minor,currency,status,succeeded_at,provider_transaction_id)
+    VALUES($1,$2,$3,$4,'cash','cash',$5,'CNY','succeeded',clock_timestamp(),$4)`,[scope.tenantId,scope.storeId,order.id,reference,minor])
+   await capture(3700,'history-partial-first')
+   const filter={businessDate:currentDate,table:'',employee:'',page:0,view:'orders' as const,allowFinancialSummary:false}
+   const lookup=()=>readOperatingHistory(tx,filter)
+   const partial=await lookup()
+   expect(partial.receipts).toEqual([])
+   expect(partial.orders.find(row=>row.id===order.id)).toMatchObject({
+    payment:{receivedMinor:3700,refundedMinor:0,outstandingMinor:9900},
+    attention:{collection:true,refundStatuses:[],stockReturn:false},
+   })
+   await capture(9900,'history-partial-balance')
+   expect((await lookup()).orders.some(row=>row.id===order.id)).toBe(false)
+   expect((await readOperatingHistory(tx,{...filter,businessDate:oldDate,strictDates:true})).orders.find(row=>row.id===order.id))
+    .toMatchObject({payment:{receivedMinor:13600,outstandingMinor:0},attention:{collection:false}})
+   throw rollback
+  },{isolation:'repeatable-read'})).rejects.toBe(rollback)
+ })
  it('matches the full history reader on a busy first page and retains earlier unsettled orders on page two',async()=>{
   const rollback = new Error('roll back pagination fixture')
   await expect(transactions.run(scope,async tx=>{

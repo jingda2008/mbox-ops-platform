@@ -293,13 +293,14 @@ describe('CashierAfterSalesWorkbenchView', () => {
 
   it('keeps prior-day unresolved refunds visibly separated from current turnover', () => {
     const view = workbench([payment('postar', [refund('refund-carryover', 'requested', otherEmployeeId)])])
+    view.query = ''
     view.summary.carryoverOrderCount = 1
     view.orders[0]!.businessDate = '2026-08-12'
     view.orders[0]!.carryover = true
     const html = render(view)
 
-    expect(html).toContain('交班遗留')
-    expect(html).toContain('2026-08-12遗留')
+    expect(html).toContain('跨日待处理')
+    expect(html).toContain('2026-08-12')
     expect(html).toContain('不会并入今日营业额')
   })
 
@@ -404,7 +405,7 @@ describe('CashierAfterSalesWorkbenchView', () => {
     const source = readFileSync(new URL('./CashierAfterSalesWorkbench.tsx', import.meta.url), 'utf8')
     expect(css).toMatch(/\.cashier-workbench-filters select \{[^}]*min-height:\s*44px/)
     expect(source).toContain("new URLSearchParams({ limit: '100',collectionScope,page:String(debtPage) })")
-    expect(html).toContain('待复核')
+    expect(html).not.toContain('待复核')
     expect(html).not.toContain('请及时复核或执行')
   })
 
@@ -655,11 +656,14 @@ describe('CashierAfterSalesWorkbenchView', () => {
     view.orders[0]!.status = 'cancelled'
     view.orders[0]!.paymentStatus = 'unpaid'
     view.orders[0]!.settlementException = {
-      reasonCode: 'manager_comp', settledAmountMinor: 6_800, occurredAt: '2026-08-13T13:00:00.000Z',
+      reasonCode: 'uncollectible', settledAmountMinor: 6_800, occurredAt: '2026-08-13T13:00:00.000Z',
+      reasonNote:'已核对顾客离开且无法收回',employeeName:'值班经理',
     }
     const html = render(view, ['reconciliation.view', 'order.settle_exception'])
 
-    expect(html).toContain('已异常结清 ¥68.00；未生成付款。')
+    expect(html).toContain('已异常结清 ¥68.00，未登记实收。')
+    expect(html).toContain('已核对顾客离开且无法收回')
+    expect(html).toContain('值班经理')
     expect(html).not.toContain('异常结清已送达金额')
   })
 

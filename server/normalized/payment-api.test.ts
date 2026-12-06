@@ -133,6 +133,7 @@ afterEach(async () => {
 function fixture(overrides: Partial<PaymentApiOptions> = {}, logs?:string[]) {
   const commands = {
     confirmCarryoverReview: vi.fn(async () => ({value:{orderId,amountMinor:1000},replayed:false})),
+    recordCarryoverFollowup: vi.fn(async () => ({value:{orderId,status:'awaiting_collection'},replayed:false})),
     initiate: vi.fn(async (
       _input: Parameters<PaymentApiOptions['commands']['initiate']>[0],
     ) => ({ value: payment, replayed: false })),
@@ -1718,6 +1719,22 @@ describe('paymentApiPlugin', () => {
     expect(denied.commands.confirmCarryoverReview).not.toHaveBeenCalled()
   })
 
+  it('records a note against the original order with the current employee and financial scope',async()=>{
+    const commands=fixtureCommands()
+    const value=fixture({commands,resolveStaffContext:()=>({scope:{tenantId,storeId},actor:{type:'employee',employeeId},employeeId,
+      businessDate:'2026-08-11',capabilities:['reconciliation.view','reconciliation.manage']})})
+    const request={method:'POST' as const,url:`/api/orders/${orderId}/carryover-followup`,headers:{'idempotency-key':'followup-one'},
+      payload:{note:'原款未到账，下班交接继续核对'}}
+    expect((await value.app.inject({...request,payload:{note:'未收'}})).statusCode).toBe(400)
+    expect(commands.recordCarryoverFollowup).not.toHaveBeenCalled()
+    expect((await value.app.inject(request)).statusCode).toBe(201)
+    expect(commands.recordCarryoverFollowup).toHaveBeenCalledWith(expect.objectContaining({orderId,note:request.payload.note,actor:{type:'employee',employeeId}}))
+    expect(commands.recordManual).not.toHaveBeenCalled()
+    expect(commands.confirmCarryoverReview).not.toHaveBeenCalled()
+    const denied=fixture()
+    expect((await denied.app.inject(request)).statusCode).toBe(403)
+  })
+
   it('maps malformed requests and idempotency conflicts to stable errors', async () => {
     const value = fixture()
     const malformed = await value.app.inject({
@@ -1826,6 +1843,7 @@ describe('paymentApiPlugin', () => {
 function fixtureCommands(): PaymentApiOptions['commands'] {
   return {
     confirmCarryoverReview: vi.fn(async () => ({value:{orderId,amountMinor:1000},replayed:false})),
+    recordCarryoverFollowup: vi.fn(async () => ({value:{orderId,status:'awaiting_collection'},replayed:false})),
     initiate: vi.fn(async () => ({ value: payment, replayed: false })),
     recordManual: vi.fn(async () => ({ value: payment, replayed: false })),
     recordManualActivity: vi.fn(async () => ({ value: payment, replayed: false })),

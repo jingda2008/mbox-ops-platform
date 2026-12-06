@@ -4,7 +4,7 @@ import type {OperatingHistory} from '../shared/operating-history'
 import {readOrderCenterFilters} from './order-center-filters'
 import {OperatingHistoryPanel} from './OperatingHistoryPanel'
 
-export function OrderCenterPanel({api,onLoginRequired,employeeId,printEmployeeId,inventoryEmployeeId}:{api:NormalizedApiClient;onLoginRequired():void;employeeId:string;printEmployeeId?:string;inventoryEmployeeId?:string}) {
+export function OrderCenterPanel({api,onLoginRequired,employeeId,printEmployeeId,inventoryEmployeeId,onOpenCashier}:{api:NormalizedApiClient;onLoginRequired():void;employeeId:string;printEmployeeId?:string;inventoryEmployeeId?:string;onOpenCashier?(route:string):void}) {
   const [initial,setInitial]=useState<{data:OperatingHistory;currentBusinessDate?:string}|null>(null)
   const [error,setError]=useState(''),[retry,setRetry]=useState(0)
   useEffect(()=>{
@@ -24,5 +24,5 @@ export function OrderCenterPanel({api,onLoginRequired,employeeId,printEmployeeId
   },[api,retry,onLoginRequired,employeeId])
   if(error)return <div role="alert">{error}<button onClick={()=>setRetry(value=>value+1)}>重新查询</button></div>
   if(!initial)return <p role="status">正在读取门店营业日及订单…</p>
-  return <OperatingHistoryPanel api={api} businessDate={initial.currentBusinessDate??initial.data.businessDate} standalone initialData={initial.data} employeeId={employeeId} printEmployeeId={printEmployeeId} inventoryEmployeeId={inventoryEmployeeId}/>
+  return <OperatingHistoryPanel api={api} businessDate={initial.currentBusinessDate??initial.data.businessDate} standalone initialData={initial.data} employeeId={employeeId} printEmployeeId={printEmployeeId} inventoryEmployeeId={inventoryEmployeeId} onOpenCashier={onOpenCashier}/>
 }

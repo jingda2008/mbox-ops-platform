@@ -20,6 +20,7 @@ export interface TablePaymentSheetProps {
   api: StaffActionsApiPort
   cardCollection?: {orderId?: string} | null
   onReview?(): void
+  onViewBill?(): void
   employeeId?: string
   table: Readonly<{ code: string; activeSession: { id: string } }>
   onClose(): void
@@ -32,7 +33,7 @@ export interface TablePaymentSheetProps {
  * current-table scope check.  This keeps the common “再出二维码/再扫付款码”
  * operation on the table page without turning the page into a cashier ledger.
  */
-export function TablePaymentSheet({ api, table, cardCollection, onReview, employeeId = 'current-session', onClose, onUpdated }: TablePaymentSheetProps) {
+export function TablePaymentSheet({ api, table, cardCollection, onReview, onViewBill, employeeId = 'current-session', onClose, onUpdated }: TablePaymentSheetProps) {
   const { confirmAction } = useConfirmationDialog()
   const dialogRef=useRef<HTMLDivElement>(null)
   const closeRef=useRef<HTMLButtonElement>(null)
@@ -400,7 +401,10 @@ export function TablePaymentSheet({ api, table, cardCollection, onReview, employ
             <button type="button" disabled={busy} onClick={() => void startSeparatePayment()}>另收一笔</button>}
         </> : <button type="button" disabled={busy} onClick={() => setSeparateFrom(null)}>返回核对原付款</button>}
       </section>}
-      {originalLocked ? null : loading ? <p className="staff-order-loading"><LoaderCircle className="is-spinning" /> 正在读取本桌未结订单</p> : orders.length === 0 ? error === null && <p className="staff-actions-empty">{needsReview ? '请先核对原付款，再选择可单独收款的原单。' : cardCollection?.orderId ? '该原单当前没有可收余额，请核对最新账单。' : '本桌没有需要再次收款的订单。'}</p> : <>
+      {originalLocked ? null : loading ? <p className="staff-order-loading"><LoaderCircle className="is-spinning" /> 正在读取本桌未结订单</p> : orders.length === 0 ? error === null && <>
+        <p className="staff-actions-empty">{needsReview ? '请先核对原付款，再选择可单独收款的原单。' : cardCollection?.orderId ? '该原单当前没有可收余额，请核对最新账单。' : '本桌没有需要再次收款的订单。'}</p>
+        {onViewBill&&<button type="button" className="staff-payment-reload" disabled={busy||querying} onClick={onViewBill}>查看本桌全部账单</button>}
+      </> : <>
         <details className="table-tender-card" ref={adjustmentPanel}>
           <summary aria-label="查看或调整订单与金额">
             <span className="table-tender-total" aria-label="本桌本次收款合计">
@@ -434,6 +438,7 @@ export function TablePaymentSheet({ api, table, cardCollection, onReview, employ
                 <b>{money(order.outstandingAmountMinor, order.currency)}</b>
               </button>)}
             </div>
+            {onViewBill&&<button type="button" className="staff-payment-reload" disabled={busy||querying} onClick={onViewBill}>查看本桌全部账单</button>}
             <label>本次收款金额（元）<input inputMode="decimal" value={collectionAmount} placeholder={(selectedTotal / 100).toFixed(2)}
               disabled={busy} onChange={event => {
                 setCollectionAmount(event.target.value)

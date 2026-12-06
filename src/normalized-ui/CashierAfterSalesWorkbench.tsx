@@ -7,6 +7,9 @@ import {SessionMoneySummary} from './SessionMoneySummary'
 import {refundReviewBlockReason} from '../shared/refund-review-availability'
 import {StaffTableCreditPanel} from './staff-actions/StaffTableCreditPanel'
 import {CarryoverTabReviewPanel} from './CarryoverTabReviewPanel'
+import {CarryoverFollowupPanel} from './CarryoverFollowupPanel'
+import {beijingDisplayTime} from './beijing-display-time'
+import {canRecordCarryoverFollowup} from '../shared/cashier-workbench-contracts'
 import {CashierPageUpdateNotice} from './CashierPageUpdateNotice'
 import {activityRefundCommand,pendingActivityRefund,type ActivityRefundRequestBody} from './activity-refund-recovery'
 import {RefreshQueue} from './staff-actions/refresh-queue'
@@ -127,6 +130,10 @@ const diningReviewLabels = {
   amount_changed: '补款金额已变化',
   awaiting_confirmation: '待顾客确认补款',
 } as const
+const cashierScopes = [
+  ['workbench','收银待办'], ['unsettled','未结账款'], ['history','历史账单'],
+] as const
+type CashierScope = typeof cashierScopes[number][0]
 
 export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavigate, refreshToken }: {
   api: NormalizedApiClient
@@ -135,13 +142,26 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   onNavigate?(route: string, context?: BusinessDayNavigationContext): void
   refreshToken: number
 }) {
-  type Scope='workbench'|'unsettled'|'history'
+  type Scope=CashierScope
   type Filters={query:string;fromDate:string;toDate:string;areaId:string;paymentState:'all'|'unpaid'|'processing'|'completed'|'refunded'}
-  const [collectionScope,setCollectionScope]=useState<Scope>(()=>new URLSearchParams(staffLocationSearch()).get('collectionScope')==='history'?'history':'workbench')
+  const [collectionScope,setCollectionScope]=useState<Scope>(()=>{
+    const scope=new URLSearchParams(staffLocationSearch()).get('collectionScope')
+    return scope==='history'||scope==='unsettled'?scope:'workbench'
+  })
   const [debtPage,setDebtPage]=useState(0)
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
   const [message, setMessage] = useState<string | null>(null)
   const [view, setView] = useState<CashierWorkbenchView | null>(null)
+  const [loadedScope,setLoadedScope] = useState<CashierScope|null>(null)
+  const pendingScopeScroll=useRef<CashierScope|null>(null)
+  useEffect(()=>{
+    if(loadedScope!==collectionScope||pendingScopeScroll.current!==collectionScope)return
+    const frame=requestAnimationFrame(()=>{
+      pendingScopeScroll.current=null
+      window.scrollTo({top:0,behavior:'instant'})
+    })
+    return()=>cancelAnimationFrame(frame)
+  },[collectionScope,loadedScope])
   const [lastReadAt,setLastReadAt] = useState<Date | null>(null)
   const [activitySummary, setActivitySummary] = useState<ActivityTodoSummary | null>()
   const requestedActivityFilter = new URLSearchParams(staffLocationSearch()).get('activityFilter')
@@ -225,6 +245,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       }
       setMessage(null)
       setView(response.data)
+      setLoadedScope(collectionScope)
       setLastReadAt(new Date())
       setAreaOptions((current) => {
         const next = new Map(current.map((area) => [area.id, area.name]))
@@ -478,12 +499,21 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     : ticketLookup && !waitingForTicketSearch && auth.permissions.some(p => p === 'refund.request' || p === 'refund.approve')
     ? <TicketRefundDesk key={ticketLookup} api={api} auth={auth} reference={ticketLookup} searchRevision={ticketSearchRevision} onClose={() => setTicketLookup('')}/>
     : null
-  const pagination = view?.pagination
+  const activeView=loadedScope===collectionScope?view:null
+  const pagination = activeView?.pagination
   const pageCount = pagination ? Math.ceil(pagination.totalCount / pagination.pageSize) : 0
   const pagingBusy = busyKey !== null || phase !== 'ready' || pagination?.page !== debtPage
-  return <><nav className="cashier-action-row cashier-scope-tabs" aria-label="账款范围">{([['workbench','收银待办'],['unsettled','未结账款'],['history','历史账单']] as const).map(([scope,label])=><button key={scope} type="button" className={collectionScope===scope?'cashier-primary-action':'cashier-secondary-action'} aria-pressed={collectionScope===scope} disabled={busyKey!==null} onClick={()=>{setCollectionScope(scope);setDebtPage(0);setTicketLookup('')}}>{label}</button>)}</nav>
-    {view?.selectedTable && view.query===query.trim()
-      && <section aria-label="查询桌次实收"><b>{view.selectedTable.tableCode} · 当前桌次（{view.selectedTable.businessDate}）</b><SessionMoneySummary money={view.selectedTable.money}/>
+  const dateRange=collectionScope==='workbench'?null:<div className="cashier-date-range" role="group" aria-label="账款日期范围">
+    <label className="cashier-field"><span>起始营业日</span><input type="date" value={fromDate} onChange={event=>{setFromDate(event.target.value);setDebtPage(0)}}/></label>
+    <label className="cashier-field"><span>结束营业日</span><input type="date" value={toDate} onChange={event=>{setToDate(event.target.value);setDebtPage(0)}}/></label>
+  </div>
+  return <><nav className="cashier-action-row cashier-scope-tabs" aria-label="账款范围">{cashierScopes.map(([scope,label])=><button key={scope} type="button" aria-pressed={collectionScope===scope} disabled={busyKey!==null} onClick={()=>{
+    if(scope===collectionScope)return
+    pendingScopeScroll.current=scope
+    setPhase('loading');setCollectionScope(scope);setDebtPage(0);setTicketLookup('')
+  }}>{label}</button>)}</nav>
+    {activeView?.selectedTable && activeView.query===query.trim()
+      && <section aria-label="查询桌次实收"><b>{activeView.selectedTable.tableCode} · 当前桌次（{activeView.selectedTable.businessDate}）</b><SessionMoneySummary money={activeView.selectedTable.money}/>
         {phase==='error'&&<strong role="status">当前结果待核对。上次读取 {lastReadAt?.toLocaleTimeString('zh-CN',{hour12:false})}，请先查原付款。</strong>}</section>}
     <CashierPageUpdateNotice blocked={busyKey!==null||mutationCoordinator.current.hasPending()}/>
     {collectionScope==='workbench' && mayReadHandoffs && (handoffError?<p role="status">门票补款待办读取失败，正在重试。</p>:handoffs.map(row=>Object.hasOwn(diningReviewLabels,row.step)?
@@ -493,10 +523,8 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       :row.step==='collect'||row.step==='check_receipt'?
       <button key={row.caseId+row.orderNo} onClick={()=>{setDebtPage(0);updateFilters({...empty,query:row.orderNo!},'history');setCollectionScope('history')}}><strong className={row.step==='collect'?'cashier-ticket-supplement':undefined}>{row.step==='collect'?'顾客待补收':'原补款待查账'} ¥{(Number(row.amount)/100).toFixed(2)}</strong>{row.step==='check_receipt'?' · 请先核对原回执':''} · 原餐单 {row.orderNo}</button>:
       auth.permissions.some(p=>p==='refund.request'||p==='refund.approve') && <button key={row.caseId} onClick={()=>setTicketLookup(row.ticket)}>{row.step==='issue'?'自动送审待核对':'补款已收齐，核定原案票款'} · 原票 {row.ticketNo}</button>))}
-    {collectionScope==='workbench' && auth.permissions.includes('refund.approve') && view && <TicketRefundReviewQueue key={'ticket-review-'+auth.employee.id} api={api} employeeId={auth.employee.id} actions={view.actions} busy={busyKey!==null} onOpenTicket={setTicketLookup} onMutation={mutate}/>}
+    {collectionScope==='workbench' && auth.permissions.includes('refund.approve') && activeView && <TicketRefundReviewQueue key={'ticket-review-'+auth.employee.id} api={api} employeeId={auth.employee.id} actions={activeView.actions} busy={busyKey!==null} onOpenTicket={setTicketLookup} onMutation={mutate}/>}
     {!view && ticketLookupPanel}
-    {phase==='ready'&&<p className="cashier-applied-scope" role="status">已查 {fromDate||toDate? `${fromDate||'起始不限'} 至 ${toDate||'结束不限'}` : collectionScope==='history'&&!query ? view?.businessDate : '当前授权范围'}{query?` · ${query}`:''}{pagination?` · ${pagination.totalCount} 单`:''}</p>}
-    {collectionScope!=='workbench'&&<div className="cashier-action-row" role="group" aria-label="账款日期范围"><label className="cashier-field"><span>起始营业日</span><input type="date" value={fromDate} onChange={event=>{setFromDate(event.target.value);setDebtPage(0)}}/></label><label className="cashier-field"><span>结束营业日</span><input type="date" value={toDate} onChange={event=>{setToDate(event.target.value);setDebtPage(0)}}/></label><p>按原营业日和原账单查询，保留原桌次关联。</p></div>}
 
     {!view&&<CashierReadState phase={phase} message={message} onReload={()=>{void load(query);void summaryQueue.request(true)}}/>}
 
@@ -504,8 +532,8 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       appliedQuery={query}
       initialExpandedOrderId={new URLSearchParams(staffLocationSearch()).get('orderId')}
     auth={auth}
-    view={view}
-    phase={phase}
+    view={activeView}
+    phase={!activeView&&phase==='ready'?'loading':phase}
     message={message}
     busyKey={phase==='ready'?busyKey:'awaiting-fresh-read'}
     notice={notice}
@@ -514,6 +542,8 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     areaId={areaId}
     paymentState={paymentState}
     collectionScope={collectionScope}
+    dateRange={dateRange}
+    selectedDates={fromDate||toDate?`${fromDate||'起始不限'} 至 ${toDate||'结束不限'}`:undefined}
     hasDateFilter={Boolean(fromDate || toDate)}
     onClearOrderFilters={() => {
       setDebtPage(0); setAreaId('all'); setPaymentState('all'); setQuery(''); setTicketLookup('')
@@ -547,21 +577,19 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     onClosePendingBusinessDays={closePendingBusinessDays}
     onNavigate={onNavigate}
   />}
-    {auth.permissions.includes('order.create') && <ExistingTabPoints api={api}/>}
-    {pagination && pagination.totalCount > 0 && <section className="cashier-list-footer" aria-label="账款查询汇总">
-      <details className="cashier-balance-note"><summary>筛选结果 {pagination.totalCount} 单 · 账款余额 ¥{formatAmount(pagination.totalOutstandingMinor)}</summary>
-        <p>未确认挂桌账不计入账款余额。</p></details>
-      {pageCount > 1 && <nav className="cashier-pager" aria-label="账款分页">
+    {pagination && pageCount>1 && <section className="cashier-list-footer" aria-label="账款查询汇总">
+      <nav className="cashier-pager" aria-label="账款分页">
         <button type="button" className="cashier-secondary-action" disabled={pagingBusy || pagination.page === 0}
           onClick={() => setDebtPage(pagination.page - 1)}><ChevronLeft size={16} aria-hidden="true" />上一页</button>
         <span aria-live="polite">第 {pagination.page + 1} / {pageCount} 页</span>
         <button type="button" className="cashier-secondary-action" disabled={pagingBusy || pagination.page + 1 >= pageCount}
           onClick={() => setDebtPage(pagination.page + 1)}>下一页<ChevronRight size={16} aria-hidden="true" /></button>
-      </nav>}
+      </nav>
     </section>}
-    {view && auth.permissions.includes('reconciliation.view') && <CashierDaySummary api={api} businessDate={view.businessDate} revision={view} printEmployeeId={auth.permissions.includes('order.bill.print')?auth.employee.id:undefined}/>}
+    {collectionScope==='workbench'&&auth.permissions.includes('order.create') && <ExistingTabPoints api={api}/>}
+    {collectionScope==='workbench'&&activeView && auth.permissions.includes('reconciliation.view') && <CashierDaySummary api={api} businessDate={activeView.businessDate} revision={activeView} printEmployeeId={auth.permissions.includes('order.bill.print')?auth.employee.id:undefined}/>}
     {collectionScope==='workbench'&&financePanel}
-    {view && auth.permissions.includes('reconciliation.view') && <OperatingHistoryPanel key={auth.employee.id} api={api} businessDate={view.businessDate} />}
+    {collectionScope!=='unsettled'&&activeView && auth.permissions.includes('reconciliation.view') && <OperatingHistoryPanel key={auth.employee.id} api={api} businessDate={activeView.businessDate} />}
   </>
 }
 
@@ -597,7 +625,7 @@ export function CashierAfterSalesWorkbenchView({
   businessDayClosure = null,
   areaId = 'all',
   paymentState = 'all',
-  collectionScope = 'workbench', hasDateFilter = false, onClearOrderFilters,
+  collectionScope = 'workbench', dateRange, selectedDates, hasDateFilter = false, onClearOrderFilters,
   activityFilter = 'all',
   activitySummary = null,
   activitySummaryLoading = false,
@@ -624,7 +652,9 @@ export function CashierAfterSalesWorkbenchView({
   businessDayClosure?: BusinessDayClosureResult | null
   areaId?: string
   paymentState?: 'all' | 'unpaid' | 'processing' | 'completed' | 'refunded'
-  collectionScope?: 'workbench' | 'unsettled' | 'history'
+  collectionScope?: CashierScope
+  dateRange?: ReactNode
+  selectedDates?: string
   hasDateFilter?: boolean
   onClearOrderFilters?(): void
   activityFilter?: string
@@ -659,6 +689,7 @@ export function CashierAfterSalesWorkbenchView({
   const [kdsCancellationDraft, setKdsCancellationDraft] = useState<KdsCancellationDraft | null>(null)
   const [settlementExceptionDraft, setSettlementExceptionDraft] = useState<SettlementExceptionDraft | null>(null)
   const [summaryFilter, setSummaryFilter] = useStaffViewState<'all' | 'requested' | 'processing'>(`cashier:${staffLocationSearch()}:summary-filter`, 'all')
+  const activeSummaryFilter=collectionScope==='workbench'?summaryFilter:'all'
   const [focusedBusinessDayOrderId, setFocusedBusinessDayOrderId] = useState<string | null>(null)
   const activitySectionRef = useRef<HTMLDivElement>(null)
 
@@ -688,6 +719,8 @@ export function CashierAfterSalesWorkbenchView({
     setExpandedOrderId(orderId)
     requestAnimationFrame(() => {
       const target = document.getElementById(targetId)
+      const disclosure=target?.querySelector<HTMLDetailsElement>('details[data-open-on-focus]')
+      if(disclosure)disclosure.open=true
       target?.focus({preventScroll: true})
       target?.scrollIntoView({block: 'center'})
     })
@@ -797,8 +830,8 @@ export function CashierAfterSalesWorkbenchView({
   if (view === null) return <CashierReadState phase={phase} message={message} onReload={onReload}/>
 
   const filteredOrders = view.orders.filter((order) => {
-    if (summaryFilter === 'all') return true
-    if (summaryFilter === 'requested') {
+    if (activeSummaryFilter === 'all') return true
+    if (activeSummaryFilter === 'requested') {
       return order.payments.some((payment) => payment.refunds.some((refund) => refund.status === 'requested'))
     }
     return order.payments.some((payment) => payment.refunds.some((refund) => (
@@ -823,12 +856,30 @@ export function CashierAfterSalesWorkbenchView({
     && activityFilter === 'all' && phase === 'ready'
   const activityTaskCount = activitySummary ? activitySummary.pendingPayment + activitySummary.requestedRefund + activitySummary.processingRefund : null
 
-  const hasOrderFilter = Boolean(view.query || hasDateFilter || summaryFilter !== 'all' || areaId !== 'all' || paymentState !== 'all')
+  const hasOrderFilter = Boolean(view.query || hasDateFilter || activeSummaryFilter !== 'all' || areaId !== 'all' || paymentState !== 'all')
   const emptyOrderQueue = collectionScope === 'workbench' && !hasOrderFilter && phase === 'ready'
     && view.orders.length === 0 && !view.pagination?.totalCount && Object.values(view.summary).every(count => count === 0)
   const quietQueue = emptyOrderQueue && (!view.actions.canUseActivityCashier || activityQueueEmpty)
   const trackNewOrders = collectionScope === 'workbench' && !view.query && !hasDateFilter
     && areaId === 'all' && paymentState === 'all' && !view.pagination?.page && activityFilter === 'all'
+  const settledHistory = collectionScope==='history'
+  const showActivity = collectionScope==='workbench'||Boolean(view.query&&view.activityRegistrations?.length)||activityFilter!=='all'
+  const bookBalance=view.pagination?.totalOutstandingMinor
+  const orderSections = new Map<string, Array<[string, CashierWorkbenchOrder[]]>>()
+  for (const [key, orders] of orderGroups) {
+    const order=orders[0]!
+    const section=settledHistory||hasOrderFilter?'查询结果':collectionScope==='unsettled'
+      ? ['收款','查看补收入口'].includes(orderListAction(order,view.actions)?.label??'') ? '待收款' : '需先核对'
+      : orders.some(hasCashierWork) ? order.carryover ? '跨日待处理' : '本营业日待处理'
+      : '其他账单'
+    const entries=orderSections.get(section)??[]
+    entries.push([key,orders])
+    orderSections.set(section,entries)
+  }
+  const orderedSections = ['查询结果','本营业日待处理','待收款','需先核对','跨日待处理','其他账单']
+  const nextSection=collectionScope==='unsettled'?'需先核对':'跨日待处理'
+  const nextSectionId=collectionScope==='unsettled'?'cashier-needs-verification':'cashier-carryover-orders'
+  const nextCount=orderSections.get(nextSection)?.reduce((total,[,orders])=>total+orders.length,0)??0
 
   const activityTotals = activitySummaryLoading ? <p role="status">正在读取活动收银待办…</p> : <section aria-label="活动完整范围待办">
     <p>当前全部活动待办，不受上方普通订单筛选影响。{activitySummary
@@ -854,6 +905,19 @@ export function CashierAfterSalesWorkbenchView({
       {notice.kind === 'success' ? <Check size={18} /> : <CircleAlert size={18} />}
       <span>{notice.text}</span>
     </div>}
+    <header className="cashier-scope-overview">
+      <div>
+        <h2>{collectionScope==='workbench'?'本营业日待办':settledHistory?'历史账单查询':'未结账款'}</h2>
+        <small>{selectedDates??(settledHistory&&view.query?'按原账单查询':collectionScope==='unsettled'?'原单待收与挂账核对':view.businessDate)}</small>
+      </div>
+      {phase==='ready'&&collectionScope!=='workbench'&&<div className="cashier-scope-amount" role="status">
+        {collectionScope==='unsettled'&&bookBalance!==undefined&&<span>账面余额 <strong>¥{formatAmount(bookBalance)}</strong></span>}
+        <small>{view.pagination?.totalCount??view.orders.length} 单{view.query?` · ${view.query}`:''}</small>
+      </div>}
+      {phase==='ready'&&nextCount>0&&<button type="button" className="cashier-scope-jump" onClick={()=>document.getElementById(nextSectionId)?.scrollIntoView({block:'start'})}>
+        {nextSection} <small>本页 {nextCount} 单</small><ChevronDown size={15} aria-hidden="true"/>
+      </button>}
+    </header>
 
     <form className="cashier-workbench-search" role="search" onSubmit={submitSearch}>
       <Search size={18} aria-hidden="true" />
@@ -867,7 +931,7 @@ export function CashierAfterSalesWorkbenchView({
       <button type="submit">查找</button>
     </form>
     {ticketLookupPanel}
-    {view.actions.canUseActivityCashier && !activityQueueEmpty && (activityTaskCount || view.activityRegistrations?.length) ? <button
+    {showActivity && view.actions.canUseActivityCashier && !activityQueueEmpty && (activityTaskCount || view.activityRegistrations?.length) ? <button
       type="button" className="cashier-secondary-action cashier-activity-shortcut" onClick={()=>activitySectionRef.current?.scrollIntoView({block:'start'})}>
       活动收银{activityTaskCount ? ` · ${activityTaskCount} 项待办` : ''} ›
     </button> : null}
@@ -884,32 +948,32 @@ export function CashierAfterSalesWorkbenchView({
         <option value="refunded">已退款</option>
       </select></label>
     </div>
+    {dateRange&&<details className="cashier-date-filter"><summary>{selectedDates?'修改营业日范围':'按营业日筛选'}</summary>{dateRange}</details>}
 
-    <div className="cashier-workbench-summary" hidden={quietQueue || (summaryFilter === 'all' && !view.summary.requestedRefundCount && !view.summary.processingRefundCount && !view.summary.carryoverOrderCount && !view.summary.carryoverPendingPaymentCount)} aria-label="本营业日售后摘要">
-      <span><b>{view.summary.orderCount}</b><small>订单</small></span>
-      <span><b>{view.summary.capturedPaymentCount}</b><small>已收款</small></span>
-      <button
+    {collectionScope==='workbench'&&(activeSummaryFilter!=='all'||view.summary.requestedRefundCount>0||view.summary.processingRefundCount>0||(view.summary.carryoverPendingPaymentCount??0)>0) &&
+    <div className="cashier-workbench-summary cashier-active-summary" aria-label="本营业日售后摘要">
+      {(view.summary.requestedRefundCount>0||activeSummaryFilter==='requested')&&<button
         type="button"
         className={`cashier-summary-filter${summaryFilter === 'requested' ? ' is-active' : ''}${view.summary.requestedRefundCount > 0 ? ' has-attention' : ''}`}
         aria-pressed={summaryFilter === 'requested'}
         onClick={() => setSummaryFilter((current) => current === 'requested' ? 'all' : 'requested')}
-      ><TodoCount count={view.summary.requestedRefundCount} label="待复核" track={trackNewOrders} /></button>
-      <button
+      ><TodoCount count={view.summary.requestedRefundCount} label="待复核" track={trackNewOrders} /></button>}
+      {(view.summary.processingRefundCount>0||activeSummaryFilter==='processing')&&<button
         type="button"
         className={`cashier-summary-filter${summaryFilter === 'processing' ? ' is-active' : ''}${view.summary.processingRefundCount > 0 ? ' has-attention' : ''}`}
         aria-pressed={summaryFilter === 'processing'}
         onClick={() => setSummaryFilter((current) => current === 'processing' ? 'all' : 'processing')}
-      ><TodoCount count={view.summary.processingRefundCount} label="待执行" track={trackNewOrders} /></button>
-      {(view.summary.carryoverOrderCount ?? 0) > 0 && <span className="has-attention"><b>{view.summary.carryoverOrderCount}</b><small>交班遗留</small></span>}
+      ><TodoCount count={view.summary.processingRefundCount} label="待退款处理" track={trackNewOrders} /></button>}
       {(view.summary.carryoverPendingPaymentCount ?? 0) > 0 && <span className="has-attention"><b>{view.summary.carryoverPendingPaymentCount}</b><small>待查渠道</small></span>}
-    </div>
+    </div>}
+    {collectionScope==='unsettled'&&orderSections.has('需先核对')&&<p className="cashier-verify-note">挂账先核对实际消费和实收。未确认挂账不计入账面余额。</p>}
     {(view.summary.couponRefundReviewCount??0)>0&&<p className="cashier-guidance" role="status">
       当前列表有 {view.summary.couponRefundReviewCount} 项退款后的权益待复核。退款金额已记录，券处理由授权人员另行核对，不影响收款或桌台。
       {auth.permissions.includes('loyalty.configuration.view')&&onNavigate
         ?<button type="button" className="cashier-quiet-action" onClick={()=>onNavigate('/staff/member-management')}>前往会员管理</button>
         :<span>请联系会员管理负责人处理。</span>}
     </p>}
-    {summaryFilter !== 'all' && <p className="cashier-guidance cashier-summary-filter-note">
+    {activeSummaryFilter !== 'all' && <p className="cashier-guidance cashier-summary-filter-note">
       当前只显示{summaryFilter === 'requested' ? '待收银复核' : '待执行或待查渠道'}的订单。
       <button type="button" className="cashier-quiet-action" onClick={() => setSummaryFilter('all')}>显示全部</button>
     </p>}
@@ -923,8 +987,13 @@ export function CashierAfterSalesWorkbenchView({
           {hasOrderFilter && onClearOrderFilters && <button type="button" className="cashier-quiet-action"
             onClick={() => { setSearchDraft(''); setSummaryFilter('all'); onClearOrderFilters() }}>清除订单筛选</button>}
         </div>
-      : <div className="cashier-order-list">
-          {[...orderGroups].map(([key, orders]) => {
+      : orderedSections.map(section=>{
+        const entries=orderSections.get(section)
+        if(!entries)return null
+        const isReference=section==='其他账单'
+        const count=entries.reduce((total,[,orders])=>total+orders.length,0)
+        const list=<div className="cashier-order-list">
+          {entries.map(([key, orders]) => {
             const cards = orders.map(order => {
             const action = order.ticketDiningReview ? null : orderListAction(order,view.actions)
             const requested = order.ticketDiningReview ? [] : order.payments.flatMap(payment =>
@@ -943,20 +1012,32 @@ export function CashierAfterSalesWorkbenchView({
             const pointsPending = order.points?.state==='consumed' && order.points.restored<order.points.used
               && orderAmount>0 && goodsRefunded>=orderAmount && order.paymentStatus==='refunded'
             const pointsRefundVisible = !!order.points && (pointsPending || order.points.restored>0)
-            const showOrderAction = action && !(pointsRefundVisible && action.label==='查看退款记录'
-              && order.paymentStatus==='refunded' && order.outstandingAmountMinor===0)
+            const refundedWithoutBalance = action?.label==='查看退款记录'&&order.paymentStatus==='refunded'
+              && (order.accountingOutstandingMinor??order.outstandingAmountMinor)===0
+            const showOrderAction = action && !(refundedWithoutBalance && (pointsRefundVisible||settledHistory))
             const canOpenQuantityRefund = order.points?.state==='consumed' && view.actions.canRequestRefund
               && (order.tableSessionStatus==='open' || order.tableSessionStatus==='closing')
             const expanded = expandedOrderId === order.id
+            const latestFollowup=order.carryoverFollowups?.[0]
+            const canFollowup = canRecordCarryoverFollowup(auth.permissions) && order.carryover===true && order.tableSessionStatus==='closed'
+              && (Boolean(order.carryoverReview) || (order.accountingOutstandingMinor??order.outstandingAmountMinor)>0
+                || (order.confirmedTicketDiningMinor??0)>0)
+            const canSettleException = order.paymentStatus==='unpaid'&&order.status==='cancelled'
+              && (order.tableSessionStatus!=='closed'||order.uncollectibleReview===true)
+              && order.settlementException==null&&order.items.some(item=>item.status==='delivered')
+              && order.items.every(item=>item.status==='delivered'||item.status==='cancelled')
+              && order.payments.every(payment=>['failed','closed'].includes(payment.status)&&payment.refunds.length===0)
+              && auth.permissions.includes('order.settle_exception')
             const cancelledWithoutCollection = order.tableSessionStatus === 'closed'
               && order.status === 'cancelled' && order.paymentStatus === 'unpaid'
               && order.outstandingAmountMinor === 0 && order.payments.length === 0
               && order.closedDebtRecovery?.kind !== 'consumption' && !order.carryoverReview
-            const showDue = !hasTicketSupplement && action?.label === '收款' && order.outstandingAmountMinor > 0
+            const showDue = !hasTicketSupplement && (action?.label==='收款'||action?.label==='查看补收入口') && order.outstandingAmountMinor>0
+            const needsBalanceCheck = !showDue && !hasTicketSupplement && !order.ticketDiningReview && (order.accountingOutstandingMinor??0)>0
             const showCollected = !hasTicketSupplement && !showDue && gross > 0 && refunded === 0 && !order.carryoverReview
-            const headlineAmount = showDue ? order.outstandingAmountMinor : showCollected ? gross
+            const headlineAmount = showDue ? order.outstandingAmountMinor : needsBalanceCheck ? order.accountingOutstandingMinor! : showCollected ? gross
               : cancelledWithoutCollection || order.carryoverReview ? orderAmount : order.totalAmountMinor
-            const amountLabel = hasTicketSupplement ? '账单合计' : showDue ? '待收' : showCollected ? '已收'
+            const amountLabel = hasTicketSupplement ? '账单合计' : showDue ? '待收' : needsBalanceCheck ? '账差待核对' : showCollected ? '已收'
               : cancelledWithoutCollection || order.carryoverReview ? '原单' : '账单金额'
             return <article className={`cashier-order${pointsRefundVisible?' cashier-order-with-points-refund':''}`} key={order.id} data-cashier-order-id={order.id}>
               <button
@@ -967,14 +1048,17 @@ export function CashierAfterSalesWorkbenchView({
               >
                 <span className="cashier-order-identity">
                   <b>{order.tableCode}</b>
-                  <small title={order.publicId}>{order.carryover ? `${order.businessDate ?? '前一营业日'}遗留 · ` : ''}{shortReference(order.publicId)} · {formatTime(order.submittedAt ?? order.createdAt)}</small>
+                  <small title={order.publicId}>{order.businessDate?order.businessDate+' · ':''}{formatTime(order.submittedAt ?? order.createdAt)}</small>
+                  <small title={order.publicId}>{shortReference(order.publicId)}</small>
                 </span>
                 {order.ticketDiningReview ? <span><strong>退票菜款</strong></span> : <span className="cashier-order-amount">
                   <small>{amountLabel}</small><strong>¥{formatAmount(headlineAmount)}</strong>
-                  {showDue && gross > 0 && <small>已收 ¥{formatAmount(gross)}</small>}
+                  {(showDue||needsBalanceCheck) && gross > 0 && <small>已收 ¥{formatAmount(gross)}</small>}
                   {cancelledWithoutCollection && <small>当前可收 ¥0.00</small>}
-                  <em>{order.carryoverReview ? (order.carryoverReview.canCollect?'未支付':'挂账待核对') : cancelledWithoutCollection ? '已取消 · 未收款' : order.totalAmountMinor === 0 && order.status !== 'cancelled' ? '无需收款' : paymentStatusLabel(order.paymentStatus)}</em>
-                  {order.points&&!pointsRefundVisible&&expanded&&<small>原单积分{order.points.state==='held'?'占用':'抵扣'} {formatPoints(order.points.used)} 分</small>}
+                  <em>{order.settlementException?.reasonCode==='uncollectible' ? '无法收回 · 已结清'
+                    : order.uncollectibleReview ? '已送达 · 未收款'
+                    : order.carryoverReview ? (action?.label==='收款'?'未支付':'挂账待核对') : cancelledWithoutCollection ? '已取消 · 未收款' : order.totalAmountMinor === 0 && order.status !== 'cancelled' ? '无需收款' : paymentStatusLabel(order.paymentStatus)}</em>
+                  {order.points&&!pointsRefundVisible&&order.points.state!=='released'&&<small>积分{order.points.state==='held'?'占用':'抵扣'} {formatPoints(order.points.used)} 分</small>}
                   {expanded&&!hasTicketSupplement && (order.receivableIncreaseMinor??0)>0&&<small>原单 ¥{formatAmount(order.originalAmountMinor??order.totalAmountMinor)} · 套餐按单点价补差 ¥{formatAmount(order.receivableIncreaseMinor!)}</small>}
                   {expanded&&!hasTicketSupplement && (order.stoppedAmountMinor??0)>0&&!order.carryoverReviewDecision&&<small>原单 ¥{formatAmount(order.originalAmountMinor??order.totalAmountMinor)} · 已停止减免 ¥{formatAmount(order.stoppedAmountMinor!)}</small>}
                   {(order.couponRefundReviewCount??0)>0&&<small>权益待复核 {order.couponRefundReviewCount} 项</small>}
@@ -1022,9 +1106,24 @@ export function CashierAfterSalesWorkbenchView({
                   onClick={() => openOrderTarget(order.id, `cashier-review-${review.id}`)}>
                   {reviewable ? '去复核' : '查看详情'}</button>
               </div>}
+              {order.carryover&&((canFollowup&&!expanded)||canSettleException||order.uncollectibleReview)&&<div className="cashier-order-action cashier-debt-actions">
+                {order.uncollectibleReview&&!canSettleException&&<span>已送达款项未收，请有异常结清权限的主管核对原单。</span>}
+                {canFollowup&&!expanded&&<button type="button" className="cashier-secondary-action" disabled={busyKey!==null}
+                  onClick={()=>openOrderTarget(order.id,`cashier-debt-followup-${order.id}`)}>记录欠款跟进</button>}
+                {canSettleException&&<button type="button" className="cashier-secondary-action" disabled={busyKey!==null}
+                  onClick={()=>{
+                    setSettlementExceptionDraft({orderId:order.id,reasonCode:'uncollectible',reasonNote:'',confirmed:false})
+                    openOrderTarget(order.id,`cashier-settle-exception-${order.id}`)
+                  }}>处理无法收回</button>}
+              </div>}
+              {!expanded&&latestFollowup&&<p className="cashier-debt-last-followup">
+                最近跟进 · {latestFollowup.status==='awaiting_collection'?'记录时待收':'交财务核对'}
+                {latestFollowup.recordedBy&&` · ${latestFollowup.recordedBy}`}
+              </p>}
               {expanded && <div className="cashier-order-detail">
                 {order.carryover && <p className="cashier-guidance">{order.carryoverReview
-                  ? (order.carryoverReview.canCollect?'原挂桌账已跨营业日。可直接按原单金额发起收款，款项按当前营业日入账；不会重开桌次或重新出品。':'原挂桌账已跨营业日，请查看下方金额记录与处理说明。')
+                  ? '按原桌次核对实际消费与收款。补收到账后，款项记入实际收款营业日。'
+                  : order.uncollectibleReview ? '先核对送达记录及线下收款，确认无法收回后，由主管记录处理结果。'
                   : cancelledWithoutCollection
                   ? '这是原营业日的已取消订单，当前没有可补收余额；原单金额不代表仍需收款。若实际已消费或约定挂账，请交财务核对原单与履约记录。'
                   : order.tableSessionStatus === 'closed'
@@ -1060,9 +1159,20 @@ export function CashierAfterSalesWorkbenchView({
                   {quantityRefund?.orderId===order.id&&<ItemAfterSalesPanel itemId={quantityRefund.itemId}
                     employeeId={auth.employee.id} onClose={()=>setQuantityRefund(null)} onChanged={onReload}/>}
                 </section>
-                <section>
+                <section id={`cashier-funds-${order.id}`} tabIndex={-1}>
                   <h3>收款与退款</h3>
-                  {order.carryoverReviewDecision && <p className="cashier-guidance">挂账核对结果：{order.carryoverReviewDecision.amountMinor===0?'无欠款':`确认欠款 ¥${formatAmount(order.carryoverReviewDecision.amountMinor)}`}；依据：{order.carryoverReviewDecision.reason}。此记录不是付款凭证。</p>}
+                  {order.carryoverReviewDecision && <div className="cashier-guidance">
+                    <strong>挂账核对结果：{order.carryoverReviewDecision.amountMinor===0?'无欠款':`确认欠款 ¥${formatAmount(order.carryoverReviewDecision.amountMinor)}`}</strong>
+                    <div>{order.carryoverReviewDecision.reason}</div>
+                    <small>{order.carryoverReviewDecision.employeeName??'经办人未显示'} · {beijingDisplayTime(order.carryoverReviewDecision.createdAt)}</small>
+                  </div>}
+                  {(canFollowup||Boolean(order.carryoverFollowups?.length))&&<CarryoverFollowupPanel order={order}
+                    canRecord={canFollowup} busyKey={busyKey} onMutation={onMutation}/>}
+                  {!order.ticketDiningReview&&order.carryoverReview&&<div id={`cashier-carryover-review-${order.id}`} tabIndex={-1}>
+                    {!order.carryoverReview.canCollect||order.carryoverReview.canConfirm&&requiresCarryoverVerification(order)
+                      ? <CarryoverTabReviewPanel order={order} busyKey={busyKey} onMutation={onMutation}/>
+                      : order.carryoverReview.canConfirm && <details><summary>调整原单应收或记录无欠款（可选）</summary><CarryoverTabReviewPanel key={`${order.id}:${JSON.stringify(order.carryoverReview.basis)}`} order={order} busyKey={busyKey} onMutation={onMutation} /></details>}
+                  </div>}
                   {!order.ticketDiningReview && <ManualCollectionPanel
                     order={order}
                     actions={view.actions}
@@ -1071,12 +1181,8 @@ export function CashierAfterSalesWorkbenchView({
                     onCheckDining={onCheckDining}
                     onCreateOnlinePayment={onCreateOnlinePayment}
                   />}
-                  {!order.ticketDiningReview&&order.carryoverReview&&!order.carryoverReview.canCollect&&<CarryoverTabReviewPanel order={order} busyKey={busyKey} onMutation={onMutation}/> }
-                  {!order.ticketDiningReview&&order.carryoverReview?.canCollect&&order.carryoverReview.canConfirm && <details><summary>调整原单应收或记录无欠款（可选）</summary><CarryoverTabReviewPanel key={`${order.id}:${JSON.stringify(order.carryoverReview?.basis)}`} order={order} busyKey={busyKey} onMutation={onMutation} /></details>}
                   {order.payments.length === 0
-                    ? <p className="cashier-guidance">{order.carryoverReview
-                      ? (order.carryoverReview.canCollect?'本单没有支付记录；可直接选择收款方式。发起线上支付不代表已经到账。':'本单没有支付记录，请查看上方原单金额和处理说明。')
-                      : cancelledWithoutCollection
+                    ? order.carryoverReview?null:<p className="cashier-guidance">{cancelledWithoutCollection
                       ? '本单没有支付记录，也没有保留可补收欠款，因此不能发起支付或退款。'
                       : order.points?.state==='consumed'
                       ? '本单用积分结算。退菜请在上方原订单商品选择份数，从原售后单审核。'
@@ -1160,11 +1266,8 @@ export function CashierAfterSalesWorkbenchView({
                       </>}
                     </div>
                   )}
-                  {order.paymentStatus === 'unpaid' && order.status === 'cancelled'
-                    && order.items.some((item) => item.status === 'delivered')
-                    && order.settlementException == null
-                    && auth.permissions.includes('order.settle_exception') && (
-                    <div className="cashier-refund-form" aria-label="异常结清已送达未付款订单">
+                  {canSettleException && (
+                    <div className="cashier-refund-form" id={`cashier-settle-exception-${order.id}`} tabIndex={-1} aria-label="异常结清已送达未付款订单">
                       {settlementExceptionDraft?.orderId !== order.id ? (
                         <button type="button" className="is-secondary" onClick={() => setSettlementExceptionDraft({
                           orderId: order.id,
@@ -1207,9 +1310,11 @@ export function CashierAfterSalesWorkbenchView({
                       </>}
                     </div>
                   )}
-                  {order.settlementException != null && <p className="cashier-guidance">
-                    已异常结清 ¥{formatAmount(order.settlementException.settledAmountMinor)}；未生成付款。
-                  </p>}
+                  {order.settlementException != null && <div className="cashier-guidance">
+                    已异常结清 ¥{formatAmount(order.settlementException.settledAmountMinor)}，未登记实收。
+                    {order.settlementException.reasonNote&&<div>{order.settlementException.reasonNote}</div>}
+                    <small>{order.settlementException.employeeName?order.settlementException.employeeName+' · ':''}{beijingDisplayTime(order.settlementException.occurredAt)}</small>
+                  </div>}
                 </section>
                 {order.kdsTasks.length > 0 && <section className="cashier-kds-section" aria-label="关联出品任务">
                   <h3>关联出品</h3>
@@ -1274,9 +1379,15 @@ export function CashierAfterSalesWorkbenchView({
               <div className="cashier-order-list">{cards}</div>
             </details>
           })}
-        </div>}
+        </div>
+        return isReference ? <details key={section} className="cashier-order-section cashier-reference-orders" open={entries.some(([,orders])=>orders.some(order=>order.id===expandedOrderId))||undefined}><summary>{section} <small>{count} 单</small></summary>{list}</details>
+          : <section key={section} className="cashier-order-section" id={section===nextSection?nextSectionId:undefined} aria-label={section}>
+            {section!=='查询结果'&&<h3>{section}<small>本页 {count} 单</small></h3>}
+            {list}
+          </section>
+      })}
 
-    <div ref={activitySectionRef} className="cashier-activity-section">
+    {showActivity&&<div ref={activitySectionRef} className="cashier-activity-section">
     {view.actions.canUseActivityCashier && (activityQueueEmpty
       ? <details className="cashier-activity-empty">
           <summary>{quietQueue ? <strong>订单与活动暂无待办</strong> : <><strong>活动收银</strong><span>暂无待办</span></>}</summary>
@@ -1293,9 +1404,9 @@ export function CashierAfterSalesWorkbenchView({
       busyKey={busyKey}
       onMutation={onMutation}
     />}
-    </div>
+    </div>}
 
-    {auth.permissions.includes('business_day.close') && <details className="cashier-operational-tools" open={businessDayClosure?.businessDays.length ? true : undefined}><summary>上一营业日结账检查</summary><section className="cashier-business-day-close" aria-label="上一营业日结束处理">
+    {collectionScope==='workbench'&&auth.permissions.includes('business_day.close') && <details className="cashier-operational-tools" open={businessDayClosure?.businessDays.length ? true : undefined}><summary>上一营业日结账检查</summary><section className="cashier-business-day-close" aria-label="上一营业日结束处理">
       <div><strong>上一营业日结束处理</strong><small>只关闭已经结清、出品和服务均完成的桌台；有未完成事项会保留并说明原因。</small></div>
       {onClosePendingBusinessDays && <button type="button" disabled={busyKey !== null} onClick={() => void onClosePendingBusinessDays()}>
         {busyKey === 'business-day-close-pending' ? <LoaderCircle className="is-spinning" size={17} /> : <Check size={17} />}
@@ -1426,6 +1537,27 @@ function canQueryOriginalPayment(payment: CashierWorkbenchPayment, actions: Cash
     : payment.providerActionState !== null && payment.providerActionState !== 'failed')
 }
 
+function refundNeedingAttention(order:CashierWorkbenchOrder) {
+  const refunds=order.payments.flatMap(payment=>payment.refunds)
+  return refunds.find(refund=>refund.status==='processing'||refund.status==='approved'||refund.status==='requested'&&Boolean(refund.afterSalesCase))
+    ?? refunds.find(refund=>refund.status==='failed' && (!refund.afterSalesCase||refund.afterSalesCase.status==='approved'))
+}
+
+function requiresCarryoverVerification(order:CashierWorkbenchOrder) {
+  return order.tableSessionStatus==='closed'&&!order.carryoverReviewDecision&&order.items.length>0&&order.items.every(item=>item.status==='cancelled')
+}
+
+function hasCashierWork(order:CashierWorkbenchOrder) {
+  return Boolean(order.ticketDiningReview||order.carryoverReview||order.uncollectibleReview||order.outstandingAmountMinor>0||
+    order.overCollectedAmountMinor>0||order.couponRefundReviewCount||unresolvedOriginalPayment(order)||refundNeedingAttention(order)||
+    order.payments.some(payment=>payment.refunds.some(refund=>refund.status==='requested')))
+}
+
+function hasAnyCashierTender(actions:CashierWorkbenchView['actions']) {
+  return Boolean(actions.canRecordManualCash||actions.canRecordManualPos||actions.canRecordManualExternal||
+    actions.canInitiateOnlinePayment&&actions.onlinePaymentProvider)
+}
+
 function orderListAction(order: CashierWorkbenchOrder, actions:CashierWorkbenchView['actions']): {label:string; hint:string; targetId?:string} | null {
   const pending = unresolvedOriginalPayment(order)
   if (pending) {
@@ -1433,13 +1565,28 @@ function orderListAction(order: CashierWorkbenchOrder, actions:CashierWorkbenchV
     return {label:canQuery ? '查询原付款' : '查看原付款', hint:canQuery ? '付款结果待确认' : '付款结果待确认，需有查单权限的员工核对',
       targetId:`cashier-${canQuery ? 'query' : 'payment-record'}-${pending.id}`}
   }
+  const refund=refundNeedingAttention(order)
+  if(refund)return {
+    label:refund.afterSalesCase?'查看原售后单':refund.status==='failed'?'核对退款失败':'查看退款处理',
+    hint:refund.status==='failed'?'请先核对原退款回执。':refund.status==='approved'?'退款已复核，等待执行。':'查看原退款及处理进度。',
+    targetId:`cashier-review-${refund.id}`,
+  }
   if (hasCompletedOrderRefund(order) && (needsRefundAuthorization(order) || order.tableSessionStatus==='closed' && order.closedDebtRecovery?.status!=='available')) return {label:'查看退款记录',hint:'退款已完成，重新收款须先核对并授权。'}
-  if (order.carryoverReview) return order.carryoverReview.canCollect
-    ? {label:'收款',hint:'可按原单金额发起收款。'} : {label:'查看原单',hint:'请查看原单金额和收款权限说明。'}
+  if (order.carryoverReview) {
+    if(order.carryoverReview.canCollect&&(!order.carryoverReview.canConfirm||!requiresCarryoverVerification(order)))return {label:'收款',hint:'核对原单后按本次实际收款登记。'}
+    return {
+      label:order.carryoverReview.canConfirm?'核对挂账':'查看核对依据',
+      hint:order.carryoverReview.canConfirm?'核对实际消费和实收，确认有欠款或记无欠款。':'请财务核对原单、优惠与付款记录。',
+      targetId:`cashier-carryover-review-${order.id}`,
+    }
+  }
   if (!(order.outstandingAmountMinor > 0) || order.status==='cancelled' && !order.closedDebtRecovery) return null
-  if (order.tableSessionStatus==='closed') return {label:'查看补收入口',hint:'按原单核对补收条件。'}
-  if (!actions.canRecordManualCash && !actions.canRecordManualPos && !actions.canRecordManualExternal
-    && !(actions.canInitiateOnlinePayment && actions.onlinePaymentProvider)) return {label:'查看原单',hint:'需有收款权限的员工处理'}
+  if (order.tableSessionStatus==='closed') return {
+    label:order.closedDebtRecovery?.status==='available'&&!requiresCarryoverVerification(order)&&hasAnyCashierTender(actions)?'查看补收入口':'核对原账',
+    hint:requiresCarryoverVerification(order)?'商品已取消，先核对交付和实收。':'按原单核对补收条件。',
+    targetId:`cashier-funds-${order.id}`,
+  }
+  if (!hasAnyCashierTender(actions)) return {label:'查看原单',hint:'需有收款权限的员工处理'}
   return {label:'收款',hint:'按本单剩余应收收款。'}
 }
 

@@ -90,6 +90,7 @@ export interface OnlinePaymentQueryResult {
   // verified-observation ledger on every poll.
   verifiedObservationId: string | null
   reusedVerifiedSuccess?: boolean
+  observationIntegrationRef?: string
   /** A query does not reopen a locally closed historical attempt. */
   localPaymentStatus?: 'closed'
   businessDate?: string
@@ -506,6 +507,11 @@ export class OnlinePaymentService {
       new PaymentProviderActionRepository(transaction, this.secret)
         .resolvePaymentContextForSystem(input.paymentId, { lock: false })
     ), { readOnly: true })
+    if ((context.captureAwaitingPosting || context.hasCollectedGuestOrder) && ['created','pending'].includes(context.status)) {
+      const receipt = await this.findVerifiedSystemReceipt(input.scope, context, this.config.merchantId, context.hasCollectedGuestOrder)
+      if (receipt) return receipt
+      if (context.captureAwaitingPosting) throw new OnlinePaymentUnknownError()
+    }
     return this.closeResolvedContext(input.scope, context, input.closeBindingId)
   }
 
@@ -593,38 +599,9 @@ export class OnlinePaymentService {
     if (!['created', 'pending'].includes(context.status)) {
       throw new OnlinePaymentUnavailableError('这笔付款已有明确结果，无需重复查单')
     }
-    // A bound, verified success is durable evidence. An application failure is
-    // local recovery work; do not ask an unavailable channel to prove it again.
-    const saved = await this.transactions.run(input.scope, async (transaction) => {
-      const result = await transaction.query<{
-        id: string; provider_transaction_id: string; reported_amount_minor: string | number
-        reported_currency: string; settlement_channel: ProviderPaymentObservation['settlementChannel'] | null
-        occurred_at: string; business_date: string
-      }>(`
-        SELECT observation.id,provider_transaction_id,reported_amount_minor,reported_currency,
-          settlement_channel,occurred_at::text,
-          (((occurred_at AT TIME ZONE store.timezone)-store.business_day_cutoff)::date)::text AS business_date
-        FROM mbox.verified_provider_observations observation
-        JOIN mbox.stores store ON store.tenant_id=observation.tenant_id AND store.id=observation.store_id
-        WHERE observation.tenant_id=$1::uuid AND observation.store_id=$2::uuid AND payment_id=$3::uuid
-          AND provider='postar' AND verification_kind='active_query_binding'
-          AND integration_ref='postar-active-query' AND observed_status='payment_succeeded'
-          AND consumed_at IS NULL
-        ORDER BY recorded_at,observation.id LIMIT 1
-      `, [input.scope.tenantId,input.scope.storeId,input.paymentId])
-      return result.rows[0]
-    }, { readOnly: true })
-    if (saved !== undefined) {
-      return {
-        context, verifiedObservationId: saved.id, reusedVerifiedSuccess: true, businessDate: saved.business_date,
-        observation: {
-          paymentIntentId: context.publicId, providerTransactionId: saved.provider_transaction_id,
-          status: 'succeeded', amount: Number(saved.reported_amount_minor),
-          currency: saved.reported_currency, merchantId: this.config.merchantId,
-          occurredAt: saved.occurred_at,
-          ...(saved.settlement_channel === null ? {} : { settlementChannel: saved.settlement_channel }),
-        },
-      }
+    if (context.captureAwaitingPosting) {
+      const saved = await this.findVerifiedSystemReceipt(input.scope, context, this.config.merchantId)
+      if (saved) return saved
     }
     const observation = await queryPaymentWithUnknownBoundary(this.adapter, {
       paymentIntentId: context.publicId,
@@ -658,6 +635,60 @@ export class OnlinePaymentService {
     })
       : null
     return { context, observation, verifiedObservationId }
+  }
+
+  private async findVerifiedSystemReceipt(
+    scope: Readonly<StoreScope>, context: Readonly<ProviderPaymentContext>, merchantId: string, reuseSettledOrderClose = false,
+  ): Promise<OnlinePaymentQueryResult | undefined> {
+    // A bound, verified success is durable evidence. An application failure is
+    // local recovery work; do not ask an unavailable channel to prove it again.
+    const saved = await this.transactions.run(scope, async (transaction) => {
+      const result = await transaction.query<{
+        observed_status: 'payment_succeeded' | 'payment_closed' | 'payment_failed'
+        id: string; integration_ref: string; provider_transaction_id: string; reported_amount_minor: string | number
+        reported_currency: string; settlement_channel: ProviderPaymentObservation['settlementChannel'] | null
+        occurred_at: string; business_date: string
+      }>(`
+        SELECT observation.id,observed_status,integration_ref,provider_transaction_id,reported_amount_minor,reported_currency,
+          settlement_channel,occurred_at::text,
+          (((occurred_at AT TIME ZONE store.timezone)-store.business_day_cutoff)::date)::text AS business_date
+        FROM mbox.verified_provider_observations observation
+        JOIN mbox.stores store ON store.tenant_id=observation.tenant_id AND store.id=observation.store_id
+        WHERE observation.tenant_id=$1::uuid AND observation.store_id=$2::uuid AND payment_id=$3::uuid
+          AND provider='postar' AND verification_kind='active_query_binding'
+          AND ((observed_status='payment_succeeded' AND integration_ref IN ('postar-active-query','postar-close-payment'))
+            OR ($4 AND integration_ref='postar-close-payment' AND observed_status IN ('payment_failed','payment_closed')
+              AND EXISTS (
+                SELECT 1 FROM mbox.orders o WHERE (o.tenant_id,o.store_id,o.id)=($1,$2,$5::uuid)
+                  AND o.channel='guest_qr' AND o.settlement_mode='immediate_payment'
+                  AND o.payment_status IN ('paid','partially_paid','refunded','partially_refunded')
+              ) AND NOT EXISTS (
+                SELECT 1 FROM mbox.verified_provider_observations success
+                WHERE (success.tenant_id,success.store_id,success.payment_id)=($1,$2,$3)
+                  AND success.observed_status='payment_succeeded'
+              )))
+          AND consumed_at IS NULL
+        ORDER BY (observed_status='payment_succeeded') DESC,
+          CASE WHEN observed_status='payment_succeeded' THEN recorded_at END ASC,recorded_at DESC,observation.id LIMIT 1
+      `, [scope.tenantId,scope.storeId,context.id,reuseSettledOrderClose,context.orderId])
+      return result.rows[0]
+    }, { readOnly: true })
+    if (saved !== undefined) {
+      const status = saved.observed_status === 'payment_succeeded' ? 'succeeded'
+        : saved.observed_status === 'payment_closed' ? 'closed' : 'failed'
+      return {
+        context, verifiedObservationId: saved.id, reusedVerifiedSuccess: status === 'succeeded', businessDate: saved.business_date,
+        observationIntegrationRef: saved.integration_ref,
+        observation: {
+          paymentIntentId: context.publicId, providerTransactionId: saved.provider_transaction_id,
+          status, amount: Number(saved.reported_amount_minor),
+          currency: saved.reported_currency, merchantId,
+          occurredAt: saved.occurred_at,
+          ...(saved.settlement_channel === null ? {} : { settlementChannel: saved.settlement_channel }),
+        },
+      }
+    }
+    return undefined
   }
 
   listStalePendingPostarPaymentIds(

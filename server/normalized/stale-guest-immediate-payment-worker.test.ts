@@ -1,3 +1,4 @@
+import { GuestCheckoutOrderPreservedError } from './guest-immediate-checkout-reconciliation-repository.js'
 import { describe, expect, it, vi } from 'vitest'
 import { InventoryReturnCostProjectionBusyError } from './inventory-return-cost-projection.js'
 import {
@@ -141,7 +142,7 @@ describe('stale guest immediate payment worker', () => {
 
   it('treats a refund query outage as deferred financial follow-up, not worker failure', async () => {
     const closeSystem = vi.fn(async () => observed('table-still-operates', 'closed'))
-    const commitTerminal = vi.fn(async () => ({ replayed: false, value: {} }))
+    const commitTerminal = vi.fn(async () => ({ replayed: false, value: { status: 'closed', orderRetired: true } }))
     const worker = new StaleGuestImmediatePaymentWorker({
       onlinePayments: {
         listStaleGuestImmediateCheckoutPaymentCandidates: vi.fn(async () => [{
@@ -194,7 +195,7 @@ describe('stale guest immediate payment worker', () => {
   it.each(['query','apply','list'] as const)('surfaces general %s failure while continuing guest retirement', async (stage) => {
     const log=vi.spyOn(console,'error').mockImplementation(()=>{})
     const fail=async():Promise<never>=>{throw new Error('test failure')}
-    const commitTerminal=vi.fn(async()=>({replayed:false,value:{}}))
+    const commitTerminal=vi.fn(async()=>({replayed:false,value:{ status: 'closed', orderRetired: true }}))
     try {
       const worker=new StaleGuestImmediatePaymentWorker({onlinePayments:{
         listStalePendingPostarPaymentIds:stage==='list'?fail:async()=>['general'],
@@ -216,7 +217,7 @@ describe('stale guest immediate payment worker', () => {
       id: 'payment-terminal', createdAt: '2026-08-29T03:00:00.000Z', operationallyAbandoned: false,
     }])
     const closeSystem = vi.fn(async () => observed('terminal', 'closed'))
-    const commitTerminal = vi.fn(async () => ({ replayed: false, value: {} }))
+    const commitTerminal = vi.fn(async () => ({ replayed: false, value: { status: 'closed', orderRetired: true } }))
     const worker = new StaleGuestImmediatePaymentWorker({
       onlinePayments: { listStaleGuestImmediateCheckoutPaymentCandidates: list, closeSystem } as never,
       payments: { recordProviderQueryResult: vi.fn() } as never,
@@ -367,6 +368,29 @@ describe('stale guest immediate payment worker', () => {
     expect(abandonUnresolved).toHaveBeenCalledWith(expect.objectContaining({ paymentId: 'payment-old' }))
     expect(result.deferredPaymentIds).toEqual(['payment-fresh'])
     expect(result.unresolvedAbandonedPaymentIds).toEqual(['payment-old'])
+  })
+
+  it('keeps a competing order open and backs off an inconclusive original attempt', async () => {
+    const recordAutomaticPaymentQueryOutcome = vi.fn()
+    const worker = new StaleGuestImmediatePaymentWorker({
+      onlinePayments: {
+        listStaleGuestImmediateCheckoutPaymentCandidates: async () => [{
+          id:'old-payment', createdAt:'2026-08-29T01:00:00Z', operationallyAbandoned:false,
+        }],
+        closeSystem: async () => { throw new OnlinePaymentUnknownError() },
+        recordAutomaticPaymentQueryOutcome,
+      } as never,
+      payments: { recordProviderQueryResult:vi.fn() } as never,
+      reconciliation: {
+        commitTerminal:vi.fn(),
+        abandonUnresolved: async () => { throw new GuestCheckoutOrderPreservedError('other tender') },
+      },
+    })
+    const batch=await worker.runBatch(scope,'worker-test',businessDate, { now:()=>Date.parse('2026-08-29T06:00:00Z') })
+    expect(batch.deferredPaymentIds).toEqual(['old-payment'])
+    expect(batch.failedPaymentIds).toEqual([])
+    expect(batch.unresolvedAbandonedPaymentIds).toEqual([])
+    expect(recordAutomaticPaymentQueryOutcome).toHaveBeenCalledWith(scope,'old-payment','error',undefined,true)
   })
 
   it('backs off an abandoned unknown payment without failing readiness or repeatedly querying the channel', async () => {

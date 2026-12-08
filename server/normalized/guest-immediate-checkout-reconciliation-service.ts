@@ -12,8 +12,13 @@ import { sanitizeProviderSnapshot } from './payment-security-policy.js'
 import type { ProviderObservationAuthorityPort } from './provider-verification-observation.js'
 import {
   GuestImmediateCheckoutReconciliationRepository,
+  GuestCheckoutOrderPreservedError,
   type GuestImmediateCheckoutAbandonment,
 } from './guest-immediate-checkout-reconciliation-repository.js'
+
+interface ReconciledGuestPayment extends Payment {
+  orderRetired: boolean
+}
 
 export interface CommitStaleGuestImmediatePaymentTerminalCommand extends PaymentProviderQueryResultCommand {
   workerId: string
@@ -42,23 +47,20 @@ export class GuestImmediateCheckoutReconciliationService {
 
   commitTerminal(
     input: Readonly<CommitStaleGuestImmediatePaymentTerminalCommand>,
-  ): Promise<CommandExecution<Payment>> {
+  ): Promise<CommandExecution<ReconciledGuestPayment>> {
     if (input.provider !== 'postar' || !['closed', 'failed'].includes(input.status)) {
       throw new TypeError('guest immediate checkout reconciliation requires a terminal Postar result')
     }
     const actor = requireIntegrationActor(input.actor)
     requireWorkerId(input.workerId)
-    const providerSnapshot = sanitizeProviderSnapshot({
-      ...input.providerSnapshot,
-      guestImmediateCheckoutReconciliation: true,
-      guestCheckoutAbandoned: true,
-    })
+    const providerSnapshot = sanitizeProviderSnapshot(input.providerSnapshot)
     return this.commands.execute({
       scope: input.scope,
       operationScope: 'payment.guest-self-checkout-terminal-reconciliation',
       idempotencyKey: input.idempotencyKey,
       requestFingerprint: input.requestFingerprint,
       resultCodec: paymentCodec,
+      retryOnConflict: 2,
     }, async (transaction) => {
       await this.providerObservations.consume({
         transaction,
@@ -88,16 +90,32 @@ export class GuestImmediateCheckoutReconciliationService {
       })
       const payment = application.payment
       if (payment.orderId === null) throw new TypeError('guest payment lost its order target')
-      const orderPaymentStatus = await payments.syncOrderPaymentStatus(payment.orderId)
-      if (orderPaymentStatus !== 'unpaid') {
-        throw new Error('guest checkout acquired a non-unpaid order during terminal reconciliation')
+      if (!['closed','failed'].includes(payment.status)) {
+        // A concurrent capture or a verified positive receipt supersedes a stale negative query.
+        return { result: { ...payment, orderRetired: false }, auditEvents: [], outboxMessages: [] }
       }
-      const abandonment = await new GuestImmediateCheckoutReconciliationRepository(transaction).retire({
-        paymentId: payment.id,
-        workerRef: input.workerId,
-        providerOutcome: 'terminal',
-        reasonCode: 'stale_guest_immediate_payment',
-      })
+      await payments.syncOrderPaymentStatus(payment.orderId)
+      let abandonment: GuestImmediateCheckoutAbandonment
+      try {
+        abandonment = await new GuestImmediateCheckoutReconciliationRepository(transaction).retire({
+          paymentId: payment.id,
+          workerRef: input.workerId,
+          providerOutcome: 'terminal',
+          reasonCode: 'stale_guest_immediate_payment',
+        })
+      } catch (error) {
+        if (!(error instanceof GuestCheckoutOrderPreservedError)) throw error
+        return {
+          result: { ...payment, orderRetired: false },
+          auditEvents: [{
+            actor, action: 'payment.guest_self_checkout_attempt_reconciled', objectType: 'payment',
+            objectId: payment.id, businessDate: input.businessDate, afterData: paymentToJson(payment),
+            reason: '渠道已确认本次付款未收款，保留原订单及其他收款',
+            metadata: { workerId: input.workerId, orderId: payment.orderId },
+          }],
+          outboxMessages: [],
+        }
+      }
       return terminalOutcome(input, payment, abandonment, application.applied)
     })
   }
@@ -153,11 +171,11 @@ function terminalOutcome(
   payment: Readonly<Payment>,
   abandonment: Readonly<GuestImmediateCheckoutAbandonment>,
   appliedProviderResult: boolean,
-): CommandOutcome<Payment> {
+): CommandOutcome<ReconciledGuestPayment> {
   const paymentSnapshot = paymentToJson(payment)
   const abandonmentSnapshot = abandonmentToJson(abandonment)
   return {
-    result: payment as Payment,
+    result: { ...payment, orderRetired: true },
     auditEvents: [
       {
         actor: input.actor,
@@ -207,9 +225,9 @@ function abandonmentToJson(abandonment: Readonly<GuestImmediateCheckoutAbandonme
   }
 }
 
-const paymentCodec: JsonCodec<Payment> = {
+const paymentCodec: JsonCodec<ReconciledGuestPayment> = {
   encode: paymentToJson,
-  decode(value: unknown): Payment {
+  decode(value: unknown): ReconciledGuestPayment {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
       throw new TypeError('stored guest checkout payment result is invalid')
     }
@@ -218,7 +236,8 @@ const paymentCodec: JsonCodec<Payment> = {
       || typeof record.status !== 'string' || typeof record.provider !== 'string') {
       throw new TypeError('stored guest checkout payment result is incomplete')
     }
-    return value as Payment
+    // Before payment-only reconciliation, every successful command retired the order.
+    return { ...value as Payment, orderRetired: record.orderRetired !== false }
   },
 }
 

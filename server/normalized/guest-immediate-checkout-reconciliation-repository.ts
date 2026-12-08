@@ -1,3 +1,4 @@
+import { orderHasPendingTableCreditSql, unpostedCaptureSql } from './verified-capture-sql.js'
 import { PaymentFulfillmentRepository } from './payment-fulfillment-repository.js'
 import type { PaymentStatus } from './payment-repository.js'
 import type { ScopedTransaction } from './transaction-runner.js'
@@ -28,6 +29,9 @@ export class GuestImmediateCheckoutAbandonmentConflictError extends Error {
     this.name = 'GuestImmediateCheckoutAbandonmentConflictError'
   }
 }
+
+// This is an expected decision under the order lock, before any retirement writes.
+export class GuestCheckoutOrderPreservedError extends GuestImmediateCheckoutAbandonmentConflictError {}
 
 interface PaymentRow extends Record<string, unknown> {
   payment_id: string
@@ -247,13 +251,22 @@ export class GuestImmediateCheckoutReconciliationRepository {
 
   private async assertNoCompetingFinancialWork(payment: Readonly<PaymentRow>): Promise<void> {
     const competing = await this.transaction.query<{ id: string }>(`
-      SELECT id FROM mbox.payments
-      WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND order_id=$3::uuid AND id<>$4::uuid
-        AND status IN ('created','pending','succeeded','partially_refunded','refunded')
-      FOR UPDATE
+      SELECT payment.id FROM mbox.order_payment_facts payment
+      WHERE payment.tenant_id=$1::uuid AND payment.store_id=$2::uuid AND payment.order_id=$3::uuid
+        AND payment.id<>$4::uuid
+        AND (payment.status IN ('created','pending','succeeded','partially_refunded','refunded') OR ${unpostedCaptureSql})
+      UNION ALL
+      SELECT orders.id FROM mbox.orders orders
+      WHERE orders.tenant_id=$1::uuid AND orders.store_id=$2::uuid AND orders.id=$3::uuid
+        AND ${orderHasPendingTableCreditSql}
+      UNION ALL
+      SELECT observation.payment_id FROM mbox.verified_provider_observations observation
+      WHERE observation.tenant_id=$1::uuid AND observation.store_id=$2::uuid AND observation.payment_id=$4::uuid
+        AND observation.observed_status='payment_succeeded'
+      LIMIT 1
     `, [this.transaction.scope.tenantId,this.transaction.scope.storeId,payment.order_id,payment.payment_id])
     if (competing.rowCount !== 0) {
-      throw new GuestImmediateCheckoutAbandonmentConflictError('guest checkout has another active or collected payment')
+      throw new GuestCheckoutOrderPreservedError('guest checkout has a competing payment or a verified receipt')
     }
     const delivered = await this.transaction.query<{ id: string }>(`
       SELECT id FROM mbox.order_items
@@ -261,7 +274,7 @@ export class GuestImmediateCheckoutReconciliationRepository {
       FOR UPDATE
     `, [this.transaction.scope.tenantId,this.transaction.scope.storeId,payment.order_id])
     if (delivered.rowCount !== 0) {
-      throw new GuestImmediateCheckoutAbandonmentConflictError('guest checkout contains delivered items')
+      throw new GuestCheckoutOrderPreservedError('guest checkout contains delivered items')
     }
   }
 
@@ -308,10 +321,12 @@ function assertEligible(row: Readonly<PaymentRow>, outcome: 'terminal' | 'unreso
     : ['unpaid','pending'].includes(row.order_payment_status)
   if (row.payment_provider !== 'postar' || row.payment_method !== 'jsapi'
     || !providerStatusValid
-    || row.order_channel !== 'guest_qr' || row.settlement_mode !== 'immediate_payment'
-    || row.order_status === 'cancelled' || !orderPaymentStatusValid
-    || !['awaiting_payment','released'].includes(row.fulfillment_state)) {
+    || row.order_channel !== 'guest_qr' || row.settlement_mode !== 'immediate_payment') {
     throw new GuestImmediateCheckoutAbandonmentConflictError('payment is not an eligible guest immediate checkout')
+  }
+  if (row.order_status !== 'submitted' || !orderPaymentStatusValid
+    || !['awaiting_payment','released'].includes(row.fulfillment_state)) {
+    throw new GuestCheckoutOrderPreservedError('order no longer qualifies for guest checkout retirement')
   }
 }
 

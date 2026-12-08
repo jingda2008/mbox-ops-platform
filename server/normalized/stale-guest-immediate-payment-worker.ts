@@ -10,11 +10,13 @@ import {
   type PendingOnlinePaymentReconciliationContext,
 } from './pending-online-payment-reconciliation.js'
 import {
+  OnlinePaymentAlreadyResolvedError,
   OnlinePaymentUnavailableError,
   OnlinePaymentUnknownError,
   OnlineRefundStatusUnknownError,
   type OnlinePaymentService,
 } from './online-payment-service.js'
+import { GuestCheckoutOrderPreservedError } from './guest-immediate-checkout-reconciliation-repository.js'
 import { GuestImmediateCheckoutReconciliationService } from './guest-immediate-checkout-reconciliation-service.js'
 import type {
   ScopedPostgresTransactionRunner,
@@ -254,6 +256,7 @@ export class StaleGuestImmediatePaymentWorker {
         queriedPaymentIds.push(candidate.id)
         const observation = closed.observation
         if (observation.status === 'closed' || observation.status === 'failed') {
+          let terminalStatus: string = observation.status
           if (candidate.operationallyAbandoned) {
             // The order was already cancelled. Apply the verified financial
             // terminal fact only; never attempt to re-open or re-retire it.
@@ -264,7 +267,7 @@ export class StaleGuestImmediatePaymentWorker {
             if (closed.verifiedObservationId === null) {
               throw new OnlinePaymentUnknownError()
             }
-            await this.deps.reconciliation.commitTerminal({
+            const { value: payment } = await this.deps.reconciliation.commitTerminal({
               scope,
               actor: { type: 'integration', ref: 'postar-close-payment' },
               businessDate: resolvedBusinessDate,
@@ -290,9 +293,16 @@ export class StaleGuestImmediatePaymentWorker {
               },
               occurredAt: observation.occurredAt,
             })
-            terminalAbandonedPaymentIds.push(candidate.id)
+            if (payment.status === 'created' || payment.status === 'pending') {
+              deferredPaymentIds.push(candidate.id)
+              await this.recordAutomaticOutcome(scope,candidate.id,'error','succeeded')
+              continue
+            }
+            terminalStatus = payment.status
+            if (payment.orderRetired) terminalAbandonedPaymentIds.push(candidate.id)
+            if (payment.status === 'succeeded') paidPaymentIds.push(candidate.id)
           }
-          await this.recordAutomaticOutcome(scope,candidate.id,'terminal',observation.status,true)
+          await this.recordAutomaticOutcome(scope,candidate.id,'terminal',terminalStatus,true)
           continue
         }
         await applyProviderQueryObservation(
@@ -319,8 +329,9 @@ export class StaleGuestImmediatePaymentWorker {
               })
               unresolvedAbandonedPaymentIds.push(candidate.id)
               operationallyReleased = true
-            } catch {
-              failedPaymentIds.push(candidate.id)
+            } catch (error) {
+              if (error instanceof GuestCheckoutOrderPreservedError) operationallyReleased = true
+              else failedPaymentIds.push(candidate.id)
             }
           }
           deferredPaymentIds.push(candidate.id)
@@ -329,6 +340,10 @@ export class StaleGuestImmediatePaymentWorker {
           )
         }
       } catch (error) {
+        if (error instanceof OnlinePaymentAlreadyResolvedError) {
+          await this.recordAutomaticOutcome(scope,candidate.id,'terminal',error.paymentStatus)
+          continue
+        }
         if (!candidate.operationallyAbandoned
           && isProviderOutcomeUnknown(error)
           && candidateAgeSeconds(candidate.createdAt, now()) >= unresolvedAbandonAgeSeconds) {
@@ -346,8 +361,14 @@ export class StaleGuestImmediatePaymentWorker {
             })
             unresolvedAbandonedPaymentIds.push(candidate.id)
             await this.recordAutomaticOutcome(scope,candidate.id,'error',undefined,true)
-          } catch {
-            failedPaymentIds.push(candidate.id)
+          } catch (abandonError) {
+            if (abandonError instanceof GuestCheckoutOrderPreservedError) {
+              deferredPaymentIds.push(candidate.id)
+              await this.recordAutomaticOutcome(scope,candidate.id,'error',undefined,true)
+            } else {
+              failedPaymentIds.push(candidate.id)
+              await this.recordAutomaticOutcome(scope,candidate.id,'error',undefined,false)
+            }
           }
         } else if (isProviderOutcomeUnknown(error)) {
           deferredPaymentIds.push(candidate.id)

@@ -242,7 +242,7 @@ describe('PaymentRepository', () => {
     })
 
     expect(application).toMatchObject({ applied: true, payment: { status: 'succeeded' } })
-    expect(transaction.calls[4]?.sql).toContain("status IN ('created', 'pending', 'closed')")
+    expect(transaction.calls[4]?.sql).toContain("status IN ('created', 'pending', 'closed', 'failed')")
     expect(JSON.parse(String(transaction.calls[4]?.values[4]))).toMatchObject({
       lateSuccessAfterClose: true,
     })

@@ -144,3 +144,16 @@ the application:
 ```bash
 systemctl disable --now mbox-sls-collector.timer
 ```
+
+### 更新已有的门店健康巡检
+
+已安装的 `mbox-health-watchdog.timer` 调用 `/opt/mbox/bin/health-watchdog.sh`。巡检脚本独立于应用镜像。运维发布时，从同一候选提交取 `deploy/aliyun/health-watchdog.sh`，在应用主机运行以下命令。定时器在下次巡检时读取新脚本。
+
+```bash
+bash -n deploy/aliyun/health-watchdog.sh &&
+  cp -p /opt/mbox/bin/health-watchdog.sh /opt/mbox/bin/health-watchdog.previous &&
+  install -m 0755 deploy/aliyun/health-watchdog.sh /opt/mbox/bin/health-watchdog.next &&
+  mv -f /opt/mbox/bin/health-watchdog.next /opt/mbox/bin/health-watchdog.sh
+```
+
+核对定时器日志中的就绪告警和重启原因。单项对账故障应保留告警；进程持续失活才触发应用恢复。代理路径异常且进程可访问时，检查入口路由、证书和上游连接。回退时把备份原子移回原路径。

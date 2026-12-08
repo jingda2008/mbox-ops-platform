@@ -276,6 +276,20 @@ export class PaymentRepository {
     return Boolean(result.rowCount)
   }
 
+  // Only permit a failed guest attempt to recover when its earlier terminal result
+  // was itself a verified financial observation. Ordinary failed initiations stay final.
+  private async isVerifiedGuestFailure(payment: PaymentRow): Promise<boolean> {
+    if (payment.provider !== 'postar' || payment.method !== 'jsapi' || !payment.order_id) return false
+    const evidence = await this.transaction.query(`
+      SELECT 1 FROM mbox.verified_provider_observations
+      WHERE tenant_id=$1 AND store_id=$2 AND payment_id=$3 AND provider='postar'
+        AND verification_kind='active_query_binding' AND integration_ref='postar-close-payment'
+        AND observed_status='payment_failed' AND consumed_operation='payment.provider-query'
+        AND consumed_at IS NOT NULL LIMIT 1
+    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, payment.id])
+    return Boolean(evidence.rowCount)
+  }
+
   private async assertNoUnpostedOrderCapture(orderIds: readonly string[]): Promise<void> {
     const result = await this.transaction.query<{order_id:string}>(`SELECT payment.order_id
       FROM mbox.order_payment_facts payment
@@ -1179,7 +1193,7 @@ export class PaymentRepository {
     if (CAPTURED_PAYMENT_STATUSES.includes(payment.status)) {
       return { payment: await this.enrichSettlementChannel(payment, input.settlementChannel), applied: false }
     }
-    if (payment.status === 'failed') {
+    if (payment.status === 'failed' && !(await this.isVerifiedGuestFailure(payment))) {
       throw new PaymentTransitionError(payment.id, payment.status)
     }
 
@@ -1198,7 +1212,7 @@ export class PaymentRepository {
         -- exceptional late capture, but it is still a real financial fact.
         -- Never throw it away: record it, reconcile it, and let the normal
         -- refund/over-collection workflow handle any replacement collection.
-        AND status IN ('created', 'pending', 'closed')
+        AND status IN ('created', 'pending', 'closed', 'failed')
       RETURNING ${paymentColumns()}
     `, [
       this.transaction.scope.tenantId,
@@ -1268,7 +1282,7 @@ export class PaymentRepository {
           ? 'closed'
           : 'pending'
     if (stored.status === 'failed' || stored.status === 'closed') {
-      if (stored.status === 'closed' && nextStatus === 'succeeded') {
+      if (nextStatus === 'succeeded' && (stored.status === 'closed' || await this.isVerifiedGuestFailure(stored))) {
         // A bound provider result wins over a previously accepted close. This
         // is rare, but rejecting it would lose a confirmed collection and can
         // leave a re-opened registration/order with an invisible overpayment.
@@ -1298,7 +1312,7 @@ export class PaymentRepository {
           settlement_channel = COALESCE(settlement_channel, $8),
           updated_at = clock_timestamp()
       WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND id = $3::uuid
-        AND status IN ('created', 'pending', 'closed')
+        AND status IN ('created', 'pending', 'closed', 'failed')
       RETURNING ${paymentColumns()}
     `, [
       this.transaction.scope.tenantId,

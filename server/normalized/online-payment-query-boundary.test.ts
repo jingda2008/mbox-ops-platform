@@ -64,7 +64,7 @@ describe('OnlinePaymentService payment query uncertainty boundary', () => {
     const queryPayment = vi.fn().mockRejectedValue(new Error('channel offline'))
     const recordPayment = vi.fn()
     const service = new OnlinePaymentService(
-      runner({id:'saved-observation',provider_transaction_id:'POSTAR-SAVED',reported_amount_minor:'13600',
+      runner({id:'saved-observation',observed_status:'payment_succeeded',integration_ref:'postar-active-query',provider_transaction_id:'POSTAR-SAVED',reported_amount_minor:'13600',
         reported_currency:'CNY',settlement_channel:'wechat',occurred_at:'2026-09-06T15:41:00.000Z'}),
       'test-secret-at-least-thirty-two-bytes', config,
       {createPayment:vi.fn(),closePayment:vi.fn(),requestRefund:vi.fn(),queryRefund:vi.fn(),queryPayment},
@@ -180,7 +180,7 @@ function runner(saved?: Record<string, unknown>) {
       const sql = text.replace(/\s+/g, ' ').trim()
       if(sql.includes('JOIN mbox.order_carryover_debts'))return {rows:[],rowCount:0}
       if (sql.startsWith('SELECT payment.id')) {
-        return { rows: [paymentContext as Row], rowCount: 1 }
+        return { rows: [{ ...paymentContext, capture_awaiting_posting: saved?.observed_status === 'payment_succeeded' } as unknown as Row], rowCount: 1 }
       }
       if (sql.startsWith('SELECT item.product_id') || sql.startsWith('SELECT p.id AS product_id') || sql.startsWith('SELECT r.payment_due_at::text') || sql.startsWith('UPDATE mbox.payment_provider_actions SET expires_at')) return {rows:[],rowCount:0}
       if (sql.includes('FROM mbox.idempotency_records')) return { rows: [], rowCount: 0 }

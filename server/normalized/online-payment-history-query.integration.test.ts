@@ -301,6 +301,14 @@ const meta=(f:Fx,employeeId=f.cashier)=>({scope:f.scope,actor:{type:'employee' a
     }
     expect(calls).toHaveLength(3)
   })
+  it('reuses an unapplied verified capture before the system tries to close an old payment',async()=>{
+    const f=await fresh(),calls:unknown[]=[]
+    const first=await onlineFor(f,'success',calls).querySystem({scope:f.scope,paymentId:f.pending!.id,queryBindingId:randomUUID()})
+    const recovered=await onlineFor(f,'offline',calls).closeSystem({scope:f.scope,paymentId:f.pending!.id,closeBindingId:randomUUID()})
+    expect(recovered).toMatchObject({reusedVerifiedSuccess:true,verifiedObservationId:first.verifiedObservationId,
+      observationIntegrationRef:'postar-active-query',observation:{status:'succeeded'}})
+    expect(calls).toHaveLength(1)
+  })
   it('recovers an already verified unconsumed late success without contacting an unavailable provider',async()=>{
     const f=await fresh(),calls:unknown[]=[],key=randomUUID();await closeLocal(f,'local-close-before-proof')
     const online=onlineFor(f,'success',calls),before=await snapshot(f)

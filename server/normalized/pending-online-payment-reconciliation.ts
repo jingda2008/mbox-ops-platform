@@ -133,7 +133,7 @@ export async function applyProviderQueryObservation(
 ): Promise<void> {
   if (queried.verifiedObservationId === null) return
   const observed = queried.observation
-  const actor: AuditActor = { type: 'integration', ref: integrationRef }
+  const actor: AuditActor = { type: 'integration', ref: queried.observationIntegrationRef ?? integrationRef }
   const providerSnapshot = sanitizeProviderSnapshot({
     providerStatus: observed.status,
     providerReportedAmountMinor: observed.providerReportedAmount ?? observed.amount,

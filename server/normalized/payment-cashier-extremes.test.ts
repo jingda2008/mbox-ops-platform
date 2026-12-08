@@ -5,6 +5,7 @@ import { RefundFulfillmentRepository } from './refund-fulfillment-repository.js'
 import { readTables } from './operations-query-service.js'
 import { listTableOrderDetailsForSession } from './commerce-kds-api.js'
 import { OnlinePaymentService } from './online-payment-service.js'
+import { GuestImmediateCheckoutReconciliationService } from './guest-immediate-checkout-reconciliation-service.js'
 import { StaleGuestImmediatePaymentWorker } from './stale-guest-immediate-payment-worker.js'
 import {PaymentProviderActionRepository} from './payment-provider-action-repository.js'
 import { applyProviderQueryObservation, reconcileStalePendingOnlinePayment } from './pending-online-payment-reconciliation.js'
@@ -94,6 +95,105 @@ integration('normalized cashier payment and refund extreme scenarios', () => {
   const scope = { tenantId, storeId }
   const run = <T,>(work: (tx: import('./transaction-runner.js').ScopedTransaction) => Promise<T>) => new ScopedPostgresTransactionRunner(asPool(pool)).run(scope, work)
   const tableState = async (sessionId: string) => (await run(tx => readTables(tx, cashierId, true))).find(table => table.activeSession?.id === sessionId)?.activeSession
+
+  it.each([
+    { collected: 0, status: 'closed' }, { collected: 600, status: 'closed' },
+    { collected: 1200, status: 'closed' }, { collected: 1200, status: 'failed' },
+  ] as const)('settles the old $status JSAPI attempt when another tender collected $collected', async ({ collected, status }) => {
+    const order = await createOrder(pool, [1200])
+    if (collected > 0) {
+      await service.recordManual({
+        ...metadata(randomUUID(), actor(cashierId)), orderId: order.orderId, orderIds: [order.orderId],
+        publicId: randomUUID(), provider: 'cash', method: 'cash', amountMinor: collected,
+        expectedOutstandingMinor: 1200, evidence: { collectedByEmployeeId: cashierId, receiptReference: randomUUID() },
+      })
+    }
+    const full = collected === 1200
+    await pool.query(`UPDATE mbox.orders SET channel='guest_qr',settlement_mode='immediate_payment',
+      fulfillment_state=CASE WHEN $2 THEN 'active' ELSE 'awaiting_payment' END,
+      fulfillment_activated_at=CASE WHEN $2 THEN now() END,
+      fulfillment_expires_at=CASE WHEN NOT $2 THEN now()+interval '10 minutes' END WHERE id=$1`, [order.orderId,full])
+    if (!full) await pool.query("UPDATE mbox.order_items SET status='submitted' WHERE order_id=$1", [order.orderId])
+    const id=randomUUID(), publicId=randomUUID(), providerId=randomUUID()
+    await pool.query(`INSERT INTO mbox.payments
+      (id,tenant_id,store_id,order_id,public_id,provider,method,amount_minor,currency,status,created_at)
+      VALUES ($1,$2,$3,$4,$5,'postar','jsapi',1200,'CNY','pending',now()-interval '5 minutes')`,
+      [id,tenantId,storeId,order.orderId,publicId])
+    await pool.query(`INSERT INTO mbox.payment_reconciliation_states(payment_id,tenant_id,store_id,next_query_at)
+      VALUES($1,$2,$3,now()) ON CONFLICT DO NOTHING`,[id,tenantId,storeId])
+    const runner=new ScopedPostgresTransactionRunner(asPool(pool))
+    const reconciliation=new GuestImmediateCheckoutReconciliationService(
+      new NormalizedCommandExecutor(runner),new NormalizedProviderObservationAuthority())
+    const observedAt=new Date().toISOString()
+    let externalQueries=0
+    if (full) {
+      await providerObservationRecorder.recordPayment({scope,provider:'postar',verificationKind:'active_query_binding',
+        providerEventId:randomUUID(),integrationRef:'postar-close-payment',paymentPublicId:publicId,
+        providerTransactionId:providerId,reportedAmountMinor:1200,reportedCurrency:'CNY',status,
+        settlementChannel:'wechat',occurredAt:observedAt,evidence:{}})
+    }
+    const online = new OnlinePaymentService(runner,'worker-test-secret-at-least-thirty-two-bytes',{
+      provider:'postar',environment:'test',agencyId:'TESTAGENCY',merchantId:'TESTMERCHANT',publicKey:'TESTPUBLICKEY',
+      callbackUrl:'https://example.test/callback',timeoutMs:1000,wechat:null,
+    },{
+      createPayment:async()=>{throw Error('unexpected create')},closePayment:async()=>{throw Error('unexpected close')},
+      queryRefund:async()=>{throw Error('unexpected refund query')},requestRefund:async()=>{throw Error('unexpected refund')},
+      queryPayment:async()=>{
+        externalQueries++
+        if (full) throw Error('offline provider must not block a saved terminal observation')
+        return {paymentIntentId:publicId,providerTransactionId:providerId,status,amount:1200,
+        currency:'CNY',merchantId:'TESTMERCHANT',occurredAt:observedAt,settlementChannel:'wechat'}
+      },
+    })
+    let observation: string | undefined
+    const worker = new StaleGuestImmediatePaymentWorker({
+      onlinePayments: {
+        listStaleGuestImmediateCheckoutPaymentCandidates:async (...args)=>(await online.listStaleGuestImmediateCheckoutPaymentCandidates(...args)).filter(row=>row.id===id),
+        closeSystem:input=>online.closeSystem(input),
+        recordAutomaticPaymentQueryOutcome:(...args)=>online.recordAutomaticPaymentQueryOutcome(...args),
+      },
+      payments:service,
+      reconciliation:{
+        commitTerminal:async command=>{
+          observation=command.verifiedObservationId
+          const results=await Promise.all([reconciliation.commitTerminal(command),reconciliation.commitTerminal(command)])
+          expect(results.map(r=>r.replayed).sort()).toEqual([false,true])
+          return results[0]!
+        },
+        abandonUnresolved:input=>reconciliation.abandonUnresolved(input),
+      },
+    })
+    const batch=await worker.runBatch(scope,'guest-test',businessDate)
+    expect(externalQueries).toBe(full?0:1)
+    expect(batch.queriedPaymentIds).toEqual([id])
+    expect(batch.failedPaymentIds).toEqual([])
+    expect(batch.terminalAbandonedPaymentIds).toEqual(collected?[]:[id])
+    expect((await worker.runBatch(scope,'guest-test',businessDate)).claimed).toBe(0)
+    const state=async()=> (await pool.query(`
+      SELECT o.status,o.payment_status,o.fulfillment_state,i.status AS item_status,p.status AS attempt,
+        coalesce((p.provider_snapshot->>'guestCheckoutAbandoned')::boolean,false) AS abandoned,
+        r.phase, v.consumed_at IS NOT NULL AS consumed,
+        (SELECT count(*)::int FROM mbox.guest_immediate_checkout_abandonment_events WHERE payment_id=p.id) AS retirements,
+        (SELECT count(*)::int FROM mbox.kds_tasks WHERE order_item_id=i.id) AS tasks,
+        (SELECT count(*)::int FROM mbox.reconciliation_entries WHERE payment_id=p.id AND entry_type='payment') AS receipts
+      FROM mbox.orders o JOIN mbox.order_items i ON i.order_id=o.id JOIN mbox.payments p ON p.order_id=o.id
+      JOIN mbox.payment_reconciliation_states r ON r.payment_id=p.id
+      JOIN mbox.verified_provider_observations v ON v.id=$2 WHERE p.id=$1`,[id, observation])).rows[0]
+    const after=await state()
+    expect(after).toMatchObject({status:collected?'submitted':'cancelled', payment_status:full?'paid':collected?'partially_paid':'unpaid',
+      fulfillment_state:full?'active':collected?'awaiting_payment':'cancelled', item_status:full?'delivered':collected?'submitted':'cancelled',
+      attempt:status,abandoned:!collected,phase:'stopped',consumed:true,retirements:collected?0:1,tasks:0,receipts:0})
+    const actual=await pool.query("SELECT coalesce(sum(amount_minor),0)::int AS net FROM mbox.order_payment_facts WHERE order_id=$1 AND status='succeeded'",[order.orderId])
+    expect(actual.rows[0].net).toBe(collected)
+    if (full || collected === 0) {
+      await succeedPaymentCallback(service,{publicId,amountMinor:1200},providerId)
+      await succeedPaymentCallback(service,{publicId,amountMinor:1200},providerId)
+      expect(await state()).toMatchObject({attempt:'succeeded',status:full?'submitted':'cancelled',fulfillment_state:full?'active':'cancelled',
+        item_status:full?'delivered':'cancelled',tasks:0,retirements:full?0:1,receipts:1})
+      const followups=await pool.query('SELECT count(*)::int AS n FROM mbox.guest_immediate_checkout_late_capture_refund_followups WHERE payment_id=$1',[id])
+      expect(followups.rows[0].n).toBe(full?0:1)
+    }
+  })
 
   it.each(['failed','closed','succeeded'] as const)('applies %s through the production-length worker identity and real command transaction',async status=>{
     const fixture=await createOrder(pool,[1200]),payment=await initiateOnlinePayment(service,fixture.orderId)
@@ -1087,8 +1187,8 @@ async function authorizeRecollection(service: PaymentCommandService, orderId: st
 async function succeedPaymentCallback(
   service: PaymentCommandService,
   payment: { publicId: string; amountMinor: number },
+  transaction = randomReference('postar-payment'),
 ) {
-  const transaction = randomReference('postar-payment')
   const integrationRef = 'postar-test'
   const occurredAt = '2026-08-12T12:00:00.000Z'
   const providerSnapshot = { signatureVerified: true, tradeState: 'SUCCESS' }

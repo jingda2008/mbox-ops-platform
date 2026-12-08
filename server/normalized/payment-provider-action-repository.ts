@@ -192,7 +192,7 @@ export class PaymentProviderActionRepository {
   async resolvePaymentContextForSystem(
     paymentId: string,
     options: Readonly<{ lock?: boolean }> = {},
-  ): Promise<ProviderPaymentContext> {
+  ): Promise<ProviderPaymentContext & { hasCollectedGuestOrder?: boolean }> {
     const lockClause = options.lock === false ? '' : 'FOR SHARE OF payment'
     const result = await this.transaction.query<ContextRow>(`
       SELECT payment.id, payment.payable_kind, payment.order_id,
@@ -203,7 +203,10 @@ export class PaymentProviderActionRepository {
         payment.method, payment.amount_minor,
         payment.currency, payment.status, payment.created_at::text,
         COALESCE(activity_registration.customer_id,payment.prepaid_customer_id) AS customer_id,
-        COALESCE(ordering.table_session_id,payment_batch.table_session_id,payment.prepaid_table_session_id) AS table_session_id, venue_table.code AS table_code
+        COALESCE(ordering.table_session_id,payment_batch.table_session_id,payment.prepaid_table_session_id) AS table_session_id, venue_table.code AS table_code,
+        ${unpostedCaptureSql} AS capture_awaiting_posting,
+        (ordering.channel='guest_qr' AND ordering.settlement_mode='immediate_payment'
+          AND ordering.payment_status IN ('paid','partially_paid','refunded','partially_refunded')) AS has_collected_guest_order
       FROM mbox.payments payment
       LEFT JOIN mbox.orders ordering
         ON ordering.tenant_id = payment.tenant_id
@@ -230,7 +233,7 @@ export class PaymentProviderActionRepository {
     `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, paymentId])
     const row = result.rows[0]
     if (row === undefined) throw new Error('支付记录不存在')
-    return mapContext(row)
+    return { ...mapContext(row), ...(row.has_collected_guest_order === true ? { hasCollectedGuestOrder: true } : {}) }
   }
 
   async listStalePendingPostarPaymentIds(

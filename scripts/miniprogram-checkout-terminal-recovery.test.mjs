@@ -157,3 +157,14 @@ test('a late cashier handoff acknowledgement keeps a newer paid result and canno
   assert.equal(state.storage.has(PENDING_PAYMENT_KEY),false)
   assert.equal(state.counts().nativeCalls,0)
 })
+
+test('WeChat readback shows a partial goods refund on a settled order and respects a later recollection', async () => {
+  const order = { publicId: 'original-order', status: 'submitted', paymentStatus: 'paid',
+    payableAmountMinor: 0, totalAmountMinor: 45000, refundedAmountMinor: 26400 }
+  for (const [netCollectedMinor, title] of [[18600, '本单已部分退款'], [45000, '付款成功']]) {
+    const state = harness('miniprogram', async () => [])
+    await state.refresh([{ ...order, netCollectedMinor }])
+    assert.equal(state.page.data.paymentResult.title, title)
+    assert.equal(state.counts().nativeCalls, 0)
+  }
+})

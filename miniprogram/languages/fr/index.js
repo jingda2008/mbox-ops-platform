@@ -1,5 +1,6 @@
 module.exports = {
   labels: {
+    "退款后实付": "Payé après remboursement",
     "请店员收款": "Demander à régler avec le personnel",
     "查看收款协助": "Voir la demande d’assistance",
     "查看未付款原单": "Voir la commande à régler",

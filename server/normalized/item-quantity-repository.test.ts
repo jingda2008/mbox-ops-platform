@@ -43,7 +43,7 @@ import {ItemQuantityRefundRepository} from './item-quantity-refund-repository.js
 import {RefundRepository} from './refund-repository.js'
 import {ItemQuantityFulfillmentRepository} from './item-quantity-fulfillment-repository.js'
 import {randomUUID} from 'node:crypto'
-import {loadGuestTableOrders} from './guest-table-orders-query.js'
+import {loadGuestCustomerOrderHistory,loadGuestTableOrders} from './guest-table-orders-query.js'
 import {afterAll,beforeAll,describe,expect,it} from 'vitest'
 import {Pool} from 'pg'
 import {runNormalizedMigrations} from '../migrate-normalized.js'
@@ -1538,6 +1538,36 @@ integration('quantity after-sales PostgreSQL candidate',()=>{
       originalProviderTransactionId:original.provider_transaction_id,reportedAmountMinor:original.amount,reportedCurrency:'CNY',succeeded,occurredAt})
     return verifiedObservationId
   }
+  it('closes a fully returned guest order when its adjusted receivable becomes zero and keeps partial refund amounts visible',async()=>{
+    await grantActor(employeeId,['refund.request'])
+    await grantActor(reviewerId,['refund.approve','refund.execute'],100000)
+    const guestId=randomUUID()
+    await pool.query('INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($1,$2,$3,$4)',[guestId,tenantId,storeId,`refund-guest-${guestId}`])
+    const row=await item()
+    await pool.query("UPDATE mbox.orders SET created_by_employee_id=NULL,created_by_customer_id=$2,channel='guest_qr' WHERE id=$1",[row.orderId,guestId])
+    await stock(row,'direct_sale')
+    await payment(row.orderId)
+    const afterSales=new ItemAfterSalesCommandService(new NormalizedCommandExecutor(runner),new ItemAfterSalesOperatingEffects())
+    const original=`quantity-${row.orderId}`
+    for(const quantity of [2,3]){
+      const requested=await afterSales.request({scope,employeeId,businessDate,orderItemId:row.itemId,quantity,reason:'退回未制作商品',idempotencyKey:randomUUID()})
+      const decision=await afterSales.decide({scope,employeeId:reviewerId,businessDate,caseId:requested.value.caseId,decision:'approved',reason:'退回原款',idempotencyKey:randomUUID()})
+      const refundId=decision.value.refunds[0]!.id
+      const commands=financialService()
+      await commands.beginRefundExecution({...financialMetadata(),refundId})
+      const result={...financialMetadata(),refundId,succeeded:true,receiptReference:''}
+      await commands.recordManualRefundResult(result)
+      await commands.recordManualRefundResult(result)
+      const full=quantity===3
+      const expected={status:full?'cancelled':'submitted',paymentStatus:full?'refunded':'paid',refundedAmountMinor:full?4000:1600,netCollectedMinor:full?0:2400,payableAmountMinor:0}
+      const history=await runner.run(scope,tx=>loadGuestCustomerOrderHistory(tx,guestId))
+      const table=await runner.run(scope,tx=>loadGuestTableOrders(tx,sessionId,guestId,original))
+      expect(history.find(order=>order.publicId===original)).toMatchObject(expected)
+      expect(table.find(order=>order.publicId===original)).toMatchObject(expected)
+    }
+    expect((await pool.query("SELECT count(*)::int n FROM mbox.order_cancellation_events WHERE order_id=$1",[row.orderId])).rows[0].n).toBe(1)
+  })
+
   it('retries only confirmed failed funding after another channel succeeded, with one original approval and one stock return',async()=>{
     await grantActor(employeeId,['refund.request']);await grantActor(reviewerId,['refund.approve','refund.execute'],100000)
     const row=await item(),stockId=await stock(row,'direct_sale'),cash=await payment(row.orderId,'cash',2000),online=await payment(row.orderId,'postar',2000)

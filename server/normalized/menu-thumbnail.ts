@@ -7,14 +7,16 @@ const MAX_INPUT = 4 * 1024 * 1024
 const MAX_CACHE = 16 * 1024 * 1024
 
 // Per-process bounded work and cache. Staff libraries may wait in a small
-// bounded queue after their read transaction has ended; public menus keep the
-// immediate fallback. Neither path queues or locks a sales transaction.
-export function createMenuThumbnailer(options: { maxQueued?: number; preserveJpeg?: boolean } = {}) {
+// bounded queue after their read transaction has ended. Public reads also cap
+// time spent waiting for a conversion slot.
+export function createMenuThumbnailer(options: { maxQueued?: number; maxQueueWaitMs?: number; preserveJpeg?: boolean } = {}) {
   const maxQueued=options.maxQueued??0
   if(!Number.isSafeInteger(maxQueued)||maxQueued<0||maxQueued>32)throw new RangeError('thumbnail queue limit must be 0..32')
   const cache = new Map<string, Image>()
   const pending = new Map<string, Promise<Image>>()
   const waiting:Array<()=>void>=[]
+  const maxWait = options.maxQueueWaitMs
+  if (maxWait !== undefined && (!Number.isSafeInteger(maxWait) || maxWait < 1)) throw new RangeError('invalid thumbnail queue timeout')
   let active = 0
   let cacheBytes = 0
   return async (original: Image): Promise<Image> => {
@@ -25,8 +27,17 @@ export function createMenuThumbnailer(options: { maxQueued?: number; preserveJpe
     const inProgress = pending.get(key)
     if (inProgress) return inProgress
     if (active >= 2 && waiting.length >= maxQueued) return original
-    const slot=active<2?(active++,Promise.resolve()):new Promise<void>(resolve=>waiting.push(resolve))
-    const work = slot.then(async () => {
+    const slot = active < 2 ? (active++, Promise.resolve(true)) : new Promise<boolean>(resolve => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const start = () => { clearTimeout(timer); resolve(true) }
+      waiting.push(start)
+      if (maxWait !== undefined) timer = setTimeout(() => {
+        waiting.splice(waiting.indexOf(start), 1)
+        resolve(false)
+      }, maxWait)
+    })
+    const work = slot.then(async acquired => {
+      if (!acquired) { pending.delete(key); return original }
       try {
         // Missing native support disables only thumbnails, never application startup.
         const { default: sharp } = await import('sharp')

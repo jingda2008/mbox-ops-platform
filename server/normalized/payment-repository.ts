@@ -1391,7 +1391,18 @@ export class PaymentRepository {
     const grossPaid = toSafeMinor(settlement.gross_paid_minor, 'gross paid')
     const refunded = toSafeMinor(settlement.refunded_minor, 'refunded')
     const netPaid = grossPaid - refunded
-    const paymentStatus = netPaid >= total
+    // A full goods return can reduce both net receipts and the current receivable to zero.
+    // Funds-only corrections retain the settled order. Closed tables retain their original operating history.
+    const fullReturnAtZero = total === 0 && Number(order.total_amount_minor) > 0 && refunded > 0 && netPaid === 0 && (await this.transaction.query(`
+      SELECT 1 FROM mbox.table_sessions session
+      WHERE (session.tenant_id,session.store_id,session.id)=($1,$2,$3) AND session.status<>'closed'
+        AND EXISTS (SELECT 1 FROM mbox.order_refund_facts fact JOIN mbox.refunds refund
+          ON (refund.tenant_id,refund.store_id,refund.id)=(fact.tenant_id,fact.store_id,fact.id)
+          WHERE (fact.tenant_id,fact.store_id,fact.order_id)=($1,$2,$4)
+            AND fact.status='succeeded' AND (refund.purpose IS NULL OR refund.purpose='return_goods')
+          HAVING sum(fact.amount_minor)>=$5::bigint)
+    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, order.table_session_id, order.id, order.total_amount_minor])).rowCount === 1
+    const paymentStatus = netPaid >= total && !fullReturnAtZero
         ? 'paid'
         : refunded > 0 && netPaid <= 0
           ? 'refunded'

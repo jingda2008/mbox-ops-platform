@@ -18,6 +18,8 @@ export interface GuestTableOrderItemView {
 }
 
 export interface GuestTableOrderView {
+  refundedAmountMinor?: number
+  netCollectedMinor?: number
   points?:CheckoutPointsView
   receivableReductionMinor?:number
   receivableIncreaseMinor?:number
@@ -49,6 +51,8 @@ export interface GuestTableOrderView {
 }
 
 interface GuestTableOrderRow extends Record<string, unknown> {
+  refunded_amount_minor?: string | number
+  gross_paid_minor?: string | number
   receivable_reduction_minor?:string|number
   has_unresolved_unpaid_stop?:boolean
   quantity_facts?:GuestQuantityFacts|null
@@ -135,24 +139,25 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
         ordering.subtotal_amount_minor, ordering.discount_amount_minor,
         ordering.total_amount_minor-(${orderReceivableSql('ordering')}) AS receivable_reduction_minor,
         ${unresolvedUnpaidStop('ordering')} AS has_unresolved_unpaid_stop,
-        (SELECT max(payment.succeeded_at) FROM mbox.order_payment_facts payment
-         WHERE payment.tenant_id=ordering.tenant_id AND payment.store_id=ordering.store_id
-           AND payment.order_id=ordering.id AND payment.status IN ('succeeded','partially_refunded','refunded')) AS paid_at,
+        receipt.paid_at, receipt.gross_paid_minor,
         COALESCE(pricing_authorization.kind, 'none') AS pricing_kind,
         mbox.order_collection_due_amount_for_mode(ordering.tenant_id,ordering.store_id,ordering.id,true) AS payable_amount_minor,
-        COALESCE((
-          SELECT SUM(refund.amount_minor)
-          FROM mbox.refunds refund
-          JOIN mbox.order_payment_facts paid
-            ON paid.tenant_id = refund.tenant_id
-           AND paid.store_id = refund.store_id
-           AND paid.id = refund.payment_id AND (refund.order_id IS NULL OR refund.order_id=paid.order_id)
-          WHERE paid.tenant_id = ordering.tenant_id
-            AND paid.store_id = ordering.store_id
-            AND paid.order_id = ordering.id
-            AND refund.status = 'succeeded'
-        ), 0) AS refunded_amount_minor
+        refunds.refunded_amount_minor, refunds.goods_returned_minor
       FROM selected_orders AS ordering
+      CROSS JOIN LATERAL (
+        SELECT COALESCE(sum(fact.amount_minor),0) AS refunded_amount_minor,
+          COALESCE(sum(fact.amount_minor) FILTER (WHERE refund.purpose IS NULL OR refund.purpose='return_goods'),0) AS goods_returned_minor
+        FROM mbox.order_refund_facts fact JOIN mbox.refunds refund
+          ON (refund.tenant_id,refund.store_id,refund.id)=(fact.tenant_id,fact.store_id,fact.id)
+        WHERE (fact.tenant_id,fact.store_id,fact.order_id)=(ordering.tenant_id,ordering.store_id,ordering.id)
+          AND fact.status='succeeded'
+      ) refunds
+      CROSS JOIN LATERAL (
+        SELECT max(payment.succeeded_at) AS paid_at, COALESCE(sum(payment.amount_minor),0) AS gross_paid_minor
+        FROM mbox.order_payment_facts payment
+        WHERE (payment.tenant_id,payment.store_id,payment.order_id)=(ordering.tenant_id,ordering.store_id,ordering.id)
+          AND payment.status IN ('succeeded','partially_refunded','refunded')
+      ) receipt
       LEFT JOIN mbox.pricing_authorizations AS pricing_authorization
         ON pricing_authorization.tenant_id = ordering.tenant_id
        AND pricing_authorization.store_id = ordering.store_id
@@ -202,7 +207,10 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
       ordering.created_at::text AS order_created_at,
       ordering.collection_help,ordering.fulfillment_activated_at::text, ordering.paid_at::text,ordering.total_amount_minor::text,
       ordering.subtotal_amount_minor::text,ordering.discount_amount_minor::text,
-      ordering.payment_status, ordering.payment_access,ordering.receivable_reduction_minor::text,ordering.has_unresolved_unpaid_stop,
+      CASE WHEN ordering.payment_status='paid' AND ordering.total_amount_minor>0 AND ordering.goods_returned_minor>=ordering.total_amount_minor
+        AND ordering.gross_paid_minor=ordering.refunded_amount_minor
+        THEN 'refunded' ELSE ordering.payment_status END AS payment_status,
+      ordering.gross_paid_minor::text, ordering.refunded_amount_minor::text, ordering.payment_access,ordering.receivable_reduction_minor::text,ordering.has_unresolved_unpaid_stop,
       ordering.payable_amount_minor::text, ordering.currency, ordering.pricing_kind,
       item.product_id, COALESCE(NULLIF(item.product_snapshot ->> 'name', ''), product.name) AS product_name,
       item.id AS item_id, item.quantity, item.status AS item_status, item.note AS item_note,
@@ -255,6 +263,10 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
         discountAmountMinor: safeMinor(row.discount_amount_minor),
         ...(row.receivable_reduction_minor===undefined?{}:{receivableReductionMinor:Math.max(0,Number(row.receivable_reduction_minor)),...(Number(row.receivable_reduction_minor)<0?{receivableIncreaseMinor:safeMinor(-Number(row.receivable_reduction_minor))}:{})}),
         ...(row.has_unresolved_unpaid_stop===undefined?{}:{settlementReviewRequired:row.has_unresolved_unpaid_stop}),
+        ...(Number(row.refunded_amount_minor) > 0 ? {
+          refundedAmountMinor: safeMinor(row.refunded_amount_minor!),
+          netCollectedMinor: safeMinor(row.gross_paid_minor!) - safeMinor(row.refunded_amount_minor!),
+        } : {}),
         paymentStatus: row.payment_status,
         paymentAccess: row.payment_access,
         payableAmountMinor: row.payment_access==='status_review'||row.payment_access==='not_required'||row.order_status==='cancelled'?0:safeMinor(row.payable_amount_minor),

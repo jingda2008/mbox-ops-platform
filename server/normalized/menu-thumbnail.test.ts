@@ -38,6 +38,19 @@ describe('bounded public menu thumbnails', () => {
   const corrupt=image(Buffer.from('invalid image'));expect(await make(corrupt)).toBe(corrupt);expect(await make(corrupt)).toBe(corrupt)
   const large=image(Buffer.alloc(4*1024*1024+1));expect(await make(large)).toBe(large)
  })
+ it('releases a timed-out public thumbnail from the wait list and still converts it on the next read',async()=>{
+  const [a,b,c]=await Promise.all([910,920,930].map(source))
+  const render=createMenuThumbnailer({maxQueued:4,maxQueueWaitMs:150})
+  vi.useFakeTimers()
+  try {
+   const first=render(a),second=render(b),waiting=render(c),duplicate=render(c)
+   vi.advanceTimersByTime(150)
+   expect(await waiting).toBe(c)
+   expect(await duplicate).toBe(c)
+   await Promise.all([first,second])
+   expect((await render(c)).bytes.length).toBeLessThan(c.bytes.length)
+  } finally { vi.useRealTimers() }
+ })
  it('does not queue excess conversion work ahead of other requests',async()=>{
   const make=createMenuThumbnailer();const a=await source(950),b=await source(951),c=await source(952)
   const first=make(a),second=make(b);expect(await make(c)).toBe(c);await Promise.all([first,second]);expect((await make(c)).bytes.length).toBeLessThan(c.bytes.length)

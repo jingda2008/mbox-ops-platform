@@ -29,7 +29,7 @@ export interface MediaAssetApiOptions {
 }
 
 export const mediaAssetApiPlugin: FastifyPluginAsync<MediaAssetApiOptions> = async (app, options) => {
-  const thumbnail = createMenuThumbnailer()
+  const thumbnail = createMenuThumbnailer({maxQueued:4,maxQueueWaitMs:150})
   const staffThumbnail = createMenuThumbnailer({maxQueued:24,preserveJpeg:true})
   const timing=new WeakMap<FastifyRequest,{started:number;ready:number;phases:Record<string,number>;thumbnail:boolean}>()
   app.addHook('onResponse',async request=>{

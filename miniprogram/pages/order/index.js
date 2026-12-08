@@ -50,7 +50,9 @@ function orderPaymentResult(order) {
   const normal = { mark: '·', kind: 'pending', canRetry: false }
   if (order.status === 'cancelled') return { ...normal, title: '原订单已取消', copy: '可在订单记录中查看详情。' }
   if (order.paymentAccess === 'status_review' || order.settlementReviewRequired) return { ...normal, title: '款项待核对', copy: '原订单已保留，请等门店确认后再付款。', keepPending: true }
-  if (order.paymentStatus === 'refunded' || order.paymentStatus === 'partially_refunded') {
+  const partialReturn = order.paymentStatus === 'paid' && order.refundedAmountMinor > 0
+    && order.netCollectedMinor > 0 && order.netCollectedMinor < order.totalAmountMinor
+  if (order.paymentStatus === 'refunded' || order.paymentStatus === 'partially_refunded' || partialReturn) {
     return { ...normal, title: order.paymentStatus === 'refunded' ? '本单已退款' : '本单已部分退款', copy: '退款金额和进度可在原账单查看。' }
   }
   if (order.paymentStatus === 'partially_paid') return { ...normal, title: '本单已部分收款', copy: '请在原账单核对剩余应收。', keepPending: true }
@@ -62,6 +64,16 @@ function orderPaymentResult(order) {
   return { kind: 'success', mark: '✓', title: '付款成功', canRetry: false,
     contactOrderId: order.isMine === true ? order.publicId : '',
     copy: order.productionReleasedAt ? '门店已收款，订单已放行出品。' : '门店已确认收款。' }
+}
+
+// Only replay an idempotent cart read while the same foreground table still owns it.
+async function readSharedCartWithRetry(canRetry) {
+  try { return await getSharedCart() } catch (error) {
+    if (error?.code !== 'NETWORK_ERROR' || !canRetry()) throw error
+    await new Promise(resolve => setTimeout(resolve, 350))
+    if (!canRetry()) throw error
+    return getSharedCart()
+  }
 }
 
 const PENDING_PAYMENT_KEY = 'mbox.pending.guest.payment.v1'
@@ -1351,7 +1363,7 @@ Page({
         if (!request || this.isCurrentTableRequest(request)) this.recordOrderTiming('menu', this.orderLoadStartedAt, false)
         throw error
       }),
-      this.timeOrderRead('cart_read', request, getSharedCart),
+      this.timeOrderRead('cart_read', request, () => readSharedCartWithRetry(() => this.isCurrentTableRequest(request))),
     ])
     if (request && !this.isCurrentTableRequest(request)) return false
     // The menu is already visible. Keep image fallbacks and any category selected while the cart was loading.
@@ -2201,7 +2213,8 @@ Page({
       || this.data.connectionState !== 'active' || this.data.checkoutLocked) return false
     const recovery = this.cartRecovery
     try {
-      const sharedCart = await getSharedCart()
+      const sharedCart = await readSharedCartWithRetry(() => this.isCurrentTableRequest(expected)
+        && !this.data.checkoutLocked && !this.data.cartSyncing && !this.sharedCartPollFailures)
       if (!this.isCurrentTableRequest(expected) || this.data.checkoutLocked) return false
       if (this.updateCart(sharedCartView(sharedCart, this.data.products), sharedCart) === false) return false
       // Only a read started after the conflict can restore checkout readiness.

@@ -538,3 +538,67 @@ test('WeChat ignores late table menu pages after an expired cart switches to pub
     assert.equal(h.page.data.products[0].amountMinor, 800)
   } finally { h.dispose() }
 })
+
+test('WeChat recovers a disconnected cart read once without submitting or replaying cart writes', async () => {
+  let reads = 0
+  const h = createOrderPage({ overrides: { getSharedCart: async () => {
+    if (++reads === 1) throw Object.assign(new Error('disconnected'), {code:'NETWORK_ERROR'})
+    return h.state.cart
+  } } })
+  try {
+    await h.page.preparePage()
+    assert.equal(reads, 2)
+    assert.equal(h.page.data.orderReady, true)
+    assert.equal(h.state.calls.includes('submit'), false)
+    assert.equal(h.state.calls.includes('add'), false)
+  } finally { h.dispose() }
+})
+
+test('WeChat abandons a cart retry when the table view is invalidated', async () => {
+  let reads = 0
+  const failed = deferred()
+  const h = createOrderPage({ overrides: { getSharedCart: async () => {
+    reads++; failed.resolve(); throw Object.assign(new Error('disconnected'), {code:'NETWORK_ERROR'})
+  } } })
+  try {
+    const ready = h.page.preparePage()
+    await failed.promise
+    await sleep(0)
+    h.page.invalidateTableRequests()
+    await ready
+    assert.equal(reads, 1)
+    assert.equal(h.page.data.orderReady, false)
+  } finally { h.dispose() }
+})
+
+test('WeChat refreshes a foreground cart after one temporary disconnection', async () => {
+  let reads = 0
+  const h = createOrderPage({ overrides: { getSharedCart: async () => {
+    reads += 1
+    if (reads === 2) throw Object.assign(new Error('disconnected'), { code: 'NETWORK_ERROR' })
+    return h.state.cart
+  } } })
+  try {
+    await h.page.preparePage()
+    assert.equal(await h.page.refreshSharedCart(true), true)
+    assert.equal(reads, 3)
+    assert.equal(h.page.data.orderReady, true)
+    assert.ok(!h.state.calls.includes('add') && !h.state.calls.includes('submit'))
+  } finally { h.dispose() }
+})
+
+for (const [code, expectedReads] of [['NETWORK_ERROR', 2], ['GUEST_SESSION_INVALID', 1]]) {
+  test('WeChat bounds cart reads on ' + code, async () => {
+    let reads = 0
+    const h = createOrderPage({ overrides: { getSharedCart: async () => {
+      reads += 1
+      throw Object.assign(new Error(code), { code })
+    } } })
+    try {
+      await h.page.preparePage()
+      assert.equal(reads, expectedReads)
+      assert.equal(h.page.data.orderReady, false)
+      assert.ok(!h.state.calls.includes('add') && !h.state.calls.includes('submit'))
+    } finally { h.dispose() }
+  })
+}

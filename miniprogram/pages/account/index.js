@@ -39,6 +39,14 @@ const PAYMENT_STATUS = {
   refunded: '已退款',
 }
 
+function paymentLabel(order) {
+  if (order.paymentStatus === 'paid' && order.refundedAmountMinor > 0 && order.netCollectedMinor > 0
+    && order.netCollectedMinor < order.totalAmountMinor) return PAYMENT_STATUS.partially_refunded
+  if (order.receivableReductionMinor > 0 && order.paymentAccess === 'not_required' && order.paymentStatus === 'unpaid') return '无需再付款'
+  if (order.totalAmountMinor === 0 && order.status !== 'cancelled') return order.pricingKind === 'gift' ? '赠送，无需支付' : '无需支付'
+  return PAYMENT_STATUS[order.paymentStatus] || '付款状态待确认'
+}
+
 Page({
   data: {
     historyMode: false, readFailed: false, expandedHistoryId: '',
@@ -198,13 +206,13 @@ Page({
         productSummary: (order.items || []).slice(0, 2).map(item => item.name + ' ×' + item.quantity).join(' · ')
           + ((order.items || []).length > 2 ? ' …' : ''),
         roundText: this.historyMode ? (order.tableCode ? order.tableCode + '桌' : '原桌号未留存') : `第 ${order.round} 轮`,
-        statusText: ORDER_STATUS[order.status] || '状态待确认',
-        paymentText: order.receivableReductionMinor > 0 && order.paymentAccess === 'not_required' && order.paymentStatus === 'unpaid'
-          ? '无需再付款' : order.totalAmountMinor === 0 && order.status !== 'cancelled'
-          ? (order.pricingKind === 'gift' ? '赠送，无需支付' : '无需支付')
-          : PAYMENT_STATUS[order.paymentStatus] || '付款状态待确认',
+        statusText: order.paymentStatus === 'refunded' && order.status === 'submitted' && order.items?.length && order.items.every(item => item.status === 'cancelled')
+          ? ORDER_STATUS.cancelled : ORDER_STATUS[order.status] || '状态待确认',
+        paymentText: paymentLabel(order),
         createdAtText: dateTime(order.createdAt),
         paidAtText: order.paidAt ? dateTime(order.paidAt) : '',
+        refundText: order.refundedAmountMinor > 0 ? money(order.refundedAmountMinor) : '',
+        netText: Number.isSafeInteger(order.netCollectedMinor) ? money(order.netCollectedMinor) : '',
         totalText: Number.isSafeInteger(order.totalAmountMinor) ? money(order.totalAmountMinor) : '金额待同步',
         pointsReceipt: order.points && {
           original: Number.isSafeInteger(order.subtotalAmountMinor) ? money(order.subtotalAmountMinor) : '',
@@ -229,7 +237,10 @@ Page({
         // A historical unpaid row is never an invitation to resurrect its old
         // payment; the customer can return to the cart and create a new one.
         canPay: !this.historyMode&&order.status!=='cancelled'&&order.paymentAccess==='available'&&Number(order.payableAmountMinor)>0,
-        paymentHint: order.settlementReviewRequired === true ? '商品停止金额待员工核对，暂不发起本单付款' : this.historyMode ? '保留原桌订单；未送达商品仍按原订单地点协调送达' : this.paymentHint(order.paymentAccess, Number(order.payableAmountMinor || 0)),
+        paymentHint: order.settlementReviewRequired === true ? '商品停止金额待员工核对，暂不发起本单付款' : this.historyMode
+          ? (order.status !== 'cancelled' && order.status !== 'completed' && order.items?.some(item => !['cancelled','delivered'].includes(item.status))
+            ? '保留原桌订单；未送达商品仍按原订单地点协调送达' : '')
+          : this.paymentHint(order.paymentAccess, Number(order.payableAmountMinor || 0)),
         sourceText: typeof order.sourceText === 'string' && order.sourceText.trim()
           ? order.sourceText.trim() : '点单来源待确认',
         items: (order.items || []).map((item, index) => ({

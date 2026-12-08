@@ -856,7 +856,8 @@ for(const platform of ['miniprogram','alipay-miniprogram']){
     page.onLoad({ mode: 'history' }); await page.loadData()
     assert.equal(page.data.orders[0].totalText, '¥20')
     assert.equal(page.data.orders[0].canPay, false)
-    assert.match(page.data.orders[0].paymentHint, /保留原桌订单/)
+    if (platform === 'miniprogram') assert.equal(page.data.orders[0].paymentHint, '')
+    else assert.match(page.data.orders[0].paymentHint, /保留原桌订单/)
     assert.equal(page.data.orders[0].roundText, '原桌号未留存')
     if (platform==='alipay-miniprogram') assert.equal(page.queuePendingGuestPaymentAbandonment(), null)
     page.onHide()
@@ -1267,4 +1268,17 @@ test('a verified transfer blocks old-cart writes and a late response cannot bloc
   const fresh=write()
   transport.calls[2].success({statusCode:200,data:{ok:true}})
   await fresh
+})
+
+test('WeChat history keeps delivery instructions for goods still being prepared', async () => {
+  const order = { publicId: 'historic', status: 'fulfilling', paymentStatus: 'paid',
+    totalAmountMinor: 45000, refundedAmountMinor: 26400, netCollectedMinor: 18600,
+    items: [{ name: '饮品', status: 'preparing', quantity: 1 }] }
+  const state = { session: {}, storage: new Map(), orderReads: [], historyReads: [{ promise: Promise.resolve([order]) }] }
+  const page = await loadAccountPage(state)
+  page.onLoad({ mode: 'history' })
+  await page.loadData()
+  assert.match(page.data.orders[0].paymentHint, /协调送达/)
+  assert.equal(page.data.orders[0].paymentText, '部分退款')
+  page.onHide()
 })

@@ -157,6 +157,8 @@ interface CatalogMenuRow extends Record<string, unknown> {
   category_code: string
   category_name: string | null
   category_parent_code: string | null
+  category_button_labels?: Record<string,string>
+  parent_button_labels?: Record<string,string>
   category_parent_name: string | null
   category_sort_order: number | null
   top_category_sort_order: number | null
@@ -1345,6 +1347,7 @@ export async function searchGuestCatalog(
         menu_category.display_name AS category_name,
         menu_category.parent_code AS category_parent_code,
         parent_menu_category.display_name AS category_parent_name,
+        menu_category.button_labels AS category_button_labels, parent_menu_category.button_labels AS parent_button_labels,
         menu_category.sort_order AS category_sort_order,
         COALESCE(parent_menu_category.sort_order,menu_category.sort_order) AS top_category_sort_order,
         CASE WHEN product.recommendation_enabled
@@ -1774,7 +1777,7 @@ export async function searchGuestCatalog(
       )` : 'menu_page AS (SELECT * FROM checked_menu)'}
     SELECT ${ranked ? 'product.display_tier, product.display_position, product.catalog_count, product.catalog_revision,' : ''}
       product.id, product.code, product.name, product.category_code,
-      product.category_name, product.category_parent_code, product.category_parent_name, product.category_sort_order, product.top_category_sort_order,
+      product.category_name, product.category_parent_code, product.category_parent_name, product.category_button_labels, product.parent_button_labels, product.category_sort_order, product.top_category_sort_order,
       product.fulfillment_station, product.product_kind,
       product.bundle_configuration_ready,
       COALESCE(component_list.items, '[]'::jsonb) AS bundle_components,
@@ -1900,6 +1903,8 @@ export function publicCatalogProduct(row: CatalogMenuRow) {
     // legacy snapshot is only a compatibility fallback; never show a raw
     // operational category code such as "cocktail" to a customer.
     categoryName,
+    ...(row.category_button_labels && Object.keys(row.category_button_labels).length ? {categoryButtonLabels:row.category_button_labels} : {}),
+    ...(row.parent_button_labels && Object.keys(row.parent_button_labels).length ? {categoryParentButtonLabels:row.parent_button_labels} : {}),
     // A current product import can briefly contain an unknown operational
     // code.  Keep it in one safe "其他" top-level bucket until staff maps it;
     // never turn the code itself into a customer-facing label.

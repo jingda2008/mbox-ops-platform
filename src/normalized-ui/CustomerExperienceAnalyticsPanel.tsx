@@ -1,3 +1,4 @@
+import { WechatOrderExperiencePanel } from './WechatOrderExperiencePanel'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { NormalizedApiClient, StaffAuthView } from '../normalized-api'
 import './customer-experience-analytics-panel.css'
@@ -143,6 +144,7 @@ export function CustomerExperienceAnalyticsPanel({ api, auth }: {
         <button type="button" onClick={() => void load()} disabled={busy}>{busy ? '读取中' : '刷新'}</button>
       </div>
     </header>
+    <WechatOrderExperiencePanel api={api}/>
     <form className="ce-analytics__filters" onSubmit={(event) => {
       event.preventDefault(); setAppliedFilters({ ...draftFilters })
     }}>

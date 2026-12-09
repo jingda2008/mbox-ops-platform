@@ -77,7 +77,7 @@
       <view id="browse-menu-anchor"></view>
 <view class="menu-tools menu-tools--browse">
       <view class="category-grid">
-        <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedCategory === item.code}}" bindtap="selectCategory"><view wx:if="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
+        <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedCategory === item.code}}" bindtap="selectCategory"><text wx:if="{{item.buttonLabels && item.buttonLabels[uiLanguage || 'zh']}}">{{item.buttonLabels[uiLanguage || 'zh']}}</text><view wx:elif="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
       </view>
       <view class="menu-filter-line">
         <text wx:if="{{menuLoadingMore}}" class="menu-result-count" role="status">正在加载更多菜品</text>
@@ -91,7 +91,7 @@
     </view>
     <view wx:if="{{subcategories.length}}" class="category-options" aria-label="细分类">
       <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedSubcategory === item.code}}" hover-class="subcategory-option--pressed" bindtap="selectSubcategory">
-        <text class="subcategory-option__label">{{item.name}}</text>
+        <text class="subcategory-option__label"><block wx:if="{{item.buttonLabels && item.buttonLabels[uiLanguage || 'zh']}}">{{item.buttonLabels[uiLanguage || 'zh']}}</block><block wx:else>{{item.name}}</block></text>
       </button>
     </view>
       <view wx:if="{{selectedCategory === ticketCategoryCode && ticketReadError}}" class="ticket-menu-status">
@@ -168,7 +168,7 @@
     <view id="connected-menu-anchor"></view>
 <view class="menu-tools">
       <view class="category-grid">
-        <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedCategory === item.code}}" bindtap="selectCategory"><view wx:if="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
+        <button wx:for="{{categories}}" wx:key="code" class="category-chip {{selectedCategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedCategory === item.code}}" bindtap="selectCategory"><text wx:if="{{item.buttonLabels && item.buttonLabels[uiLanguage || 'zh']}}">{{item.buttonLabels[uiLanguage || 'zh']}}</text><view wx:elif="{{item.monthLabel}}"><text class="category-word">{{item.monthLabel}}</text><text class="category-word">{{item.monthSubject}}</text></view><block wx:else>{{item.name}}</block></button>
       </view>
       <view class="menu-filter-line">
         <text wx:if="{{menuLoadingMore}}" class="menu-result-count" role="status">正在加载更多菜品</text>
@@ -183,7 +183,7 @@
     </view>
     <view wx:if="{{subcategories.length}}" class="category-options" aria-label="细分类">
       <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedSubcategory === item.code}}" hover-class="subcategory-option--pressed" bindtap="selectSubcategory">
-        <text class="subcategory-option__label">{{item.name}}</text>
+        <text class="subcategory-option__label"><block wx:if="{{item.buttonLabels && item.buttonLabels[uiLanguage || 'zh']}}">{{item.buttonLabels[uiLanguage || 'zh']}}</block><block wx:else>{{item.name}}</block></text>
       </button>
     </view>
 

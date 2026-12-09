@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
@@ -164,6 +165,7 @@ function object(value, label) {
 function objectOrEmpty(value) { return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {} }
 
 async function main() {
+  execFileSync('python3',[fileURLToPath(new URL('./sync-miniprogram-language-views.py',import.meta.url)),'--check'],{stdio:'inherit'})
   const runtimePath = process.env.MBOX_MINIPROGRAM_RUNTIME_CONFIG?.trim()
   const outputRoot = process.env.MBOX_MINIPROGRAM_CANDIDATE_OUTPUT?.trim()
   if (!runtimePath || !outputRoot) throw new Error('缺少MBOX_MINIPROGRAM_RUNTIME_CONFIG或MBOX_MINIPROGRAM_CANDIDATE_OUTPUT')

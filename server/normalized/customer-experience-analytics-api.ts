@@ -33,6 +33,23 @@ const RECOMMENDATION_OUTCOMES = [
 export const customerExperienceAnalyticsApiPlugin: FastifyPluginAsync<
   CustomerExperienceAnalyticsApiOptions
 > = async (app, options) => {
+  app.get('/staff/customer-experience/analytics/wechat-order', async (request, reply) => handle(reply, async () => {
+    const context = await options.resolveStaffContext(request)
+    const environment = (request.query as {environment?:string}).environment || 'release'
+    if (!['release','trial','develop'].includes(environment)) return reply.code(400).send({error:{code:'INVALID_ENVIRONMENT'}})
+    const rows = await options.transactions.run(context.scope, async tx => {
+      const access = options.createStaffAccessRepository?.(tx) ?? new StaffAccessRepository(tx)
+      await access.assertPermission(context.employeeId,'recommendation.analytics.view')
+      await access.assertPermission(context.employeeId,'product.observation.analytics.view')
+      return (await tx.query(`SELECT b.version,e.network,e.stage,count(*)::int AS samples,
+        (count(*) FILTER (WHERE NOT e.ok))::int AS failures,
+        percentile_disc(.95) WITHIN GROUP (ORDER BY e.ms) FILTER (WHERE e.ok) AS p95
+        FROM mbox.wechat_order_samples b CROSS JOIN LATERAL jsonb_to_recordset(b.samples) e(stage text,network text,ms int,ok boolean)
+        WHERE b.tenant_id=$1 AND b.store_id=$2 AND b.environment=$3 AND b.received_at>=now()-interval '7 days'
+        GROUP BY b.version,e.network,e.stage ORDER BY max(b.received_at) DESC,b.version,e.network,e.stage`,[context.scope.tenantId,context.scope.storeId,environment])).rows
+    },{readOnly:true})
+    return reply.send({data:rows})
+  }))
   app.get('/staff/customer-experience/analytics', async (request, reply) => handle(reply, async () => {
     const context = await options.resolveStaffContext(request)
     const filter = analyticsFilter(request.query)

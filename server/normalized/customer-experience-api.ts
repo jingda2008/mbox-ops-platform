@@ -1,3 +1,4 @@
+import { saveWechatOrderBatch } from './wechat-order-samples.js'
 import { displayLanguages, pageNames, readPageDisplay } from '../../src/shared/wechat-page-display.js'
 import {loyaltyRuleDisplay} from './loyalty-rule-display.js'
 import { GuestTableTransferredError } from './guest-session-repository.js'
@@ -192,6 +193,10 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
     return reply.send({ data: result.value, meta: { replayed: result.replayed } })
   }))
 
+  app.post('/public/mini/order-samples', {bodyLimit:8192}, async (request, reply) => handle(reply, async () => {
+    const context = await options.resolvePublicContext(request)
+    return saveWechatOrderBatch(request, reply, context.scope, options.transactions)
+  }))
   app.get('/public/mini/page-display', async (request, reply) => handle(reply, async () => {
     const scope=options.publishedContentScope ?? (await options.resolvePublicContext(request)).scope
     const result=await options.transactions.run(scope, tx=>tx.query<{page:string; settings:JsonObject; revision:string; has_stories:boolean}>(`

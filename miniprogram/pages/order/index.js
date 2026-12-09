@@ -541,12 +541,14 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
   const previousTicketCode = readError || selectedTopCategory === ticketState.ticketCategoryCode ? ticketState.ticketCategoryCode : ''
   const roots = new Map()
   const childrenByRoot = new Map()
+  const rootsWithDirectItems = new Set()
   const timedRoots = new Set()
   const timedChildren = new Set()
   const categoryOrder = (left, right, timed) => Number(timed.has(right.code)) - Number(timed.has(left.code))
     || left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'zh-CN')
   ;(products || []).concat(tickets.filter(ticket => ticket.categoryCode)).forEach((item) => {
     const category = menuCategoryIdentity(item)
+    if (!category.childCode) rootsWithDirectItems.add(category.topCode)
     if (connected && item.saleRank === 0) {
       timedRoots.add(category.topCode)
       timedChildren.add(category.childCode)
@@ -554,13 +556,13 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
     const existingRoot = roots.get(category.topCode)
     if (!existingRoot || category.topSortOrder < existingRoot.sortOrder) {
       const monthly = /^(\d{1,2}月限定)(.{1,4})$/.exec(category.topName)
-      roots.set(category.topCode, { code: category.topCode, name: category.topName, monthLabel: monthly ? monthly[1] : '', monthSubject: monthly ? monthly[2] : '', sortOrder: category.topSortOrder })
+      roots.set(category.topCode, { code: category.topCode, name: category.topName, buttonLabels: (category.childCode ? item.categoryParentButtonLabels : item.categoryButtonLabels) || {}, monthLabel: monthly ? monthly[1] : '', monthSubject: monthly ? monthly[2] : '', sortOrder: category.topSortOrder })
     }
     if (category.childCode) {
       const children = childrenByRoot.get(category.topCode) || new Map()
       const existingChild = children.get(category.childCode)
       if (!existingChild || category.childSortOrder < existingChild.sortOrder) {
-        children.set(category.childCode, { code: category.childCode, name: category.childName, sortOrder: category.childSortOrder })
+        children.set(category.childCode, { code: category.childCode, name: category.childName, buttonLabels: item.categoryButtonLabels || {}, sortOrder: category.childSortOrder })
       }
       childrenByRoot.set(category.topCode, children)
     }
@@ -581,7 +583,7 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
     ? []
     : Array.from((childrenByRoot.get(topCode) || new Map()).values())
       .sort((left, right) => categoryOrder(left, right, timedChildren))
-  const subcategories = children.length === 0
+  const subcategories = children.length === 0 || (children.length === 1 && !rootsWithDirectItems.has(topCode))
     ? []
     : [{ code: 'all', name: '全部', sortOrder: -1 }].concat(children)
   const subcategoryCode = subcategories.some((item) => item.code === selectedSubcategory)
@@ -1128,15 +1130,23 @@ Page({
     }
   },
   recordOrderTiming(stage, startedAt, success) {
-    if (!['table_session', 'menu_read', 'cart_read', 'menu', 'ready', 'add', 'submit', 'first_screen_image'].includes(stage)) return
+    if (!['table_session', 'menu_read', 'cart_read', 'menu', 'ready', 'add', 'submit', 'first_screen_image', 'find_order', 'first_add_ready', 'image_recovered', 'image_missing'].includes(stage)) return
     if (!Number.isFinite(startedAt)) return
     if (!this.orderPerformance) this.orderPerformance = {}
     const rows = this.orderPerformance[stage] || (this.orderPerformance[stage] = [])
     rows.push({ durationMs: Math.max(0, Date.now() - startedAt), success: success !== false })
     if (rows.length > 60) rows.shift()
+    if (typeof wx.getNetworkType === 'function' && ['menu','first_add_ready','add','submit','find_order','first_screen_image','image_recovered','image_missing'].includes(stage)) {
+      require('../../utils/order-samples').record(stage, rows[rows.length-1].durationMs, success !== false)
+    }
+  },
+  recordFirstAddReady() {
+    if (this.firstAddReadyMeasured || !this.data.products.some(item => item.available)) return
+    this.firstAddReadyMeasured = true
+    this.recordOrderTiming('first_add_ready', this.orderLoadStartedAt, true)
   },
   getOrderPerformance() {
-    // Inspect-only accounting: no timer, upload, customer identifiers or scrolling samples.
+    // Count stalled first-screen images once when diagnostics are requested.
     if (this.firstScreenImages && Date.now() - this.menuDisplayStartedAt >= 15000) {
       this.firstScreenImages.forEach(() => this.recordOrderTiming('first_screen_image', this.menuDisplayStartedAt, false))
       this.firstScreenImages.clear()
@@ -1154,6 +1164,7 @@ Page({
   },
   recordFirstScreenImage(event) {
     const data = event.currentTarget.dataset
+    if (Number(data.loadGeneration) === this.data.menuImageGeneration && event.type === 'load' && this.imageFallbackIds?.delete(data.id)) this.recordOrderTiming('image_recovered', Date.now(), true)
     if (Number(data.loadGeneration) !== this.data.menuImageGeneration
       || !this.firstScreenImages || !this.firstScreenImages.has(data.id)) return
     this.firstScreenImages.delete(data.id)
@@ -1264,6 +1275,8 @@ Page({
     const transfer = currentTransfer(session)
     if (transfer) return this.showTableTransfer(transfer)
     const request = this.beginTableRequest(session)
+    this.firstAddReadyMeasured = false
+    this.imageFallbackIds = new Set()
     this.orderLoadStartedAt = Date.now()
     this.setData({ menuLoadingMore: false, menuUpdateBusy: false, firstPageAddReady: false, orderReady: false, paymentStateReady: false, membershipStatus: 'unknown', checkoutMemberInviteVisible: false, menuInviteAvailable: false, membershipTerms: null })
     const scopeChanged = this.visibleTableScope !== request.scope
@@ -1395,6 +1408,7 @@ Page({
       if (request && !this.isCurrentTableRequest(request)) return false
       const firstDisplay = !this.data.menuLoadingMore
       const products = menuProducts(menu, firstDisplay ? null : this.data.products)
+      if (firstDisplay) this.menuDisplayStartedAt = Date.now()
       const categoryState = menuCategoryState(
         products,
         this.data.selectedCategory,
@@ -1405,6 +1419,7 @@ Page({
         browseOnly: true,
         menuUpdatePending: false, menuUpdatedAt: dateTime(new Date().toISOString()),
         browseCatalogLoaded: !partial, menuLoadingMore: partial,
+        menuImageGeneration: firstDisplay ? this.data.menuImageGeneration + 1 : this.data.menuImageGeneration,
         connectionState: browseView.connectionState,
         connectionMessage: browseView.connectionMessage,
         table: browseView.table,
@@ -1416,7 +1431,10 @@ Page({
         error: connectionError || '',
       })
       this.applyFilters()
-      if (firstDisplay) this.recordOrderTiming('menu', this.orderLoadStartedAt, true)
+      if (firstDisplay) {
+        this.recordOrderTiming('menu', this.orderLoadStartedAt, true)
+        this.firstScreenImages = new Set(this.data.visibleProducts.slice(0,4).filter(item=>item.listImageUrl || item.imageUrl).map(item=>item.productId))
+      }
       return true
     }
     try {
@@ -1460,7 +1478,7 @@ Page({
       if (!Array.isArray(verifiedCart.lines) || !Number.isSafeInteger(verifiedCart.generation) || verifiedCart.generation < 1
         || !Number.isSafeInteger(verifiedCart.version) || verifiedCart.version < 0) return
       if (this.updateCart(sharedCartView(verifiedCart, this.data.products), verifiedCart) === false) return
-      if (!this.data.checkoutLocked && !this.data.cartWritesFrozen && !this.cartRecovery) this.setData({ firstPageAddReady: true })
+      if (!this.data.checkoutLocked && !this.data.cartWritesFrozen && !this.cartRecovery) {this.setData({ firstPageAddReady: true }); this.recordFirstAddReady()}
     }
     const [, sharedCart] = await Promise.all([
       this.timeOrderRead('menu_read', request, () => getMenu({ ...this.menuSnapshotOptions(request,false), onCatalogRestart: () => {
@@ -1508,7 +1526,10 @@ Page({
     this.updateCart(cart, sharedCart)
     if (this.cartRecovery) this.cartRecovery.orderReady = true
     this.setData({ orderReady: !this.cartRecovery, firstPageAddReady: false }, () => {
-      if (!request || this.isCurrentTableRequest(request)) this.recordOrderTiming('ready', this.orderLoadStartedAt, true)
+      if (!request || this.isCurrentTableRequest(request)) {
+        this.recordOrderTiming('ready', this.orderLoadStartedAt, true)
+        if (this.data.orderReady && !this.data.checkoutLocked && !this.data.cartWritesFrozen) this.recordFirstAddReady()
+      }
     })
     this.loadOrderExtras(request, performanceRead, recommendationEnabled)
     this.startMenuWindowRefresh(request)
@@ -1768,7 +1789,6 @@ Page({
   productImageFailed(event){
     if (event.currentTarget.dataset.loadGeneration !== undefined
       && Number(event.currentTarget.dataset.loadGeneration) !== this.data.menuImageGeneration) return
-    this.recordFirstScreenImage(event)
     const id=event.currentTarget.dataset.id
     if(!id)return
     if (event.currentTarget.dataset.imageIndex !== undefined) {
@@ -1777,6 +1797,12 @@ Page({
       const product = this.data.products[index]
       if (product.imageFailed) return
       const retryOriginal = product.listImageUrl && product.listImageUrl !== product.imageUrl
+      if (retryOriginal) this.imageFallbackIds?.add(id)
+      else {
+        this.imageFallbackIds?.delete(id)
+        this.recordOrderTiming('image_missing', Date.now(), false)
+        this.recordFirstScreenImage(event)
+      }
       const field = retryOriginal ? 'listImageUrl' : 'imageFailed'
       const value = retryOriginal ? product.imageUrl : true
       const patch = { [`products[${index}].${field}`]: value }
@@ -2878,6 +2904,7 @@ Page({
     const table = request?.scope ? request : this.currentTableRequest()
     const attempt = wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
     if (!attempt || attempt.tableScope !== tableSessionCacheScope() || !this.isCurrentTableRequest(table) || this.lookupInFlight) return
+    const lookupStarted = Date.now()
     const read = this.lookupInFlight = {}
     const current = () => this.lookupInFlight === read && this.isCurrentTableRequest(table) &&
       wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)?.idempotencyKey === attempt.idempotencyKey
@@ -2885,6 +2912,7 @@ Page({
     try {
       const result = await getCheckoutStatus(attempt.idempotencyKey)
       if (!current()) return
+      this.recordOrderTiming('find_order',lookupStarted,Boolean(result.order))
       if (!result.order) {
         this.setData({lookupMissing:true,lookupText:'暂未查到原单，可稍后再查或请服务员核对。'})
         return
@@ -2898,6 +2926,7 @@ Page({
       this.orderPaymentRead = null
       await Promise.all([this.refreshOrderPaymentState(table),this.refreshSharedCart(true,table)])
     } catch {
+      if (current()) this.recordOrderTiming('find_order',lookupStarted,false)
       if (current()) this.setData({lookupText:'暂时无法核对，可再查一次或请服务员核对。'})
     } finally {
       if (this.lookupInFlight === read) {this.lookupInFlight = null; if (this.isCurrentTableRequest(table)) this.setData({lookupChecking:false})}

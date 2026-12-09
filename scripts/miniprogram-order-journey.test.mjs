@@ -322,3 +322,23 @@ test('rejecting a cart clear preserves any original checkout recorded while the 
     assert.equal(h.page.data.checkoutLocked,true)
   } finally { h.dispose() }
 })
+
+test('a sole child filter disappears only when it shows every item under its parent',async()=>{
+  const h=createOrderPage({menuCount:2})
+  try {
+    const group={categoryParentCode:'soft',categoryParentName:'软饮',categoryCode:'soda',categoryName:'气泡水',categoryButtonLabels:{en:'Soda'},categoryParentButtonLabels:{en:'Soft drinks'}}
+    for(const product of h.menu) Object.assign(product,group)
+    await h.page.preparePage()
+    h.page.selectCategory({currentTarget:{dataset:{code:'soft'}}})
+    assert.equal(h.page.data.subcategories.length,0)
+    assert.equal(h.page.data.visibleProducts.length,2)
+    assert.equal(h.page.data.categories.find(row=>row.code==='soft').buttonLabels.en,'Soft drinks')
+    Object.assign(h.menu[1],{categoryParentCode:null,categoryParentName:null,categoryCode:'soft',categoryName:'软饮'})
+    await h.page.preparePage()
+    h.page.selectCategory({currentTarget:{dataset:{code:'soft'}}})
+    assert.deepEqual(Array.from(h.page.data.subcategories,row=>row.code),['all','soda'])
+    assert.equal(h.page.data.subcategories[1].buttonLabels.en,'Soda')
+    h.page.selectSubcategory({currentTarget:{dataset:{code:'soda'}}})
+    assert.equal(h.page.data.visibleProducts.length,1)
+  } finally {h.dispose()}
+})

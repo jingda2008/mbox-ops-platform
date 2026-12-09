@@ -1,9 +1,10 @@
 from pathlib import Path
 import json
+import os
 import re
 import sys
 
-root = Path(__file__).resolve().parents[1] / "miniprogram"
+root = Path(os.environ.get("MBOX_MINIPROGRAM_SOURCE_ROOT") or Path(__file__).resolve().parents[1] / "miniprogram").resolve()
 cjk = re.compile("[\u3400-\u9fff]")
 
 

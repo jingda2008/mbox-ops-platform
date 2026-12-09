@@ -43,7 +43,7 @@
           <text wx:if="{{item.calendarText}}" class="coupon-copy">{{item.calendarText}}</text>
           <text wx:if="{{item.calendarNextText}}" class="coupon-copy">{{item.calendarNextText}}</text>
           <text wx:if="{{item.calendarLimitText}}" class="coupon-copy">{{item.calendarLimitText}}</text>
-          <button wx:if="{{item.canUsePriceCoupon && !benefitsStale}}" class="secondary-button" bindtap="usePriceCoupon">去点单使用已有兑换券</button>
+          <button wx:if="{{item.canUsePriceCoupon && !benefitsStale}}" class="secondary-button" data-id="{{item.id}}" bindtap="usePriceCoupon">去点单使用已有兑换券</button>
         </view>
       </view>
       <view wx:if="{{moreError}}" class="error-banner">{{moreError}}</view>

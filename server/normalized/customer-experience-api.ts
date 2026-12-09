@@ -225,7 +225,16 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
     const {scope}=await staffContextWithPermission(options,request,'customer.experience.feature.manage')
     if (!Object.hasOwn(pageNames,request.params.page)) throw new CustomerExperienceRequestError('未知页面')
     const result=await options.transactions.run(scope, tx=>tx.query<{configuration:JsonObject;revision:string}>(`
-      SELECT configuration,extract(epoch FROM effective_from)::text AS revision FROM mbox.customer_experience_features
+      SELECT configuration,extract(epoch FROM effective_from)::text AS revision,
+        (SELECT CASE WHEN count(*) > 0 THEN COALESCE((array_agg(
+          CASE WHEN after_snapshot->>'rolloutState'='enabled' THEN after_snapshot->'configuration' ELSE '{}'::jsonb END
+          ORDER BY occurred_at DESC,id DESC))[2],'{}'::jsonb) END FROM (
+            SELECT id,occurred_at,after_snapshot FROM mbox.audit_events
+            WHERE tenant_id=$1 AND store_id=$2 AND action='customer.experience.feature.set'
+              AND object_type='customer_experience_feature' AND object_id=$3
+            ORDER BY occurred_at DESC,id DESC LIMIT 2
+          ) versions) AS previous
+      FROM mbox.customer_experience_features
       WHERE tenant_id=$1 AND store_id=$2 AND feature_code=$3`,[scope.tenantId,scope.storeId,'wechat.display.'+request.params.page]),{readOnly:true})
     return reply.header('Cache-Control','no-store').send({data:result.rows[0]??{configuration:{},revision:'0'}})
   }))

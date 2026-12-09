@@ -3,6 +3,7 @@
   <state-panel wx:if="{{loading}}" type="loading" title="{{i.t(uiLabels, '正在读取联系信息')}}" />
   <block wx:else>
     <view wx:if="{{error}}" class="error-banner">{{i.t(uiLabels, error)}}</view>
+    <view wx:if="{{order}}" class="contact-identity"><text>{{i.t(uiLabels, '订单号')}} {{order}}</text><button bindtap="copyOrderNumber">{{i.t(uiLabels, '复制单号')}}</button></view>
     <view class="contact-identity">
       <image src="/assets/brand/mbox-logo-badge.png" mode="aspectFit" aria-label="M-BOX" />
       <view><text class="contact-label">{{i.t(uiLabels, contact.phoneLabel || '门店电话')}}</text><text class="contact-number">{{contact.phone}}</text></view>

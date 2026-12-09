@@ -234,12 +234,16 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     reply.header('Cache-Control','private, no-store')
     const context = await options.resolvePublicContext(request)
     const query = readMenuQuery(request.query)
+    const tokens = menuSyncTokens(request.headers['x-mbox-menu-pages'], query)
+    const readQuery = tokens ? {...query, limit: syncPageSize * maxSyncPages + 1} : query
     const products = await options.transactions.run(context.scope, (transaction) => (
-      searchGuestCatalog(transaction, null, query, context.customerId??null)
+      searchGuestCatalog(transaction, null, readQuery, context.customerId??null)
     ))
+    if (tokens) return reply.send({data:menuChanges(products,tokens)})
+    const items = products.map(publicCatalogProduct)
     return reply.send({
-      data: products.map(publicCatalogProduct),
-      meta: { search: query.search, categoryCode: query.categoryCode, count: products.length,
+      data: items,
+      meta: { ...(request.headers['x-mbox-menu-sync'] === '1' ? {pageDigest:menuDigest(items)} : {}), search: query.search, categoryCode: query.categoryCode, count: products.length,
         partySize: null, recommendationScene: null, orderingRequiresTableScan: true },
     })
   }))
@@ -249,15 +253,19 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     const context = await requireTableContext(options, request, 'guest.menu.read')
     const query = readMenuQuery(request.query)
     const tableMenuOrder = request.headers['x-mbox-menu-order'] === 'service-window-v1'
+    const tokens = menuSyncTokens(request.headers['x-mbox-menu-pages'], query)
+    const readQuery = tokens ? {...query, limit: syncPageSize * maxSyncPages + 1} : query
     const products = await options.transactions.run(context.scope, async (transaction) => {
       if (!await lockBoundGuestTablePosition(transaction, context)) {
         throw new GuestAuthenticationRequiredError()
       }
-      return searchGuestCatalog(transaction, context.tableSessionId, { ...query, tableMenuOrder }, context.customerId)
+      return searchGuestCatalog(transaction, context.tableSessionId, { ...readQuery, tableMenuOrder }, context.customerId)
     })
+    if (tokens) return reply.send({data:menuChanges(products,tokens)})
+    const items = products.map(publicCatalogProduct)
     return reply.send({
-      data: products.map(publicCatalogProduct),
-      meta: {
+      data: items,
+      meta: { ...(request.headers['x-mbox-menu-sync'] === '1' ? {pageDigest:menuDigest(items)} : {}),
         search: query.search,
         categoryCode: query.categoryCode,
         count: products.length,
@@ -773,6 +781,22 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
       lines:quote.lines.map(line=>({portionId:line.portionId,productId:line.productId,benefitId:line.benefitId,standardMinor:line.standardMinor,discountMinor:line.discountMinor,payableMinor:line.standardMinor-line.discountMinor}))}}
   }))
 
+  app.get('/guest/shared-cart/checkout-status', async (request, reply) => handleRoute(reply, async () => {
+    reply.header('Cache-Control','private, no-store')
+    const context = await requireTableContext(options, request, 'guest.session.read')
+    const key = readIdempotencyKey(request)
+    const publicId = createPublicId('order', `${context.scope.storeId}:${key}`)
+    const order = await options.transactions.run(context.scope, async tx => {
+      if (!await lockBoundGuestTablePosition(tx,context)) throw new GuestAuthenticationRequiredError()
+      return (await tx.query<{publicId:string;paymentStatus:string;status:string}>(`
+        SELECT public_id AS "publicId", payment_status AS "paymentStatus", status FROM mbox.orders
+        WHERE tenant_id=$1 AND store_id=$2 AND table_session_id=$3 AND created_by_customer_id=$4
+          AND public_id=$5 AND channel='guest_qr'
+      `, [context.scope.tenantId,context.scope.storeId,context.tableSessionId,context.customerId,publicId])).rows[0] ?? null
+    })
+    return reply.send({data:{order}})
+  }))
+
   app.post('/guest/shared-cart/checkout', {
     preSerialization: async (request, reply, payload) => {
       if (isRecord(payload)) {
@@ -1278,6 +1302,28 @@ async function requireGuestCartProtocol(
     FOR KEY SHARE
   `, [transaction.scope.tenantId, transaction.scope.storeId, tableSessionId, expectedVersion])
   if (result.rows[0] === undefined) throw new GuestCartProtocolVersionError(expectedVersion)
+}
+
+const syncPageSize = 100
+const maxSyncPages = 10
+function menuSyncTokens(header: unknown, query: {limit:number;offset:number}): string[] | null {
+  if (query.limit !== syncPageSize || query.offset !== 0 || typeof header !== 'string'
+    || !/^[a-f0-9]{24}(,[a-f0-9]{24}){0,9}$/.test(header)) return null
+  return header.split(',')
+}
+function menuDigest(items: ReturnType<typeof publicCatalogProduct>[]) {
+  return createHash('sha256').update(JSON.stringify(items)).digest('hex').slice(0,24)
+}
+function menuChanges(rows: CatalogMenuRow[], tokens: string[]) {
+  if (rows.length > maxSyncPages * syncPageSize) return {supported:false}
+  const digests: string[] = [], changed: {index:number;items:ReturnType<typeof publicCatalogProduct>[]}[] = []
+  for (let i = 0; i < rows.length || i === 0; i += syncPageSize) {
+    const items = rows.slice(i, i + syncPageSize).map(publicCatalogProduct)
+    const digest = menuDigest(items), index = digests.length
+    digests.push(digest)
+    if (tokens[index] !== digest) changed.push({index,items})
+  }
+  return {supported:true, digests, changed, count:rows.length}
 }
 
 export async function searchGuestCatalog(

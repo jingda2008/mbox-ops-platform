@@ -542,6 +542,10 @@ integration('BenefitRepository normalized grant and redemption integrity', () =>
     expect(second.items[0]!.status).toBe('revoked')
     expect(third.items[0]!.validFrom).toContain('2099-01-01')
     expect(third.nextCursor).toBeNull()
+    const selected = (owner:string) => transactions.run({tenantId,storeId},tx =>
+      new BenefitRepository(tx).listWalletForCustomer(owner,null,1,new Date(),ids[0]),{readOnly:true})
+    expect((await selected(walletCustomer)).items.map(item=>item.id)).toEqual([ids[0]])
+    expect((await selected(customerId)).items).toEqual([])
   })
 
   it('persists calendar versions and atomically caps multiple issued coupons of one customer', async () => {

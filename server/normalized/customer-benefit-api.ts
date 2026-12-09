@@ -205,13 +205,15 @@ export const customerBenefitApiPlugin: FastifyPluginAsync<CustomerBenefitApiOpti
       let cursor
       try { cursor = parseBenefitWalletCursor(query.cursor) }
       catch { throw new CustomerBenefitRequestError('优惠券分页位置无效，请重新读取') }
+      const benefitId = query.benefitId
+      if (benefitId !== undefined && (typeof benefitId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(benefitId))) throw new CustomerBenefitRequestError('优惠券编号无效')
       const rawLimit = query.limit === undefined ? '30' : query.limit
       if (typeof rawLimit !== 'string' || !/^[1-9]\d?$/.test(rawLimit) || Number(rawLimit) > 50) {
         throw new CustomerBenefitRequestError('优惠券分页数量须为1至50')
       }
       const at = options.now?.() ?? new Date()
       const page = await options.transactions.run(context.scope, (transaction) => (
-        benefitRepository(options, transaction).listWalletForCustomer(context.customerId, cursor, Number(rawLimit), at)
+        benefitRepository(options, transaction).listWalletForCustomer(context.customerId, cursor, Number(rawLimit), at, ...(benefitId ? [benefitId] : []))
       ), { readOnly: true })
       return reply.send({ data: {
         items: page.items.map((benefit) => ({

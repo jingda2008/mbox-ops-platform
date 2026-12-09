@@ -2106,3 +2106,7 @@
 .page .quick-service__surface { white-space: normal; min-width: 0; }
 .quick-service__surface text:last-child { min-width: 0; overflow-wrap: anywhere; }
 .tonight-lineup text:first-child { min-width: 0; overflow-wrap: anywhere; }
+
+.checkout-lookup{padding:8rpx 20rpx;font-size:24rpx;overflow-wrap:anywhere;color:#204b38}.checkout-lookup view{display:flex;gap:16rpx}.checkout-lookup button{margin:0;padding:4rpx 12rpx;font-size:24rpx}
+
+.checkout-found{display:flex;align-items:center;justify-content:space-between;gap:16rpx;padding:8rpx 16rpx}.checkout-found navigator{min-width:0;color:#24563f}.checkout-found text{display:block;overflow-wrap:anywhere}.checkout-found text+text{font-size:22rpx}.checkout-found button{flex:none;margin:0;min-width:72rpx}

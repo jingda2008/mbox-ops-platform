@@ -287,7 +287,7 @@ export class BenefitAuthorizationError extends Error {
 export class BenefitRepository {
   constructor(private readonly transaction: ScopedTransaction) {}
 
-  async listWalletForCustomer(customerId: string, cursor: BenefitWalletCursor | null, limit: number, at = new Date()): Promise<{
+  async listWalletForCustomer(customerId: string, cursor: BenefitWalletCursor | null, limit: number, at = new Date(), benefitId?: string): Promise<{
     items: Benefit[]; nextCursor: string | null
   }> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new Error('优惠券分页数量无效')
@@ -301,11 +301,12 @@ export class BenefitRepository {
           WHERE c.tenant_id = $1::uuid AND c.store_id = $2::uuid
         ) SELECT id FROM family
       )
+      AND ($7::uuid IS NULL OR b.id = $7::uuid)
       AND ($4::timestamptz IS NULL OR (b.created_at, b.id) < ($4::timestamptz, $5::uuid))
       ORDER BY b.created_at DESC, b.id DESC
       LIMIT $6
     `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, customer.id,
-      cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1])
+      cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1, benefitId ?? null])
     const page = result.rows.slice(0, limit)
     const last = page.at(-1)
     const views = await new CouponCalendarRepository(this.transaction).walletViews(page.map(row => row.id), at)

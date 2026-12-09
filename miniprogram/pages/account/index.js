@@ -67,6 +67,7 @@ Page({
   },
 
   onLoad(options) {
+    this.focusOrder = /^[A-Za-z0-9_-]{1,128}$/.test(options?.order || '') ? options.order : null
     this.historyMode = !!options && options.mode === 'history'
     this.setData({ historyMode: this.historyMode })
     this.ensureTableRequestGuard()
@@ -148,8 +149,16 @@ Page({
       ;(this.dialogs || wx).showToast({title:customerErrorMessage(error,'暂时无法撤回，请重试'),icon:'none'})
     }
   },
+  copyOrderNumber(event) {
+    const id=event.currentTarget.dataset.id
+    if (this.data.orders.some(order=>order.publicId===id)) wx.setClipboardData({data:id})
+  },
+  contactOrder(event) {
+    const id=event.currentTarget.dataset.id
+    if(this.data.orders.some(order=>order.publicId===id)) wx.navigateTo({url:'/pages/profile-contact/index?order='+encodeURIComponent(id)})
+  },
   loadMoreHistory() {
-    if (this.data.loading || !this.data.hasMoreHistory || !this.data.orders.length) return
+    if (this.data.loading || this.data.loadingMore || !this.data.hasMoreHistory || !this.data.orders.length) return
     return this.loadData(true, this.data.orders[this.data.orders.length - 1].publicId)
   },
 
@@ -165,14 +174,14 @@ Page({
     const pendingAtRead = this.historyMode ? null : this.clearForeignPendingPayment(paymentScope)
     this.setData(Object.assign({
       ...(scopeChanged ? { expandedHistoryId: '' } : {}),
-      loading: true, readFailed: false, error: '', tableCode: session.tableCode || '',
+      loading: !before || scopeChanged, loadingMore: Boolean(before) && !scopeChanged, readFailed: false, error: '', tableCode: session.tableCode || '',
     }, scopeChanged ? {
       orders: [], outstandingText: '', settlementReviewCount: 0, busyOrderId: '',
       payingBatch: false, pendingBatch: false, originalAmountText: '', canResumeBatch: false, selectedPublicIds: [], selectedTotalText: '¥0.00',
     } : {}, this.historyMode && !before ? { orders: [], hasMoreHistory: false } : {}, preserveMessage ? {} : { success: '' }))
     try {
       const acceptPage = this.historyMode ? beginMemberPage(this, 'history', before) : null
-      const rawOrders = await (this.historyMode ? getCustomerOrderHistory(before) : getTableOrders(pendingAtRead?.orderPublicId))
+      const rawOrders = await (this.historyMode ? getCustomerOrderHistory(before) : getTableOrders(pendingAtRead?.orderPublicId || this.focusOrder))
       if (!this.isCurrentTableRequest(request)) return
       if (acceptPage) acceptPage(rawOrders.length === 30 ? rawOrders[rawOrders.length - 1].publicId : null)
       // Confirm every original receivable from this guarded server read before
@@ -274,15 +283,20 @@ Page({
       orders.forEach(order=>{order.selected=selectedPublicIds.includes(order.publicId)})
       const outstanding = orders.reduce((sum, order) => sum + order.payableAmountMinor, 0)
       const nextOrders = before ? this.data.orders.concat(orders.filter(order => !this.data.orders.some(current => current.publicId === order.publicId))) : orders
-      this.setData({ loading: false, orders: nextOrders, settlementReviewCount: orders.filter(order => order.paymentAccess === 'status_review').length, selectedPublicIds, pendingBatch: Boolean(journal), originalAmountText, canResumeBatch,
+      this.setData({ loading: false, loadingMore:false, orders: nextOrders, settlementReviewCount: orders.filter(order => order.paymentAccess === 'status_review').length, selectedPublicIds, pendingBatch: Boolean(journal), originalAmountText, canResumeBatch,
         ...(batchAtRead && !journal ? {success: '上次所选订单已无待付金额。'} : {}),
-        selectedTotalText:money(orders.filter(order => order.selected).reduce((sum, order) => sum + order.payableAmountMinor, 0)), hasMoreHistory: this.historyMode && rawOrders.length === 30, outstandingText: money(outstanding) })
+        selectedTotalText:money(orders.filter(order => order.selected).reduce((sum, order) => sum + order.payableAmountMinor, 0)), hasMoreHistory: this.historyMode && rawOrders.length === 30, outstandingText: money(outstanding) }, () => {
+        if (this.focusOrder && this.isCurrentTableRequest(request) && nextOrders.some(row => row.publicId === this.focusOrder)) {
+          wx.pageScrollTo?.({selector:'#order-'+this.focusOrder,duration:200})
+          this.focusOrder = null
+        }
+      })
     } catch (error) {
       if (this.isCurrentTableRequest(request)) {
         if (error.memberPageOwnerChanged) this.setData({ orders: [], hasMoreHistory: false })
         const readFailed = !before || !this.data.orders.length
         this.setData({
-          loading: false, readFailed,
+          loading: false, loadingMore:false, readFailed,
           ...(readFailed ? {orders: [], outstandingText: '', selectedPublicIds: [], hasMoreHistory: false} : {}),
           error: customerErrorMessage(error, this.historyMode ? '订单暂时无法读取' : '桌账暂时无法读取'),
         })

@@ -2,7 +2,7 @@ import {ActivityOperationsPanel} from './ActivityOperationsPanel'
 import { ProductSaleQuantityEditor } from './ProductSaleQuantityEditor'
 import { useStaffViewState } from './staff-view-state'
 import { ServiceWindowFields } from './ServiceWindowFields'
-import { parseProductServiceWindow, type ProductServiceWindow } from '../shared/product-service-window'
+import { serviceWindowState, parseProductServiceWindow, type ProductServiceWindow } from '../shared/product-service-window'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, CirclePlus, LoaderCircle, PackageOpen, Pencil } from 'lucide-react'
 import { NormalizedApiClient, type StaffAuthView } from '../normalized-api'
@@ -206,6 +206,7 @@ export function CatalogManagementPanel({
   openRequest?: number
   onOpenInventoryCost?(inventoryItemId:string):void
 }) {
+  const [previewAt,setPreviewAt]=useState('')
   const [ticketsOpen,setTicketsOpen]=useState(false)
   const canEditTickets=auth.permissions.some(p=>p==='community.activity.manage'||p==='community.activity.publish')
   const canManageProduct = auth.permissions.includes('catalog.product.manage')
@@ -908,6 +909,9 @@ export function CatalogManagementPanel({
       {notice !== null && <p className={`catalog-management-notice is-${notice.kind}`} role="status">{notice.kind === 'success' && <Check size={17} />}{notice.text}</p>}
       {phase === 'error' && <button type="button" onClick={() => void load()}>重新读取商品</button>}
       {phase === 'ready' && <>
+        <details><summary>预览指定时段的扫码菜单</summary><label>门店日期与时间<input type="datetime-local" value={previewAt} onChange={e=>setPreviewAt(e.target.value)}/></label>
+          {previewAt&&<MenuTimePreview at={previewAt} products={products} categories={menuCategories}/>}
+        </details>
         {isInventoryFlow && <section className="catalog-selling-flow" aria-label="酒水上架步骤说明"><header><strong>第 2 步：选择销售规格并配置配方</strong><small>选择整瓶、单杯、Shot、鸡尾酒或自定义规格，保存售价与真实扣减配方，再回到入库卡生成发布预览。</small></header><ol><li><b>2</b><span><strong>销售规格</strong><small>同一库存物料可被多个销售规格共同引用。</small></span></li><li><b>3</b><span><strong>生成完整预览</strong><small>配置每份用量、损耗、售价和渠道。</small></span></li><li><b>4</b><span><strong>确认入库并发布</strong><small>核对本次成本后，确认入库并上架</small></span></li></ol><p>“在售”仅是商品状态；顾客可点还要通过配方和实时库存校验，系统不会因方便操作而跳过。</p></section>}
         <section className="catalog-menu-categories" aria-label="顾客菜单分类">
           <header><div><strong>顾客菜单分类</strong><small>一级入口和二级分类都在这里配置；小程序只显示名称、顺序和可见性，不再把内部分类编号给顾客看。</small></div><button type="button" onClick={startCreateCategory}><CirclePlus size={16} /> 新增分类</button></header>
@@ -1221,6 +1225,23 @@ function readInventoryItems(value: unknown): InventoryItemOption[] {
           packageVolumeMl: item.packageVolumeMl }]
       : []
   ))
+}
+
+function MenuTimePreview({at,products,categories}:{at:string;products:CatalogProduct[];categories:MenuCategory[]}) {
+  const instant=new Date(at+':00+08:00'), clock=at.slice(11,16)
+  if(!Number.isFinite(instant.getTime()))return null
+  const within=(from:string|null,until:string|null)=>(!from||Date.parse(from)<=instant.getTime())&&(!until||instant.getTime()<Date.parse(until))
+  const menu=products.filter(p=>{
+    if(p.status!=='active'||!p.guestVisible||!p.allowedChannels.includes('guest_qr')||!within(p.visibleFrom,p.visibleUntil))return false
+    const category=categories.find(c=>c.code===p.categoryCode)
+    const parent=category?.parentCode ? categories.find(c=>c.code===category.parentCode) : null
+    if([category,parent].some(c=>c&&(!c.guestVisible||!within(c.visibleFrom,c.visibleUntil))))return false
+    if(p.serviceWindow)return serviceWindowState(p.serviceWindow,instant).active
+    const start=p.availableFrom?.slice(0,5),end=p.availableUntil?.slice(0,5)
+    return !start||!end||(start<end?clock>=start&&clock<end:clock>=start||clock<end)
+  }).sort((a,b)=>Number(!!b.serviceWindow||!!b.availableFrom)-Number(!!a.serviceWindow||!!a.availableFrom)||a.menuSortOrder-b.menuSortOrder||a.code.localeCompare(b.code))
+  return <div><p>按供应时段预览 · {menu.length} 款。实际库存、价格和专属资格以扫码时为准。</p>
+    <ul>{menu.slice(0,8).map(p=><li key={p.id}>{p.name}</li>)}</ul></div>
 }
 
 function sellingBlockers(product: CatalogProduct): string[] {

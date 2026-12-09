@@ -37,7 +37,7 @@ function harness(platform, mode = 'confirm') {
       return { order: { publicId: 'new-confirmed-order' }, payment: { publicId: 'payment', providerAction: {} }, sharedCart: {} }
     },
   })
-  instance = { ...actions, data: { paymentStateReady: true, busy: false, cartGeneration: 2, cartVersion: 1 },
+  instance = { ...actions, checkOriginalCheckout:async()=>{}, data: { paymentStateReady: true, busy: false, cartGeneration: 2, cartVersion: 1 },
     currentTableRequest: () => request, isCurrentTableRequest: r => r.scope === scope && r.generation === generation,
     setData(v) { Object.assign(this.data, v) }, recordOrderTiming() {}, updateCart() {}, async handlePaymentAction() {}, couponCheckoutReady: () => true,
   }
@@ -136,7 +136,7 @@ for (const platform of ['miniprogram', 'alipay-miniprogram']) {
     let attempts=0,paymentActions=0
     const h=liveMiniHarness(platform,()=>++attempts===1?{networkError:true}:{status:200,data:{data:{order:{publicId:'points-order'},pointsSettlement:true,pointsUsed:10,payment:null,settlement:{payableAmountMinor:0},sharedCart:{version:0}}}})
     const p=h.page('order',['submitOrder'],{alipayOnlinePaymentEnabled:()=>true,checkoutRecommendationAttribution:()=>null,CHECKOUT_ATTEMPT_KEY:'checkout-attempt',PENDING_PAYMENT_KEY:'pending-payment',CHECKOUT_REJECTED_BEFORE_ORDER:new Set()})
-    Object.assign(p,{isCurrentTableRequest:()=>true,recordOrderTiming(){},updateCart(){},invalidateCheckoutCoupons(){},couponCheckoutReady:()=>true,checkoutDraftMatches:()=>true,handlePaymentAction:async()=>{paymentActions++}})
+    Object.assign(p,{checkOriginalCheckout:async()=>{},isCurrentTableRequest:()=>true,recordOrderTiming(){},updateCart(){},invalidateCheckoutCoupons(){},couponCheckoutReady:()=>true,checkoutDraftMatches:()=>true,handlePaymentAction:async()=>{paymentActions++}})
     p.data={paymentStateReady:true,busy:false,cart:[]}
     const reviewed={tableScope:'table-one',pointsOnly:true,couponQuoteId:'original-points-quote',expectedGeneration:2,expectedVersion:3,note:'积分结账',lineNotes:[]}
     await p.submitOrder(null,false,null,{},reviewed)

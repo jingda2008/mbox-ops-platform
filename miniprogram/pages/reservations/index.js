@@ -335,7 +335,8 @@ Page({
         ? availability.seatPreferences : (this.availableSeats || DEFAULT_SEATS)
       const seats = orderedOptions(this.availableSeats, this.seatOrder, this.data.seatOptions[this.data.seatIndex])
       this.setData({
-        availability,
+        availability: { ...availability, nearbySlots: (availability.nearbySlots || []).map(slot =>
+          new Date(parseInstant(slot) + 8 * 3600000).toISOString().slice(11,16)) },
         seatOptions: seats.options, seatIndex: seats.index,
         maxGuestCount: Number(availability.maximumGuestCount || availability.maxGuestCount || this.data.maxGuestCount),
         availabilityText: availability.acceptingReservations ? '当前时段可提交，具体位置由门店确认' : '当前容量不足，请调整时间或人数',
@@ -419,6 +420,11 @@ Page({
   onPartySizeConfirm() { this.checkAvailability() },
   onDateChange(event) {
     this.setData({ reservationDate: event.detail.value }, () => Promise.all([this.checkAvailability(), this.loadPerformances()]))
+  },
+  chooseNearbySlot(event) {
+    const time = event.currentTarget.dataset.time
+    if (!this.data.availability?.nearbySlots?.includes(time) || this.data.checking) return
+    this.setData({ reservationTime: time }, () => this.checkAvailability())
   },
   onTimeChange(event) { this.setData({ reservationTime: event.detail.value }, () => this.checkAvailability()) },
   onSeatChange(event) { this.setData({ seatIndex: Number(event.detail.value) }) },

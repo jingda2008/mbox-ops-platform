@@ -88,7 +88,7 @@ test('cookie persistence failure rejects instead of leaving a permanently pendin
 for(const code of ['PRODUCT_UNAVAILABLE','SHARED_CART_VERSION_CONFLICT','CHECKOUT_COUPON_RECONFIRM_REQUIRED','GUEST_ORDER_DUPLICATE_CONFIRMATION_REQUIRED'])test(`checkout unknown then ${code} keeps original recovery`,async()=>{
  let turn=0;const f=fixture(async()=>++turn===1?{networkError:true}:{status:409,data:{error:{code}}})
  const p=f.page('order',['submitOrder'],{checkoutRecommendationAttribution:()=>null,CHECKOUT_ATTEMPT_KEY:'checkout-attempt',PENDING_PAYMENT_KEY:'payment',CHECKOUT_REJECTED_BEFORE_ORDER:new Set(['PRODUCT_UNAVAILABLE'])})
- Object.assign(p,{isCurrentTableRequest:()=>true,recordOrderTiming(){},updateCart(){},invalidateCheckoutCoupons(){},recoverSharedCart:async()=>{},confirmDuplicateCheckout:async()=>{},couponCheckoutReady:()=>true,checkoutDraftMatches:()=>true})
+ Object.assign(p,{checkOriginalCheckout:async()=>{},isCurrentTableRequest:()=>true,recordOrderTiming(){},updateCart(){},invalidateCheckoutCoupons(){},recoverSharedCart:async()=>{},confirmDuplicateCheckout:async()=>{},couponCheckoutReady:()=>true,checkoutDraftMatches:()=>true})
  p.data={paymentStateReady:true,busy:false,cart:[]};const draft={tableScope:'table-one',expectedGeneration:2,expectedVersion:3}
  await p.submitOrder(null,false,null,{},draft);const original=f.storage.get('checkout-attempt');assert.ok(original)
  await p.submitOrder(null,false,original,{});assert.equal(p.data.checkoutLocked,true);assert.equal(f.storage.get('checkout-attempt').idempotencyKey,original.idempotencyKey);assert.equal(f.nativePayments.length,0)

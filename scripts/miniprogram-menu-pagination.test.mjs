@@ -256,3 +256,23 @@ test('scanned menu restarts once when global ranking changes across pages and ne
   assert.equal(products[0].productId,'product-0201')
   assert.equal(products.length,101)
 })
+
+test('minute refresh reuses unchanged pages, accepts a changed price and a shorter catalogue', async () => {
+  const state = {session:{tableToken:'test',cartScope:'cart'}}
+  const a='a'.repeat(24), b='b'.repeat(24), c='c'.repeat(24)
+  let mode='initial', snapshot, unchanged=0
+  const fixture=await loadApi(state,(path,opts)=>{
+    const offset=offsetOf(path)
+    if(mode==='initial')return {data:page(offset? [101,101] : [1,100]),meta:{totalCount:101,nextOffset:offset?null:100,pageDigest:offset?b:a}}
+    assert.ok(opts.headers['x-mbox-menu-pages'])
+    if(mode==='same')return {data:{supported:true,digests:[a,b],changed:[],count:101}}
+    if(mode==='price')return {data:{supported:true,digests:[a,c],changed:[{index:1,items:[{...product(101),amountMinor:999}]}],count:101}}
+    return {data:{supported:true,digests:[a],changed:[],count:100}}
+  })
+  const read=()=>fixture.api.getMenu({previous:snapshot,onSnapshot:v=>{snapshot=v},onUnchanged:()=>{unchanged++}})
+  assert.equal((await read()).length,101)
+  mode='same';await read();assert.equal(unchanged,1)
+  mode='price';assert.equal((await read())[100].amountMinor,999)
+  mode='shorter';assert.equal((await read()).length,100)
+  assert.equal(fixture.calls.length,5)
+})

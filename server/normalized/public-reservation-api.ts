@@ -264,7 +264,24 @@ export const publicReservationApiPlugin: FastifyPluginAsync<PublicReservationApi
       await enforceRateLimit(transaction, 'availability', fingerprint({ arrivalAt, expectedEndAt, guestCount }), 30, 60_000)
       const tables = await listReservationTables(transaction, arrivalAt, expectedEndAt, guestCount)
       const capacity = await readReservationCapacity(transaction, arrivalAt, expectedEndAt)
-      return { policy, expectedEndAt, tables, capacity }
+      let nearbySlots: string[] = []
+      if (query.nearby === '1' && Number(capacity.total_capacity) >= guestCount && !capacityAccepts(capacity, guestCount)) {
+        const start = Date.parse(arrivalAt), duration = Date.parse(expectedEndAt) - start
+        const current = now().getTime(), day = venueDateKey(new Date(start))
+        const candidates: string[] = []
+        for (let distance = 1; distance < 48; distance++) {
+          for (const instant of [start + distance * 1_800_000, start - distance * 1_800_000]) {
+            if (instant > current && venueDateKey(new Date(instant)) === day
+              && (policy.max_advance_days === null || instant <= current + policy.max_advance_days * 86_400_000))
+              candidates.push(new Date(instant).toISOString())
+          }
+        }
+        if (candidates.length) {
+          const capacities = await readReservationCapacities(transaction,candidates,candidates.map(t => new Date(Date.parse(t)+duration).toISOString()),null)
+          nearbySlots = candidates.filter((_,index) => capacities[index] && capacityAccepts(capacities[index],guestCount)).slice(0,3)
+        }
+      }
+      return { policy, expectedEndAt, tables, capacity, nearbySlots }
     })
     return reply.send({
       data: {
@@ -272,6 +289,7 @@ export const publicReservationApiPlugin: FastifyPluginAsync<PublicReservationApi
         expectedEndAt: result.expectedEndAt,
         guestCount,
         acceptingReservations: capacityAccepts(result.capacity, guestCount),
+        ...(query.nearby === '1' ? {nearbySlots: result.nearbySlots} : {}),
         depositRule: publicDepositRule(result.policy, null),
         areas: groupPublicTables(result.tables),
       },
@@ -1187,6 +1205,11 @@ export async function readReservationCapacity(
   expectedEndAt: string,
   excludeReservationId: string | null = null,
 ): Promise<ReservationCapacityRow> {
+  const rows = await readReservationCapacities(transaction,[arrivalAt],[expectedEndAt],excludeReservationId)
+  return rows[0] ?? {total_capacity:0,committed_guests:0}
+}
+
+async function readReservationCapacities(transaction:ScopedTransaction,arrivals:string[],ends:string[],excludeReservationId:string|null) {
   const result = await transaction.query<ReservationCapacityRow>(`
     SELECT
       COALESCE((
@@ -1205,7 +1228,7 @@ export async function readReservationCapacity(
         WHERE reservation.tenant_id = $1::uuid AND reservation.store_id = $2::uuid
           AND ($5::uuid IS NULL OR reservation.id <> $5::uuid)
           AND tstzrange(reservation.arrival_at, reservation.expected_end_at, '[)')
-            && tstzrange($3::timestamptz, $4::timestamptz, '[)')
+            && tstzrange(slots.arrival, slots.ending, '[)')
           AND (
             reservation.status IN ('confirmed', 'arrived', 'seated')
             OR (
@@ -1230,15 +1253,17 @@ export async function readReservationCapacity(
               )
             )
           )
-      ), 0)::bigint+mbox.ticket_guests_committed($1,$2,$3,$4) AS committed_guests
+      ), 0)::bigint+mbox.ticket_guests_committed($1,$2,slots.arrival,slots.ending) AS committed_guests
+    FROM unnest($3::timestamptz[], $4::timestamptz[]) WITH ORDINALITY AS slots(arrival,ending,position)
+    ORDER BY slots.position
   `, [
     transaction.scope.tenantId,
     transaction.scope.storeId,
-    arrivalAt,
-    expectedEndAt,
+    arrivals,
+    ends,
     excludeReservationId,
   ])
-  return result.rows[0] ?? { total_capacity: 0, committed_guests: 0 }
+  return result.rows
 }
 
 export function capacityAccepts(capacity: ReservationCapacityRow, guestCount: number): boolean {

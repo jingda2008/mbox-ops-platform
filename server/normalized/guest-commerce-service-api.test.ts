@@ -1445,6 +1445,24 @@ integration('guest service and mood API with PostgreSQL', () => {
       tasks:1, tickets:1, activations:1, exits:0, followups:0 }])
   })
 
+  it('looks up only the original checkout for the current guest and table without creating an order', async()=>{
+    const key='checkout-status-'+randomUUID()
+    const publicId='O'+createHash('sha256').update(integrationStoreId+':'+key).digest('hex').slice(0,32)
+    const read=async(idempotencyKey:string)=>{
+      const result=await app.inject({method:'GET',url:'/api/guest/shared-cart/checkout-status',headers:{'idempotency-key':idempotencyKey}})
+      expect(result.statusCode,result.body).toBe(200)
+      return result.json().data.order
+    }
+    expect(await read(key)).toBeNull()
+    await pool.query(`INSERT INTO mbox.orders(tenant_id,store_id,table_session_id,public_id,channel,status,payment_status,
+      settlement_mode,created_by_customer_id,submitted_at) VALUES($1,$2,$3,$4,'guest_qr','submitted','unpaid','immediate_payment',$5,clock_timestamp())`,
+      [integrationTenantId,integrationStoreId,integrationSessionId,publicId,integrationCustomerId])
+    expect(await read(key)).toEqual({publicId,paymentStatus:'unpaid',status:'submitted'})
+    expect(await read(key+'-another')).toBeNull()
+    await pool.query('UPDATE mbox.orders SET created_by_customer_id=NULL WHERE tenant_id=$1 AND store_id=$2 AND public_id=$3',[integrationTenantId,integrationStoreId,publicId])
+    expect(await read(key)).toBeNull()
+  })
+
   it('ranks the complete scanned menu before pagination and reads staff changes on the next request', async () => {
     const marker = 'RANK-' + randomUUID().slice(0, 8)
     const ids = [integrationTenantId, integrationStoreId, marker]
@@ -1469,7 +1487,7 @@ integration('guest service and mood API with PostgreSQL', () => {
     const read = async (offset: number, ranked: boolean, publicMenu = false) => {
       const response = await app.inject({method:'GET',
         url: `/api/${publicMenu ? 'public/mini' : 'guest'}/menu/products?search=${marker}&limit=100&offset=${offset}`,
-        headers: ranked ? {'x-mbox-menu-order':'service-window-v1'} : {},
+        headers: ranked ? {'x-mbox-menu-order':'service-window-v1','x-mbox-menu-sync':'1'} : {},
       })
       expect(response.statusCode, response.body.slice(0, 300)).toBe(200)
       return response.json()
@@ -1483,6 +1501,15 @@ integration('guest service and mood API with PostgreSQL', () => {
     expect(first.data[1]).toMatchObject({code:marker+'-2',menuTier:1,available:true})
     expect(first.meta).toMatchObject({totalCount:202,nextOffset:100})
     const second = await read(100, true), last = await read(200, true)
+    const digests = [first, second, last].map(page => page.meta.pageDigest).join(',')
+    const delta = async () => (await app.inject({method:'GET',
+      url:`/api/guest/menu/products?search=${marker}&limit=100&offset=0`,
+      headers:{'x-mbox-menu-order':'service-window-v1','x-mbox-menu-pages':digests}})).json().data
+    expect(await delta()).toMatchObject({supported:true,count:202,changed:[]})
+    await pool.query("UPDATE mbox.products SET name=name||' 新' WHERE tenant_id=$1 AND store_id=$2 AND code=$3||'-150'", ids)
+    const update = await delta()
+    expect(update.changed.map((page:{index:number})=>page.index)).toEqual([1])
+    expect(update.changed[0].items.some((item:{name:string})=>item.name.endsWith(' 新'))).toBe(true)
     expect(second.meta.catalogRevision).toBe(first.meta.catalogRevision)
     expect(last.meta).toMatchObject({catalogRevision:first.meta.catalogRevision,nextOffset:null})
     const combined = [...first.data,...second.data,...last.data]

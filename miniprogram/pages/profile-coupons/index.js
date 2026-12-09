@@ -72,9 +72,12 @@ Page({
     // Refresh authoritative state; never convert redeemed/reserved coupons back locally.
     if (boundaries.length) this.validityTimer = setTimeout(() => this.load(), Math.min(2147483647, Math.min(...boundaries) - now + 1))
   },
-  usePriceCoupon() {
+  usePriceCoupon(event) {
     if (this.data.benefitsStale || this.data.loading) return
-    wx.setStorageSync('mbox.issued-coupon-entry-request.v1', true)
+    const id = event?.currentTarget?.dataset?.id
+    if (!this.data.coupons.some(item => item.id === id && item.canUsePriceCoupon) || !this.acceptBenefitOwner) return
+    try { this.acceptBenefitOwner(null) } catch { return this.reloadBenefits() }
+    wx.setStorageSync('mbox.issued-coupon-entry-request.v1', {benefitId:id,owner:this._memberPages.get('coupons').owner})
     wx.switchTab({ url: '/pages/order/index' })
   },
   onHide() { this.visible = false; this.clearValidityRefresh(); this.loadGeneration = (this.loadGeneration || 0) + 1; this.channelGeneration = (this.channelGeneration || 0) + 1 },

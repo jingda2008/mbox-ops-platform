@@ -448,7 +448,7 @@ async function getReservationPerformances(date) {
 }
 
 async function getReservationAvailability(arrivalAt, guestCount) {
-  return (await request(`/api/public/reservation/availability?arrivalAt=${encodeURIComponent(arrivalAt)}&guestCount=${encodeURIComponent(guestCount)}`, {
+  return (await request(`/api/public/reservation/availability?arrivalAt=${encodeURIComponent(arrivalAt)}&guestCount=${encodeURIComponent(guestCount)}&nearby=1`, {
     requireTableSession: false, credentialDomain: 'none',
   })).data
 }
@@ -567,6 +567,14 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
   let offset = 0
   let reportedTotalCount = null
   let catalogRevision = null
+  const digests = []
+  const finish = () => {
+    const rows = Array.from(productsById.values())
+    if (query?.onSnapshot && digests.length && digests.every(token => /^[0-9a-f]{24}$/.test(token))) {
+      query.onSnapshot({rows,digests:digests.slice(0,Math.max(1,Math.ceil(rows.length / MENU_PAGE_SIZE)))})
+    }
+    return rows
+  }
 
   for (let pageNumber = 0; pageNumber < MENU_MAX_PAGES; pageNumber += 1) {
     const path = menuPagePath(basePath, query, offset)
@@ -590,6 +598,7 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
     }
 
     const meta = response.meta && typeof response.meta === 'object' ? response.meta : {}
+    digests.push(meta.pageDigest || '')
     const hasRevision = meta.catalogRevision !== undefined && meta.catalogRevision !== null
     if (pageNumber > 0 && hasRevision !== (catalogRevision !== null)) {
       throw menuCatalogError('MENU_CATALOG_CHANGED', '菜单正在更新，请稍后重新加载', {
@@ -619,7 +628,7 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
     }
 
     if (reportedTotalCount !== null && productsById.size === reportedTotalCount) {
-      return Array.from(productsById.values())
+      return finish()
     }
 
     const hasExplicitNextOffset = Object.prototype.hasOwnProperty.call(meta, 'nextOffset')
@@ -631,7 +640,7 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
           expectedCount: reportedTotalCount,
         })
       }
-      return Array.from(productsById.values())
+      return finish()
     }
     if (hasExplicitNextOffset) {
       const nextOffset = Number(meta.nextOffset)
@@ -650,7 +659,7 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
           expectedCount: reportedTotalCount,
         })
       }
-      return Array.from(productsById.values())
+      return finish()
     } else {
       offset += MENU_PAGE_SIZE
     }
@@ -665,24 +674,47 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
   })
 }
 
+async function readMenuSnapshot(path, query, fetchPage) {
+  const previous = query?.previous
+  if (previous && previous.digests.length && previous.digests.length <= 10) {
+    const scope = tableRequestScope(getTableSession())
+    const response = await fetchPage(menuPagePath(path, query, 0), scope, {'x-mbox-menu-pages':previous.digests.join(',')})
+    assertMenuTableScope(scope)
+    const delta = response?.data
+    if (delta?.supported === true && Array.isArray(delta.digests) && delta.digests.length <= 10
+      && delta.digests.length === Math.max(1,Math.ceil(delta.count / MENU_PAGE_SIZE)) && Array.isArray(delta.changed)) {
+      const changed = new Map(delta.changed.map(page => [page.index,page.items]))
+      const pages = delta.digests.map((digest,index) => changed.has(index) ? changed.get(index)
+        : digest === previous.digests[index] ? previous.rows.slice(index*MENU_PAGE_SIZE,(index+1)*MENU_PAGE_SIZE) : null)
+      if (pages.every(Array.isArray)) {
+        const rows = pages.flat()
+        if (rows.length === delta.count && new Set(rows.map(item => item.productId || item.id)).size === rows.length) {
+          query.onSnapshot?.({rows,digests:delta.digests})
+          if (!changed.size && previous.rows.length === rows.length) query.onUnchanged?.()
+          return rows
+        }
+      }
+    }
+  }
+  return loadCompleteMenu(path, query, fetchPage)
+}
 async function getMenu(query) {
   const scope = tableRequestScope(getTableSession())
-  const fetchPage = (path, expectedTableScope) => request(path, {
-    expectedTableScope, guardCookiePersistence: true, headers: { 'x-mbox-menu-order': 'service-window-v1' },
+  const fetchPage = (path, expectedTableScope, extra) => request(path, {
+    expectedTableScope, guardCookiePersistence: true, headers: { 'x-mbox-menu-order': 'service-window-v1', 'x-mbox-menu-sync':'1', ...extra },
   })
   try {
-    return await loadCompleteMenu('/api/guest/menu/products', query, fetchPage)
+    return await readMenuSnapshot('/api/guest/menu/products', query, fetchPage)
   } catch (error) {
     if (error.code !== 'MENU_CATALOG_CHANGED') throw error
     assertMenuTableScope(scope)
-    const menu = await loadCompleteMenu('/api/guest/menu/products', { ...query, onFirstPage: null }, fetchPage)
     if (query?.onCatalogRestart) query.onCatalogRestart()
-    return menu
+    return loadCompleteMenu('/api/guest/menu/products', { ...query, onFirstPage: null }, fetchPage)
   }
 }
 async function getPublicMenu(query) {
-  return loadCompleteMenu('/api/public/mini/menu/products', query, (path, expectedTableScope) => (
-    publicRequest(path, { expectedTableScope, guardCookiePersistence: true })
+  return readMenuSnapshot('/api/public/mini/menu/products', query, (path, expectedTableScope, extra) => (
+    publicRequest(path, { expectedTableScope, guardCookiePersistence: true, headers:{'x-mbox-menu-sync':'1',...extra} })
   ))
 }
 async function recommendExperience(input) {
@@ -832,16 +864,20 @@ async function retryOrderPayment(orderPublicId, idempotencyKey) {
     method: 'POST', headers: { 'idempotency-key': idempotencyKey || randomId(`guest-payment-${orderPublicId}`) }, data: {},
   })).data
 }
-async function createServiceTask(input) {
+async function getCheckoutStatus(key) {
+  return (await request('/api/guest/shared-cart/checkout-status', {headers:{'idempotency-key':key}})).data
+}
+async function createServiceTask(input, originalKey) {
   const operation = input.requestType === 'call_staff' && input.relatedOrderPublicId ? 'collection:' + input.relatedOrderPublicId : 'service'
-  return recoverableGuestCommand(operation, input, (idempotencyKey) => request('/api/guest/service-requests', {
+  const send = (idempotencyKey) => request('/api/guest/service-requests', {
     method: 'POST', headers: { 'idempotency-key': idempotencyKey },
     data: {
       requestType: input.requestType || 'custom',
       detail: input.detail || null,
       relatedOrderPublicId: input.relatedOrderPublicId || null,
     },
-  }))
+  })
+  return originalKey ? send(originalKey) : recoverableGuestCommand(operation, input, send)
 }
 async function getServiceRequests() {
   return (await request('/api/guest/service-requests')).data
@@ -856,9 +892,9 @@ async function getCustomerBenefits() {
   return (await publicRequest('/api/public/mini/customer/benefits')).data
 }
 
-async function getCustomerBenefitWallet(cursor) {
+async function getCustomerBenefitWallet(cursor, benefitId) {
   const suffix = cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
-  return (await publicRequest(`/api/public/mini/customer/benefit-wallet?limit=30${suffix}`)).data
+  return (await publicRequest(`/api/public/mini/customer/benefit-wallet?limit=30${suffix}${benefitId ? `&benefitId=${encodeURIComponent(benefitId)}` : ''}`)).data
 }
 async function getChannelWalletPage(options) {
   const input=options||{}, query=['limit=30']
@@ -1018,7 +1054,7 @@ module.exports = {
   getReservationPerformanceNotificationAuthorizations,
   recordReservationPerformanceNotificationAuthorization,
   getMenu, getPublicMenu, recommendExperience, getRecommendationConfiguration, recordRecommendationEvent, prepareCheckoutUpgrade, recordCheckoutUpgradeEvent,
-  revokeTablePrepayment, prepayTable, queryPrepayment, checkout, getSharedCart, addIssuedCouponProduct, adjustSharedCart, replaceSharedCartBundleSelection, removeSharedCartLine, clearSharedCart, checkoutSharedCart, getCheckoutPoints, quoteSharedCartPoints, checkCheckoutCouponAvailability, quoteSharedCartCoupons, quoteSharedCartChannel, prepareSharedCartUpgrade, decideSharedCartUpgrade, getTableOrders, payTableOrders, retryOrderPayment,
+  revokeTablePrepayment, prepayTable, queryPrepayment, checkout, getSharedCart, getCheckoutStatus, addIssuedCouponProduct, adjustSharedCart, replaceSharedCartBundleSelection, removeSharedCartLine, clearSharedCart, checkoutSharedCart, getCheckoutPoints, quoteSharedCartPoints, checkCheckoutCouponAvailability, quoteSharedCartCoupons, quoteSharedCartChannel, prepareSharedCartUpgrade, decideSharedCartUpgrade, getTableOrders, payTableOrders, retryOrderPayment,
   createServiceTask, getServiceRequests, actOnServiceTask,
   getCustomerBenefits, getCustomerBenefitWallet, getCustomerProfile, reserveCustomerBenefit, claimAnnualDailySnack, submitSongRequest, getTodayPerformances,
   getChannelWallet, getChannelWalletPage, getChannelOffer, claimChannelCoupon, activateChannelCoupon, recoverChannelClaim, recoverChannelCoupon,

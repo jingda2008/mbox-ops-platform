@@ -846,6 +846,7 @@ Page({
     cartCount: 0,
     couponReviewRequired: false,
     cartExpanded: false,
+    checkoutIdentityHelp: false,
     checkoutConfirmVisible: false,
     quantityReviewVisible: false,
     quantityReviewLines: [],
@@ -949,7 +950,7 @@ Page({
     this.stopShakeRecommendation()
     this.finishQuantityReview(false)
     this.setData({ connectionState: 'transferred', connectionMessage: message, loading: false,
-      firstPageAddReady: false, orderReady: false, paymentStateReady: false, cartExpanded: false, checkoutConfirmVisible: false,
+      firstPageAddReady: false, orderReady: false, paymentStateReady: false, checkoutIdentityHelp: false, cartExpanded: false, checkoutConfirmVisible: false,
       recommendationQuestionVisible: false, menuUpdatePending: false, detailProduct: null, checkoutMemberInviteVisible: false, error: '', success: '' })
   },
   async onShow() {
@@ -3040,7 +3041,7 @@ Page({
       wx.setStorageSync(CHECKOUT_ATTEMPT_KEY, attempt)
       this.setData({
         busy: true,
-        checkoutLocked: true, lookupOrder:null, lookupMissing:false,
+        checkoutLocked: true, checkoutIdentityHelp: false, lookupOrder:null, lookupMissing:false,
         error: '',
         success: '',
       })
@@ -3065,7 +3066,7 @@ Page({
           ...(attempt.pointsOnly ? { pointsOnly: true } : {}),
           ...(attempt.couponQuoteId ? { couponQuoteId: attempt.couponQuoteId } : {}),
           recommendationAttribution: attemptAttribution,
-        }, attempt.idempotencyKey)
+        }, attempt.idempotencyKey, recovering ? undefined : () => this.checkoutOperation === operation && this.isCurrentTableRequest(tableRequest))
         this.recordOrderTiming('submit', submitStartedAt, true)
         submitMeasured = true
         if (!this.isCurrentTableRequest(tableRequest)) return
@@ -3140,7 +3141,8 @@ Page({
         if (!submitMeasured && CHECKOUT_REJECTED_BEFORE_ORDER.has(String(error && error.code || ''))) {
           wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
           this.setData({
-            error: customerErrorMessage(error, '本次没有创建订单，请确认后重新提交。'),
+            checkoutIdentityHelp: error.code === 'WECHAT_IDENTITY_REQUIRED',
+            error: error.code === 'WECHAT_IDENTITY_REQUIRED' ? '本次未下单，请重新扫码或请服务员协助。' : customerErrorMessage(error, '本次没有创建订单，请确认后重新提交。'),
             checkoutLocked: false,
           })
           return

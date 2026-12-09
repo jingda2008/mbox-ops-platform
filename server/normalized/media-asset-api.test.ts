@@ -39,6 +39,29 @@ describe('media asset API', () => {
       expect(bytes).toHaveBeenCalledTimes(1)
     }finally{await app.close();metadata.mockRestore();bytes.mockRestore()}
   })
+  it('serves an assisted product thumbnail only while product and actor are eligible', async () => {
+    const product = '10000000-0000-4000-8000-0000000000ab'
+    const link = vi.spyOn(MediaAssetRepository.prototype, 'isAssistedProductImage').mockResolvedValue(true)
+    const metadata = vi.spyOn(MediaAssetRepository.prototype, 'staffMetadata').mockResolvedValue({mimeType:'image/png',sha256:'a'.repeat(64)})
+    let allowed = true
+    const app = await application(serviceMock(), { assertPermission: async (_, permission) => {
+      if (permission !== 'order.create' || !allowed) throw new StaffAccessDeniedError('denied')
+    } })
+    const url = '/staff/media-assets/' + asset().publicId
+    const headers = {'if-none-match': 'W/"'+'a'.repeat(64)+':thumbnail-v1"'}
+    try {
+      const thumbnail = url+'?size=thumbnail&productId='+product
+      expect((await app.inject({url:thumbnail,headers})).statusCode).toBe(304)
+      expect(link).toHaveBeenCalledWith(product,asset().publicId)
+      link.mockResolvedValue(false)
+      expect((await app.inject({url:thumbnail,headers})).statusCode).toBe(404)
+      expect((await app.inject({url:url+'?productId='+product,headers})).statusCode).toBe(400)
+      expect((await app.inject({url,headers})).statusCode).toBe(403)
+      allowed=false
+      expect((await app.inject({url:thumbnail,headers})).statusCode).toBe(403)
+      expect(metadata).toHaveBeenCalledTimes(1)
+    } finally { await app.close(); link.mockRestore(); metadata.mockRestore() }
+  })
   it('passes purpose and keyset pagination to the service and validates bounds',async()=>{
     const service=serviceMock();service.list.mockResolvedValue(Array.from({length:3},(_,i)=>({...asset(),publicId:'MA'+String(i).padStart(32,'0')})))
     const app=await application(service)

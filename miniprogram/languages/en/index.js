@@ -49,6 +49,7 @@ module.exports = {
     "鲜果慢煮红酒，暖润养颜，绯色入杯": "Ruby-red wine slowly warmed with fresh fruit.",
     "菜品信息已更新，请重新查看": "The item has changed. Check its details again.",
     "查原单": "Check original order",
+    "本次未下单，请重新扫码或请服务员协助。": "Your order was not placed. Scan the table code again or ask staff for help.",
     "请服务员核对": "Ask staff to check",
     "已请服务员核对": "Staff notified",
     "按原请求重试": "Retry original request",

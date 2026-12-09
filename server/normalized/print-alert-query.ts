@@ -6,6 +6,7 @@ import { printAlertStations, type PrintAlertSnapshot, type PrintAlertStation } f
 
 /** A read-only live alarm. A missing heartbeat is not proof of a missing paper. */
 export async function readPrintAlerts(tx: ScopedTransaction, employeeId: string): Promise<PrintAlertSnapshot> {
+  await tx.query('SET LOCAL jit = off')
   const access = await new StaffAccessRepository(tx).resolve(employeeId)
   const stations = printAlertStations(access.permissions, resolveFulfillmentAllowedStations(access.dataScopes))
   const service = access.permissions.includes('order.create') || access.roleCodes.includes('SERVER')

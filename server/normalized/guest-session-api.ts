@@ -1,7 +1,6 @@
-import { createHash } from 'node:crypto'
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import {
-  GuestTableTransferredError, GuestSessionInvalidError,
+  cartScope, GuestTableTransferredError, GuestSessionInvalidError,
   GuestSessionBusyError,
   GuestCustomerAtAnotherTableError,
   GuestSessionRateLimitError,
@@ -55,7 +54,10 @@ export const guestSessionApiPlugin: FastifyPluginAsync<GuestSessionApiOptions> =
     const scope = await options.requestContext.resolveTrustedScope(request)
     const businessClock = await options.businessClock.current(scope)
     const customerId = availabilityOnly ? null : await options.resolveWechatCustomer?.(request, scope) ?? null
+    const expectedCartScope = body.expectedCartScope === undefined ? undefined : readString(body.expectedCartScope, '原桌次', 32, 32)
+    if (expectedCartScope && !customerId) return reply.code(409).send({ error: { code: 'WECHAT_IDENTITY_REQUIRED', message: '请重新验证微信支付身份' } })
     const result = await options.sessions.scanTable({
+      ...(expectedCartScope ? { expectedCartScope } : {}),
       scope,
       ...(availabilityOnly ? { availabilityOnly: true } : {}),
       tableQrToken: readString(body.tableQrToken, '桌面二维码', 256, 32),
@@ -172,11 +174,6 @@ export const guestSessionApiPlugin: FastifyPluginAsync<GuestSessionApiOptions> =
       },
     })
   }))
-}
-
-function cartScope(tableSessionId: string | null): string | null {
-  if (tableSessionId === null) return null
-  return createHash('sha256').update(`mbox-cart-v1:${tableSessionId}`, 'utf8').digest('base64url').slice(0, 32)
 }
 
 async function handleRoute(

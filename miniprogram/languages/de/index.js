@@ -49,6 +49,7 @@ module.exports = {
     "鲜果慢煮红酒，暖润养颜，绯色入杯": "Rubinroter Wein, langsam mit frischem Obst erwärmt.",
     "菜品信息已更新，请重新查看": "Der Artikel wurde geändert. Bitte erneut prüfen.",
     "查原单": "Bestellung prüfen",
+    "本次未下单，请重新扫码或请服务员协助。": "Die Bestellung wurde nicht aufgegeben. Tischcode erneut scannen oder das Personal um Hilfe bitten.",
     "请服务员核对": "Personal fragen",
     "已请服务员核对": "Personal informiert",
     "按原请求重试": "Ursprüngliche Anfrage wiederholen",

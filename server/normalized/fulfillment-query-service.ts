@@ -1,4 +1,4 @@
-import {readKitchenBatches} from './kitchen-production-query.js'
+import {hasRecoverableProductionBatch} from './kitchen-production-query.js'
 import { StaffAccessRepository, type EffectiveStaffAccess } from './staff-access-repository.js'
 import {
   ScopedPostgresTransactionRunner,
@@ -134,12 +134,14 @@ export class FulfillmentQueryService {
     employeeId: string,
     businessDate: string,
     actionSession?: { staffSessionId: string; deviceAccessLeaseId: string },
+    requestAccess?: EffectiveStaffAccess,
   ): Promise<FulfillmentStaffView> {
     if (employeeId.trim().length === 0) throw new TypeError('employeeId must not be blank')
     if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) throw new TypeError('businessDate must be YYYY-MM-DD')
 
     return this.transactions.run(scope, async (transaction) => {
-      const access = await new StaffAccessRepository(transaction).resolve(employeeId)
+      await transaction.query('SET LOCAL jit = off')
+      const access = requestAccess?.employeeId === employeeId ? requestAccess : await new StaffAccessRepository(transaction).resolve(employeeId)
       const actionSessionValid = actionSession === undefined || await hasActiveKdsSession({transaction,employeeId,...actionSession})
       const canViewAll = access.permissions.includes(FULFILLMENT_VIEW_ALL_PERMISSION)
       const canPrepare = access.permissions.includes(KDS_PREPARE_PERMISSION)
@@ -149,9 +151,9 @@ export class FulfillmentQueryService {
       const scopedStations = resolveFulfillmentAllowedStations(access.dataScopes)
       const allowedStations = canPrepare ? scopedStations : []
       const kitchenRecovery=canPrepare&&allowedStations.includes('kitchen')&&!this.kitchenBatchBoardEnabled
-        && (await readKitchenBatches(transaction,undefined,'kitchen')).length>0
+        && await hasRecoverableProductionBatch(transaction,'kitchen')
       const barRecovery=canPrepare&&allowedStations.includes('bar')&&!this.threeScreenWorkflowEnabled
-        && (await readKitchenBatches(transaction,undefined,'bar')).length>0
+        && await hasRecoverableProductionBatch(transaction,'bar')
       const pickupDeviceConfigured=(await transaction.query<{found:boolean}>(
         `SELECT EXISTS(SELECT 1 FROM mbox.pickup_devices WHERE tenant_id=$1 AND store_id=$2 AND enabled) AS found`,
         [scope.tenantId,scope.storeId])).rows[0]?.found===true

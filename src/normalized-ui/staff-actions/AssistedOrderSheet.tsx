@@ -769,6 +769,8 @@ function assistedProductToMenuProduct(
   catalog: readonly AssistedOrderCatalogProduct[],
 ): MenuProduct {
   const snapshot = product.productSnapshot
+  const image = text(snapshot.imageUrl)
+  const asset = /^\/api\/public\/media-assets\/(MA[0-9A-F]{32})$/.exec(image)
   const recommendation = record(snapshot.recommendation)
   const amountMinor = Number(product.standardPrice?.amountMinor ?? 0)
   const costAmount = product.productKind === 'bundle'
@@ -805,7 +807,7 @@ function assistedProductToMenuProduct(
     categoryParentId: product.categoryParentCode,
     categoryParentName: product.categoryParentName,
     description: text(snapshot.description) || undefined,
-    imageUrl: text(snapshot.imageUrl) || undefined,
+    imageUrl: asset ? `/api/staff/media-assets/${asset[1]}?size=thumbnail&productId=${encodeURIComponent(product.id)}` : image || undefined,
     tags: stringArray(snapshot.tags),
     sortOrder: product.menuSortOrder,
     soldOut: availability.soldOut,

@@ -797,7 +797,7 @@ export const commerceKdsApiPlugin: FastifyPluginAsync<CommerceKdsApiOptions> = a
 
   app.get('/commerce/fulfillment', async (request, reply) => handleCommerceRoute(reply, async () => {
     const context = await resolveContext(options, request)
-    await requireAnyPermission(options, context, [
+    const access = await requireAnyPermission(options, context, [
       'order.view',
       KDS_PREPARE_PERMISSION,
       KDS_DELIVER_PERMISSION,
@@ -809,6 +809,7 @@ export const commerceKdsApiPlugin: FastifyPluginAsync<CommerceKdsApiOptions> = a
       context.employeeId,
       context.businessDate,
       {staffSessionId:context.staffSessionId,deviceAccessLeaseId:context.deviceAccessLeaseId},
+      access,
     )
     return reply.send({ data: view })
   }))
@@ -1569,11 +1570,12 @@ async function requireAnyPermission(
   options: CommerceKdsApiOptions,
   context: CommerceKdsRequestContext,
   permissions: readonly string[],
-): Promise<void> {
+) {
   const access = await resolveStaffAccess(options, context)
   if (!permissions.some((permission) => access.permissions.includes(permission))) {
     throw new CommerceKdsCapabilityError(permissions.join(' | '))
   }
+  return access
 }
 
 function resolveStaffAccess(

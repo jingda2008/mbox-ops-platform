@@ -160,3 +160,43 @@ test('WeChat can edit the cart after the initial checkout payload is rejected', 
   assert.equal(h.storage.has('pending-checkout'), false)
   assert.equal(h.calls.length, 1)
 })
+
+for (const scenario of ['recover', 'signed-out', 'switch-table', 'scope-changed', 'login-fails', 'retry-lost', 'lost-first', 'identity-changed']) {
+  test('WeChat checkout identity recovery: ' + scenario, async () => {
+    const token = 'verified-test-token'.padEnd(48, 'x')
+    let current = true, submissions = 0
+    const h = liveMiniHarness('miniprogram', call => {
+      if (call.path.endsWith('/checkout')) {
+        submissions++
+        if (scenario === 'lost-first' || submissions === 2 && scenario === 'retry-lost') return {networkError:true}
+        if (submissions === 1) return {status:409,data:{error:{code:'WECHAT_IDENTITY_REQUIRED'}}}
+        return {data:{data:{order:{publicId:'recovered-order'}}}}
+      }
+      if (call.path.endsWith('/challenges')) return {data:{state:'test',nonce:'nonce'}}
+      if (call.path.endsWith('/code-authentication')) {
+        if (scenario === 'switch-table') current = false
+        return {data:{accessToken:token,principal:{principalId:'payer'}}}
+      }
+      assert.equal(call.path, '/api/guest/session/scan')
+      assert.equal(call.headers.authorization, 'Bearer ' + token)
+      assert.equal(call.data.expectedCartScope, 'cart-a')
+      return {data:{data:{status:'active',cartScope:scenario === 'scope-changed' ? 'other' : 'cart-a'}}}
+    }, {realAuth:true})
+    Object.assign(h.config, {wechatIdentityEnabled:true,identityTenantId:'tenant',identityStoreId:'store',wechatAppId:'app'})
+    h.runtime.login = ({success,fail}) => scenario === 'login-fails' ? fail({}) : success({code:'wx-code'})
+    if (scenario === 'signed-out') h.storage.set('mbox.membership.loggedOut.v1', '1')
+    if (scenario === 'identity-changed') h.storage.set('mbox.wechat.identity.principal.v1',{principalId:'different'})
+    const submit = h.api.checkoutSharedCart({expectedVersion:2,expectedGeneration:1}, 'same-key', () => current)
+    if (['recover','signed-out'].includes(scenario)) assert.equal((await submit).data.order.publicId,'recovered-order')
+    else await assert.rejects(submit, e => e.code === (['retry-lost','lost-first'].includes(scenario) ? 'NETWORK_ERROR' : 'WECHAT_IDENTITY_REQUIRED'))
+    const writes = h.calls.filter(c => c.path.endsWith('/checkout'))
+    assert.equal(writes.length, ['recover','signed-out','retry-lost'].includes(scenario) ? 2 : 1)
+    for (const call of writes) {
+      assert.equal(call.headers.authorization, undefined)
+      assert.equal(call.headers['idempotency-key'],'same-key')
+      assert.deepEqual(call.data,writes[0].data)
+    }
+    assert.equal(h.storage.has('mbox.wechat.identity.accessToken.v1'), false)
+    if (scenario === 'signed-out') assert.equal(h.storage.get('mbox.membership.loggedOut.v1'),'1')
+  })
+}

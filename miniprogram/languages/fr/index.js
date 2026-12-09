@@ -49,6 +49,7 @@ module.exports = {
     "鲜果慢煮红酒，暖润养颜，绯色入杯": "Vin rouge rubis mijoté avec des fruits frais.",
     "菜品信息已更新，请重新查看": "Cet article a changé. Consultez sa fiche.",
     "查原单": "Vérifier la commande",
+    "本次未下单，请重新扫码或请服务员协助。": "La commande n’a pas été passée. Scannez à nouveau le code de la table ou demandez de l’aide au personnel.",
     "请服务员核对": "Demander au personnel",
     "已请服务员核对": "Personnel prévenu",
     "按原请求重试": "Réessayer la demande initiale",

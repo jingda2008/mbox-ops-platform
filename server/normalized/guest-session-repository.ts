@@ -51,7 +51,13 @@ export interface ActiveTableCredential {
   businessDate: string | null
 }
 
+export function cartScope(tableSessionId: string | null): string | null {
+  if (tableSessionId === null) return null
+  return createHash('sha256').update(`mbox-cart-v1:${tableSessionId}`, 'utf8').digest('base64url').slice(0, 32)
+}
+
 export interface TableScanInput {
+  expectedCartScope?: string
   scope: Readonly<StoreScope>
   tableQrToken: string
   deviceFingerprint: string
@@ -749,6 +755,7 @@ export class GuestSessionService {
         })
         return { status: 'invalid_qr' }
       }
+      if (input.expectedCartScope && input.expectedCartScope !== cartScope(credential.tableSessionId)) throw new GuestTableSessionEndedError()
       if (!credential.tableSessionId) {
         await repository.recordEvent({
           tableId: credential.tableId,

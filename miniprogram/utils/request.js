@@ -140,7 +140,7 @@ function buildHeaders(path, extraHeaders, settings) {
     }
   }
   if (settings && settings.credentialDomain === 'guest+wechat_identity') {
-    const identityToken = wx.getStorageSync(WECHAT_TOKEN_KEY)
+    const identityToken = settings.scanIdentityToken || wx.getStorageSync(WECHAT_TOKEN_KEY)
     // A table scan may still create a browse-only guest session if WeChat
     // login is temporarily unavailable.  It must never fabricate a bearer or
     // send it to another guest endpoint.

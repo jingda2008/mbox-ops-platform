@@ -923,6 +923,7 @@ describe('commerceKdsApiPlugin', () => {
       employeeId,
       '2026-08-11',
       {staffSessionId,deviceAccessLeaseId},
+      expect.objectContaining({ permissions: expect.arrayContaining(['kds.deliver']) }),
     )
 
     const denied = fixture({ permissions: ['dashboard.view'] })

@@ -3,7 +3,7 @@ const { randomId } = require('./id')
 const { recoverableGuestCommand } = require('./recoverable-command')
 const { getTableSession, rememberTableConnection, clearTableConnection } = require('./session')
 const { tableRequestScope } = require('./table-request-scope')
-const { ensureCustomerSession, ensureWechatIdentity, renewReservationSessionOnly, isCustomerSessionInvalid, isWechatIdentityUnavailable, clearMembershipLoggedOut, obtainWechatIdentityForMembership } = require('./auth')
+const { ensureCustomerSession, ensureWechatIdentity, renewReservationSessionOnly, isCustomerSessionInvalid, isWechatIdentityUnavailable, clearMembershipLoggedOut, obtainWechatIdentityForMembership, obtainWechatCheckoutToken } = require('./auth')
 const { checkoutRecommendationAttribution } = require('./recommendation-attribution')
 
 async function loadGuestSession() {
@@ -825,12 +825,13 @@ async function prepayTable(amountMinor, idempotencyKey, expected) {
 async function queryPrepayment(paymentId) {
   return request('/api/payments/' + encodeURIComponent(paymentId) + '/provider-query', { method: 'POST', headers: { 'idempotency-key': randomId('prepay-query') }, data: {} })
 }
-async function checkoutSharedCart(input, idempotencyKey) {
+async function checkoutSharedCart(input, idempotencyKey, canRecover) {
   const attribution = checkoutRecommendationAttribution(
     input.checkoutUpgradeOfferPublicId,
     input.recommendationAttribution,
   )
-  return request(input.channelOnly ? '/api/guest/shared-cart/channel-settlement' : input.prepayment ? '/api/guest/shared-cart/prepayment-settlement' : input.pointsOnly ? '/api/guest/shared-cart/points-settlement' : '/api/guest/shared-cart/checkout', {
+  const path = input.channelOnly ? '/api/guest/shared-cart/channel-settlement' : input.prepayment ? '/api/guest/shared-cart/prepayment-settlement' : input.pointsOnly ? '/api/guest/shared-cart/points-settlement' : '/api/guest/shared-cart/checkout'
+  const options = {
     method: 'POST', headers: { 'idempotency-key': idempotencyKey || randomId('shared-cart-checkout') },
     data: {
       note: input.note || null,
@@ -846,7 +847,37 @@ async function checkoutSharedCart(input, idempotencyKey) {
         selectedRecommendationProductId: attribution.selectedProductId,
       } : {}),
     },
-  })
+  }
+  if (!canRecover || path !== '/api/guest/shared-cart/checkout') return request(path, options)
+  const session = getTableSession()
+  const scope = tableRequestScope(session)
+  const identity = publicIdentityScope()
+  const current = () => canRecover() && identity === publicIdentityScope()
+    && scope === tableRequestScope(getTableSession()) && session.scanNonce === getTableSession().scanNonce
+  try {
+    return await request(path, options)
+  } catch (error) {
+    if (!error || error.statusCode !== 409 || error.code !== 'WECHAT_IDENTITY_REQUIRED'
+      || !session.tableToken || !session.cartScope || !current()) throw error
+    // Only this definitive pre-order rejection permits an automatic replay.
+    // The new token authenticates the table scan only, including for visitors.
+    try {
+      const token = await obtainWechatCheckoutToken()
+      if (!current() || typeof token !== 'string' || token.length < 32) throw error
+      const response = await request('/api/guest/session/scan', {
+        method: 'POST', requireTableSession: false, credentialDomain: 'guest+wechat_identity',
+        scanIdentityToken: token, expectedTableScope: scope, isCurrentIdentity: current,
+        data: { tableQrToken: session.tableToken, deviceKey: deviceKey(), expectedCartScope: session.cartScope },
+      })
+      const data = response && response.data
+      if (!current() || !data || !['active', 'already_active'].includes(data.status)
+        || data.cartScope !== session.cartScope) throw error
+      rememberTableConnection(data)
+    } catch (_) {
+      throw error
+    }
+    return request(path, options)
+  }
 }
 async function getTableOrders(recoveryOrderId) {
   const query = recoveryOrderId ? '?recoveryOrderId=' + encodeURIComponent(recoveryOrderId) : ''

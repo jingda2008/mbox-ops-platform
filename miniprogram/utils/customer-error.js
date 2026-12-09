@@ -47,6 +47,7 @@ const CODE_MESSAGES = Object.freeze({
   PAYMENT_STATUS_REVIEW: '付款结果确认中，请勿重复付款',
   WECHAT_IDENTITY_REQUIRED: '微信支付身份需要刷新，请重新扫描当前桌面的二维码或重新进入小程序后再试',
   MEMBERSHIP_SERVICE_UNAVAILABLE: '会员服务暂时无法连接，请稍后重试',
+  MENU_CACHED_READ_ONLY: '连接中断，暂时显示本桌上次加载的菜单。请重试后下单。',
   MENU_CATALOG_INCOMPLETE: '菜单没有完整加载，请检查网络后重试',
   MENU_CATALOG_RESPONSE_INVALID: '菜单数据暂时异常，请稍后重试',
   MENU_CATALOG_CHANGED: '菜单正在更新，请稍后重新加载',

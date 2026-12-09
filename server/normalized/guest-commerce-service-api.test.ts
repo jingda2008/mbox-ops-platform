@@ -1,3 +1,5 @@
+import { catalogApiPlugin, CATALOG_PRODUCT_MANAGE_PERMISSION } from './catalog-api.js'
+import { grantFixtureStaffPermissions } from './staff-permission.test-helper.js'
 import { createHash, randomUUID } from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { Pool, type PoolClient } from 'pg'
@@ -1441,6 +1443,113 @@ integration('guest service and mood API with PostgreSQL', () => {
       FROM mbox.orders o WHERE o.id=$1`, [abandonedOrderId, abandonedItemId])
     expect(result.rows).toEqual([{ status:'submitted', payment_status:'paid', fulfillment_state:'active',
       tasks:1, tickets:1, activations:1, exits:0, followups:0 }])
+  })
+
+  it('looks up only the original checkout for the current guest and table without creating an order', async()=>{
+    const key='checkout-status-'+randomUUID()
+    const publicId='O'+createHash('sha256').update(integrationStoreId+':'+key).digest('hex').slice(0,32)
+    const read=async(idempotencyKey:string)=>{
+      const result=await app.inject({method:'GET',url:'/api/guest/shared-cart/checkout-status',headers:{'idempotency-key':idempotencyKey}})
+      expect(result.statusCode,result.body).toBe(200)
+      return result.json().data.order
+    }
+    expect(await read(key)).toBeNull()
+    await pool.query(`INSERT INTO mbox.orders(tenant_id,store_id,table_session_id,public_id,channel,status,payment_status,
+      settlement_mode,created_by_customer_id,submitted_at) VALUES($1,$2,$3,$4,'guest_qr','submitted','unpaid','immediate_payment',$5,clock_timestamp())`,
+      [integrationTenantId,integrationStoreId,integrationSessionId,publicId,integrationCustomerId])
+    expect(await read(key)).toEqual({publicId,paymentStatus:'unpaid',status:'submitted'})
+    expect(await read(key+'-another')).toBeNull()
+    await pool.query('UPDATE mbox.orders SET created_by_customer_id=NULL WHERE tenant_id=$1 AND store_id=$2 AND public_id=$3',[integrationTenantId,integrationStoreId,publicId])
+    expect(await read(key)).toBeNull()
+  })
+
+  it('ranks the complete scanned menu before pagination and reads staff changes on the next request', async () => {
+    const marker = 'RANK-' + randomUUID().slice(0, 8)
+    const ids = [integrationTenantId, integrationStoreId, marker]
+    // Put the limited dish in the last legacy page and explicitly mark a
+    // high-priority incomplete bundle. Both must be ranked by actual eligibility.
+    await pool.query(`WITH items AS (
+      INSERT INTO mbox.products (tenant_id,store_id,code,name,category_code,fulfillment_station,
+        product_kind,inventory_control_mode,guest_visible,status,menu_sort_order,available_from,available_until)
+      SELECT $1,$2,$3||'-'||n, '样品 '||n,'drink','none',
+        CASE WHEN n=1 THEN 'bundle' ELSE 'single' END,'not_managed',true,'active',n,
+        CASE WHEN n=202 THEN ((now() AT TIME ZONE 'Asia/Shanghai')-interval '2 hours')::time
+          END,
+        CASE WHEN n=202 THEN ((now() AT TIME ZONE 'Asia/Shanghai')+interval '2 hours')::time
+          END
+      FROM generate_series(1,202) n RETURNING id
+    ) INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,price_type,amount_minor,currency,valid_from)
+      SELECT $1,$2,id,'standard',6800,'CNY',now()-interval '1 minute' FROM items`, ids)
+    await pool.query(`INSERT INTO mbox.product_service_windows
+      (tenant_id,store_id,product_id,weekdays,sale_start_minute,sale_end_minute,visible_start_minute,visible_end_minute)
+      SELECT tenant_id,store_id,id,ARRAY[1,2,3,4,5,6,7]::smallint[],0,1440,0,1440
+      FROM mbox.products WHERE tenant_id=$1 AND store_id=$2 AND code=$3||'-2'`,ids)
+    const read = async (offset: number, ranked: boolean, publicMenu = false) => {
+      const response = await app.inject({method:'GET',
+        url: `/api/${publicMenu ? 'public/mini' : 'guest'}/menu/products?search=${marker}&limit=100&offset=${offset}`,
+        headers: ranked ? {'x-mbox-menu-order':'service-window-v1','x-mbox-menu-sync':'1'} : {},
+      })
+      expect(response.statusCode, response.body.slice(0, 300)).toBe(200)
+      return response.json()
+    }
+    const legacy = await read(0, false)
+    expect(legacy.data[0].menuPosition).toBeUndefined()
+    expect(legacy.data.some((p: {code:string}) => p.code === marker+'-202')).toBe(false)
+    expect((await read(0, true, true)).data[0].menuPosition).toBeUndefined()
+    const first = await read(0, true)
+    expect(first.data[0]).toMatchObject({code:marker+'-202',menuPosition:1,menuTier:0,available:true})
+    expect(first.data[1]).toMatchObject({code:marker+'-2',menuTier:1,available:true})
+    expect(first.meta).toMatchObject({totalCount:202,nextOffset:100})
+    const second = await read(100, true), last = await read(200, true)
+    const digests = [first, second, last].map(page => page.meta.pageDigest).join(',')
+    const delta = async () => (await app.inject({method:'GET',
+      url:`/api/guest/menu/products?search=${marker}&limit=100&offset=0`,
+      headers:{'x-mbox-menu-order':'service-window-v1','x-mbox-menu-pages':digests}})).json().data
+    expect(await delta()).toMatchObject({supported:true,count:202,changed:[]})
+    await pool.query("UPDATE mbox.products SET name=name||' 新' WHERE tenant_id=$1 AND store_id=$2 AND code=$3||'-150'", ids)
+    const update = await delta()
+    expect(update.changed.map((page:{index:number})=>page.index)).toEqual([1])
+    expect(update.changed[0].items.some((item:{name:string})=>item.name.endsWith(' 新'))).toBe(true)
+    expect(second.meta.catalogRevision).toBe(first.meta.catalogRevision)
+    expect(last.meta).toMatchObject({catalogRevision:first.meta.catalogRevision,nextOffset:null})
+    const combined = [...first.data,...second.data,...last.data]
+    expect(new Set(combined.map(p => p.productId)).size).toBe(202)
+    expect(combined.map(p => p.menuPosition)).toEqual(Array.from({length:202},(_,i)=>i+1))
+    expect(combined.at(-1)).toMatchObject({code:marker+'-1',menuTier:2,available:false})
+    const employeeId = randomUUID()
+    const scope = integrationContext.scope
+    await pool.query(`INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name)
+      VALUES ($1,$2,$3,'menu-qa','测试商品管理员')`, [employeeId,scope.tenantId,scope.storeId])
+    await grantFixtureStaffPermissions(pool,scope,[employeeId],[CATALOG_PRODUCT_MANAGE_PERMISSION])
+    const staff = Fastify()
+    apps.push(staff)
+    staff.register(catalogApiPlugin,{
+      prefix:'/api',transactions,commandExecutor,
+      resolveContext:()=>({scope,employeeId,businessDate:'2026-08-11',capabilities:[]}),
+    })
+    const save = async (code:string, fields:Record<string,unknown>) => {
+      const product = combined.find(row=>row.code===marker+'-'+code)
+      const result = await staff.inject({method:'PATCH',url:'/api/catalog/products/'+product.productId,
+        headers:{'idempotency-key':randomUUID()},payload:fields})
+      expect(result.statusCode,result.body.slice(0,300)).toBe(200)
+    }
+    await save('202',{availableFrom:null,availableUntil:null,menuSortOrder:400})
+    await save('100',{menuSortOrder:0})
+    const changed = await read(0,true)
+    expect(changed.data[0]).toMatchObject({code:marker+'-100',menuTier:1})
+    expect(changed.meta.catalogRevision).not.toBe(first.meta.catalogRevision)
+    await pool.query(`UPDATE mbox.products SET sale_remaining_quantity=0
+      WHERE tenant_id=$1 AND store_id=$2 AND code=$3||'-100'`, ids)
+    expect((await read(200,true)).data).toContainEqual(expect.objectContaining({
+      code:marker+'-100',menuTier:2,available:false,
+    }))
+
+    // The staff editor's structured hours can vary independently of legacy time fields.
+    const {rows:[{start}]} = await pool.query<{start:number}>(`SELECT CASE
+      WHEN extract(hour FROM now() AT TIME ZONE 'Asia/Shanghai')<12 THEN 0 ELSE 720 END AS start`)
+    await save('201',{serviceWindow:{weekdays:[1,2,3,4,5,6,7],saleStartMinute:start,saleEndMinute:start+720,
+      visibleStartMinute:0,visibleEndMinute:1440}})
+    expect((await read(0,true)).data[0]).toMatchObject({code:marker+'-201',menuTier:0,available:true})
   })
 
   it('lists all active bundles with disabled components without enabling ordering or exposing stopped bundles', async () => {

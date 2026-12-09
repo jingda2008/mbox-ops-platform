@@ -936,7 +936,7 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
     const query = readObject(request.query, '查询参数')
     // Workbench refresh is read-only. Reconciliation runs out of band; opening
     // or filtering the cashier page must never wait for a payment provider.
-    const result = await options.cashierWorkbenchQuery.get({
+    const workbenchInput = {
       scope: context.scope,
       employeeId: context.employeeId,
       businessDate: context.businessDate,
@@ -950,11 +950,11 @@ export const paymentApiPlugin: FastifyPluginAsync<PaymentApiOptions> = async (ap
       paymentState: readOptionalPaymentState(query.paymentState),
       activityFilter: readOptionalActivityFilter(query.activityFilter),
       limit: query.limit === undefined ? 50 : readInteger(query.limit, 'limit', 1, 100),
-    })
-    const onlinePaymentEnabled = options.onlinePaymentProvider !== null
-      && options.onlinePaymentProvider !== undefined
-      && (options.resolveOnlinePaymentAvailable === undefined
-        || await options.resolveOnlinePaymentAvailable(context.scope))
+    } satisfies Parameters<typeof options.cashierWorkbenchQuery.get>[0]
+    const [result, onlinePaymentEnabled] = await Promise.all([
+      options.cashierWorkbenchQuery.get(workbenchInput),
+      options.onlinePaymentProvider != null && (options.resolveOnlinePaymentAvailable?.(context.scope) ?? true),
+    ])
     return reply.send({ data: {
       ...result,
       actions: {

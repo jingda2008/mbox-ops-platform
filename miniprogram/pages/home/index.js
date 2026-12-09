@@ -112,15 +112,20 @@ function contentCardView(item) {
 
 function homepageContentCards(items) {
   // 首页只保留一个固定的品牌故事入口；其他文章类内容不再生成第二张“故事”卡。
+  const published = (items || []).find(item => item && item.code === MBOX_STORY_CARD.code)
+  const story = published ? Object.assign({}, MBOX_STORY_CARD, {
+    title: published.title || MBOX_STORY_CARD.title, summary: published.summary || MBOX_STORY_CARD.summary,
+    ctaLabel: published.ctaLabel || MBOX_STORY_CARD.ctaLabel, imageUrl: publicImageUrl(published.imageUrl),
+  }) : MBOX_STORY_CARD
   const cards = (items || []).filter((item) => item && item.type !== 'show' && item.type !== 'article' && item.code !== MBOX_STORY_CARD.code)
     .sort((left, right) => Number(left.priority || 0) - Number(right.priority || 0))
     .map(contentCardView)
   const pinned = cards.filter((item) => item.displayMode === 'pinned')
   const rotating = cards.filter((item) => item.displayMode === 'rotation')
-  if (!rotating.length) return [MBOX_STORY_CARD].concat(pinned)
+  if (!rotating.length) return [story].concat(pinned)
   const shanghaiWindow = Math.floor((Date.now() + 8 * 60 * 60 * 1000) / CONTENT_ROTATION_WINDOW_MS)
   const rotationIndex = shanghaiWindow % rotating.length
-  return [MBOX_STORY_CARD].concat(pinned, rotating[rotationIndex])
+  return [story].concat(pinned, rotating[rotationIndex])
 }
 
 function activityFeatureView(item) {

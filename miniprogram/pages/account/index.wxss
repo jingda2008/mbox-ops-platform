@@ -39,3 +39,6 @@
 .history-disclosure::after { border: 0; }
 .history-disclosure text:first-child { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .history-disclosure text:last-child { flex: none; max-width: 42%; white-space: normal; color: #28523d; font-weight: 650; }
+
+.order-support-actions { display:flex; gap:12rpx; flex-wrap:wrap; }
+.order-support-actions button { margin:4rpx 0; padding:0 12rpx; font-size:22rpx; color:#315d46; background:#f1f5ef; }

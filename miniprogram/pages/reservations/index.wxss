@@ -50,3 +50,5 @@
 .reservation-notification-row { flex-wrap: wrap; }
 .reservation-notification-row text { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
 .reservation-notification-row button { flex: none; margin-left: auto; }
+
+.nearby-times{display:flex;flex-wrap:wrap;align-items:center;gap:12rpx;color:#345a46;font-size:24rpx}.nearby-times button{margin:0;padding:8rpx 16rpx;background:#edf4ef;font-size:26rpx}

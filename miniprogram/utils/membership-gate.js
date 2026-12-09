@@ -10,7 +10,7 @@ function isLoginDestination(destination) {
 
 async function hasActiveMembership() {
   try {
-    const bootstrap = await getMiniBootstrap()
+    const bootstrap = await getMiniBootstrap('enrollment')
     return Boolean(bootstrap && bootstrap.membership)
   } catch (_error) {
     return false

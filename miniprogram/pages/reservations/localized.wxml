@@ -53,6 +53,7 @@
         <view class="field-row"><label class="field"><text class="field__label">{{i.t(uiLabels, '日期')}}</text><picker mode="date" value="{{reservationDate}}" start="{{minimumDate}}" end="{{maximumDate}}" bindchange="onDateChange"><view class="picker-field">{{reservationDate}}</view></picker></label><label class="field"><text class="field__label">{{i.t(uiLabels, '时间')}}</text><picker mode="time" value="{{reservationTime}}" bindchange="onTimeChange"><view class="picker-field">{{reservationTime}}</view></picker></label></view>
         <label class="field"><text class="field__label">{{i.t(uiLabels, '到店人数')}}</text><input class="field__input" type="number" value="{{partySize}}" bindinput="onPartySizeInput" bindblur="onPartySizeConfirm" /></label>
         <view class="availability {{availability && availability.acceptingReservations ? 'is-available' : ''}}"><text>{{i.t(uiLabels, checking ? '正在查询余位…' : availabilityText)}}</text><text wx:if="{{depositText}}">{{i.t(uiLabels, depositText)}}</text></view>
+        <view wx:if="{{availability.nearbySlots.length}}" class="nearby-times"><text>{{i.t(uiLabels, '同日还有余位')}}</text><button wx:for="{{availability.nearbySlots}}" wx:key="*this" data-time="{{item}}" bindtap="chooseNearbySlot">{{item}}</button></view>
       </view>
 
       <view wx:elif="{{step === 2}}" class="flow-panel flow-panel--experience">

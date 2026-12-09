@@ -602,3 +602,28 @@ for (const [code, expectedReads] of [['NETWORK_ERROR', 2], ['GUEST_SESSION_INVAL
     } finally { h.dispose() }
   })
 }
+
+test('WeChat restores only the last complete same-table menu for browsing during an interrupted reload', async () => {
+  let offline = false
+  const h = createOrderPage({overrides:{getMenu: async ({onFirstPage}) => {
+    if (!offline) return [{productId:'last',name:'已确认的菜单',amountMinor:500,available:true}]
+    onFirstPage?.([{productId:'partial',name:'未加载完整',amountMinor:800,available:true}])
+    throw Object.assign(new Error('offline'), {code:'MENU_CATALOG_INCOMPLETE',causeCode:'NETWORK_ERROR'})
+  }}})
+  try {
+    await h.page.preparePage()
+    offline = true
+    await h.page.preparePage()
+    assert.deepEqual(Array.from(h.page.data.visibleProducts,p => p.productId),['last'])
+    assert.match(h.page.data.error,/上次加载的菜单/)
+    assert.equal(h.page.data.orderReady,false)
+    await h.page.addProduct({currentTarget:{dataset:{id:'last'}}})
+    assert.equal(h.state.calls.includes('add'),false)
+    h.state.session={tableCode:'B02',tableToken:'test-qr-b',scanNonce:'scan-b',cartScope:'test-cart-scope-b'}
+    await h.page.preparePage()
+    assert.equal(h.page.data.visibleProducts.length,0)
+    offline = false
+    await h.page.preparePage()
+    assert.equal(h.page.data.orderReady,true)
+  } finally { h.dispose() }
+})

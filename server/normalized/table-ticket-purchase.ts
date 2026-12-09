@@ -29,7 +29,7 @@ const currentOffers = `
     coalesce(nullif(array_to_string(o.area_labels,'、'),''),CASE WHEN cardinality(o.usage_desk_ids)>0 THEN
       (SELECT string_agg(DISTINCT da.name,'、' ORDER BY da.name) FROM mbox.tables d JOIN mbox.areas da ON da.id=d.area_id WHERE d.id=ANY(o.usage_desk_ids))
       ELSE ar.name END) AS "areaName", a.title, a.cover_url AS "coverUrl", a.activity_details AS "activityDetails",
-    c.code AS "categoryCode", c.display_name AS "categoryName", c.sort_order AS "categorySortOrder",
+    c.code AS "categoryCode", c.display_name AS "categoryName", c.button_labels AS "categoryButtonLabels",p.button_labels AS "categoryParentButtonLabels", c.sort_order AS "categorySortOrder",
     p.code AS "categoryParentCode", p.display_name AS "categoryParentName", coalesce(p.sort_order,c.sort_order) AS "topCategorySortOrder", a.starts_at::text AS "startsAt",a.ends_at::text AS "endsAt",
     o.recommend_in_community AS "recommendInCommunity",o.price_minor AS "priceMinor",o.gift_points AS "giftPoints", a.assembly_location AS location,
     et.version AS "eventTermsVersion",concat_ws(chr(10),CASE WHEN o.sale_quota IS NOT NULL THEN '购票后由门店安排桌位，满桌时需等位。' WHEN o.allow_waitlist THEN '本票允许等位售卖，付款后不保证立即有桌，满桌时由门店安排等位。' END,et.refund_schedule) AS "refundSchedule",et.organizer,et.seller,et.approval_reference AS "approvalReference",et.performers,et.duration_minutes AS "durationMinutes",et.program_note AS "programNote",et.service_contact AS "serviceContact",a.refund_policy_summary AS "refundSummary",md5(concat_ws(':',CASE WHEN o.sale_quota IS NULL THEN 'venue_seating' ELSE 'quota_store_seating' END,a.refund_policy_version,et.id::text)) AS "refundVersion",

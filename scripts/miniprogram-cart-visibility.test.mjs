@@ -37,7 +37,7 @@ for (const kind of ['invalid-session','changed-table','first-load']) {
 test('empty carts hide the shortcut and cannot submit an empty order',async()=>{
  const source=await readFile('miniprogram/pages/order/index.wxml','utf8')
  const condition=source.match(/<view wx:if="\{\{([^}]+)\}\}" class="cart-dock">/)[1]
- const visible=Function('connectionState','cart','checkoutLocked',`return Boolean(${condition})`)
+ const visible=Function('connectionState','cart','checkoutLocked','lookupOrder',`return Boolean(${condition})`)
  assert.equal(visible('active',[],false),false);assert.equal(visible('active',[],true),true);assert.equal(visible('needs_scan',[],false),false)
  assert.doesNotMatch(source,/empty-cart-float|showEmptyCart/)
  assert.equal(visible('active',[{}],false),true)

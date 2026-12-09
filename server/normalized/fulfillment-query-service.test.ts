@@ -354,7 +354,7 @@ class ScriptedClient implements PostgresPoolClient {
   ): Promise<PostgresQueryResult<Row>> {
     const sql = text.replace(/\s+/g, ' ').trim()
     this.calls.push({ sql, values })
-    if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return { rows: [], rowCount: 0 }
+    if (sql === "SET LOCAL jit = off" || /^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return { rows: [], rowCount: 0 }
     if (sql.includes("set_config('app.tenant_id'")) return { rows: [], rowCount: 1 }
     if (sql.includes('FROM mbox.pickup_devices')) return { rows: [{found:false} as unknown as Row], rowCount:1 }
     if (sql.includes('FROM mbox.kitchen_production_batches batch')) return {rows:[],rowCount:0}

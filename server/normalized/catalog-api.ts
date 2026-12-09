@@ -221,6 +221,7 @@ interface CatalogProduct {
 }
 
 interface MenuCategoryRow extends Record<string, unknown> {
+  button_labels: Record<string,string>;
   id: string;
   code: string;
   display_name: string;
@@ -234,6 +235,7 @@ interface MenuCategoryRow extends Record<string, unknown> {
 }
 
 interface MenuCategory {
+  buttonLabels: Record<string,string>;
   id: string;
   code: string;
   displayName: string;
@@ -443,8 +445,8 @@ export const catalogApiPlugin: FastifyPluginAsync<CatalogApiOptions> = async (
           );
           const inserted = await transaction.query<{ id: string }>(`
             INSERT INTO mbox.menu_categories (
-              tenant_id,store_id,code,display_name,parent_code,sort_order,guest_visible,visible_from,visible_until
-            ) VALUES ($1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::integer,$7::boolean,$8,$9)
+              tenant_id,store_id,code,display_name,parent_code,sort_order,guest_visible,visible_from,visible_until,button_labels
+            ) VALUES ($1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::integer,$7::boolean,$8,$9,$10::jsonb)
             RETURNING id
           `, [
             transaction.scope.tenantId,
@@ -453,7 +455,7 @@ export const catalogApiPlugin: FastifyPluginAsync<CatalogApiOptions> = async (
             input.displayName,
             input.parentCode,
             input.sortOrder,
-            input.guestVisible,input.visibleFrom,input.visibleUntil,
+            input.guestVisible,input.visibleFrom,input.visibleUntil,JSON.stringify(input.buttonLabels ?? {}),
           ]);
           const id = inserted.rows[0]?.id;
           if (id === undefined) throw new Error("Menu category insert did not return an id");
@@ -505,6 +507,7 @@ export const catalogApiPlugin: FastifyPluginAsync<CatalogApiOptions> = async (
             if(native && before.updatedAt!==expected)throw new NativePhysicalNotCommittedError('分类已变化，本次未提交，请刷新原分类');
             const afterInput = {
               displayName: patch.displayName ?? before.displayName,
+              buttonLabels: patch.buttonLabels ?? before.buttonLabels,
               parentCode: patch.parentCode === undefined ? before.parentCode : patch.parentCode,
               sortOrder: patch.sortOrder ?? before.sortOrder,
               guestVisible: patch.guestVisible ?? before.guestVisible,
@@ -527,7 +530,7 @@ export const catalogApiPlugin: FastifyPluginAsync<CatalogApiOptions> = async (
               SET display_name=$4::text,
                   parent_code=$5::text,
                   sort_order=$6::integer,
-                  guest_visible=$7::boolean,visible_from=$8,visible_until=$9,
+                  guest_visible=$7::boolean,visible_from=$8,visible_until=$9,button_labels=$10::jsonb,
                   updated_at=clock_timestamp()
               WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND id=$3::uuid
             `, [
@@ -537,7 +540,7 @@ export const catalogApiPlugin: FastifyPluginAsync<CatalogApiOptions> = async (
               afterInput.displayName,
               afterInput.parentCode,
               afterInput.sortOrder,
-              afterInput.guestVisible,afterInput.visibleFrom,afterInput.visibleUntil,
+              afterInput.guestVisible,afterInput.visibleFrom,afterInput.visibleUntil,JSON.stringify(afterInput.buttonLabels),
             ]);
             const category = await getMenuCategory(transaction, before.id);
             return menuCategoryOutcome(
@@ -1142,7 +1145,7 @@ async function sendMenuCategoryList(
 
 async function listMenuCategories(transaction: ScopedTransaction): Promise<MenuCategoryRow[]> {
   const result = await transaction.query<MenuCategoryRow>(`
-    SELECT category.id,category.code,category.display_name,category.parent_code,
+    SELECT category.id,category.code,category.display_name,category.button_labels,category.parent_code,
       category.sort_order,category.guest_visible,category.visible_from::text,category.visible_until::text,
       count(product.id)::text AS product_count,
       category.created_at::text,category.updated_at::text
@@ -1165,7 +1168,7 @@ async function getMenuCategory(
   id: string,
 ): Promise<MenuCategory> {
   const result = await transaction.query<MenuCategoryRow>(`
-    SELECT category.id,category.code,category.display_name,category.parent_code,
+    SELECT category.id,category.code,category.display_name,category.button_labels,category.parent_code,
       category.sort_order,category.guest_visible,category.visible_from::text,category.visible_until::text,
       count(product.id)::text AS product_count,
       category.created_at::text,category.updated_at::text
@@ -1201,7 +1204,7 @@ async function getMenuCategoryByCode(
     return getMenuCategory(transaction, id);
   }
   const result = await transaction.query<MenuCategoryRow>(`
-    SELECT category.id,category.code,category.display_name,category.parent_code,
+    SELECT category.id,category.code,category.display_name,category.button_labels,category.parent_code,
       category.sort_order,category.guest_visible,category.visible_from::text,category.visible_until::text,
       count(product.id)::text AS product_count,
       category.created_at::text,category.updated_at::text
@@ -1282,6 +1285,7 @@ function mapMenuCategory(row: MenuCategoryRow): MenuCategory {
     id: row.id,
     code: row.code,
     displayName: row.display_name,
+    buttonLabels: row.button_labels ?? {},
     parentCode: row.parent_code,
     sortOrder: Number(row.sort_order),
     guestVisible: row.guest_visible,
@@ -2943,7 +2947,18 @@ function categoryInstant(value:unknown):string|null {
   return new Date(value).toISOString()
 }
 
+function readButtonLabels(value: unknown): Record<string,string> {
+  const labels = readJsonObject(value, '菜单按钮名称');
+  const result: Record<string,string> = {};
+  for (const [locale, name] of Object.entries(labels)) {
+    if (!['zh','en','ja','ko','fr','de','ru'].includes(locale)) throw new CatalogRequestError('不支持的菜单语言');
+    if (name !== '') result[locale] = requiredText(name, '菜单按钮名称', 64);
+  }
+  return result;
+}
+
 function readCreateMenuCategory(value: unknown): {
+  buttonLabels?: Record<string,string>;
   visibleFrom:string|null; visibleUntil:string|null;
   code: string;
   displayName: string;
@@ -2953,6 +2968,7 @@ function readCreateMenuCategory(value: unknown): {
 } {
   const body = readJsonObject(value, "请求正文");
   return {
+    buttonLabels: body.buttonLabels === undefined ? undefined : readButtonLabels(body.buttonLabels),
     visibleFrom:categoryInstant(body.visibleFrom),visibleUntil:categoryInstant(body.visibleUntil),
     code: requiredCode(body.code, "code"),
     displayName: requiredText(body.displayName, "displayName", 32),
@@ -2967,6 +2983,7 @@ function readCreateMenuCategory(value: unknown): {
 }
 
 function readUpdateMenuCategory(value: unknown): {
+  buttonLabels?: Record<string,string>;
   visibleFrom?:string|null; visibleUntil?:string|null;
   displayName?: string;
   parentCode?: string | null;
@@ -2975,6 +2992,7 @@ function readUpdateMenuCategory(value: unknown): {
 } {
   const body = readJsonObject(value, "请求正文");
   const patch = {
+    buttonLabels: body.buttonLabels === undefined ? undefined : readButtonLabels(body.buttonLabels),
     visibleFrom:body.visibleFrom===undefined?undefined:categoryInstant(body.visibleFrom),visibleUntil:body.visibleUntil===undefined?undefined:categoryInstant(body.visibleUntil),
     displayName: body.displayName === undefined
       ? undefined
@@ -3453,6 +3471,7 @@ function menuCategoryToJson(category: MenuCategory): JsonObject {
     id: category.id,
     code: category.code,
     displayName: category.displayName,
+    buttonLabels: { ...category.buttonLabels },
     parentCode: category.parentCode,
     sortOrder: category.sortOrder,
     guestVisible: category.guestVisible,
@@ -3543,7 +3562,7 @@ const menuCategoryCodec: JsonCodec<MenuCategory> = {
       || typeof value.updatedAt !== "string") {
       throw new TypeError("Stored menu category is invalid");
     }
-    return value as unknown as MenuCategory;
+    return { ...value, buttonLabels: value.buttonLabels === undefined ? {} : readButtonLabels(value.buttonLabels) } as unknown as MenuCategory;
   },
 };
 

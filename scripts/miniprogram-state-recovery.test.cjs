@@ -107,8 +107,9 @@ for (const platform of ['miniprogram', 'alipay-miniprogram']) {
     page.setData({ checkoutLocked: true, cartWritesFrozen: true })
     const markup = fs.readFileSync(path.join(ROOT, platform, 'pages/order/index.' + (platform === 'miniprogram' ? 'wxml' : 'axml')), 'utf8')
     const expression = markup.match(/(?:wx|a):if="\{\{([^\n]*?)\}\}" class="cart-dock"/)[1]
-    assert.equal(Function('connectionState', 'cart', 'checkoutLocked', `return Boolean(${expression})`)('active', [], true), true)
+    assert.equal(Function('connectionState', 'cart', 'checkoutLocked', 'lookupOrder', `return Boolean(${expression})`)('active', [], true), true)
     await page.openCheckout()
+    if (platform === 'miniprogram') { assert.equal(page.data.lookupMissing,true); await page.retryOriginalSubmission() }
     assert.equal(calls.length, 1)
     assert.equal(calls[0].key, 'original-key')
     assert.equal(calls[0].body.expectedGeneration, 1)
@@ -313,6 +314,7 @@ for (const platform of ['miniprogram', 'alipay-miniprogram']) {
         throw Object.assign(new Error('definite rejection'), { code: 'PRODUCT_UNAVAILABLE' })
       }
       await page.openCheckout()
+      if (platform === 'miniprogram') { assert.equal(page.data.lookupMissing,true); await page.retryOriginalSubmission() }
       assert.equal(calls.length, 2)
       assert.deepEqual(calls[1], calls[0])
       assert.equal(page.data.busy, false)

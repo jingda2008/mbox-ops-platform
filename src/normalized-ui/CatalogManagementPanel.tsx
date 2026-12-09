@@ -1,8 +1,10 @@
+import {menuDescriptionTranslations,menuLanguages} from '../shared/menu-description-translations'
+import { MenuImageAudit, checkMenuImage, catalogImageSource } from './MenuImageAudit'
 import {ActivityOperationsPanel} from './ActivityOperationsPanel'
 import { ProductSaleQuantityEditor } from './ProductSaleQuantityEditor'
 import { useStaffViewState } from './staff-view-state'
 import { ServiceWindowFields } from './ServiceWindowFields'
-import { parseProductServiceWindow, type ProductServiceWindow } from '../shared/product-service-window'
+import { serviceWindowState, parseProductServiceWindow, type ProductServiceWindow } from '../shared/product-service-window'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, CirclePlus, LoaderCircle, PackageOpen, Pencil } from 'lucide-react'
 import { NormalizedApiClient, type StaffAuthView } from '../normalized-api'
@@ -90,6 +92,7 @@ interface CatalogProduct {
 }
 
 interface MenuCategory {
+  buttonLabels?: Record<string,string>
   visibleFrom:string|null; visibleUntil:string|null
   id: string
   code: string
@@ -103,6 +106,7 @@ interface MenuCategory {
 }
 
 interface MenuCategoryDraft {
+  buttonLabels: Record<string,string>
   visibleFrom:string; visibleUntil:string
   id: string | null
   code: string
@@ -206,6 +210,7 @@ export function CatalogManagementPanel({
   openRequest?: number
   onOpenInventoryCost?(inventoryItemId:string):void
 }) {
+  const [previewAt,setPreviewAt]=useState('')
   const [ticketsOpen,setTicketsOpen]=useState(false)
   const canEditTickets=auth.permissions.some(p=>p==='community.activity.manage'||p==='community.activity.publish')
   const canManageProduct = auth.permissions.includes('catalog.product.manage')
@@ -240,6 +245,8 @@ export function CatalogManagementPanel({
   const [recipeCategoryFilter, setRecipeCategoryFilter] = useState('')
   const [recipeBusy, setRecipeBusy] = useState(false)
   const [recipeCost, setRecipeCost] = useState<RecipeCostPreview | null>(null)
+  const imageChecks = useRef(new Map<string,symbol>())
+  const [imageIssues,setImageIssues] = useState<Record<string,string>>({})
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const performancePhaseRequest = useRef(0)
   const consumedOpenRequest = useRef(0)
@@ -434,6 +441,7 @@ export function CatalogManagementPanel({
 
   const startEditCategory = (category: MenuCategory) => {
     setCategoryDraft({
+      buttonLabels:category.buttonLabels ?? {},
       visibleFrom:localCategoryTime(category.visibleFrom),visibleUntil:localCategoryTime(category.visibleUntil),
       id: category.id,
       code: category.code,
@@ -461,6 +469,7 @@ export function CatalogManagementPanel({
       const payload = {
         ...(categoryDraft.id === null ? { code } : {}),
         displayName,
+        buttonLabels: categoryDraft.buttonLabels,
         parentCode: categoryDraft.parentCode || null,
         sortOrder,
         guestVisible: categoryDraft.guestVisible,
@@ -524,7 +533,7 @@ export function CatalogManagementPanel({
       description: typeof product.productSnapshot.description === 'string' ? product.productSnapshot.description : '',
       acidity: String(publicProductTasteProfile(product.productSnapshot.tasteProfile)?.acidity??''),
       sweetness: String(publicProductTasteProfile(product.productSnapshot.tasteProfile)?.sweetness??''),
-      imageUrl: typeof product.productSnapshot.imageUrl === 'string' ? product.productSnapshot.imageUrl : '',
+      imageUrl: catalogImageSource(product.productSnapshot),
       snapshot: sanitizeProductDisplaySnapshot(product.productSnapshot),
       componentQuantities: Object.fromEntries(product.bundleComponents.map((component) => [component.productId, String(component.quantity)])),
       choiceGroups:(product.bundleChoiceGroups??[]).map((group)=>({ id:group.id,code:group.code,name:group.name,
@@ -888,6 +897,20 @@ export function CatalogManagementPanel({
         ? await api.postEndpoint<CatalogProduct>('/api/catalog/products', payload, { idempotencyKey: operationKey('catalog-create') })
         : await api.patchEndpoint<CatalogProduct>(`/api/catalog/products/${draft.id}`, payload, { idempotencyKey: operationKey('catalog-update') })
       await load()
+      const task = Symbol()
+      imageChecks.current.set(saved.id,task)
+      setImageIssues(current => {
+        const next = {...current}
+        delete next[saved.id]
+        return next
+      })
+      const image = catalogImageSource(saved.productSnapshot)
+      if (saved.guestVisible && saved.status==='active' && image) {
+        void checkMenuImage(image).then(reason => {
+          if (reason && imageChecks.current.get(saved.id)===task)
+            setImageIssues(current=>({...current,[saved.id]:reason}))
+        })
+      }
       closeDraft()
       setNotice({ kind: 'success', text: `${saved.name} 已保存并从服务端读回${standardPrice === undefined ? '' : '，包含标准售价'}` })
     } catch (error) {
@@ -906,15 +929,23 @@ export function CatalogManagementPanel({
     {expanded && <div className="catalog-management-body">
       {phase === 'loading' && <p className="catalog-management-state"><LoaderCircle className="is-spinning" size={18} /> 正在读取商品</p>}
       {notice !== null && <p className={`catalog-management-notice is-${notice.kind}`} role="status">{notice.kind === 'success' && <Check size={17} />}{notice.text}</p>}
+      {products.filter(product=>imageIssues[product.id]).map(product=><p key={product.id} className="catalog-management-notice is-error" role="status">{product.name} · {imageIssues[product.id]} <button type="button" onClick={()=>startEdit(product)}>更换图片</button></p>)}
       {phase === 'error' && <button type="button" onClick={() => void load()}>重新读取商品</button>}
       {phase === 'ready' && <>
+        <details><summary>预览指定时段的扫码菜单</summary><label>门店日期与时间<input type="datetime-local" value={previewAt} onChange={e=>setPreviewAt(e.target.value)}/></label>
+          {previewAt&&<MenuTimePreview at={previewAt} products={products} categories={menuCategories}/>}
+        </details>
         {isInventoryFlow && <section className="catalog-selling-flow" aria-label="酒水上架步骤说明"><header><strong>第 2 步：选择销售规格并配置配方</strong><small>选择整瓶、单杯、Shot、鸡尾酒或自定义规格，保存售价与真实扣减配方，再回到入库卡生成发布预览。</small></header><ol><li><b>2</b><span><strong>销售规格</strong><small>同一库存物料可被多个销售规格共同引用。</small></span></li><li><b>3</b><span><strong>生成完整预览</strong><small>配置每份用量、损耗、售价和渠道。</small></span></li><li><b>4</b><span><strong>确认入库并发布</strong><small>核对本次成本后，确认入库并上架</small></span></li></ol><p>“在售”仅是商品状态；顾客可点还要通过配方和实时库存校验，系统不会因方便操作而跳过。</p></section>}
+        <MenuImageAudit products={products} edit={startEdit}/>
         <section className="catalog-menu-categories" aria-label="顾客菜单分类">
           <header><div><strong>顾客菜单分类</strong><small>一级入口和二级分类都在这里配置；小程序只显示名称、顺序和可见性，不再把内部分类编号给顾客看。</small></div><button type="button" onClick={startCreateCategory}><CirclePlus size={16} /> 新增分类</button></header>
           {categoryDraft !== null && <form className="catalog-menu-category-form" onSubmit={(event) => void saveMenuCategory(event)}>
             <strong>{categoryDraft.id === null ? '新增菜单分类' : `编辑 ${categoryDraft.displayName}`}</strong>
             <label>分类编号<input required disabled={categoryDraft.id !== null} pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,63}" value={categoryDraft.code} placeholder="例如 cocktail" onChange={(event) => setCategoryDraft((current) => current === null ? null : { ...current, code: event.target.value })} /></label>
             <label>顾客显示名称<input required maxLength={32} value={categoryDraft.displayName} placeholder="例如 鸡尾酒" onChange={(event) => setCategoryDraft((current) => current === null ? null : { ...current, displayName: event.target.value })} /></label>
+            <details className="catalog-wide"><summary>按钮短名与外语名称</summary>
+              {Object.entries({zh:'中文短名',en:'English',ja:'日本語',ko:'한국어',fr:'Français',de:'Deutsch',ru:'Русский'}).map(([locale,label]) => <label key={locale}>{label}<input maxLength={64} value={categoryDraft.buttonLabels[locale] ?? ''} placeholder="留空使用原名称或已有翻译" onChange={event => setCategoryDraft({...categoryDraft,buttonLabels:{...categoryDraft.buttonLabels,[locale]:event.target.value}})}/></label>)}
+            </details>
             <label>上级分类<select value={categoryDraft.parentCode} onChange={(event) => setCategoryDraft((current) => current === null ? null : { ...current, parentCode: event.target.value })}><option value="">作为一级分类</option>{menuCategories.filter((item) => item.parentCode === null && item.code !== categoryDraft.code).map((item) => <option key={item.code} value={item.code}>{item.displayName}</option>)}</select></label>
             <label>菜单排序<NumberInputWithUnit inputMode="numeric" min={0} max={100000} unit="序号" value={categoryDraft.sortOrder} onChange={(event) => setCategoryDraft((current) => current === null ? null : { ...current, sortOrder: event.target.value })} /></label>
             <label className="catalog-check"><input type="checkbox" checked={categoryDraft.guestVisible} onChange={(event) => setCategoryDraft((current) => current === null ? null : { ...current, guestVisible: event.target.checked })} />顾客菜单可见</label>
@@ -987,6 +1018,14 @@ export function CatalogManagementPanel({
               <label>口味标签<input value={draft.recommendationTasteTags} placeholder="refreshing,layered" onChange={(event) => updateDraft('recommendationTasteTags', event.target.value)} /></label>
               <fieldset><legend>客人预计停留</legend>{([['one_set','听一场演出'],['stay_longer','多待一会'],['no_rush','不限时间']] as const).map(([code,label])=><label key={code}><input type="checkbox" checked={draft.recommendationDwellTags.split(',').includes(code)} onChange={event=>updateDraft('recommendationDwellTags',(event.target.checked?[...new Set([...draft.recommendationDwellTags.split(',').filter(Boolean),code])]:draft.recommendationDwellTags.split(',').filter(value=>value!==code)).join(','))}/>{label}</label>)}</fieldset>
               <label className="catalog-wide">商品文案<input maxLength={1000} value={draft.description} onChange={(event) => updateDraft('description', event.target.value)} /></label>
+              {draft.description.trim() && <details className="catalog-wide"><summary>配料与商品文案翻译</summary>
+                <p>常见配料自动翻译。新配方或专属文案可在这里补充。</p>
+                {Object.entries(menuLanguages).map(([code,label])=>{
+                  const source=draft.description.trim()
+                  const translations=menuDescriptionTranslations(draft.snapshot.menuDescriptionI18n,source)
+                  return <label key={code}>{label}<textarea maxLength={1000} value={translations[code] || ''} onChange={e=>updateDraft('snapshot',{...draft.snapshot,menuDescriptionI18n:{source,translations:{...translations,[code]:e.target.value}}})}/></label>
+                })}
+              </details>}
               <label>酸度<select value={draft.acidity} onChange={event=>updateDraft('acidity',event.target.value)}><option value="">未评价</option>{[0,1,2,3,4,5].map(level=><option key={level} value={level}>{level}/5</option>)}</select></label>
               <label>甜度<select value={draft.sweetness} onChange={event=>updateDraft('sweetness',event.target.value)}><option value="">未评价</option>{[0,1,2,3,4,5].map(level=><option key={level} value={level}>{level}/5</option>)}</select></label>
               <small className="catalog-wide">门店感官评分：0最低、5最高；未评价留空，不代表零。不是糖含量或酸碱度检测值。</small>
@@ -1098,6 +1137,7 @@ function emptyMenuCategoryDraft(categories: readonly MenuCategory[]): MenuCatego
     ? 100
     : Math.min(100000, Math.max(...categories.map((category) => category.sortOrder)) + 10)
   return {
+    buttonLabels: {},
     id: null,
     code: '',
     displayName: '',
@@ -1221,6 +1261,23 @@ function readInventoryItems(value: unknown): InventoryItemOption[] {
           packageVolumeMl: item.packageVolumeMl }]
       : []
   ))
+}
+
+function MenuTimePreview({at,products,categories}:{at:string;products:CatalogProduct[];categories:MenuCategory[]}) {
+  const instant=new Date(at+':00+08:00'), clock=at.slice(11,16)
+  if(!Number.isFinite(instant.getTime()))return null
+  const within=(from:string|null,until:string|null)=>(!from||Date.parse(from)<=instant.getTime())&&(!until||instant.getTime()<Date.parse(until))
+  const menu=products.filter(p=>{
+    if(p.status!=='active'||!p.guestVisible||!p.allowedChannels.includes('guest_qr')||!within(p.visibleFrom,p.visibleUntil))return false
+    const category=categories.find(c=>c.code===p.categoryCode)
+    const parent=category?.parentCode ? categories.find(c=>c.code===category.parentCode) : null
+    if([category,parent].some(c=>c&&(!c.guestVisible||!within(c.visibleFrom,c.visibleUntil))))return false
+    if(p.serviceWindow)return serviceWindowState(p.serviceWindow,instant).active
+    const start=p.availableFrom?.slice(0,5),end=p.availableUntil?.slice(0,5)
+    return !start||!end||(start<end?clock>=start&&clock<end:clock>=start||clock<end)
+  }).sort((a,b)=>Number(!!b.serviceWindow||!!b.availableFrom)-Number(!!a.serviceWindow||!!a.availableFrom)||a.menuSortOrder-b.menuSortOrder||a.code.localeCompare(b.code))
+  return <div><p>按供应时段预览 · {menu.length} 款。实际库存、价格和专属资格以扫码时为准。</p>
+    <ul>{menu.slice(0,8).map(p=><li key={p.id}>{p.name}</li>)}</ul></div>
 }
 
 function sellingBlockers(product: CatalogProduct): string[] {

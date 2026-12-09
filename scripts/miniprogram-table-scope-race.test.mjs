@@ -277,6 +277,7 @@ async function loadOrderPage(state) {
         },
         getRecommendationConfiguration: async () => state.recommendationConfiguration || { inputConfiguration: { version: 1, questions: [] } },
         recordRecommendationEvent: async () => undefined,
+        getCheckoutStatus: async () => ({order:null}),
         checkoutSharedCart: async (input, idempotencyKey) => {
           calls.checkoutSharedCart.push({ input, idempotencyKey })
           if (state.checkoutError) throw state.checkoutError
@@ -1177,6 +1178,9 @@ test('unknown checkout result preserves and retries the same idempotent attempt 
     },
   }
   await page.openCheckout()
+  assert.equal(page.data.lookupMissing,true)
+  assert.equal(calls.checkoutSharedCart.length,1)
+  await page.retryOriginalSubmission()
 
   assert.equal(calls.checkoutSharedCart.length, 2)
   assert.equal(calls.checkoutSharedCart[1].idempotencyKey, calls.checkoutSharedCart[0].idempotencyKey)

@@ -6,6 +6,11 @@ const STORE_PHONE = '17621392152'
 Page({
   data: { loading: true, error: '', contact: null },
 
+  onLoad(query) {
+    const order=query && query.order
+    if(typeof order==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(order)) this.setData({order})
+  },
+  copyOrderNumber() { if(this.data.order) wx.setClipboardData({data:this.data.order}) },
   onShow() {
     if (typeof getApp === 'function') getApp()?.language?.show(this);
      this.load() },

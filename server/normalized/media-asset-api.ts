@@ -71,17 +71,21 @@ export const mediaAssetApiPlugin: FastifyPluginAsync<MediaAssetApiOptions> = asy
     return reply.code(result.replayed ? 200 : 201).send({ data: result.value, meta: { replayed: result.replayed } })
   }))
 
-  app.get<{ Params: { publicId: string }; Querystring:{size?:string} }>('/staff/media-assets/:publicId', async (request, reply) => handle(reply, async () => {
+  app.get<{ Params: { publicId: string }; Querystring:{size?:string;productId?:string} }>('/staff/media-assets/:publicId', async (request, reply) => handle(reply, async () => {
     const started=performance.now()
     const context=await options.resolveStaffContext(request)
     const authenticated=performance.now()
     const isThumbnail=request.query.size==='thumbnail'
     if(request.query.size!==undefined&&!isThumbnail)throw invalid('图片尺寸无效')
     const publicId=assetPublicId(request.params.publicId)
+    const productId = request.query.productId
+    if (productId !== undefined && (!isThumbnail || typeof productId !== 'string'
+      || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(productId))) throw invalid('商品缩略图参数无效')
     let acquired=authenticated,permitted=authenticated,metadataRead=authenticated
     const value=await options.transactions.run(context.scope,async transaction=>{
       acquired=performance.now()
-      await assertAnyMediaPermission(options,transaction,context.employeeId,MEDIA_READ_PERMISSIONS)
+      await assertAnyMediaPermission(options,transaction,context.employeeId,productId ? ['order.create'] : MEDIA_READ_PERMISSIONS)
+      if (productId && !await new MediaAssetRepository(transaction).isAssistedProductImage(productId, publicId)) return null
       permitted=performance.now()
       const repo=new MediaAssetRepository(transaction),metadata=await repo.staffMetadata(publicId)
       metadataRead=performance.now()
@@ -93,7 +97,7 @@ export const mediaAssetApiPlugin: FastifyPluginAsync<MediaAssetApiOptions> = asy
       if(request.headers['if-none-match']===etag)return{etag,image:null}
       const image=await repo.staffBytes(publicId)
       return image?{etag,image}:null
-    },{readOnly:true})
+    },{readOnly:true, isolation:'repeatable-read'})
     const read=performance.now()
     if(!value)return reply.code(404).send({error:{code:'MEDIA_ASSET_NOT_FOUND',message:'图片不存在'}})
     const image=value.image && isThumbnail?await staffThumbnail(value.image):value.image

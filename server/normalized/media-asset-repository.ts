@@ -77,6 +77,24 @@ export class MediaAssetRepository {
     return { asset: view(row), replayed: true }
   }
 
+  async isAssistedProductImage(productId: string, publicId: string): Promise<boolean> {
+    const {tenantId, storeId} = this.transaction.scope
+    const result = await this.transaction.query(`
+      SELECT 1 FROM mbox.products product
+      JOIN mbox.stores store ON (store.tenant_id,store.id)=(product.tenant_id,product.store_id)
+      WHERE (product.tenant_id,product.store_id,product.id)=($1,$2,$3)
+        AND product.status='active' AND 'staff_assisted'=ANY(product.allowed_channels)
+        AND product.product_snapshot->>'imageUrl'='/api/public/media-assets/' || $4::text
+        AND (SELECT price.amount_minor FROM mbox.product_prices price
+          WHERE (price.tenant_id,price.store_id,price.product_id)=(product.tenant_id,product.store_id,product.id)
+            AND price.price_type='standard' AND price.currency=store.currency
+            AND price.valid_from<=statement_timestamp()
+            AND (price.valid_until IS NULL OR price.valid_until>statement_timestamp())
+          ORDER BY price.valid_from DESC,price.id DESC LIMIT 1)>0
+    `, [tenantId, storeId, productId, publicId])
+    return result.rowCount === 1
+  }
+
   async publicBytes(publicId: string): Promise<{ mimeType: MediaAssetView['mimeType']; bytes: Buffer; sha256: string } | null> {
     const result = await this.transaction.query<BytesRow>(`
       SELECT asset.public_id,asset.purpose,asset.original_file_name,asset.mime_type,asset.byte_length,

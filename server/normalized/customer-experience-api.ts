@@ -1,3 +1,5 @@
+import { saveWechatOrderBatch } from './wechat-order-samples.js'
+import { displayLanguages, pageNames, readPageDisplay } from '../../src/shared/wechat-page-display.js'
 import {loyaltyRuleDisplay} from './loyalty-rule-display.js'
 import { GuestTableTransferredError } from './guest-session-repository.js'
 import {customerTicketDining} from './customer-ticket-dining.js'
@@ -191,6 +193,56 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
     return reply.send({ data: result.value, meta: { replayed: result.replayed } })
   }))
 
+  app.post('/public/mini/order-samples', {bodyLimit:8192}, async (request, reply) => handle(reply, async () => {
+    const context = await options.resolvePublicContext(request)
+    return saveWechatOrderBatch(request, reply, context.scope, options.transactions)
+  }))
+  app.get('/public/mini/page-display', async (request, reply) => handle(reply, async () => {
+    const scope=options.publishedContentScope ?? (await options.resolvePublicContext(request)).scope
+    const result=await options.transactions.run(scope, tx=>tx.query<{page:string; settings:JsonObject; revision:string; has_stories:boolean}>(`
+      SELECT substring(feature_code from length('wechat.display.')+1) AS page,
+        jsonb_strip_nulls(jsonb_build_object('titles',configuration->'titles',
+          'primaryServices',configuration->'primaryServices','personalServices',configuration->'personalServices',
+          'seats',configuration->'seats','occasions',configuration->'occasions')) AS settings,
+        COALESCE(jsonb_typeof(configuration->'stories')='object' AND configuration->'stories'<>'{}'::jsonb,false) AS has_stories, extract(epoch FROM effective_from)::text AS revision
+      FROM mbox.customer_experience_features WHERE tenant_id=$1 AND store_id=$2 AND feature_code LIKE 'wechat.display.%'
+        AND rollout_state='enabled' AND effective_from<=now() AND (effective_until IS NULL OR effective_until>now())
+      ORDER BY feature_code`,[scope.tenantId,scope.storeId]),{readOnly:true})
+    return reply.header('Cache-Control','private, no-cache').send({data:{pages:Object.fromEntries(result.rows
+      .filter(row=>Object.hasOwn(pageNames,row.page)).flatMap(row=>{
+        try { return [[row.page,{...readPageDisplay(row.page,row.settings),hasStories:row.page==='brand-story'&&row.has_stories,revision:row.revision}]] }
+        catch { return [] }
+      }))}})
+  }))
+  app.get<{Querystring:{lang?:string}}>('/public/mini/brand-story', async (request, reply) => handle(reply, async () => {
+    const scope=options.publishedContentScope ?? (await options.resolvePublicContext(request)).scope
+    const lang=request.query.lang??'zh'
+    if (!Object.hasOwn(displayLanguages,lang)) throw new CustomerExperienceRequestError('不支持此语言')
+    const result=await options.transactions.run(scope, tx=>tx.query<{story:JsonObject|null;revision:string}>(`
+      SELECT configuration->'stories'->$3::text AS story,extract(epoch FROM effective_from)::text AS revision FROM mbox.customer_experience_features
+      WHERE tenant_id=$1 AND store_id=$2 AND feature_code='wechat.display.brand-story' AND rollout_state='enabled'
+        AND effective_from<=now() AND (effective_until IS NULL OR effective_until>now())`,[scope.tenantId,scope.storeId,lang]),{readOnly:true})
+    const row=result.rows[0]
+    const story=row?.story?readPageDisplay('brand-story',{stories:{[lang]:row.story}}).stories?.[lang]:null
+    return reply.header('Cache-Control','private, no-cache').send({data:{story:story??null,revision:row?.revision??'0'}})
+  }))
+  app.get<{Params:{page:string}}>('/staff/wechat/page-display/:page', async (request,reply)=>handle(reply,async()=>{
+    const {scope}=await staffContextWithPermission(options,request,'customer.experience.feature.manage')
+    if (!Object.hasOwn(pageNames,request.params.page)) throw new CustomerExperienceRequestError('未知页面')
+    const result=await options.transactions.run(scope, tx=>tx.query<{configuration:JsonObject;revision:string}>(`
+      SELECT configuration,extract(epoch FROM effective_from)::text AS revision,
+        (SELECT CASE WHEN count(*) > 0 THEN COALESCE((array_agg(
+          CASE WHEN after_snapshot->>'rolloutState'='enabled' THEN after_snapshot->'configuration' ELSE '{}'::jsonb END
+          ORDER BY occurred_at DESC,id DESC))[2],'{}'::jsonb) END FROM (
+            SELECT id,occurred_at,after_snapshot FROM mbox.audit_events
+            WHERE tenant_id=$1 AND store_id=$2 AND action='customer.experience.feature.set'
+              AND object_type='customer_experience_feature' AND object_id=$3
+            ORDER BY occurred_at DESC,id DESC LIMIT 2
+          ) versions) AS previous
+      FROM mbox.customer_experience_features
+      WHERE tenant_id=$1 AND store_id=$2 AND feature_code=$3`,[scope.tenantId,scope.storeId,'wechat.display.'+request.params.page]),{readOnly:true})
+    return reply.header('Cache-Control','no-store').send({data:result.rows[0]??{configuration:{},revision:'0'}})
+  }))
   app.get('/public/mini/privacy-policy', async (request, reply) => handle(reply, async () => {
     const scope = options.publishedContentScope ?? (await options.resolvePublicContext(request)).scope
     const policy = await options.transactions.run(scope, async (transaction) => {
@@ -1312,6 +1364,7 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
     const body = objectBody(request.body)
     const result = await options.service.setFeature(context, {
       featureCode: code,
+      ...(code.startsWith('wechat.display.') ? {expectedRevision:text(body.expectedRevision,'当前页面版本',1,40)} : {}),
       rolloutState: enumValue(body.rolloutState, '启用状态', ['disabled', 'shadow', 'pilot', 'enabled'] as const),
       configuration: object(body.configuration, '配置'),
       reason: text(body.reason, '修改原因', 2, 240),

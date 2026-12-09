@@ -329,6 +329,15 @@ integration('public reservation API with PostgreSQL', () => {
     })
     expect(availability.statusCode).toBe(200)
     expect(availability.json().data).toMatchObject({ acceptingReservations: false })
+    const readAvailability = async (arrival:string,end:string,nearby=false) => (await app.inject({method:'GET',url:
+      '/public/reservation/availability?' + new URLSearchParams({arrivalAt:arrival,expectedEndAt:end,guestCount:'2',nearby:nearby?'1':'0'})})).json().data
+    const full=await readAvailability(crossMidnight.arrivalAt,crossMidnight.expectedEndAt,true)
+    expect(full.nearbySlots).toHaveLength(3)
+    for(const slot of full.nearbySlots) {
+      expect(new Date(Date.parse(slot)+8*3600000).toISOString().slice(0,10)).toBe(new Date(Date.parse(crossMidnight.arrivalAt)+8*3600000).toISOString().slice(0,10))
+      const end=new Date(Date.parse(slot)+Date.parse(crossMidnight.expectedEndAt)-Date.parse(crossMidnight.arrivalAt)).toISOString()
+      expect((await readAvailability(slot,end)).acceptingReservations).toBe(true)
+    }
     expect(availability.json().data.areas[0].tables[0]).toMatchObject({
       code: 'VIP1',
       available: true,

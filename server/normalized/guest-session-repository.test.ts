@@ -176,6 +176,10 @@ integration('normalized guest sessions with PostgreSQL', () => {
     expect(availability.status).toBe('ready_for_scan')
     expect(customerCreates).toBe(beforeAvailability)
     expect((await pool.query('SELECT count(*)::int n FROM mbox.guest_sessions WHERE tenant_id=$1',[tenantId])).rows[0].n).toBe(0)
+    await expect(service.scanTable({scope:{tenantId,storeId},tableQrToken:fixedQr,
+      deviceFingerprint:deviceKey,businessDate:'2026-08-11',expectedCartScope:'stale'.padEnd(32,'x')}))
+      .rejects.toBeInstanceOf(GuestTableSessionEndedError)
+    expect(customerCreates).toBe(beforeAvailability)
     const results = await Promise.all([scan(), scan()])
     expect(results.map((result) => result.status).toSorted())
       .toEqual(['active', 'already_active'])

@@ -38,7 +38,7 @@ function fixture(pageName = 'order', overrides = {}, platform = 'miniprogram') {
   const api = Object.assign({
     getGuestSession: async () => ({ data: { status: 'active', cartProtocolVersion: 2, table: { code: state.session.tableCode } } }),
     getMenu: async () => [product], getPublicMenu: async () => [], getSharedCart: async () => cart(1),
-    getTableOrders: async () => [], getCustomerOrderHistory: async () => [], getCustomerBenefits: async () => [],
+    getCheckoutStatus: async () => ({order:null}), getTableOrders: async () => [], getCustomerOrderHistory: async () => [], getCustomerBenefits: async () => [],
     getMiniBootstrap: async () => null,
     getRecommendationConfiguration: async () => ({ inputConfiguration: { version: 1, questions: [] } }),
     getServiceRequests: async () => null, getTodayPerformances: async () => null,

@@ -655,7 +655,7 @@ test('tonight ordering keeps live service separate from recommendation and deleg
   assert.doesNotMatch(orderLogic, /closeCheckoutConfirm\(\)\s*\{\s*if \([^)]*checkoutLocked/)
   const checkoutButton = orderView.match(/<button class="checkout-button"[^>]+>/)[0]
   const disabledExpression = checkoutButton.match(/disabled="\{\{([^}]+)\}\}"/)[1]
-  const isDisabled = Function('orderReady', 'cartSyncing', 'cartWritesFrozen', 'checkoutLocked', 'cart', `return Boolean(${disabledExpression})`)
+  const isDisabled = Function('orderReady', 'cartSyncing', 'cartWritesFrozen', 'checkoutLocked', 'cart', 'lookupChecking', 'busy', `return Boolean(${disabledExpression})`)
   assert.equal(isDisabled(true, false, true, true, []), false, 'unknown checkout stays recoverable even with an empty frozen cart')
   assert.equal(isDisabled(true, false, false, false, []), true, 'an empty fresh cart cannot submit')
   assert.equal(isDisabled(true, false, false, false, [{}]), false)
@@ -838,13 +838,13 @@ test('customers can browse a read-only menu before scanning, but the browse view
   assert.match(orderLogic, /if \(connected\.status === 'waiting_for_table'\)[\s\S]*?await this\.loadBrowseData\('', waitingView, request\)/)
   assert.match(orderLogic, /connectionMessage: '请联系服务人员开台。开台后可直接下单。'/)
   assert.doesNotMatch(orderLogic, /includeUnavailable/)
-  assert.match(orderLogic, /const products = menuProducts\(menu\)/)
+  assert.match(orderLogic, /const products = menuProducts\(menu, firstDisplay \? null : this\.data\.products\)/)
   assert.match(orderLogic, /function menuRecommendations\(items, products\)/)
   assert.match(orderLogic, /const recommendations = menuRecommendations\(result\.recommendations, this\.data\.products\)/)
   assert.match(orderView, /wx:elif="\{\{!item\.scheduledDisplay\}\}" class="product-unavailable" disabled="\{\{true\}\}"/)
   assert.match(mediaSource, /trimmed\.startsWith\('\/menu\/'\)/)
-  assert.match(apiSource, /async function getPublicMenu\(query\) \{[\s\S]*?loadCompleteMenu\('\/api\/public\/mini\/menu\/products'/)
-  assert.match(apiSource, /publicRequest\(path, \{ expectedTableScope, guardCookiePersistence: true \}\)/)
+  assert.match(apiSource, /async function getPublicMenu\(query\) \{[\s\S]*?readMenuSnapshot\('\/api\/public\/mini\/menu\/products'/)
+  assert.match(apiSource, /publicRequest\(path, \{ expectedTableScope, guardCookiePersistence: true, headers:\{'x-mbox-menu-sync':'1',\.\.\.extra\} \}\)/)
   assert.match(apiSource, /params\.push\(`limit=\$\{MENU_PAGE_SIZE\}`\)[\s\S]*?params\.push\(`offset=\$\{offset\}`\)/)
 })
 

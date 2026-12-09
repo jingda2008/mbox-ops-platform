@@ -210,7 +210,7 @@ function checkoutCouponMethods({ getWallet, checkAvailability, quote, getPoints,
         couponLoading: false, couponNeedsReview: !!needsReview, couponError: needsReview ? '订单有变化，请重新选择优惠。' : '',
         ...(clearWallet ? { couponItems: [], couponProducts: [], couponNextCursor: null, couponPickerOpen: false, couponEntryOpen: false } : {}) })
     },
-    async openCheckoutCoupons() {
+    async openCheckoutCoupons(benefitId) {
       if (this.data.busy) return
       if (this.checkoutCouponScope !== scope()) {
         const entry = this.data.couponEntryOpen
@@ -220,6 +220,7 @@ function checkoutCouponMethods({ getWallet, checkAvailability, quote, getPoints,
       }
       if (this.data.pointsPickerOpen && this.data.pointsInput) this.invalidateCheckoutCoupons(false, false)
       else if (this.data.pointsPickerOpen) this.closeCheckoutPoints()
+      this.targetBenefitId = this.data.couponEntryOpen && typeof benefitId === 'string' ? benefitId : null
       const cached = this.eligibleWalletPage
       this.setData({ couponPickerOpen: true })
       if (!this.data.couponEntryOpen && cached && cached.identity === scope() && cached.cartVersion === this.data.cartVersion && cached.cartGeneration === this.data.cartGeneration) {
@@ -233,19 +234,32 @@ function checkoutCouponMethods({ getWallet, checkAvailability, quote, getPoints,
       if (this.data.couponLoading || this.data.busy || !this.data.checkoutConfirmVisible) return
       if (more === true && !this.data.couponNextCursor) return
       const epoch = this.checkoutCouponEpoch = (this.checkoutCouponEpoch || 0) + 1, identity = scope()
-      this.setData({ couponLoading: true, couponError: '' })
+      this.setData({ couponLoading: true, couponError: '',couponReadFailed:false })
       try {
-        const result = await getWallet(more === true ? this.data.couponNextCursor : undefined)
+        const target = this.data.couponEntryOpen ? this.targetBenefitId : null
+        let result = target ? await getWallet(undefined, target) : await getWallet(more === true ? this.data.couponNextCursor : undefined)
+        if (target) {
+          const visited = new Set()
+          while (!result.items.some(item => item.id === target) && result.nextCursor) {
+            if (visited.has(result.nextCursor)) throw new Error('优惠券分页异常，请重试')
+            visited.add(result.nextCursor)
+            if (epoch !== this.checkoutCouponEpoch || identity !== scope()) return
+            result = await getWallet(result.nextCursor,target)
+          }
+          result = {items:result.items.filter(item => item.id === target),nextCursor:null}
+        }
         if (epoch !== this.checkoutCouponEpoch || identity !== scope() || !this.data.checkoutConfirmVisible || this.data.busy) return
         const items = more === true ? [...new Map([...this.data.couponItems, ...result.items].map(item => [item.id, item])).values()] : result.items
         this.setData({ couponItems: items, couponNextCursor: result.nextCursor,
+          couponError: target && !items.some(item => item.state === 'available' && item.quantityAvailable > 0 && item.pricePromise)
+            ? (items[0]?.state === 'expired' ? '这张券已过期' : '这张券当前不可使用') : '',
           couponProducts: items.filter(item => item.state === 'available' && item.quantityAvailable > 0 && item.pricePromise)
             .flatMap(item => item.pricePromise.products.map(product => ({ ...product, benefitId: item.id,
               key: item.id + ':' + product.id, couponTitle: item.display && (item.display.title || item.display.name) || '兑换券',
               priceText: money(item.pricePromise.fixedPriceMinor) + '/份' }))),
           couponPortions: couponPortions(this.data.cart, items, this.data.couponSelections, money) })
       } catch (error) {
-        if (epoch === this.checkoutCouponEpoch) this.setData({ couponError: errorMessage(error, '优惠券读取失败，可重试或不用券继续。') })
+        if (epoch === this.checkoutCouponEpoch) this.setData({ couponReadFailed:true,couponError: errorMessage(error, '优惠券读取失败，可重试或不用券继续。') })
       } finally { if (epoch === this.checkoutCouponEpoch) this.setData({ couponLoading: false }) }
     },
     loadMoreCheckoutCoupons() { return this.loadCheckoutCoupons(true) },

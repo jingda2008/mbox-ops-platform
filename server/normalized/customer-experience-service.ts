@@ -1,3 +1,4 @@
+import { readPageDisplay } from '../../src/shared/wechat-page-display.js'
 import { reauthorizingCommands, staffAuthorizedCommands } from './staff-authorized-command.js'
 import { NativeCommandNotCommittedError } from './command-executor.js'
 import {editActivityParty,activityAddonProducts,resolveActivityParent,customerActivityServiceView} from './activity-customer-service.js'
@@ -2688,6 +2689,7 @@ export class CustomerExperienceService {
   setFeature(
     context: StaffCustomerExperienceContext,
     input: Readonly<{
+      expectedRevision?: string
       featureCode: string
       rolloutState: 'disabled' | 'shadow' | 'pilot' | 'enabled'
       configuration: JsonObject
@@ -2703,10 +2705,16 @@ export class CustomerExperienceService {
         503,
       )
     }
-    const configuration = input.featureCode === 'customer.support.contact'
+    let configuration = input.featureCode === 'customer.support.contact'
       ? (input.rolloutState === 'disabled' && Object.keys(input.configuration).length === 0
         ? {} : supportContactConfiguration(input.configuration))
       : input.configuration
+    const displayPage=input.featureCode.startsWith('wechat.display.')
+    if (displayPage) {
+      if (!input.expectedRevision || !['enabled','disabled'].includes(input.rolloutState)) throw new CustomerExperienceRequestError('请先读取页面设置再保存')
+      try { configuration=readPageDisplay(input.featureCode.slice('wechat.display.'.length),input.configuration) as JsonObject }
+      catch(error) { throw new CustomerExperienceRequestError(error instanceof Error?error.message:'页面设置无效') }
+    }
     return staffAuthorizedCommands(this.commands, context.employeeId, input.featureCode === 'recommendation.engine' ? 'recommendation.rule.publish' : 'customer.experience.feature.manage').execute({
       scope: context.scope,
       operationScope: 'customer.experience.feature.set',
@@ -2714,6 +2722,14 @@ export class CustomerExperienceService {
       requestFingerprint: fingerprint({ ...input, configuration }),
       resultCodec: objectCodec<{ featureCode: string; rolloutState: string }>(),
     }, async (transaction) => {
+      if (displayPage) {
+        await transaction.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',
+          [[transaction.scope.tenantId, transaction.scope.storeId, input.featureCode].join(':')])
+        const current=await transaction.query<{revision:string}>(`SELECT extract(epoch FROM effective_from)::text AS revision
+          FROM mbox.customer_experience_features WHERE tenant_id=$1 AND store_id=$2 AND feature_code=$3`,
+          [transaction.scope.tenantId, transaction.scope.storeId, input.featureCode])
+        if ((current.rows[0]?.revision??'0')!==input.expectedRevision) throw new CustomerExperienceRequestError('其他员工刚刚修改了本页，请重新读取后再保存','WECHAT_DISPLAY_CHANGED',409)
+      }
       const result = await transaction.query<{ id: string; feature_code: string; rollout_state: string }>(`
         INSERT INTO mbox.customer_experience_features (
           tenant_id, store_id, feature_code, rollout_state, configuration,

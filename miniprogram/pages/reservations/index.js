@@ -46,6 +46,15 @@ const DEFAULT_OCCASIONS = [
   { code: 'business', name: '商务沟通' }, { code: 'birthday', name: '生日庆祝' }, { code: 'proposal', name: '特别安排' },
 ]
 
+function orderedOptions(options, order, selected) {
+  const sorted = options.slice()
+  if (order && order.length) {
+    const rank = code => { const index = order.indexOf(code || 'normal'); return index < 0 ? order.length : index }
+    sorted.sort((left,right) => rank(left.code) - rank(right.code))
+  }
+  return { options: sorted, index: Math.max(0, sorted.findIndex(item => selected && item.code === selected.code)) }
+}
+
 function shanghaiDate(days) {
   return new Date(Date.now() + days * 86400000 + 8 * 3600000).toISOString().slice(0, 10)
 }
@@ -107,6 +116,13 @@ Page({
   onLoad() {
     this.setData({ isDevelopment: getRuntimeConfig().isDevelopment, minimumDate: shanghaiDate(0), maximumDate: shanghaiDate(90), reservationDate: shanghaiDate(1) })
   },
+  applyOperatingDisplay(settings) {
+    this.seatOrder = settings.seats
+    const seats = orderedOptions(this.availableSeats || DEFAULT_SEATS, settings.seats, this.data.seatOptions[this.data.seatIndex])
+    const occasions = orderedOptions(DEFAULT_OCCASIONS, settings.occasions, this.data.occasionOptions[this.data.occasionIndex])
+    this.setData({ seatOptions: seats.options, seatIndex: seats.index, occasionOptions: occasions.options, occasionIndex: occasions.index })
+  },
+
   onShow() {
     if (typeof getApp === 'function') getApp()?.language?.show(this);
      if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/reservations/index') } enablePublicShareMenu(); this.loadData(true) },
@@ -315,11 +331,13 @@ Page({
       const availability = await getReservationAvailability(arrivalAt, partySize)
       if (!current()) return
       const rule = availability.depositRule || {}
-      const seatOptions = Array.isArray(availability.seatPreferences) && availability.seatPreferences.length
-        ? availability.seatPreferences : this.data.seatOptions
+      this.availableSeats = Array.isArray(availability.seatPreferences) && availability.seatPreferences.length
+        ? availability.seatPreferences : (this.availableSeats || DEFAULT_SEATS)
+      const seats = orderedOptions(this.availableSeats, this.seatOrder, this.data.seatOptions[this.data.seatIndex])
       this.setData({
-        availability,
-        seatOptions,
+        availability: { ...availability, nearbySlots: (availability.nearbySlots || []).map(slot =>
+          new Date(parseInstant(slot) + 8 * 3600000).toISOString().slice(11,16)) },
+        seatOptions: seats.options, seatIndex: seats.index,
         maxGuestCount: Number(availability.maximumGuestCount || availability.maxGuestCount || this.data.maxGuestCount),
         availabilityText: availability.acceptingReservations ? '当前时段可提交，具体位置由门店确认' : '当前容量不足，请调整时间或人数',
         depositText: rule.enabled ? `需付${money(rule.amountMinor || 0)}定金 · ${rule.ruleText || '提交前再次确认'}` : '当前不要求线上定金',
@@ -402,6 +420,11 @@ Page({
   onPartySizeConfirm() { this.checkAvailability() },
   onDateChange(event) {
     this.setData({ reservationDate: event.detail.value }, () => Promise.all([this.checkAvailability(), this.loadPerformances()]))
+  },
+  chooseNearbySlot(event) {
+    const time = event.currentTarget.dataset.time
+    if (!this.data.availability?.nearbySlots?.includes(time) || this.data.checking) return
+    this.setData({ reservationTime: time }, () => this.checkAvailability())
   },
   onTimeChange(event) { this.setData({ reservationTime: event.detail.value }, () => this.checkAvailability()) },
   onSeatChange(event) { this.setData({ seatIndex: Number(event.detail.value) }) },

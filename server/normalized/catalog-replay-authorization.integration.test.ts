@@ -61,7 +61,7 @@ integration('catalog receipt authorization with a restricted PostgreSQL login', 
       headers:{'idempotency-key':randomUUID()},payload:payload as InjectOptions['payload']}
   }
   function category(native=false) {
-    return request('menu-categories',{code:`cat-${randomUUID()}`,displayName:'Audit category',parentCode:null,sortOrder:1,guestVisible:true},native)
+    return request('menu-categories',{code:`cat-${randomUUID()}`,displayName:'Audit category',buttonLabels:{en:'Cocktails'},parentCode:null,sortOrder:1,guestVisible:true},native)
   }
   function product(native=false, extra={}) {
     return request('products',{code:`P-${randomUUID()}`,name:'Audit product',categoryCode:'wine',fulfillmentStation:'bar',inventoryControlMode:'not_managed',...extra},native)

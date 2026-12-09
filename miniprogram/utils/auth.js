@@ -80,7 +80,7 @@ function isWechatIdentityUnavailable(error) {
     || /请求的页面或接口不存在|ROUTE_NOT_FOUND/.test(message)
 }
 
-async function authenticateWechat(config) {
+async function authenticateWechat(config, checkoutOnly = false) {
   const generation = identityGeneration
   assertWechatIdentityConfig(config)
   try {
@@ -110,6 +110,14 @@ async function authenticateWechat(config) {
       },
     })
     assertIdentityGeneration(generation)
+    if (checkoutOnly) {
+      const prior = wx.getStorageSync(WECHAT_PRINCIPAL_KEY)
+      if (!authenticated.principal || !authenticated.principal.principalId ||
+          (prior && prior.principalId !== authenticated.principal.principalId)) {
+        throw new Error('微信身份已变化，请重新扫描桌码。')
+      }
+      return authenticated.accessToken
+    }
     storeWechatIdentityToken(authenticated.accessToken)
     wx.setStorageSync(WECHAT_EXPIRY_KEY, authenticated.expiresAt || '')
     wx.setStorageSync(WECHAT_PRINCIPAL_KEY, authenticated.principal || null)
@@ -240,6 +248,7 @@ module.exports = {
   ensureCustomerSession,
   ensureWechatIdentity,
   obtainWechatIdentityForMembership,
+  obtainWechatCheckoutToken: () => authenticateWechat(getRuntimeConfig(), true),
   clearCustomerSession,
   restartAnonymousCustomerSession,
   renewReservationSessionOnly,

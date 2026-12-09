@@ -19,7 +19,7 @@ test('menu action area does not bubble into detail, and choice actions are visib
  const start=source.indexOf('class="section product-section"')
  assert.notEqual(start,-1)
  const active=source.slice(start,source.indexOf('<view wx:if="{{recommendationQuestionVisible && recommendationQuestion}}"',start))
- const card=active.match(/<view wx:for="\{\{visibleProducts\}\}"[^>]+>/)?.[0]
+ const card=active.match(/<block wx:for="\{\{visibleProducts\}\}"[^>]*>\s*(<view class="product-row [^>]+>)/)?.[1]
  assert.ok(card);assert.doesNotMatch(card,/bindtap="openProductDetail"/)
  assert.match(active,/catchtap="addProduct"[^>]*>\{\{item.bundleChoiceGroups.length \? '选规格' : '＋'\}\}/)
  assert.match(source,/class="product-detail-mask sheet-mask" style="bottom: \{\{\(customTabBarHeight \|\| 50\) \+ 1\}\}px"/)

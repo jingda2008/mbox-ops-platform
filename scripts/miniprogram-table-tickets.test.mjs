@@ -343,6 +343,7 @@ test('menu shows individual ticket cards in browse and seated menus, filters by 
       assert.equal(page.data.visibleProducts.length, 2)
       assert.equal(page.data.visibleTickets.length, 2)
       assert.equal(page.data.leadTicket.id, first.id)
+      assert.equal(page.data.leadTicketAfter, browse ? -1 : 1)
       assert.equal(page.data.categories.find(c => c.name === '门票').code, page.data.ticketCategoryCode)
       select(page.data.ticketCategoryCode)
       assert.equal(page.data.visibleProducts.length, 0)

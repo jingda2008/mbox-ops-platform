@@ -90,3 +90,71 @@ for(const platform of ['miniprogram','alipay-miniprogram']) {
   }finally{h.dispose()}
  })
 }
+
+test("WeChat table menu puts orderable limited hours first and keeps the customer's selection across a boundary", async () => {
+  const tea = {productId:'tea', name:'双人下午茶', categoryCode:'tea', categoryName:'下午茶', categorySortOrder:90,
+    productKind:'single', amountMinor:6800, availableFrom:'14:00', availableUntil:'17:00', sortOrder:90}
+  const wine = {productId:'wine', name:'红酒', categoryCode:'drinks', categoryName:'酒水', categorySortOrder:1,
+    productKind:'bundle', amountMinor:12000, available:true, sortOrder:1}
+  const dayDrink = {...wine, productKind:'single', productId:'day', name:'全天饮品',
+    supplyDescription:'供应条件（北京时间，须同时满足）：每天 00:00–次日00:00'}
+  const late = {...tea, productId:'late', name:'夜宵', categoryCode:'late', categoryName:'夜宵',
+    availableFrom:null, availableUntil:null, supplyDescription:'供应条件（北京时间，须同时满足）：周三 20:00–次日02:00'}
+  let afternoon = true
+  const menu = () => [wine, dayDrink, {...tea, available:afternoon}, {...late, available:!afternoon},
+    {...tea, productId:'sold', name:'售罄款', available:false, availabilityStatus:'inventory_unavailable', sortOrder:0}]
+  const h = createOrderPage({overrides:{getMenu:async () => menu(), getPublicMenu:async () => menu()}})
+  const ids = () => Array.from(h.page.data.visibleProducts, p => p.productId)
+  try {
+    await h.page.loadBrowseData()
+    assert.equal(ids()[0], 'wine')
+    h.page.selectCategory({currentTarget:{dataset:{code:'drinks'}}})
+    h.page.onSearchInput({detail:{value:'酒'}})
+    await h.page.preparePage()
+    assert.equal(h.page.data.selectedCategory, 'all')
+    assert.equal(h.page.data.searchText, '')
+    assert.deepEqual(ids().slice(0, 3), ['tea','wine','day'])
+    assert.deepEqual(Array.from(h.page.data.categories.slice(0, 2), c => c.code), ['all','tea'])
+    h.page.selectCategory({currentTarget:{dataset:{code:'tea'}}})
+    assert.deepEqual(ids(), ['tea','sold'])
+    afternoon = false
+    await h.page.refreshMenuWindow(h.page.currentTableRequest())
+    assert.equal(h.page.data.selectedCategory, 'tea')
+    assert.ok(h.page.data.visibleProducts.every(p => !p.available))
+    h.page.selectCategory({currentTarget:{dataset:{code:'all'}}})
+    assert.deepEqual(ids().slice(0, 3), ['late','wine','day'])
+    assert.equal(h.page.data.categories[1].code, 'late')
+    h.page.onSearchInput({detail:{value:'双人下午茶'}})
+    assert.deepEqual(ids(), ['tea'])
+    assert.equal(h.page.data.visibleProducts[0].available, false)
+  } finally { h.dispose() }
+})
+
+test('WeChat paginated first paint and completion each rank the received dishes while the shared cart is offline', async () => {
+  const rest = deferred(), cart = deferred(), firstRender = deferred(), fullRender = deferred()
+  const rows = [{productId:'future', name:'未开售', available:false, sortOrder:0},
+    {productId:'regular', name:'常规', available:true, sortOrder:1},
+    {productId:'tea', name:'下午茶', available:true, availableFrom:'14:00', availableUntil:'17:00', sortOrder:2}]
+  const h = createOrderPage({overrides:{
+    getMenu:async ({onFirstPage}) => { onFirstPage(rows.slice(0,2)); await rest.promise; return rows },
+    getSharedCart:() => cart.promise,
+  }})
+  const setData = h.page.setData
+  h.page.setData = (patch, callback) => {
+    setData(patch, callback)
+    if (patch.visibleProducts?.length === 2) firstRender.resolve()
+    if (patch.visibleProducts?.length === 3) fullRender.resolve()
+  }
+  try {
+    const loading = h.page.preparePage()
+    await firstRender.promise
+    assert.equal(h.page.data.visibleProducts[0].productId, 'regular')
+    assert.equal(h.page.data.orderReady, false)
+    rest.resolve()
+    await fullRender.promise
+    assert.deepEqual(Array.from(h.page.data.visibleProducts, p => p.productId), ['tea','regular','future'])
+    cart.resolve(h.state.cart)
+    await loading
+    assert.equal(h.page.data.orderReady, true)
+  } finally { rest.resolve(); cart.resolve(h.state.cart); h.dispose() }
+})

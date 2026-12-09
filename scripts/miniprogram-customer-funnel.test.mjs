@@ -838,7 +838,7 @@ test('customers can browse a read-only menu before scanning, but the browse view
   assert.match(orderLogic, /if \(connected\.status === 'waiting_for_table'\)[\s\S]*?await this\.loadBrowseData\('', waitingView, request\)/)
   assert.match(orderLogic, /connectionMessage: '请联系服务人员开台。开台后可直接下单。'/)
   assert.doesNotMatch(orderLogic, /includeUnavailable/)
-  assert.match(orderLogic, /const products = menuProducts\(menu\)/)
+  assert.match(orderLogic, /const products = menuProducts\(menu, firstDisplay \? null : this\.data\.products\)/)
   assert.match(orderLogic, /function menuRecommendations\(items, products\)/)
   assert.match(orderLogic, /const recommendations = menuRecommendations\(result\.recommendations, this\.data\.products\)/)
   assert.match(orderView, /wx:elif="\{\{!item\.scheduledDisplay\}\}" class="product-unavailable" disabled="\{\{true\}\}"/)

@@ -339,17 +339,19 @@ function menuAvailability(item) {
   return { text: '暂不可点', detail: '当前暂不能下单' }
 }
 
-function menuProducts(items, firstPageProducts) {
+function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
   // Pagination retains the first record for each ID. Reuse its view model only
   // when finishing that same read, including any thumbnail fallback already shown.
   const firstPage = firstPageProducts && new Map(firstPageProducts.map(item => [item.productId, item]))
   const {apiBaseUrl} = getRuntimeConfig()
-  return (items || []).sort((left, right) => {
-    if (left.productKind !== right.productKind) return left.productKind === 'bundle' ? -1 : 1
-    return (left.sortOrder || 0) - (right.sortOrder || 0)
-  }).map((item) => {
+  return (items || []).map((item) => {
     if (firstPage && firstPage.has(item.productId)) return firstPage.get(item.productId)
     const availability = menuAvailability(item)
+    const salesTime = salesTimeText(item)
+    // Both legacy hours and extended store rules use the same formatted time ranges.
+    // A 24-hour range carries no time-of-day preference.
+    const timeRanges = salesTime.match(/\d{2}:\d{2}[–-](?:次日)?\d{2}:\d{2}/g) || []
+    const limitedHours = timeRanges.some(range => range.slice(0, 5) !== range.slice(-5))
     return Object.assign({}, item, bundleValuePresentation(item), {
       categoryName: customerCategoryName(item),
       tasteLabels: [...new Set((Array.isArray((item.recommendation || {}).tasteTags) ? item.recommendation.tasteTags : []).map(tag => ({ refreshing: '清爽', layered: '层次丰富', strong: '浓郁' })[tag]).filter(Boolean))].concat(
@@ -363,14 +365,19 @@ function menuProducts(items, firstPageProducts) {
       includedText: (item.bundleComponents || []).map((line) => `${line.name || '组合内容'}×${line.quantity || 1}`).join(' · '),
       imageUrl: publicImageUrl(item.imageUrl, undefined, apiBaseUrl),
       listImageUrl: publicImageUrl(item.imageUrl, 'menu', apiBaseUrl),
-      salesTimeText: salesTimeText(item),
-      scheduledDisplay: !item.available && item.availabilityStatus === 'scheduled' && !!salesTimeText(item),
+      salesTimeText: salesTime,
+      saleRank: item.available ? (limitedHours ? 0 : 1) : 2,
+      scheduledDisplay: !item.available && item.availabilityStatus === 'scheduled' && !!salesTime,
       availabilityText: availability.text,
       availabilityDetail: availability.detail,
       bundleChoiceGroups:(item.bundleChoiceGroups||[]).map((group)=>Object.assign({},group,{
         options:(group.options||[]).map((option)=>Object.assign({},option,{ selected:false })),
       })),
     })
+  }).sort((left, right) => {
+    if (prioritizeAvailable && left.saleRank !== right.saleRank) return left.saleRank - right.saleRank
+    const bundleOrder = Number(right.productKind === 'bundle') - Number(left.productKind === 'bundle')
+    return bundleOrder || (left.sortOrder || 0) - (right.sortOrder || 0)
   })
 }
 
@@ -508,8 +515,16 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
   const previousTicketCode = readError || selectedTopCategory === ticketState.ticketCategoryCode ? ticketState.ticketCategoryCode : ''
   const roots = new Map()
   const childrenByRoot = new Map()
+  const timedRoots = new Set()
+  const timedChildren = new Set()
+  const categoryOrder = (left, right, timed) => Number(timed.has(right.code)) - Number(timed.has(left.code))
+    || left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'zh-CN')
   ;(products || []).concat(tickets.filter(ticket => ticket.categoryCode)).forEach((item) => {
     const category = menuCategoryIdentity(item)
+    if (connected && item.saleRank === 0) {
+      timedRoots.add(category.topCode)
+      timedChildren.add(category.childCode)
+    }
     const existingRoot = roots.get(category.topCode)
     if (!existingRoot || category.topSortOrder < existingRoot.sortOrder) {
       const monthly = /^(\d{1,2}月限定)(.{1,4})$/.exec(category.topName)
@@ -530,7 +545,7 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
   // Keep the full catalogue independent from the connected-only recommendation tab.
   const leadingCategories = [{ code: 'all', name: '全部', sortOrder: -2 }]
   const categories = leadingCategories.concat(
-    Array.from(roots.values()).sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'zh-CN')),
+    Array.from(roots.values()).sort((left, right) => categoryOrder(left, right, timedRoots)),
   )
   if (previousTicketCode && selectedTopCategory === previousTicketCode) selectedTopCategory = ticketCategoryCode
   const fallbackTopCode = 'all'
@@ -539,7 +554,7 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
   const children = topCode === 'all'
     ? []
     : Array.from((childrenByRoot.get(topCode) || new Map()).values())
-      .sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'zh-CN'))
+      .sort((left, right) => categoryOrder(left, right, timedChildren))
   const subcategories = children.length === 0
     ? []
     : [{ code: 'all', name: '全部', sortOrder: -1 }].concat(children)
@@ -1107,7 +1122,7 @@ Page({
   showMenuBeforeCart(menu, request, partial = false) {
     if (request && !this.isCurrentTableRequest(request)) return
     const firstDisplay = !this.data.menuLoadingMore
-    const products = menuProducts(menu, firstDisplay ? null : this.data.products)
+    const products = menuProducts(menu, firstDisplay ? null : this.data.products, true)
     if (firstDisplay) this.menuDisplayStartedAt = Date.now()
     this.setData({ loading: false, browseOnly: false, products, menuLoadingMore: partial, menuUpdatePending: false, menuUpdatedAt: dateTime(new Date().toISOString()),
       menuImageGeneration: firstDisplay ? this.data.menuImageGeneration + 1 : this.data.menuImageGeneration,
@@ -1144,8 +1159,8 @@ Page({
     try {
       const menu = await (this.data.browseOnly ? getPublicMenu({}) : getMenu({}))
       if (!this.isCurrentTableRequest(request) || this.menuWindowReadVersion !== readVersion) return false
-      const products = menuProducts(menu)
-      this.setData({ products, menuUpdatePending: false, menuUpdatedAt: dateTime(new Date().toISOString()), ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, true, this.ticketMenuRows, this.data) })
+      const products = menuProducts(menu, null, !this.data.browseOnly)
+      this.setData({ products, menuUpdatePending: false, menuUpdatedAt: dateTime(new Date().toISOString()), ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, !this.data.browseOnly, this.ticketMenuRows, this.data) })
       this.applyFilters()
       if (!this.data.browseOnly) await this.refreshSharedCart(true, request)
       return true
@@ -1244,6 +1259,8 @@ Page({
       }
       this.setData({
         connectionState: 'active',
+        ...(scopeChanged || this.data.browseOnly
+          ? {selectedCategory: 'all', selectedSubcategory: 'all', searchText: '', menuScrollTarget: ''} : {}),
         table: connected.table || null,
         // 只采用已发布的顾客展示名；没有时由权威服务任务决定中性状态，
         // 不把“已分配服务人员”伪装成“正在处理”。
@@ -1696,7 +1713,10 @@ Page({
     // The catalogue comes in show-time, then price order from the ticket API.
     const leadTicket = this.data.selectedCategory === 'all' && !search && visibleProducts.length
       ? visibleTickets.find(ticket => !ticket.saleText) : null
-    this.setData({ visibleProducts, visibleTickets, leadTicket: leadTicket || null }, onVisible)
+    // At a table the first choices are dishes. Keep a ticket reachable near the top.
+    const leadTicketAfter = leadTicket && !this.data.browseOnly
+      ? visibleProducts.slice(0, 3).filter(item => item.available).length - 1 : -1
+    this.setData({ visibleProducts, visibleTickets, leadTicket: leadTicket || null, leadTicketAfter }, onVisible)
   },
 
   ensureInitialRecommendations(request) {

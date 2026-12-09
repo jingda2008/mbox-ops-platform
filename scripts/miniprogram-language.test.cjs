@@ -122,3 +122,28 @@ test('home and promotion receive their visible translations and retain late-arri
   await lang.select('zh')
   assert.equal(lang.popupPatch('zh', popup).uiLabels, null)
 })
+
+test('six languages render the current recipe, both taste scores and staff copy on the list and detail', async () => {
+  const menu = [{productId:'joy',description:'伏特加 草莓 桂花 橙皮 柠檬'},
+    {productId:'new',description:'朗姆、奶油，牛奶'}, {productId:'unlisted',description:'尚未配置的新配料'}]
+  const page = {route:'pages/order/index',data:{products:menu},setData(patch){Object.assign(this.data,patch)}}
+  const mod = {exports:{}}, load = () => ({})
+  load.async = spec => Promise.resolve(packs[spec.split('/').at(-2)])
+  vm.runInNewContext(fs.readFileSync(path.join(root,'utils/language.js'),'utf8'),{
+    module:mod,require:load,getCurrentPages:()=>[page],wx:{setStorageSync(){},setNavigationBarTitle(){}}
+  })
+  for (const code of codes) {
+    await mod.exports.select(code)
+    const words = packs[code].ingredients, labels = page.data.uiLabels
+    assert.equal(page.data.uiMenuDescriptions.joy,['伏特加','草莓','桂花','橙皮','柠檬'].map(k=>words[k]).join(' · '))
+    assert.equal(page.data.uiMenuDescriptions.new,[words['朗姆'],words['奶油'],words['牛奶']].join(' · '))
+    assert.equal(page.data.uiMenuDescriptions.unlisted,undefined)
+    for(const label of ['酸度','甜度']) for(let score=0;score<=5;score++) assert.equal(labels[label+' '+score+'/5'],labels[label]+' '+score+'/5')
+    assert.equal(mod.exports.menuDescriptions([{...menu[0],descriptionTranslations:{[code]:'Staff translation'}}]).joy,'Staff translation')
+  }
+  await mod.exports.select('zh')
+  assert.equal(Object.keys(page.data.uiMenuDescriptions).length,0)
+  const view=fs.readFileSync(path.join(root,'pages/order/localized.wxml'),'utf8')
+  assert.equal(view.split('uiMenuDescriptions[item.productId]').length-1,2)
+  assert.ok(view.includes('uiMenuDescriptions[detailProduct.productId]'))
+})

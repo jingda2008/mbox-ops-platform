@@ -85,6 +85,27 @@ function popupPatch(locale, popup) {
   return { uiLabels, uiProducts, uiNames }
 }
 
+// Resolve menu copy once per menu/language change. The renderer receives only
+// translated strings for actual products, including when the stored recipe changes.
+function menuDescriptions(products) {
+  const result = {}
+  if (code === 'zh') return result
+  const ingredients = pack.ingredients || {}
+  for (const product of products || []) {
+    const source = product.description
+    if (!source) continue
+    let translated = (product.descriptionTranslations || {})[code] || pack.labels[source]
+    if (!translated) {
+      const parts = source.trim().split(/[\s、，,·]+/).filter(Boolean)
+      if (parts.length && parts.every(part => typeof ingredients[part] === 'string')) {
+        translated = parts.map(part => ingredients[part]).join(' · ')
+      }
+    }
+    if (translated) result[product.productId] = translated
+  }
+  return result
+}
+
 function showOperatingDisplay(page) {
   const config = typeof getApp === 'function' && getApp()?.globalData?.config
   if (config && titles[page.route]) require('./wechat-page-display').show(page, config, code, text(titles[page.route]))
@@ -104,6 +125,7 @@ function show(page) {
     patch.uiProducts = pack.products
     patch.uiNames = names
   }
+  if (page.route === 'pages/order/index') patch.uiMenuDescriptions = menuDescriptions(page.data.products)
   page.setData(patch)
   if (page.route === 'pages/order/index' && page.data.searchText) page.applyFilters()
   const bar = page.getTabBar && page.getTabBar()
@@ -130,6 +152,11 @@ async function activate(next, persist) {
   if (persist) wx.setStorageSync(storageKey, next)
   code = next
   pack = nextPack
+  if (next !== 'zh') {
+    for (const taste of ['酸度','甜度']) {
+      for (let score=0; score<=5; score++) pack.labels[taste+' '+score+'/5'] = pack.labels[taste]+' '+score+'/5'
+    }
+  }
   names = {}
   for (const id of Object.keys(pack.products)) {
     const [source, translated] = pack.products[id]
@@ -155,4 +182,4 @@ function subscribe(listener) {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
-module.exports = { options, current: () => code, text, show, restore, homePatch, popupPatch, productName, subscribe, select: next => activate(next, true) }
+module.exports = { options, menuDescriptions, current: () => code, text, show, restore, homePatch, popupPatch, productName, subscribe, select: next => activate(next, true) }

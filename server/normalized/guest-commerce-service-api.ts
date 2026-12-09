@@ -1,3 +1,4 @@
+import {menuDescriptionTranslations} from '../../src/shared/menu-description-translations.js'
 import { findCallableGuestOrder, saveOrderCallContact } from './guest-order-call-contact.js'
 import type { ActivityContactProtectionKeyring } from './personal-contact-protection.js'
 import type { MembershipRecoveryPhoneAuthorizationPort } from './membership-recovery-service.js'
@@ -1893,6 +1894,8 @@ export function publicCatalogProduct(row: CatalogMenuRow) {
     ?? publicCatalogCategoryFallbackName(row.category_code, row.product_snapshot, source)
   const unconfiguredCategory = configuredCategoryName === null
   const supplyCopy = customerSupplyCopy(row.supply_presentation)
+  const description=publicString(row.product_snapshot.description) ?? publicString(source.description)
+  const descriptionTranslations=menuDescriptionTranslations(row.product_snapshot.menuDescriptionI18n,description || '')
   return {
     productId: row.id,
     ...(row.display_position !== undefined ? { menuPosition: row.display_position, menuTier: row.display_tier } : {}),
@@ -1921,7 +1924,8 @@ export function publicCatalogProduct(row: CatalogMenuRow) {
     tags: publicStringArray(row.product_snapshot.tags ?? source.tags),
     imageUrl: publicMiniProgramImageUrl(publicString(row.product_snapshot.imageUrl))
       ?? publicMiniProgramImageUrl(publicString(source.imageUrl)),
-    description: publicString(row.product_snapshot.description) ?? publicString(source.description),
+    description,
+    ...(Object.keys(descriptionTranslations).length ? {descriptionTranslations} : {}),
     tasteProfile: publicProductTasteProfile(row.product_snapshot.tasteProfile),
     sortOrder: row.menu_sort_order,
     availableFrom: row.available_from,

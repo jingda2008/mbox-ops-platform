@@ -176,12 +176,13 @@ test('compact pre-scan strip fits narrow screens and preserves a reachable scan 
   try {
     const page = await browser.newPage()
     const template = await readFile(resolve(root, 'miniprogram/pages/order/index.wxml'), 'utf8')
-    const strip = template.match(/<view wx:else class="browse-intro browse-intro--compact">[\s\S]*?<\/button>\s*<\/view>/)[0]
+    const strip = template.match(/<view wx:else class="browse-intro browse-intro--compact">[\s\S]*?<language-picker[^>]*\/>\s*<\/view>/)[0].replace(/<language-picker[^>]*\/>/, '<language-picker style="display:block"><button>Language</button></language-picker>')
     const styles = await css(resolve(root, 'miniprogram/app.wxss')) + await css(resolve(root, 'miniprogram/pages/order/index.wxss'))
     for (const width of widths) {
       await page.setViewportSize({width,height:740})
       await page.setContent(`<style>${reset}${scale(styles,width)}</style><page><view class="page order-page">${strip}</view></page>`)
-      inside(await geometry(page, 'button'), width, 'scan/' + width)
+      await page.locator('language-picker button').click({timeout:2000})
+      inside(await geometry(page, '.gate-button'), width, 'scan/' + width)
       const box = await page.locator('.browse-intro--compact').boundingBox()
       assert.ok(box.height <= 52, 'keep the two-line scan banner compact')
       assert.ok((await page.locator('.gate-button').boundingBox()).height >= 44, 'preserve the scan tap target')

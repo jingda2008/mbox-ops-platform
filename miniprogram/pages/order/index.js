@@ -1833,6 +1833,14 @@ Page({
   },
   applyFilters(onVisible) {
     const search = this.data.searchText.trim().toLowerCase()
+    let descriptionPatch = {}
+    if (this.data.uiLanguage && this.data.uiLanguage !== 'zh' &&
+      (this.descriptionItems !== this.data.products || this.descriptionLanguage !== this.data.uiLanguage)) {
+      this.descriptionItems = this.data.products
+      this.descriptionLanguage = this.data.uiLanguage
+      descriptionPatch = {uiMenuDescriptions: require('../../utils/language').menuDescriptions(this.data.products)}
+    }
+    const menuDescriptions = descriptionPatch.uiMenuDescriptions || this.data.uiMenuDescriptions || {}
     const elsewhere = []
     const visibleProducts = this.data.products.filter((item) => {
       const category = menuCategoryIdentity(item)
@@ -1844,7 +1852,7 @@ Page({
       if (!search) return inCategory
       const entry = this.data.uiProducts && this.data.uiProducts[item.productId]
       const translatedName = entry && entry[0] === item.name ? entry[1] : ''
-      const matches = [item.name, translatedName, item.description, item.includedText].concat(item.aliases || [], item.tasteLabels || []).join(' ').toLowerCase().includes(search)
+      const matches = [item.name, translatedName, item.description, menuDescriptions[item.productId], item.includedText].concat(item.aliases || [], item.tasteLabels || []).join(' ').toLowerCase().includes(search)
       if (matches && !inCategory) elsewhere.push({...item, searchCategory:category.childName || category.topName})
       return matches && inCategory
     }).concat(elsewhere)
@@ -1867,7 +1875,7 @@ Page({
     const leadTicketAfter = leadTicket && !this.data.browseOnly
       ? visibleProducts.slice(0, 3).filter(item => item.available).length - 1 : -1
     const ticketsFirst = !!search && this.data.selectedCategory === this.data.ticketCategoryCode
-    this.setData({ visibleProducts, visibleTickets, ticketsFirst, leadTicket: leadTicket || null, leadTicketAfter }, onVisible)
+    this.setData({ ...descriptionPatch, visibleProducts, visibleTickets, ticketsFirst, leadTicket: leadTicket || null, leadTicketAfter }, onVisible)
   },
 
   ensureInitialRecommendations(request) {

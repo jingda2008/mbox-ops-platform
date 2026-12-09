@@ -47,10 +47,10 @@ def binding(s, path):
     if e == "unit.label":
         return "{{i.choices(uiNames, unit.label)}}"
     if "item.includedText || item.description" in e:
-        e = e.replace(
-            "item.includedText",
-            "i.parts(uiProducts, uiNames, uiLabels, item.bundleComponents, item.includedText)",
-        )
+        fallback = lookup("'查看详情了解内容'", fast)
+        return "{{(item.productKind === 'bundle' && item.includedText ? i.parts(uiProducts, uiNames, uiLabels, item.bundleComponents, item.includedText) : uiMenuDescriptions[item.productId] || item.description) || " + fallback + "}}"
+    if e == "detailProduct.description || '详情以当晚正式菜单为准'":
+        return "{{uiMenuDescriptions[detailProduct.productId] || detailProduct.description || " + lookup("'详情以当晚正式菜单为准'", fast) + "}}"
     if e == "detailProduct.includedText":
         return "{{i.parts(uiProducts, uiNames, uiLabels, detailProduct.bundleComponents, detailProduct.includedText)}}"
     if cjk.search(e) or re.search(

@@ -1,3 +1,4 @@
+import {menuDescriptionTranslations,menuLanguages} from '../shared/menu-description-translations'
 import { MenuImageAudit, checkMenuImage, catalogImageSource } from './MenuImageAudit'
 import {ActivityOperationsPanel} from './ActivityOperationsPanel'
 import { ProductSaleQuantityEditor } from './ProductSaleQuantityEditor'
@@ -1017,6 +1018,14 @@ export function CatalogManagementPanel({
               <label>口味标签<input value={draft.recommendationTasteTags} placeholder="refreshing,layered" onChange={(event) => updateDraft('recommendationTasteTags', event.target.value)} /></label>
               <fieldset><legend>客人预计停留</legend>{([['one_set','听一场演出'],['stay_longer','多待一会'],['no_rush','不限时间']] as const).map(([code,label])=><label key={code}><input type="checkbox" checked={draft.recommendationDwellTags.split(',').includes(code)} onChange={event=>updateDraft('recommendationDwellTags',(event.target.checked?[...new Set([...draft.recommendationDwellTags.split(',').filter(Boolean),code])]:draft.recommendationDwellTags.split(',').filter(value=>value!==code)).join(','))}/>{label}</label>)}</fieldset>
               <label className="catalog-wide">商品文案<input maxLength={1000} value={draft.description} onChange={(event) => updateDraft('description', event.target.value)} /></label>
+              {draft.description.trim() && <details className="catalog-wide"><summary>配料与商品文案翻译</summary>
+                <p>常见配料自动翻译。新配方或专属文案可在这里补充。</p>
+                {Object.entries(menuLanguages).map(([code,label])=>{
+                  const source=draft.description.trim()
+                  const translations=menuDescriptionTranslations(draft.snapshot.menuDescriptionI18n,source)
+                  return <label key={code}>{label}<textarea maxLength={1000} value={translations[code] || ''} onChange={e=>updateDraft('snapshot',{...draft.snapshot,menuDescriptionI18n:{source,translations:{...translations,[code]:e.target.value}}})}/></label>
+                })}
+              </details>}
               <label>酸度<select value={draft.acidity} onChange={event=>updateDraft('acidity',event.target.value)}><option value="">未评价</option>{[0,1,2,3,4,5].map(level=><option key={level} value={level}>{level}/5</option>)}</select></label>
               <label>甜度<select value={draft.sweetness} onChange={event=>updateDraft('sweetness',event.target.value)}><option value="">未评价</option>{[0,1,2,3,4,5].map(level=><option key={level} value={level}>{level}/5</option>)}</select></label>
               <small className="catalog-wide">门店感官评分：0最低、5最高；未评价留空，不代表零。不是糖含量或酸碱度检测值。</small>

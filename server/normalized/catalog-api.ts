@@ -455,7 +455,7 @@ export const catalogApiPlugin: FastifyPluginAsync<CatalogApiOptions> = async (
             input.displayName,
             input.parentCode,
             input.sortOrder,
-            input.guestVisible,input.visibleFrom,input.visibleUntil,JSON.stringify(input.buttonLabels),
+            input.guestVisible,input.visibleFrom,input.visibleUntil,JSON.stringify(input.buttonLabels ?? {}),
           ]);
           const id = inserted.rows[0]?.id;
           if (id === undefined) throw new Error("Menu category insert did not return an id");
@@ -2958,7 +2958,7 @@ function readButtonLabels(value: unknown): Record<string,string> {
 }
 
 function readCreateMenuCategory(value: unknown): {
-  buttonLabels: Record<string,string>;
+  buttonLabels?: Record<string,string>;
   visibleFrom:string|null; visibleUntil:string|null;
   code: string;
   displayName: string;
@@ -2968,7 +2968,7 @@ function readCreateMenuCategory(value: unknown): {
 } {
   const body = readJsonObject(value, "请求正文");
   return {
-    buttonLabels: body.buttonLabels === undefined ? {} : readButtonLabels(body.buttonLabels),
+    buttonLabels: body.buttonLabels === undefined ? undefined : readButtonLabels(body.buttonLabels),
     visibleFrom:categoryInstant(body.visibleFrom),visibleUntil:categoryInstant(body.visibleUntil),
     code: requiredCode(body.code, "code"),
     displayName: requiredText(body.displayName, "displayName", 32),
@@ -3471,6 +3471,7 @@ function menuCategoryToJson(category: MenuCategory): JsonObject {
     id: category.id,
     code: category.code,
     displayName: category.displayName,
+    buttonLabels: { ...category.buttonLabels },
     parentCode: category.parentCode,
     sortOrder: category.sortOrder,
     guestVisible: category.guestVisible,
@@ -3561,7 +3562,7 @@ const menuCategoryCodec: JsonCodec<MenuCategory> = {
       || typeof value.updatedAt !== "string") {
       throw new TypeError("Stored menu category is invalid");
     }
-    return value as unknown as MenuCategory;
+    return { ...value, buttonLabels: value.buttonLabels === undefined ? {} : readButtonLabels(value.buttonLabels) } as unknown as MenuCategory;
   },
 };
 

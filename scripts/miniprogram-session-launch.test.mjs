@@ -231,3 +231,25 @@ test('official channel code warm launch leaves the current table generation and 
   assert.equal(JSON.stringify(app.globalData.tableSession),table)
   assert.equal(storage.get('mbox.http.cookie.guest.v2'),'current-table-cookie')
 })
+
+test('an uploaded WeChat development build opens the public menu without a default table or development identity', async () => {
+  const source = await readFile(new URL('../miniprogram/config/index.js', import.meta.url), 'utf8')
+  const release = {mode:'production', defaultTableCode:'', defaultTableToken:'', developmentActorId:'', developmentMemberId:''}
+  const simulatorDefaults = {defaultTableCode:'L01', developmentActorId:'staff-test', developmentMemberId:'member-test'}
+  for (const envVersion of ['develop', 'trial', 'release']) {
+    const module = {exports:{}}
+    vm.runInNewContext(source, {module, require:() => release, wx:{
+      getAccountInfoSync:() => ({miniProgram:{envVersion}}),
+      getStorageSync:() => simulatorDefaults,
+      getExtConfigSync:() => ({mbox:simulatorDefaults}),
+    }})
+    const cfg = module.exports.getRuntimeConfig()
+    assert.equal(cfg.isDevelopment, false)
+    assert.equal(cfg.defaultTableCode, '')
+    assert.equal(cfg.developmentActorId, '')
+    assert.equal(cfg.developmentMemberId, '')
+    const {session, storage} = await loadSessionModule()
+    storage.set('mbox.table.session',{tableCode:'L01'})
+    assert.equal(session.applyLaunchSession({},cfg).tableCode, '')
+  }
+})

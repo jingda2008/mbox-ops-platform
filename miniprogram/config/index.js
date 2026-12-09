@@ -63,9 +63,10 @@ function getRuntimeConfig() {
     extConfig = {}
   }
   const stored = envVersion === 'develop' ? (wx.getStorageSync('mbox.runtime.config') || {}) : {}
-  const defaults = envVersion === 'develop' ? DEVELOPMENT_DEFAULTS : DEPLOYMENT_DEFAULTS
+  const defaults = envVersion === 'develop' && RELEASE_CONFIG.mode !== 'production' ? DEVELOPMENT_DEFAULTS : DEPLOYMENT_DEFAULTS
   const merged = Object.assign(
-    {}, defaults, compact(extConfig.mbox || extConfig), compact(stored), compact(RELEASE_CONFIG),
+    // The release builder explicitly clears development identities and table defaults.
+    {}, defaults, compact(extConfig.mbox || extConfig), compact(stored), RELEASE_CONFIG,
   )
   merged.apiBaseUrl = String(merged.apiBaseUrl || '').replace(/\/$/, '')
   merged.isDevelopment = merged.mode === 'development'

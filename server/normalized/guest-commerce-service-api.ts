@@ -147,6 +147,10 @@ export interface GuestCommerceServiceApiOptions {
 }
 
 interface CatalogMenuRow extends Record<string, unknown> {
+  display_tier?: number
+  display_position?: number
+  catalog_revision?: string
+  catalog_count?: number
   id: string
   code: string
   name: string
@@ -244,11 +248,12 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
     reply.header('Cache-Control','private, no-store')
     const context = await requireTableContext(options, request, 'guest.menu.read')
     const query = readMenuQuery(request.query)
+    const tableMenuOrder = request.headers['x-mbox-menu-order'] === 'service-window-v1'
     const products = await options.transactions.run(context.scope, async (transaction) => {
       if (!await lockBoundGuestTablePosition(transaction, context)) {
         throw new GuestAuthenticationRequiredError()
       }
-      return searchGuestCatalog(transaction, context.tableSessionId, query, context.customerId)
+      return searchGuestCatalog(transaction, context.tableSessionId, { ...query, tableMenuOrder }, context.customerId)
     })
     return reply.send({
       data: products.map(publicCatalogProduct),
@@ -256,6 +261,11 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
         search: query.search,
         categoryCode: query.categoryCode,
         count: products.length,
+        ...(products[0]?.catalog_count !== undefined ? {
+          totalCount: products[0].catalog_count,
+          catalogRevision: products[0].catalog_revision,
+          nextOffset: query.offset + products.length < products[0].catalog_count ? query.offset + products.length : null,
+        } : {}),
         partySize: products[0]?.guest_count ?? null,
         recommendationScene: products[0] === undefined
           ? null
@@ -1273,15 +1283,16 @@ async function requireGuestCartProtocol(
 export async function searchGuestCatalog(
   transaction: ScopedTransaction,
   tableSessionId: string | null,
-  query: Readonly<{ search: string; categoryCode: string | null; limit: number; offset: number; productIds?: readonly string[]; includeSoldOut?: boolean }>,
+  query: Readonly<{ search: string; categoryCode: string | null; limit: number; offset: number; productIds?: readonly string[]; includeSoldOut?: boolean; tableMenuOrder?: boolean }>,
   customerId: string | null = null,
 ): Promise<CatalogMenuRow[]> {
-  // Eligibility and ranking decide the page before bundle, stock and price details are expanded.
+  // Clients without the table-menu capability keep the original page order and bounds.
+  const ranked = query.tableMenuOrder === true && tableSessionId !== null
   const pageOrder = `recommendation_rank, product.recommendation_priority DESC, guest_menu_position,
     bundle_rank, margin_rank DESC, product.category_code, product.name, product.id`
   const searchPattern = `%${escapeLike(query.search)}%`
   const result = await transaction.query<CatalogMenuRow>(`
-    WITH menu_page AS MATERIALIZED (
+    WITH menu_candidates AS MATERIALIZED (
       SELECT product.*, price.amount_minor AS standard_price, price.currency AS standard_currency,
         store.timezone AS store_timezone, COALESCE(current_session.guest_count, 2) AS menu_guest_count,
         COALESCE(current_session.guest_profile_snapshot, '{}'::jsonb) AS menu_guest_profile,
@@ -1357,12 +1368,21 @@ export async function searchGuestCatalog(
           OR product.code ILIKE $6 ESCAPE '\\'
           OR product.search_text ILIKE $6 ESCAPE '\\'
         )
-      ORDER BY ${pageOrder}
-      LIMIT $7 OFFSET $8
-    )
-    SELECT product.id, product.code, product.name, product.category_code,
-      product.category_name, product.category_parent_code, product.category_parent_name, product.category_sort_order, product.top_category_sort_order,
-      product.fulfillment_station, product.product_kind,
+      ${ranked ? '' : `ORDER BY ${pageOrder} LIMIT $7 OFFSET $8`}
+    ), checked_menu AS ${ranked ? 'MATERIALIZED' : 'NOT MATERIALIZED'} (
+      SELECT product.*,
+        ${ranked ? `(product.available_from <> product.available_until OR EXISTS (
+          SELECT 1 FROM mbox.product_service_windows w
+          WHERE (w.tenant_id,w.store_id,w.product_id)=(product.tenant_id,product.store_id,product.id)
+            AND w.sale_end_minute-w.sale_start_minute < 1440
+            AND (w.card_project_id IS NULL OR (NOT product.guest_visible AND EXISTS (
+              SELECT 1 FROM mbox.member_card_menu_items mi
+              WHERE (mi.tenant_id,mi.store_id,mi.product_id,mi.project_id)=(w.tenant_id,w.store_id,w.product_id,w.card_project_id)
+                AND mi.active AND mi.exclusive
+                AND mbox.customer_has_usable_member_card(mi.tenant_id,mi.store_id,mi.project_id,$9::uuid,true)
+                AND mbox.service_window_deadline(mi.tenant_id,mi.store_id,mi.product_id,mi.project_id,false) IS NOT NULL
+            )))
+        )) AS limited_hours,` : ''}
       (
         product.product_kind = 'single'
         OR (
@@ -1409,68 +1429,12 @@ export async function searchGuestCatalog(
           )
         )
       ) AS bundle_configuration_ready,
-      COALESCE(component_list.items, '[]'::jsonb) AS bundle_components,
       COALESCE(choice_group_list.items, '[]'::jsonb) AS bundle_choice_groups,
-      component_list.separate_amount_minor AS fixed_separate_amount_minor,
       choice_group_list.minimum_choice_amount_minor,
-      product.product_snapshot, true AS guest_visible, product.search_text,
-      product.recommendation_beverage_family,
-      product.recommendation_enabled, product.recommendation_min_guests,
-      product.recommendation_max_guests, product.recommendation_priority,
-      product.recommendation_scene_tags, product.recommendation_intent_tags,
-      product.recommendation_taste_tags, product.recommendation_dwell_tags,
-      product.recommendation_single_wave_eligible,
-      product.recommendation_expected_prep_minutes, product.recommendation_hold_minutes,
-      product.recommendation_upgrade_product_id, product.menu_sort_order,
-      to_char(product.available_from, 'HH24:MI') AS available_from,
-      to_char(product.available_until, 'HH24:MI') AS available_until,
-      product.max_order_quantity, ${customerSupplyProjection('product','$9')},
       (mbox.product_purchase_deadline(product.tenant_id,product.store_id,product.id,$9::uuid) IS NOT NULL) AS within_availability,
-      product.cost_amount_minor::text, product.status,
-      LEAST(product.standard_price,mbox.customer_card_price(product.tenant_id,product.store_id,product.id,$9::uuid))::text AS amount_minor, product.standard_currency AS currency,
-      product.menu_guest_count AS guest_count,
-      product.menu_guest_profile AS guest_profile_snapshot,
       COALESCE(inventory_readiness.configuration_complete, false) AS inventory_configuration_complete,
       (COALESCE(inventory_stock.available, false) AND mbox.product_sale_quantity_available(product.tenant_id,product.store_id,product.id)) AS inventory_available
-    FROM menu_page AS product
-    LEFT JOIN LATERAL (
-      SELECT jsonb_agg(
-          jsonb_build_object(
-            'productId', component_product.id,
-            'name', component_product.name,
-            'quantity', component.quantity
-          ) ORDER BY component.sort_order, component.id
-        ) AS items,
-        CASE
-          WHEN count(*) = 0 THEN '0'
-          WHEN bool_and(
-            component_price.amount_minor IS NOT NULL
-            AND component_price.currency = product.standard_currency
-          )
-          THEN sum(component.quantity * component_price.amount_minor)::bigint::text
-          ELSE NULL
-        END AS separate_amount_minor
-      FROM mbox.product_bundle_components AS component
-      JOIN mbox.products AS component_product
-        ON component_product.tenant_id = component.tenant_id
-        AND component_product.store_id = component.store_id
-        AND component_product.id = component.component_product_id
-      LEFT JOIN LATERAL (
-        SELECT candidate.amount_minor, candidate.currency
-        FROM mbox.product_prices AS candidate
-        WHERE candidate.tenant_id = component_product.tenant_id
-          AND candidate.store_id = component_product.store_id
-          AND candidate.product_id = component_product.id
-          AND candidate.price_type = 'standard'
-          AND candidate.valid_from <= clock_timestamp()
-          AND (candidate.valid_until IS NULL OR candidate.valid_until > clock_timestamp())
-        ORDER BY candidate.valid_from DESC, candidate.id DESC
-        LIMIT 1
-      ) AS component_price ON true
-      WHERE component.tenant_id = product.tenant_id
-        AND component.store_id = product.store_id
-        AND component.bundle_product_id = product.id
-    ) AS component_list ON true
+      FROM menu_candidates AS product
     LEFT JOIN LATERAL (
       SELECT jsonb_agg(jsonb_build_object(
         'id',choice_group.id,
@@ -1736,7 +1700,99 @@ export async function searchGuestCatalog(
           AND COALESCE(product.product_kind,'single')='bundle'
       ) required_product
     ) AS inventory_stock ON true
-    ORDER BY ${pageOrder}
+    ),
+    ${ranked ? `
+      menu_tiers AS (
+        SELECT id, guest_menu_position, bundle_rank, category_code, name,
+          CASE WHEN NOT (bundle_configuration_ready AND within_availability
+            AND inventory_configuration_complete AND inventory_available)
+            OR EXISTS (
+              SELECT 1 FROM jsonb_array_elements(bundle_choice_groups) AS g
+              WHERE (g->>'selectionCount')::int > (
+                SELECT count(*) FROM jsonb_array_elements(g->'options') AS opt WHERE opt->'available' = 'true'::jsonb
+              )
+            ) THEN 2 WHEN limited_hours THEN 0 ELSE 1 END AS display_tier
+        FROM checked_menu
+      ), catalog_order AS MATERIALIZED (
+        SELECT id, display_tier, row_number() OVER (
+          ORDER BY display_tier, guest_menu_position, bundle_rank, category_code, name, id
+        )::int AS display_position
+        FROM menu_tiers
+      ), menu_page AS (
+        SELECT product.*, page.display_tier, page.display_position, summary.catalog_count, summary.catalog_revision
+        FROM (SELECT * FROM catalog_order ORDER BY display_position LIMIT $7 OFFSET $8) AS page
+        JOIN checked_menu AS product USING (id)
+        CROSS JOIN (SELECT count(*)::int AS catalog_count,
+          md5(string_agg(id::text || ':' || display_tier::text, ',' ORDER BY display_position)) AS catalog_revision
+          FROM catalog_order) AS summary
+      )` : 'menu_page AS (SELECT * FROM checked_menu)'}
+    SELECT ${ranked ? 'product.display_tier, product.display_position, product.catalog_count, product.catalog_revision,' : ''}
+      product.id, product.code, product.name, product.category_code,
+      product.category_name, product.category_parent_code, product.category_parent_name, product.category_sort_order, product.top_category_sort_order,
+      product.fulfillment_station, product.product_kind,
+      product.bundle_configuration_ready,
+      COALESCE(component_list.items, '[]'::jsonb) AS bundle_components,
+      product.bundle_choice_groups,
+      component_list.separate_amount_minor AS fixed_separate_amount_minor,
+      product.minimum_choice_amount_minor,
+      product.product_snapshot, true AS guest_visible, product.search_text,
+      product.recommendation_beverage_family,
+      product.recommendation_enabled, product.recommendation_min_guests,
+      product.recommendation_max_guests, product.recommendation_priority,
+      product.recommendation_scene_tags, product.recommendation_intent_tags,
+      product.recommendation_taste_tags, product.recommendation_dwell_tags,
+      product.recommendation_single_wave_eligible,
+      product.recommendation_expected_prep_minutes, product.recommendation_hold_minutes,
+      product.recommendation_upgrade_product_id, product.menu_sort_order,
+      to_char(product.available_from, 'HH24:MI') AS available_from,
+      to_char(product.available_until, 'HH24:MI') AS available_until,
+      product.max_order_quantity, ${customerSupplyProjection('product','$9')},
+      product.within_availability,
+      product.cost_amount_minor::text, product.status,
+      LEAST(product.standard_price,mbox.customer_card_price(product.tenant_id,product.store_id,product.id,$9::uuid))::text AS amount_minor, product.standard_currency AS currency,
+      product.menu_guest_count AS guest_count,
+      product.menu_guest_profile AS guest_profile_snapshot,
+      product.inventory_configuration_complete, product.inventory_available
+    FROM menu_page AS product
+    LEFT JOIN LATERAL (
+      SELECT jsonb_agg(
+          jsonb_build_object(
+            'productId', component_product.id,
+            'name', component_product.name,
+            'quantity', component.quantity
+          ) ORDER BY component.sort_order, component.id
+        ) AS items,
+        CASE
+          WHEN count(*) = 0 THEN '0'
+          WHEN bool_and(
+            component_price.amount_minor IS NOT NULL
+            AND component_price.currency = product.standard_currency
+          )
+          THEN sum(component.quantity * component_price.amount_minor)::bigint::text
+          ELSE NULL
+        END AS separate_amount_minor
+      FROM mbox.product_bundle_components AS component
+      JOIN mbox.products AS component_product
+        ON component_product.tenant_id = component.tenant_id
+        AND component_product.store_id = component.store_id
+        AND component_product.id = component.component_product_id
+      LEFT JOIN LATERAL (
+        SELECT candidate.amount_minor, candidate.currency
+        FROM mbox.product_prices AS candidate
+        WHERE candidate.tenant_id = component_product.tenant_id
+          AND candidate.store_id = component_product.store_id
+          AND candidate.product_id = component_product.id
+          AND candidate.price_type = 'standard'
+          AND candidate.valid_from <= clock_timestamp()
+          AND (candidate.valid_until IS NULL OR candidate.valid_until > clock_timestamp())
+        ORDER BY candidate.valid_from DESC, candidate.id DESC
+        LIMIT 1
+      ) AS component_price ON true
+      WHERE component.tenant_id = product.tenant_id
+        AND component.store_id = product.store_id
+        AND component.bundle_product_id = product.id
+    ) AS component_list ON true
+    ORDER BY ${ranked ? 'product.display_position' : pageOrder}
   `, [
     transaction.scope.tenantId,
     transaction.scope.storeId,
@@ -1790,6 +1846,7 @@ export function publicCatalogProduct(row: CatalogMenuRow) {
   const supplyCopy = customerSupplyCopy(row.supply_presentation)
   return {
     productId: row.id,
+    ...(row.display_position !== undefined ? { menuPosition: row.display_position, menuTier: row.display_tier } : {}),
     code: row.code,
     name: row.name,
     categoryCode: row.category_code,

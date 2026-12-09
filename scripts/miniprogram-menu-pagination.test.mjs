@@ -239,3 +239,20 @@ test('public reservation schedule and capacity reads proceed when WeChat identit
     ['/api/public/reservation/availability', 'none'],
   ])
 })
+
+test('scanned menu restarts once when global ranking changes across pages and never combines revisions', async () => {
+  const state = { session: { tableCode:'A01',tableToken:'token-a',cartScope:'scope-a' } }
+  let count = 0, resets = 0
+  const fixture=await loadApi(state,async (path,options) => {
+    assert.equal(options.headers['x-mbox-menu-order'],'service-window-v1')
+    const offset=offsetOf(path)
+    if (!offset) count++
+    return {data: offset ? page([101,101]) : (count===1? page([1,100]) : page([201,300])),
+      meta:{catalogRevision:count===1&&!offset?'prior':'current',totalCount:101,nextOffset:offset?null:100}}
+  })
+  const products=await fixture.api.getMenu({onCatalogRestart:()=>{resets++}})
+  assert.deepEqual(fixture.calls.map(call=>offsetOf(call.path)),[0,100,0,100])
+  assert.equal(resets,1)
+  assert.equal(products[0].productId,'product-0201')
+  assert.equal(products.length,101)
+})

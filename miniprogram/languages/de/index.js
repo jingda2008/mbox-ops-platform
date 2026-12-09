@@ -1809,6 +1809,7 @@ module.exports = {
     "菜单数量不完整，请稍后重新加载": "Die Menge des Menüs ist nicht vollständig, bitte neu laden.",
     "菜单暂未更新，选择已保留。": "Das Menü ist nicht aktualisiert, die Auswahl ist behalten.",
     "菜单正在更新，请稍后重新加载": "Das Menü wird aktualisiert, bitte später neu hochladen",
+    "连接中断，暂时显示本桌上次加载的菜单。请重试后下单。": "Verbindung unterbrochen. Das letzte Menü für diesen Tisch wird angezeigt. Bitte vor dem Bestellen erneut verbinden.",
     "菜单没有完整加载，请检查网络后重试": "Das Menü ist nicht vollständig geladen, prüfen Sie das Netz nach dem Wiederverfahren",
     "菜单项目数": "Artikel",
     "菜品份次已变化，请刷新购物车并重新核对每份备注": "Die Speisen sind geändert, aktualisieren Sie die Einkaufswagen und überprüfen Sie alle Bewertungen neu.",

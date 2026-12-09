@@ -590,6 +590,22 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
     }
 
     const meta = response.meta && typeof response.meta === 'object' ? response.meta : {}
+    const hasRevision = meta.catalogRevision !== undefined && meta.catalogRevision !== null
+    if (pageNumber > 0 && hasRevision !== (catalogRevision !== null)) {
+      throw menuCatalogError('MENU_CATALOG_CHANGED', '菜单正在更新，请稍后重新加载', {
+        failedOffset: offset, partialCount: productsById.size,
+      })
+    }
+    if (hasRevision) {
+      const revision = String(meta.catalogRevision).trim()
+      if (!revision || (catalogRevision !== null && catalogRevision !== revision)) {
+        throw menuCatalogError('MENU_CATALOG_CHANGED', '菜单正在更新，请稍后重新加载', {
+          failedOffset: offset,
+          partialCount: productsById.size,
+        })
+      }
+      catalogRevision = revision
+    }
     if (meta.totalCount !== undefined && meta.totalCount !== null) {
       const totalCount = Number(meta.totalCount)
       if (!Number.isInteger(totalCount) || totalCount < 0
@@ -600,16 +616,6 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
         })
       }
       reportedTotalCount = totalCount
-    }
-    if (meta.catalogRevision !== undefined && meta.catalogRevision !== null) {
-      const revision = String(meta.catalogRevision).trim()
-      if (!revision || (catalogRevision !== null && catalogRevision !== revision)) {
-        throw menuCatalogError('MENU_CATALOG_CHANGED', '菜单正在更新，请稍后重新加载', {
-          failedOffset: offset,
-          partialCount: productsById.size,
-        })
-      }
-      catalogRevision = revision
     }
 
     if (reportedTotalCount !== null && productsById.size === reportedTotalCount) {
@@ -660,9 +666,19 @@ async function loadCompleteMenu(basePath, query, fetchPage) {
 }
 
 async function getMenu(query) {
-  return loadCompleteMenu('/api/guest/menu/products', query, (path, expectedTableScope) => (
-    request(path, { expectedTableScope, guardCookiePersistence: true })
-  ))
+  const scope = tableRequestScope(getTableSession())
+  const fetchPage = (path, expectedTableScope) => request(path, {
+    expectedTableScope, guardCookiePersistence: true, headers: { 'x-mbox-menu-order': 'service-window-v1' },
+  })
+  try {
+    return await loadCompleteMenu('/api/guest/menu/products', query, fetchPage)
+  } catch (error) {
+    if (error.code !== 'MENU_CATALOG_CHANGED') throw error
+    assertMenuTableScope(scope)
+    const menu = await loadCompleteMenu('/api/guest/menu/products', { ...query, onFirstPage: null }, fetchPage)
+    if (query?.onCatalogRestart) query.onCatalogRestart()
+    return menu
+  }
 }
 async function getPublicMenu(query) {
   return loadCompleteMenu('/api/public/mini/menu/products', query, (path, expectedTableScope) => (

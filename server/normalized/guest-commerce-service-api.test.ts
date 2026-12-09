@@ -1443,6 +1443,73 @@ integration('guest service and mood API with PostgreSQL', () => {
       tasks:1, tickets:1, activations:1, exits:0, followups:0 }])
   })
 
+  it('ranks the complete scanned menu before pagination and reads staff changes on the next request', async () => {
+    const marker = 'RANK-' + randomUUID().slice(0, 8)
+    const ids = [integrationTenantId, integrationStoreId, marker]
+    // Put the limited dish in the last legacy page and explicitly mark a
+    // high-priority incomplete bundle. Both must be ranked by actual eligibility.
+    await pool.query(`WITH items AS (
+      INSERT INTO mbox.products (tenant_id,store_id,code,name,category_code,fulfillment_station,
+        product_kind,inventory_control_mode,guest_visible,status,menu_sort_order,available_from,available_until)
+      SELECT $1,$2,$3||'-'||n, '样品 '||n,'drink','none',
+        CASE WHEN n=1 THEN 'bundle' ELSE 'single' END,'not_managed',true,'active',n,
+        CASE WHEN n=202 THEN ((now() AT TIME ZONE 'Asia/Shanghai')-interval '2 hours')::time
+          END,
+        CASE WHEN n=202 THEN ((now() AT TIME ZONE 'Asia/Shanghai')+interval '2 hours')::time
+          END
+      FROM generate_series(1,202) n RETURNING id
+    ) INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,price_type,amount_minor,currency,valid_from)
+      SELECT $1,$2,id,'standard',6800,'CNY',now()-interval '1 minute' FROM items`, ids)
+    await pool.query(`INSERT INTO mbox.product_service_windows
+      (tenant_id,store_id,product_id,weekdays,sale_start_minute,sale_end_minute,visible_start_minute,visible_end_minute)
+      SELECT tenant_id,store_id,id,ARRAY[1,2,3,4,5,6,7]::smallint[],0,1440,0,1440
+      FROM mbox.products WHERE tenant_id=$1 AND store_id=$2 AND code=$3||'-2'`,ids)
+    const read = async (offset: number, ranked: boolean, publicMenu = false) => {
+      const response = await app.inject({method:'GET',
+        url: `/api/${publicMenu ? 'public/mini' : 'guest'}/menu/products?search=${marker}&limit=100&offset=${offset}`,
+        headers: ranked ? {'x-mbox-menu-order':'service-window-v1'} : {},
+      })
+      expect(response.statusCode, response.body.slice(0, 300)).toBe(200)
+      return response.json()
+    }
+    const legacy = await read(0, false)
+    expect(legacy.data[0].menuPosition).toBeUndefined()
+    expect(legacy.data.some((p: {code:string}) => p.code === marker+'-202')).toBe(false)
+    expect((await read(0, true, true)).data[0].menuPosition).toBeUndefined()
+    const first = await read(0, true)
+    expect(first.data[0]).toMatchObject({code:marker+'-202',menuPosition:1,menuTier:0,available:true})
+    expect(first.data[1]).toMatchObject({code:marker+'-2',menuTier:1,available:true})
+    expect(first.meta).toMatchObject({totalCount:202,nextOffset:100})
+    const second = await read(100, true), last = await read(200, true)
+    expect(second.meta.catalogRevision).toBe(first.meta.catalogRevision)
+    expect(last.meta).toMatchObject({catalogRevision:first.meta.catalogRevision,nextOffset:null})
+    const combined = [...first.data,...second.data,...last.data]
+    expect(new Set(combined.map(p => p.productId)).size).toBe(202)
+    expect(combined.map(p => p.menuPosition)).toEqual(Array.from({length:202},(_,i)=>i+1))
+    expect(combined.at(-1)).toMatchObject({code:marker+'-1',menuTier:2,available:false})
+    await pool.query(`UPDATE mbox.products SET available_from=NULL,available_until=NULL,menu_sort_order=400
+      WHERE tenant_id=$1 AND store_id=$2 AND code=$3||'-202'`, ids)
+    await pool.query(`UPDATE mbox.products SET menu_sort_order=0
+      WHERE tenant_id=$1 AND store_id=$2 AND code=$3||'-100'`, ids)
+    const changed = await read(0,true)
+    expect(changed.data[0]).toMatchObject({code:marker+'-100',menuTier:1})
+    expect(changed.meta.catalogRevision).not.toBe(first.meta.catalogRevision)
+    await pool.query(`UPDATE mbox.products SET sale_remaining_quantity=0
+      WHERE tenant_id=$1 AND store_id=$2 AND code=$3||'-100'`, ids)
+    expect((await read(200,true)).data).toContainEqual(expect.objectContaining({
+      code:marker+'-100',menuTier:2,available:false,
+    }))
+
+    // The staff editor's structured hours can vary independently of legacy time fields.
+    await pool.query(`INSERT INTO mbox.product_service_windows
+      (tenant_id,store_id,product_id,weekdays,sale_start_minute,sale_end_minute,visible_start_minute,visible_end_minute)
+      SELECT p.tenant_id,p.store_id,p.id,ARRAY[1,2,3,4,5,6,7]::smallint[],slot.start_minute,slot.start_minute+720,0,1440
+      FROM mbox.products p CROSS JOIN (SELECT CASE WHEN extract(hour FROM now() AT TIME ZONE 'Asia/Shanghai')<12
+        THEN 0 ELSE 720 END AS start_minute) slot
+      WHERE p.tenant_id=$1 AND p.store_id=$2 AND p.code=$3||'-201'`, ids)
+    expect((await read(0,true)).data[0]).toMatchObject({code:marker+'-201',menuTier:0,available:true})
+  })
+
   it('lists all active bundles with disabled components without enabling ordering or exposing stopped bundles', async () => {
     const marker = 'BROWSE-' + randomUUID().slice(0,8)
     const component = randomUUID()

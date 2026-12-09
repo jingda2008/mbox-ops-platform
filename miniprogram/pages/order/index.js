@@ -339,19 +339,24 @@ function menuAvailability(item) {
   return { text: '暂不可点', detail: '当前暂不能下单' }
 }
 
+// Compatibility with a backend that predates the negotiated table menu.
+function legacyMenuTier(item, salesTime) {
+  if (!item.available) return 2
+  const ranges = salesTime.match(/\d{2}:\d{2}[–-](?:次日)?\d{2}:\d{2}/g) || []
+  return ranges.some(range => range.slice(0, 5) !== range.slice(-5)) ? 0 : 1
+}
+
 function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
   // Pagination retains the first record for each ID. Reuse its view model only
   // when finishing that same read, including any thumbnail fallback already shown.
   const firstPage = firstPageProducts && new Map(firstPageProducts.map(item => [item.productId, item]))
   const {apiBaseUrl} = getRuntimeConfig()
-  return (items || []).map((item) => {
+  const serverOrdered = prioritizeAvailable && items?.length > 0
+    && items.every(item => Number.isInteger(item.menuPosition) && item.menuPosition > 0 && Number.isInteger(item.menuTier))
+  const products = (items || []).map((item) => {
     if (firstPage && firstPage.has(item.productId)) return firstPage.get(item.productId)
     const availability = menuAvailability(item)
     const salesTime = salesTimeText(item)
-    // Both legacy hours and extended store rules use the same formatted time ranges.
-    // A 24-hour range carries no time-of-day preference.
-    const timeRanges = salesTime.match(/\d{2}:\d{2}[–-](?:次日)?\d{2}:\d{2}/g) || []
-    const limitedHours = timeRanges.some(range => range.slice(0, 5) !== range.slice(-5))
     return Object.assign({}, item, bundleValuePresentation(item), {
       categoryName: customerCategoryName(item),
       tasteLabels: [...new Set((Array.isArray((item.recommendation || {}).tasteTags) ? item.recommendation.tasteTags : []).map(tag => ({ refreshing: '清爽', layered: '层次丰富', strong: '浓郁' })[tag]).filter(Boolean))].concat(
@@ -366,7 +371,7 @@ function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
       imageUrl: publicImageUrl(item.imageUrl, undefined, apiBaseUrl),
       listImageUrl: publicImageUrl(item.imageUrl, 'menu', apiBaseUrl),
       salesTimeText: salesTime,
-      saleRank: item.available ? (limitedHours ? 0 : 1) : 2,
+      saleRank: serverOrdered ? item.menuTier : legacyMenuTier(item, salesTime),
       scheduledDisplay: !item.available && item.availabilityStatus === 'scheduled' && !!salesTime,
       availabilityText: availability.text,
       availabilityDetail: availability.detail,
@@ -374,7 +379,9 @@ function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
         options:(group.options||[]).map((option)=>Object.assign({},option,{ selected:false })),
       })),
     })
-  }).sort((left, right) => {
+  })
+  if (serverOrdered) return products
+  return products.sort((left, right) => {
     if (prioritizeAvailable && left.saleRank !== right.saleRank) return left.saleRank - right.saleRank
     const bundleOrder = Number(right.productKind === 'bundle') - Number(left.productKind === 'bundle')
     return bundleOrder || (left.sortOrder || 0) - (right.sortOrder || 0)
@@ -1119,12 +1126,20 @@ Page({
     this.firstScreenImages.delete(data.id)
     this.recordOrderTiming('first_screen_image', this.menuDisplayStartedAt, event.type !== 'error')
   },
+  rememberTableMenu(products, request, updatedAt) {
+    if (request && this.isCurrentTableRequest(request)) {
+      this.lastCompleteTableMenu = {scope: request.scope, owner: commandIdentityScope(), products, updatedAt}
+    }
+  },
+
   showMenuBeforeCart(menu, request, partial = false) {
     if (request && !this.isCurrentTableRequest(request)) return
     const firstDisplay = !this.data.menuLoadingMore
     const products = menuProducts(menu, firstDisplay ? null : this.data.products, true)
     if (firstDisplay) this.menuDisplayStartedAt = Date.now()
-    this.setData({ loading: false, browseOnly: false, products, menuLoadingMore: partial, menuUpdatePending: false, menuUpdatedAt: dateTime(new Date().toISOString()),
+    const updatedAt = dateTime(new Date().toISOString())
+    if (!partial) this.rememberTableMenu(products, request, updatedAt)
+    this.setData({ loading: false, browseOnly: false, products, menuLoadingMore: partial, menuUpdatePending: false, menuUpdatedAt: updatedAt,
       menuImageGeneration: firstDisplay ? this.data.menuImageGeneration + 1 : this.data.menuImageGeneration,
       ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, true, this.ticketMenuRows, this.data) })
     this.applyFilters(() => {
@@ -1160,7 +1175,9 @@ Page({
       const menu = await (this.data.browseOnly ? getPublicMenu({}) : getMenu({}))
       if (!this.isCurrentTableRequest(request) || this.menuWindowReadVersion !== readVersion) return false
       const products = menuProducts(menu, null, !this.data.browseOnly)
-      this.setData({ products, menuUpdatePending: false, menuUpdatedAt: dateTime(new Date().toISOString()), ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, !this.data.browseOnly, this.ticketMenuRows, this.data) })
+      const updatedAt = dateTime(new Date().toISOString())
+      if (!this.data.browseOnly) this.rememberTableMenu(products, request, updatedAt)
+      this.setData({ products, menuUpdatePending: false, menuUpdatedAt: updatedAt, ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, !this.data.browseOnly, this.ticketMenuRows, this.data) })
       this.applyFilters()
       if (!this.data.browseOnly) await this.refreshSharedCart(true, request)
       return true
@@ -1195,6 +1212,10 @@ Page({
       && this.data.connectionState === 'active' && this.cartSnapshotScope === tableSessionCacheScope()
     this.visibleTableScope = request.scope
     this.cartRecovery = null
+    if (scopeChanged || (this.lastCompleteTableMenu && this.lastCompleteTableMenu.owner !== commandIdentityScope())) {
+      this.lastCompleteTableMenu = null
+      if (this.data.products.length) this.setData({products: [], visibleProducts: [], detailProduct: null})
+    }
     if (scopeChanged) {
       this.setData({ menuUpdatePending: false, menuUpdateBusy: false, menuUpdatedAt: '' })
       this.checkoutOperation = null
@@ -1304,6 +1325,7 @@ Page({
   },
 
   async loadBrowseData(connectionError, view, request) {
+    this.lastCompleteTableMenu = null
     const browseView = Object.assign({
       connectionState: 'needs_scan',
       connectionMessage: '',
@@ -1371,11 +1393,23 @@ Page({
     const previous = wx.getStorageSync(PENDING_PAYMENT_KEY)
     const tableOrdersPromise = getTableOrders(previous?.tableScope === tableSessionCacheScope() ? previous.orderPublicId : undefined).catch(() => null)
     const [, sharedCart] = await Promise.all([
-      this.timeOrderRead('menu_read', request, () => getMenu({ onFirstPage: rows => {
+      this.timeOrderRead('menu_read', request, () => getMenu({ onCatalogRestart: () => {
+        if (this.isCurrentTableRequest(request)) this.setData({ menuLoadingMore: false })
+      }, onFirstPage: rows => {
         if (this.data.loading && this.data.selectedCategory === 'all') this.showMenuBeforeCart(rows, request, true)
       } })).then(menu => this.showMenuBeforeCart(menu, request)).catch(error => {
-        if (this.data.menuLoadingMore && (!request || this.isCurrentTableRequest(request))) {
-          this.setData({ menuLoadingMore: false, products: [], visibleProducts: [], detailProduct: null })
+        if (request && this.isCurrentTableRequest(request)) {
+          const saved = this.lastCompleteTableMenu
+          const temporary = error.code === 'NETWORK_ERROR' || (error.code === 'MENU_CATALOG_INCOMPLETE'
+            && (error.causeCode === 'NETWORK_ERROR' || [408,425,429].includes(error.statusCode) || error.statusCode >= 500))
+          if (temporary && saved && saved.scope === request.scope && saved.owner === commandIdentityScope()) {
+            this.setData({products:saved.products, menuUpdatedAt:saved.updatedAt, menuLoadingMore:false, detailProduct:null,
+              ...menuCategoryState(saved.products, this.data.selectedCategory, this.data.selectedSubcategory, true, this.ticketMenuRows, this.data)})
+            this.applyFilters()
+            error = Object.assign(new Error('MENU_CACHED_READ_ONLY'), {code:'MENU_CACHED_READ_ONLY'})
+          } else if (this.data.menuLoadingMore) {
+            this.setData({ menuLoadingMore: false, products: [], visibleProducts: [], detailProduct: null })
+          }
         }
         if (!request || this.isCurrentTableRequest(request)) this.recordOrderTiming('menu', this.orderLoadStartedAt, false)
         throw error

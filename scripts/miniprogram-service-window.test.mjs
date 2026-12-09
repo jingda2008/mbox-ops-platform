@@ -158,3 +158,18 @@ test('WeChat paginated first paint and completion each rank the received dishes 
     assert.equal(h.page.data.orderReady, true)
   } finally { rest.resolve(); cart.resolve(h.state.cart); h.dispose() }
 })
+
+test('WeChat preserves the negotiated server order and uses structured tiers for category priority', async () => {
+  const rows = [
+    {productId:'special',name:'今日主推',categoryCode:'special',categoryName:'主推',categorySortOrder:9,menuTier:0,menuPosition:1,sortOrder:99,available:true},
+    {productId:'regular',name:'店内常规',categoryCode:'all-day',categoryName:'饮品',menuTier:1,menuPosition:2,sortOrder:2,available:true},
+    {productId:'bundle',name:'套餐',categoryCode:'all-day',categoryName:'饮品',productKind:'bundle',menuTier:1,menuPosition:3,sortOrder:1,available:true},
+  ]
+  const h=createOrderPage({overrides:{getMenu:async()=>rows}})
+  try {
+    await h.page.preparePage()
+    assert.deepEqual(Array.from(h.page.data.visibleProducts,p=>p.productId),['special','regular','bundle'])
+    assert.equal(h.page.data.categories[1].code,'special')
+    assert.equal(h.page.data.orderReady,true)
+  } finally { h.dispose() }
+})

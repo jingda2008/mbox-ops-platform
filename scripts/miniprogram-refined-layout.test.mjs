@@ -132,7 +132,7 @@ test('category grid stays inside the screen and remains pinned while the menu sc
       await page.setViewportSize({width,height:740})
       const labels=['全部','门票','套餐组合','11月限定鸡尾酒','经典鸡尾酒','威士忌','其他烈酒','鲜果与冷食','啤酒','软饮']
       const benefits = browse ? '' : '<button class="product-benefits">12项权益可用 ›</button>'
-      await page.setContent(`<style>${reset}${scale(styles,width)} .order-scroll{overflow-y:auto}</style><page><view class="page order-page"><scroll-view class="order-scroll"><view class="order-scroll__content"><view style="height:180px">扫码提示或桌台信息</view><view class="menu-tools ${browse?'menu-tools--browse':''}"><view class="category-grid">${labels.map((x,i)=>'<button class="category-chip '+(!i?'is-active':'')+'">'+x+'</button>').join('')}</view><view class="menu-filter-line"><text class="menu-result-count">3 款</text><view class="search-box"><view class="menu-search-icon"></view><input placeholder="搜索菜品、门票或场次"><button class="menu-search-clear">清除</button></view>${benefits}</view></view><view class="category-options"><button class="subcategory-option is-active">全部</button><button class="subcategory-option">气泡类</button></view><view style="height:1800px">菜品列表</view></view></scroll-view></view></page>`)
+      await page.setContent(`<style>${reset}${scale(styles,width)} .order-scroll{overflow-y:auto}</style><page><view class="page order-page"><scroll-view class="order-scroll"><view class="order-scroll__content"><view style="height:180px">扫码提示或桌台信息</view><view class="menu-tools ${browse?'menu-tools--browse':''}"><view class="category-grid">${labels.map((x,i)=>'<button class="category-chip '+(!i?'is-active':'')+'">'+x+'</button>').join('')}</view><view class="menu-filter-line"><text class="menu-result-count">3 款</text><view class="search-box"><view class="menu-search-icon"></view><input placeholder="搜索菜品、门票或场次"><button class="menu-search-clear">清除</button></view>${benefits}</view></view><view class="category-options"><button class="subcategory-option is-active" aria-pressed="true"><text class="subcategory-option__label">全部</text></button><button class="subcategory-option" aria-pressed="false"><text class="subcategory-option__label">气泡类</text></button></view><view style="height:1800px">菜品列表</view></view></scroll-view></view></page>`)
       inside(await geometry(page,'button'),width,'category/'+width)
       const grid = await page.locator('.category-grid').boundingBox()
       const columns = await page.locator('.category-grid').evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(' ').length)
@@ -142,6 +142,12 @@ test('category grid stays inside the screen and remains pinned while the menu sc
       const searchBox = await page.locator('.search-box').boundingBox()
       assert.ok(detailButton.height >= 44 && detailButton.y >= searchBox.y + searchBox.height, 'subcategory choices are directly available below search')
       assert.ok(detailButton.width < width / 2, 'short choices fit side by side')
+      const chips = await page.locator('.subcategory-option__label').evaluateAll(labels => labels.map(label => {
+        const style = getComputedStyle(label)
+        return { background: style.backgroundColor, border: style.borderTopStyle, height: label.getBoundingClientRect().height }
+      }))
+      assert.ok(chips.every(chip => chip.border === 'solid' && chip.height <= detailButton.height))
+      assert.notEqual(chips[0].background, chips[1].background, 'selected and available subcategories are visibly distinct')
       assert.equal(searchBox.height, 34)
       assert.ok((await page.locator('.search-box input').boundingBox()).height >= 44)
       assert.ok(searchBox.width > width / 2)

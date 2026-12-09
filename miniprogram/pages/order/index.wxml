@@ -90,7 +90,9 @@
       </view>
     </view>
     <view wx:if="{{subcategories.length}}" class="category-options" aria-label="细分类">
-      <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" bindtap="selectSubcategory">{{item.name}}</button>
+      <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedSubcategory === item.code}}" hover-class="subcategory-option--pressed" bindtap="selectSubcategory">
+        <text class="subcategory-option__label">{{item.name}}</text>
+      </button>
     </view>
       <view wx:if="{{selectedCategory === ticketCategoryCode && ticketReadError}}" class="ticket-menu-status">
         <text>门票暂时没加载出来。</text>
@@ -180,7 +182,9 @@
       </view>
     </view>
     <view wx:if="{{subcategories.length}}" class="category-options" aria-label="细分类">
-      <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" bindtap="selectSubcategory">{{item.name}}</button>
+      <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedSubcategory === item.code}}" hover-class="subcategory-option--pressed" bindtap="selectSubcategory">
+        <text class="subcategory-option__label">{{item.name}}</text>
+      </button>
     </view>
 
     <view wx:if="{{selectedCategory === 'recommendation' && !searchText}}" class="recommend-entry {{recommendationEmpty && !recommendations.length ? 'recommend-entry--compact' : ''}}">

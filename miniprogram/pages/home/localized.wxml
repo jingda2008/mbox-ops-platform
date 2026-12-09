@@ -62,8 +62,9 @@
     <view wx:if="{{brandStoryCard || upcomingActivity || editorialCards.length}}" class="section home-editorial-section">
       <view class="section-title"><text>{{i.label(uiLabels['发现 M-BOX'], '发现 M-BOX')}}</text><text class="section-link">{{i.label(uiLabels['精选内容'], '精选内容')}}</text></view>
       <view wx:if="{{brandStoryCard}}" class="brand-story-card" data-code="{{brandStoryCard.code}}" bindtap="openEditorial" hover-class="brand-story-card--hover" role="button" aria-role="button">
+        <image wx:if="{{brandStoryCard.imageUrl}}" class="brand-story-card__image" src="{{brandStoryCard.imageUrl}}" mode="aspectFill"/>
         <view class="brand-story-card__copy"><text>{{i.label(uiLabels[brandStoryCard.eyebrow], brandStoryCard.eyebrow)}}</text><text>{{i.label(uiLabels[brandStoryCard.title], brandStoryCard.title)}}</text><text>{{i.label(uiLabels[brandStoryCard.summary], brandStoryCard.summary)}}</text></view>
-        <text class="brand-story-card__action">{{i.label(uiLabels['阅读全文 ›'], '阅读全文 ›')}}</text>
+        <text class="brand-story-card__action">{{i.label(uiLabels[brandStoryCard.ctaLabel], brandStoryCard.ctaLabel)}} ›</text>
       </view>
       <view wx:if="{{upcomingActivity}}" class="featured-activity-card" bindtap="openFeaturedActivity" hover-class="featured-activity-card--hover" role="button" aria-role="button">
         <view class="featured-activity-card__art">

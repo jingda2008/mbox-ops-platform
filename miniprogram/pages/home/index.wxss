@@ -116,6 +116,7 @@
 .current-state,.reservation-state { margin-top: 22rpx; }
 .home-editorial-section { margin-top: 34rpx; }
 .brand-story-card { display: flex; width: 100%; min-height: 136rpx; margin: 0 0 18rpx; padding: 22rpx 24rpx; align-items: center; justify-content: space-between; gap: 22rpx; border: 1rpx solid #ddd5ca; border-radius: 20rpx; background: #efeae1; color: #37332f; text-align: left; box-sizing: border-box; }
+.brand-story-card__image { flex: none; width: 74rpx; height: 74rpx; border-radius: 10rpx; }
 .brand-story-card__copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 5rpx; }
 .brand-story-card__copy text:nth-child(1) { color: #8b7965; font-size: 18rpx; font-weight: 700; letter-spacing: 1.6rpx; }
 .brand-story-card__copy text:nth-child(2) { font-family: "Songti SC","STSong",serif; font-size: 30rpx; font-weight: 650; line-height: 1.25; }

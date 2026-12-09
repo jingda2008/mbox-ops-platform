@@ -279,8 +279,16 @@ const emptyProfileSections = {
   wechatMemberCardPresentationOptions: [], ...customerPreferenceView(null),
 }
 
+const defaultPrimaryServices = ['orders','reservations','tickets','activities']
+const defaultPersonalServices = ['bottles','preferences','benefits','contact']
+
 Page({
+  applyOperatingDisplay(settings) {
+    this.setData({ primaryServices: settings.primaryServices || defaultPrimaryServices,
+      personalServices: settings.personalServices || defaultPersonalServices })
+  },
   data: {
+    primaryServices: defaultPrimaryServices, personalServices: defaultPersonalServices,
     loading: true, identityUnavailable: false, busy: false, logoutBusy: false, recoveryBusy: false, recoveryMessage: '', benefitBusyId: '', redemptionBusyId: '',
     ...emptyProfileSections,
     error: '', membership: null, points: [], contentCards: [],

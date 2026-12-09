@@ -85,10 +85,15 @@ function popupPatch(locale, popup) {
   return { uiLabels, uiProducts, uiNames }
 }
 
+function showOperatingDisplay(page) {
+  const config = typeof getApp === 'function' && getApp()?.globalData?.config
+  if (config && titles[page.route]) require('./wechat-page-display').show(page, config, code, text(titles[page.route]))
+}
+
 function show(page) {
   if (!page || !page.setData) return
   page.dialogs = dialogs
-  if ((page.data.uiLanguage || 'zh') === code) return
+  if ((page.data.uiLanguage || 'zh') === code) return showOperatingDisplay(page)
   const patch = { uiLanguage: code, uiLabels: pack.labels }
   if (code !== 'zh' && page.route === 'pages/home/index') {
     patch.uiLabels = {}
@@ -104,6 +109,8 @@ function show(page) {
   const bar = page.getTabBar && page.getTabBar()
   if (bar && bar.refresh) bar.refresh('/' + page.route)
   if (titles[page.route]) wx.setNavigationBarTitle({ title: text(titles[page.route]) })
+  page._operatingTitle = undefined
+  showOperatingDisplay(page)
 }
 
 async function activate(next, persist) {

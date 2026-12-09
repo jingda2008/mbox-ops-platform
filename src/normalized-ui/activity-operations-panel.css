@@ -161,3 +161,10 @@
   .activity-operations-panel .activity-operations-metrics > span { min-height: 50px; padding: 5px 3px; }
   .ticket-offer-editor .ticket-offer-public-fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.wechat-page-display { padding: 0 10px 10px; }
+.wechat-page-selectors { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; padding: 8px 0; }
+.wechat-page-display .wechat-page-order { grid-column: 1 / -1; grid-template-columns: 1fr; }
+.wechat-page-order .actions { display: flex; align-items: center; gap: 6px; }
+.wechat-page-order .actions span { flex: 1; }
+.wechat-page-order button { min-height: 36px; }

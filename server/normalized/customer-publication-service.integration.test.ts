@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import {grantFixtureStaffPermissions} from './staff-permission.test-helper.js'
 import { Pool } from 'pg'
 import Fastify from 'fastify'
 import {nativeCustomerPublicationApiPlugin} from './native-customer-publication-api.js'
@@ -159,6 +160,47 @@ integration('customer-publication PostgreSQL integration', () => {
     expect((await app.inject({method:'GET',url:'/public/mini/privacy-policy'})).json()).toEqual({data:null,meta:{published:false}})
     } finally {await app.close()}
   })
+  it('publishes WeChat display edits to anonymous readers and protects concurrent and unauthorized changes',async()=>{
+    const app=Fastify(), scope={tenantId:ids.tenant,storeId:ids.store}
+    const editor=randomUUID()
+    await pool.query("INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1,$2,$3,'PAGE_EDITOR','页面管理员')",[editor,ids.tenant,ids.store])
+    await grantFixtureStaffPermissions(pool,scope,[editor],['customer.experience.feature.manage'])
+    let employee=ids.employee
+    await app.register(customerExperienceApiPlugin,{
+      publishedContentScope:scope, transactions:new ScopedPostgresTransactionRunner(pool as unknown as PostgresPool),service,
+      resolvePublicContext:()=>{throw new Error('published settings must be public')},resolveGuestContext:()=>{throw new Error('unused')},
+      resolveStaffContext:()=>staff(employee), protectContact:()=>{throw new Error('unused')},
+    })
+    const write=(page:string,configuration:object,expectedRevision='0',rolloutState='enabled')=>app.inject({
+      method:'PUT',url:'/staff/customer-experience/features/wechat.display.'+page,headers:{'idempotency-key':randomUUID()},
+      payload:{configuration,expectedRevision,rolloutState,reason:'隔离门店页面设置验收'},
+    })
+    const read=async(path:string)=>{const reply=await app.inject({url:path});expect(reply.statusCode,reply.body).toBe(200);return reply.json().data}
+    try {
+      const profile={titles:{zh:'个人服务'},primaryServices:['reservations','tickets','activities','orders']}
+      expect((await write('profile',profile)).statusCode).toBe(403)
+      employee=editor
+      expect((await write('profile',{price:1})).statusCode).toBe(400)
+      expect((await write('profile',{primaryServices:['orders','orders']})).statusCode).toBe(400)
+      const saves=await Promise.all([write('profile',profile),write('profile',profile)])
+      expect(saves.map(r=>r.statusCode).sort(),saves.map(r=>r.body)).toEqual([200,409])
+      const settings=await read('/public/mini/page-display')
+      expect(settings.pages.profile).toMatchObject(profile)
+      const revision=(await read('/staff/wechat/page-display/profile')).revision
+      expect(revision).toBe(settings.pages.profile.revision)
+      const story={title:'Live in Shanghai',sections:[{heading:'Stage',paragraphs:['Opening night.']}]}
+      const publish=await write('brand-story',{stories:{en:story}})
+      expect(publish.statusCode,publish.body).toBe(200)
+      const publicPages=(await read('/public/mini/page-display')).pages
+      expect(publicPages['brand-story'].hasStories).toBe(true)
+      expect(JSON.stringify(publicPages)).not.toContain('Opening night.')
+      expect((await read('/public/mini/brand-story?lang=en')).story).toEqual(story)
+      expect((await read('/public/mini/brand-story?lang=zh')).story).toBeNull()
+      expect((await write('profile',{},revision,'disabled')).statusCode).toBe(200)
+      expect((await read('/public/mini/page-display')).pages.profile).toBeUndefined()
+    } finally {await app.close()}
+  })
+
 })
 
 function staff(employeeId: string) {

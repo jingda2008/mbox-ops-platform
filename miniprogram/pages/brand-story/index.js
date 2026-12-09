@@ -32,7 +32,11 @@ const SECTIONS = Object.freeze([
 ])
 
 Page({
-  data: { sections: SECTIONS },
+  data: { sections: SECTIONS, storyTitle: '' },
+
+  applyPublishedStory(story) {
+    this.setData({ sections: story ? story.sections : SECTIONS, storyTitle: story ? story.title : '' })
+  },
 
   onShow() {
     if (typeof getApp === 'function') getApp()?.language?.show(this);
@@ -40,14 +44,14 @@ Page({
 
   onShareAppMessage() {
     return publicSharePayload({
-      title: 'M-BOX 故事 · 从1999开始，品味上海的现场',
+      title: this.data.storyTitle || 'M-BOX 故事 · 从1999开始，品味上海的现场',
       path: '/pages/brand-story/index',
     })
   },
 
   onShareTimeline() {
     return publicTimelinePayload({
-      title: 'M-BOX 故事 · 从1999开始，品味上海的现场',
+      title: this.data.storyTitle || 'M-BOX 故事 · 从1999开始，品味上海的现场',
       path: '/pages/brand-story/index',
     })
   },

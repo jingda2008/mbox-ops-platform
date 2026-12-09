@@ -1,3 +1,5 @@
+import { catalogApiPlugin, CATALOG_PRODUCT_MANAGE_PERMISSION } from './catalog-api.js'
+import { grantFixtureStaffPermissions } from './staff-permission.test-helper.js'
 import { createHash, randomUUID } from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { Pool, type PoolClient } from 'pg'
@@ -1487,10 +1489,25 @@ integration('guest service and mood API with PostgreSQL', () => {
     expect(new Set(combined.map(p => p.productId)).size).toBe(202)
     expect(combined.map(p => p.menuPosition)).toEqual(Array.from({length:202},(_,i)=>i+1))
     expect(combined.at(-1)).toMatchObject({code:marker+'-1',menuTier:2,available:false})
-    await pool.query(`UPDATE mbox.products SET available_from=NULL,available_until=NULL,menu_sort_order=400
-      WHERE tenant_id=$1 AND store_id=$2 AND code=$3||'-202'`, ids)
-    await pool.query(`UPDATE mbox.products SET menu_sort_order=0
-      WHERE tenant_id=$1 AND store_id=$2 AND code=$3||'-100'`, ids)
+    const employeeId = randomUUID()
+    const scope = integrationContext.scope
+    await pool.query(`INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name)
+      VALUES ($1,$2,$3,'menu-qa','测试商品管理员')`, [employeeId,scope.tenantId,scope.storeId])
+    await grantFixtureStaffPermissions(pool,scope,[employeeId],[CATALOG_PRODUCT_MANAGE_PERMISSION])
+    const staff = Fastify()
+    apps.push(staff)
+    staff.register(catalogApiPlugin,{
+      prefix:'/api',transactions,commandExecutor,
+      resolveContext:()=>({scope,employeeId,businessDate:'2026-08-11',capabilities:[]}),
+    })
+    const save = async (code:string, fields:Record<string,unknown>) => {
+      const product = combined.find(row=>row.code===marker+'-'+code)
+      const result = await staff.inject({method:'PATCH',url:'/api/catalog/products/'+product.productId,
+        headers:{'idempotency-key':randomUUID()},payload:fields})
+      expect(result.statusCode,result.body.slice(0,300)).toBe(200)
+    }
+    await save('202',{availableFrom:null,availableUntil:null,menuSortOrder:400})
+    await save('100',{menuSortOrder:0})
     const changed = await read(0,true)
     expect(changed.data[0]).toMatchObject({code:marker+'-100',menuTier:1})
     expect(changed.meta.catalogRevision).not.toBe(first.meta.catalogRevision)
@@ -1501,12 +1518,10 @@ integration('guest service and mood API with PostgreSQL', () => {
     }))
 
     // The staff editor's structured hours can vary independently of legacy time fields.
-    await pool.query(`INSERT INTO mbox.product_service_windows
-      (tenant_id,store_id,product_id,weekdays,sale_start_minute,sale_end_minute,visible_start_minute,visible_end_minute)
-      SELECT p.tenant_id,p.store_id,p.id,ARRAY[1,2,3,4,5,6,7]::smallint[],slot.start_minute,slot.start_minute+720,0,1440
-      FROM mbox.products p CROSS JOIN (SELECT CASE WHEN extract(hour FROM now() AT TIME ZONE 'Asia/Shanghai')<12
-        THEN 0 ELSE 720 END AS start_minute) slot
-      WHERE p.tenant_id=$1 AND p.store_id=$2 AND p.code=$3||'-201'`, ids)
+    const {rows:[{start}]} = await pool.query<{start:number}>(`SELECT CASE
+      WHEN extract(hour FROM now() AT TIME ZONE 'Asia/Shanghai')<12 THEN 0 ELSE 720 END AS start`)
+    await save('201',{serviceWindow:{weekdays:[1,2,3,4,5,6,7],saleStartMinute:start,saleEndMinute:start+720,
+      visibleStartMinute:0,visibleEndMinute:1440}})
     expect((await read(0,true)).data[0]).toMatchObject({code:marker+'-201',menuTier:0,available:true})
   })
 

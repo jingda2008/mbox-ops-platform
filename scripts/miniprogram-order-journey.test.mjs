@@ -118,3 +118,207 @@ test('history pagination keeps previous orders visible and sends the selected or
   next.resolve([{publicId:'ORD-31',items:[]}]);await more
   assert.equal(page.data.orders.length,31)
 })
+
+test('the table menu stays browsable when an earlier cart read failed', async () => {
+  const catalog = deferred()
+  const h = createOrderPage({overrides:{
+    getMenu: async options => { await catalog.promise; options.onFirstPage(h.menu.slice(0,10)); return h.menu },
+    getSharedCart: async () => { throw Object.assign(Error('unavailable'), {statusCode:503}) },
+  }})
+  try {
+    await h.page.preparePage()
+    catalog.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(h.page.data.products.length, h.menu.length)
+    assert.ok(h.page.data.visibleProducts.length)
+    assert.equal(h.page.data.orderReady, false)
+    assert.equal(h.page.data.firstPageAddReady, false)
+    assert.equal(await h.page.addProduct(tap('p-0')), false)
+  } finally { catalog.resolve(); h.dispose() }
+})
+
+test('an accepted add with a lost reply reads the shared cart before another tap', async () => {
+  const readback = deferred(), writeStarted = deferred()
+  let posts = 0
+  const h = createOrderPage({overrides:{
+    getSharedCart: async () => posts ? readback.promise : h.state.cart,
+    adjustSharedCart: async () => {
+      posts++
+      writeStarted.resolve()
+      throw Object.assign(Error('response lost'), {code:'NETWORK_ERROR'})
+    },
+  }})
+  try {
+    await h.page.preparePage()
+    const adding = h.page.addProduct(tap('p-0'))
+    await writeStarted.promise
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(h.page.data.orderReady, false)
+    await h.page.addProduct(tap('p-0'))
+    assert.equal(posts, 1)
+    readback.resolve({generation:1,version:1,totalAmountMinor:800,lines:[{productId:'p-0',name:'商品0',quantity:1,unitPriceMinor:800,subtotalAmountMinor:800,available:true}]})
+    await adding
+    assert.equal(h.page.data.cartCount, 1)
+    assert.equal(h.page.data.orderReady, true)
+  } finally { readback.resolve(h.state.cart); h.dispose() }
+})
+
+test('a server price change invalidates the open detail and leaves unrelated details alone', async () => {
+  const h = createOrderPage()
+  try {
+    await h.page.preparePage()
+    h.page.openProductDetail(tap('p-0'))
+    await h.page.refreshMenuWindow(h.page.currentTableRequest())
+    assert.equal(h.page.data.detailProduct.productId,'p-0')
+    h.menu[0].amountMinor = 1300
+    await h.page.refreshMenuWindow(h.page.currentTableRequest())
+    assert.equal(h.page.data.detailProduct,null)
+    assert.equal(h.page.data.products.find(p=>p.productId==='p-0').amountMinor,1300)
+  } finally { h.dispose() }
+})
+
+test('a verified original checkout is accessible while the menu is still loading', async () => {
+  const catalog = deferred(), started = deferred()
+  let reads = 0, writes = 0
+  const h = createOrderPage({overrides:{
+    checkoutSharedCart: async () => { writes++; throw Error('unexpected resubmission') },
+    getMenu: async () => { started.resolve(); await catalog.promise; return h.menu },
+    getCheckoutStatus: async key => { assert.equal(key,'original-only'); reads++; return {order:null} },
+  }})
+  h.state.storage.set('mbox.pending.guest.checkout.v1',{tableScope:'test-qr-a:test-cart-scope-a',idempotencyKey:'original-only',expectedVersion:0,expectedGeneration:1})
+  try {
+    const loading = h.page.preparePage()
+    await started.promise
+    assert.equal(h.page.data.checkoutLocked,true)
+    await h.page.openCheckout()
+    assert.equal(reads,1)
+    assert.equal(h.page.data.lookupMissing,true)
+    await h.page.retryOriginalSubmission()
+    assert.equal(writes,0)
+    catalog.resolve(); await loading
+  } finally { catalog.resolve(); h.dispose() }
+})
+
+test('WeChat bill confirmation completes while the optional notification panel is open', async () => {
+  const notification = deferred(), promptOpened = deferred()
+  let bills = 0, nativeCalls = 0
+  const {page,wx,state} = pageFixture('order',{getTableOrders:async id=>{
+    bills++; return [{publicId:id,paymentStatus:'paid',payableAmountMinor:0}]
+  }})
+  const request = page.beginTableRequest(state.session)
+  const pending = {orderPublicId:'order-a',paymentPublicId:'payment-a',tableScope:JSON.stringify(state.session),retryIdempotencyKey:'retry-a'}
+  state.storage.set('mbox.pending.guest.payment.v1',pending)
+  page.data.pendingPayment = pending
+  wx.requestPayment = args => { nativeCalls++; args.success() }
+  page.offerOrderNotifications = () => { promptOpened.resolve(); return notification.promise }
+  const action = {status:'pending',presentation:'jsapi',payload:{timeStamp:'1',nonceStr:'x',package:'prepay_id=x',signType:'RSA',paySign:'test'}}
+  const paying = page.handlePaymentAction(action,request)
+  try {
+    await promptOpened.promise
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(bills,1)
+    assert.equal(page.data.paymentResult?.kind,'success')
+    assert.equal(nativeCalls,1)
+  } finally { notification.resolve(); await paying }
+})
+
+test('menu refresh replaces a recommendation price and drops a sold-out suggestion', async () => {
+  const h = createOrderPage()
+  try {
+    await h.page.preparePage()
+    h.page.setData({recommendations: [{productId:'p-0',amountMinor:800,priceText:'¥8.00',separateAmountMinor:1600,savingsAmountMinor:800,savingsText:'旧优惠'}, {productId:'p-1'}]})
+    h.menu[0].amountMinor = 2000
+    h.menu[1].available = false
+    await h.page.refreshMenuWindow(h.page.currentTableRequest())
+    assert.equal(h.page.data.recommendations.length,1)
+    assert.equal(h.page.data.recommendations[0].priceText,h.page.data.products.find(p=>p.productId==='p-0').priceText)
+    assert.equal(h.page.data.recommendations[0].savingsText,'')
+  } finally { h.dispose() }
+})
+
+test('an older refresh cannot replace the snapshot of the displayed menu', async () => {
+  const old = deferred(), started = deferred()
+  let reads = 0
+  const h = createOrderPage({overrides:{getMenu:async options => {
+    if (!options.onUnchanged) return h.menu
+    const version = ++reads
+    if (version === 1) { started.resolve(); await old.promise }
+    options.onSnapshot({revision:version})
+    return h.menu.map(item => ({...item,amountMinor:version*1000}))
+  }}})
+  try {
+    await h.page.preparePage()
+    const first = h.page.refreshMenuWindow(h.page.currentTableRequest())
+    await started.promise
+    await h.page.refreshMenuWindow(h.page.currentTableRequest())
+    old.resolve(); await first
+    assert.equal(h.page.menuSnapshot.value.revision,2)
+    assert.equal(h.page.data.products[0].amountMinor,2000)
+  } finally { old.resolve(); h.dispose() }
+})
+
+test('after a lost add reply checkout stays blocked offline and recovers on a fresh cart read', async () => {
+  let offline = false, writes = 0, reads = 0
+  const h = createOrderPage({overrides:{
+    adjustSharedCart: async () => { writes++; offline=true; throw Object.assign(Error('gateway'),{statusCode:504}) },
+    getSharedCart: async () => { reads++; if (offline) throw Error('offline'); return h.state.cart },
+  }})
+  try {
+    await h.page.preparePage()
+    await h.page.addProduct(tap('p-1'))
+    assert.equal(h.page.data.orderReady,false)
+    await h.page.addProduct(tap('p-1'))
+    await h.page.openCheckout()
+    assert.equal(writes,1)
+    assert.equal(h.page.data.checkoutConfirmVisible,false)
+    offline=false
+    const before = reads
+    await Promise.all([h.page.retryOrderLoad(),h.page.retryOrderLoad()])
+    assert.equal(reads-before,1)
+    assert.equal(h.state.calls.filter(call=>call==='menu').length,1)
+    assert.equal(h.page.data.orderReady,true)
+    assert.equal(h.page.data.cartCount,0)
+  } finally { h.dispose() }
+})
+
+for (const operation of ['remove', 'clear']) {
+  test('lost ' + operation + ' reply reconciles once with the current table cart', async () => {
+    let writes = 0
+    const mutate = async () => {
+      writes++
+      h.state.cart = {generation:1,version:2,lines:[],totalAmountMinor:0}
+      throw Object.assign(Error('lost acknowledgement'), {code:'NETWORK_ERROR'})
+    }
+    const h = createOrderPage({overrides:{clearSharedCart:mutate, removeSharedCartLine:mutate}})
+    h.page.dialogs = {showModal: options => options.success({confirm:true}),showToast:()=>{}}
+    try {
+      await h.page.preparePage()
+      await h.page.addProduct(tap('p-0'))
+      assert.equal(h.page.data.cartCount,1)
+      if (operation === 'clear') await h.page.clearCart()
+      else await h.page.removeCartLine(tap('p-0'))
+      assert.equal(h.page.data.cartCount,0)
+      assert.equal(h.page.data.cartVersion,2)
+      assert.equal(writes,1)
+    } finally { h.dispose() }
+  })
+}
+
+test('rejecting a cart clear preserves any original checkout recorded while the request was in flight', async () => {
+  const reply = deferred(), started = deferred()
+  const h = createOrderPage({overrides:{clearSharedCart:() => { started.resolve(); return reply.promise }}})
+  h.page.dialogs = {showModal: options => options.success({confirm:true}),showToast:()=>{}}
+  try {
+    await h.page.preparePage()
+    await h.page.addProduct(tap('p-0'))
+    const clearing = h.page.clearCart()
+    await started.promise
+    const attempt = {tableScope:'test-qr-a:test-cart-scope-a', idempotencyKey:'other-checkout'}
+    h.state.storage.set('mbox.pending.guest.checkout.v1',attempt)
+    h.page.setData({checkoutLocked:true})
+    reply.reject(Object.assign(Error('expired identity'),{code:'WECHAT_IDENTITY_REQUIRED'}))
+    await clearing
+    assert.equal(h.state.storage.get('mbox.pending.guest.checkout.v1'),attempt)
+    assert.equal(h.page.data.checkoutLocked,true)
+  } finally { h.dispose() }
+})

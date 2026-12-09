@@ -1,5 +1,6 @@
 module.exports = {
   labels: {
+    "菜品信息已更新，请重新查看": "Cet article a changé. Consultez sa fiche.",
     "查原单": "Vérifier la commande",
     "请服务员核对": "Demander au personnel",
     "已请服务员核对": "Personnel prévenu",

@@ -388,6 +388,19 @@ function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
   })
 }
 
+function sameOrderTerms(previous, current) {
+  if (!previous || !current) return false
+  return ['name', 'productKind', 'available', 'amountMinor', 'currency', 'availabilityStatus', 'salesTimeText',
+    'fixedSeparateAmountMinor', 'separateAmountFromMinor', 'savingsFromMinor', 'separateAmountMinor', 'savingsAmountMinor']
+    .every(key => previous[key] === current[key])
+    && JSON.stringify(previous.bundleComponents) === JSON.stringify(current.bundleComponents)
+    && JSON.stringify(previous.bundleChoiceGroups) === JSON.stringify(current.bundleChoiceGroups)
+}
+
+function uncertainCartWrite(error) {
+  return error?.code === 'NETWORK_ERROR' || error?.statusCode === 408 || error?.statusCode >= 500
+}
+
 function menuRecommendations(items, products) {
   const orderableProducts = new Map((products || [])
     .filter((product) => product.available)
@@ -395,7 +408,15 @@ function menuRecommendations(items, products) {
   return (items || []).map((item, index) => {
     const product = orderableProducts.get(item.productId)
     if (!product) return null
+    const useRecommendationValue = item.amountMinor === product.amountMinor && product.separateAmountMinor == null
+      && product.separateAmountFromMinor == null && item.separateAmountMinor > product.amountMinor
+      && item.savingsAmountMinor === item.separateAmountMinor - product.amountMinor
     return Object.assign({}, item, {
+      priceText: product.priceText,
+      separatePriceText: useRecommendationValue ? money(item.separateAmountMinor) : product.separatePriceText,
+      savingsText: useRecommendationValue ? `比单点省 ${money(item.savingsAmountMinor)}` : product.savingsText,
+      separateAmountMinor: useRecommendationValue ? item.separateAmountMinor : product.separateAmountMinor,
+      savingsAmountMinor: useRecommendationValue ? item.savingsAmountMinor : product.savingsAmountMinor,
       name: product.name,
       amountMinor: product.amountMinor,
       currency: product.currency,
@@ -403,8 +424,6 @@ function menuRecommendations(items, products) {
       description: product.description,
       includedText: product.includedText,
       selectionActionText: product.selectionActionText,
-      separatePriceText: Number(item.separateAmountMinor || 0) > Number(item.amountMinor || 0)
-        ? money(item.separateAmountMinor) : '',
       marketingLabel: item.marketingLabel || (index === 0 ? '今晚优先推荐' : ''),
     })
   }).filter(Boolean)
@@ -818,6 +837,7 @@ Page({
     cartGeneration: 0,
     cartWritesFrozen: false,
     cartSyncing: false,
+    cartUpdatingProductId: '',
     clearingCart: false,
     cartTotal: '¥0.00',
     cartTotalCompact: '¥0',
@@ -1180,14 +1200,16 @@ Page({
   },
 
   menuSnapshotOptions(request, browse, refresh = false) {
+    const readVersion = this.menuWindowReadVersion
     const owner = commandIdentityScope(), key = JSON.stringify([request?.scope, owner, browse])
     return {previous:refresh && this.menuSnapshot?.key === key ? this.menuSnapshot.value : null,
       onSnapshot:value => {
-        if (this.isCurrentTableRequest(request) && owner === commandIdentityScope()) this.menuSnapshot = {key,value}
+        if (this.isCurrentTableRequest(request) && owner === commandIdentityScope() && this.menuWindowReadVersion === readVersion) this.menuSnapshot = {key,value}
       }}
   },
   async refreshMenuWindow(request) {
     if (!request || !this.isCurrentTableRequest(request)) return false
+    const owner = commandIdentityScope()
     const readVersion = (this.menuWindowReadVersion || 0) + 1
     this.menuWindowReadVersion = readVersion
     void this.loadTableTicketOffers()
@@ -1195,7 +1217,7 @@ Page({
       let unchanged = false
       const options = {...this.menuSnapshotOptions(request,this.data.browseOnly,true), onUnchanged:() => {unchanged = true}}
       const menu = await (this.data.browseOnly ? getPublicMenu(options) : getMenu(options))
-      if (!this.isCurrentTableRequest(request) || this.menuWindowReadVersion !== readVersion) return false
+      if (!this.isCurrentTableRequest(request) || this.menuWindowReadVersion !== readVersion || owner !== commandIdentityScope()) return false
       if (unchanged) {
         if (this.data.menuUpdatePending) this.setData({menuUpdatePending:false})
         return true
@@ -1203,12 +1225,21 @@ Page({
       const products = menuProducts(menu, null, !this.data.browseOnly)
       const updatedAt = dateTime(new Date().toISOString())
       if (!this.data.browseOnly) this.rememberTableMenu(products, request, updatedAt)
-      this.setData({ products, menuUpdatePending: false, menuUpdatedAt: updatedAt, ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, !this.data.browseOnly, this.ticketMenuRows, this.data) })
+      const detail = this.data.detailProduct
+      if (detail && !detail.issuedCouponBenefitId && !sameOrderTerms(
+        this.data.products.find(item => item.productId === detail.productId),
+        products.find(item => item.productId === detail.productId),
+      )) {
+        this.closeProductDetail()
+        ;(this.dialogs || wx).showToast({title:'菜品信息已更新，请重新查看', icon:'none'})
+      }
+      const recommendations = menuRecommendations(this.data.recommendations, products)
+      this.setData({ products, recommendations, menuUpdatePending: false, menuUpdatedAt: updatedAt, ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, !this.data.browseOnly, this.ticketMenuRows, this.data) })
       this.applyFilters()
       if (!this.data.browseOnly) await this.refreshSharedCart(true, request)
       return true
     } catch (_error) {
-      if (this.isCurrentTableRequest(request) && this.menuWindowReadVersion === readVersion) this.setData({ menuUpdatePending: true })
+      if (this.isCurrentTableRequest(request) && this.menuWindowReadVersion === readVersion && owner === commandIdentityScope()) this.setData({ menuUpdatePending: true })
       return false
     }
   },
@@ -1253,7 +1284,7 @@ Page({
       this.recommendationFeatureDisabled = false
       this.setData({
         busy: false, recommendationBusy: false, checkoutUpgradeNeedsRefresh: false,
-        cartSyncing: false, clearingCart: false, quickServiceBusy: '',
+        cartSyncing: false, cartUpdatingProductId: '', clearingCart: false, quickServiceBusy: '',
         checkoutLocked: false, pendingPayment: null, paymentResult: null, cart: [], cartVersion: 0, cartGeneration: 0,
         cartTotal: '¥0.00', cartTotalCompact: '¥0', cartCount: 0, cartExpanded: false, checkoutConfirmVisible: false, couponEntryOpen: false, issuedCouponPending: null, cartWritesFrozen: false,
         detailProduct: null,
@@ -1321,6 +1352,7 @@ Page({
         const stored = wx.getStorageSync(key)
         if (stored && stored.tableScope !== confirmedScope) wx.removeStorageSync(key)
       })
+      this.applyOrderPaymentState(null)
       await this.loadActiveData(request, connected.recommendationEnabled)
     } catch (error) {
       if (this.isCurrentTableRequest(request)) {
@@ -1415,18 +1447,18 @@ Page({
   },
 
   async loadActiveData(request, recommendationEnabled) {
-    // Selection requires the verified menu/cart. Read the bill in parallel,
-    // but keep payment confirmation as a separate prerequisite for checkout.
+    // Resolve the bill independently so a stalled catalog cannot hide an earlier payment.
     const performanceRead = this.readTablePerformance(request)
     const previous = wx.getStorageSync(PENDING_PAYMENT_KEY)
     const tableOrdersPromise = getTableOrders(previous?.tableScope === tableSessionCacheScope() ? previous.orderPublicId : undefined).catch(() => null)
+    void this.refreshOrderPaymentState(request, tableOrdersPromise)
     const owner = commandIdentityScope()
-    let firstPage = null, verifiedCart = null, currentLoad = true
+    let firstPage = null, verifiedCart = null, canEnableActions = true
+    const ownsMenu = () => this.isCurrentTableRequest(request) && owner === commandIdentityScope()
     const enableFirstPage = () => {
-      if (!currentLoad || !firstPage || !verifiedCart || owner !== commandIdentityScope() || !this.isCurrentTableRequest(request)) return
+      if (!canEnableActions || !firstPage || !verifiedCart || !ownsMenu()) return
       if (!Array.isArray(verifiedCart.lines) || !Number.isSafeInteger(verifiedCart.generation) || verifiedCart.generation < 1
         || !Number.isSafeInteger(verifiedCart.version) || verifiedCart.version < 0) return
-      this.applyOrderPaymentState(null)
       if (this.updateCart(sharedCartView(verifiedCart, this.data.products), verifiedCart) === false) return
       if (!this.data.checkoutLocked && !this.data.cartWritesFrozen && !this.cartRecovery) this.setData({ firstPageAddReady: true })
     }
@@ -1435,13 +1467,13 @@ Page({
         firstPage = null
         if (this.isCurrentTableRequest(request)) this.setData({ menuLoadingMore: false, firstPageAddReady: false, detailProduct: null })
       }, onFirstPage: rows => {
-        if (currentLoad && this.data.loading && this.data.selectedCategory === 'all') {
+        if (ownsMenu() && (this.data.loading || !canEnableActions && !this.data.products.length) && this.data.selectedCategory === 'all') {
           this.showMenuBeforeCart(rows, request, true)
           firstPage = rows
           enableFirstPage()
         }
-      } })).then(menu => { if (currentLoad) this.showMenuBeforeCart(menu, request) }).catch(error => {
-        if (request && this.isCurrentTableRequest(request)) {
+      } })).then(menu => { if (ownsMenu()) this.showMenuBeforeCart(menu, request) }).catch(error => {
+        if (ownsMenu()) {
           const saved = this.lastCompleteTableMenu
           const temporary = error.code === 'NETWORK_ERROR' || (error.code === 'MENU_CATALOG_INCOMPLETE'
             && (error.causeCode === 'NETWORK_ERROR' || [408,425,429].includes(error.statusCode) || error.statusCode >= 500))
@@ -1459,11 +1491,11 @@ Page({
       }),
       this.timeOrderRead('cart_read', request, () => readSharedCartWithRetry(() => this.isCurrentTableRequest(request))).then(cart => { verifiedCart = cart; enableFirstPage(); return cart }),
     ]).catch(error => {
-      currentLoad = false
+      canEnableActions = false
       if (this.isCurrentTableRequest(request)) this.setData({ firstPageAddReady: false })
       throw error
     })
-    if (request && !this.isCurrentTableRequest(request)) return false
+    if (!ownsMenu()) return false
     // The menu is already visible. Keep image fallbacks and any category selected while the cart was loading.
     const products = this.data.products
     const cart = sharedCartView(sharedCart, products)
@@ -1472,9 +1504,6 @@ Page({
       && recommendations.some((item) => item.productId === this.data.recommendationAttribution.selectedProductId)
       ? this.data.recommendationAttribution
       : null
-    // Restore local checkout locks before enabling cart actions, without
-    // treating an unavailable bill as an empty, verified payment history.
-    this.applyOrderPaymentState(null)
     this.setData({ recommendations, recommendationAttribution })
     this.updateCart(cart, sharedCart)
     if (this.cartRecovery) this.cartRecovery.orderReady = true
@@ -1485,7 +1514,6 @@ Page({
     this.startMenuWindowRefresh(request)
     this.startSharedCartPolling(request)
     this.startServicePolling(request)
-    void this.refreshOrderPaymentState(request, tableOrdersPromise)
     return true
   },
 
@@ -1683,7 +1711,14 @@ Page({
 
   retryTable() { this.preparePage() },
   retryOrderLoad() {
-    if (this.data.orderReady === false && !this.data.loading) return this.preparePage()
+    if (this.data.orderReady !== false || this.data.loading || this.data.cartSyncing) return
+    const recovery = this.cartRecovery
+    if (recovery?.orderReady) {
+      if (!recovery.retry) recovery.retry = this.refreshSharedCart(false, this.currentTableRequest())
+        .finally(() => { recovery.retry = null })
+      return recovery.retry
+    }
+    return this.preparePage()
   },
   async retryPerformance() { return this.readTablePerformance(this.currentTableRequest()) },
   async readTablePerformance(request) {
@@ -1869,8 +1904,6 @@ Page({
       const result = await recommendExperience(recommendationRequest(recommendationIntent, this.data.recommendationAnswers))
       if (!this.isCurrentTableRequest(expected)) return
       const recommendations = menuRecommendations(result.recommendations, this.data.products).slice(0, 3).map((item, index) => Object.assign({}, item, {
-        priceText: money(item.amountMinor),
-        savingsText: item.savingsAmountMinor > 0 ? `比单点省 ${money(item.savingsAmountMinor)}` : '',
         tierText: item.marketingLabel || (index === 0 ? '今晚优先推荐' : item.tier === 'signature' ? '完整体验' : item.tier === 'enhanced' ? '今晚推荐' : '轻松开始'),
       }))
       // A later recommendation request may legitimately have no *new* safe
@@ -2374,7 +2407,7 @@ Page({
     }
     const writeGuard = this.ensureTableRequestGuard()
     const write = writeGuard.beginWrite(tableRequest.scope, 'cart')
-    this.setData({ cartSyncing: true, error: '' })
+    this.setData({ cartSyncing: true, cartUpdatingProductId: productId, error: '' })
     const feedbackStartedAt = Date.now()
     try {
       const sharedCart = await adjustSharedCart(
@@ -2390,11 +2423,13 @@ Page({
       if (error && error.code === 'SHARED_CART_VERSION_CONFLICT') {
         await this.recoverSharedCart('同桌购物车已经更新，已为你刷新，请确认后再操作。',
           () => writeGuard.isCurrentWrite(write))
+      } else if (uncertainCartWrite(error)) {
+        await this.recoverSharedCart('本桌购物车已刷新，请核对后再操作。', () => writeGuard.isCurrentWrite(write))
       } else {
         this.setData({ error: customerErrorMessage(error, '购物车暂时无法更新，请稍后重试') })
       }
       return false
-    } finally { if (writeGuard.finishWrite(write)) this.setData({ cartSyncing: false }) }
+    } finally { if (writeGuard.finishWrite(write)) this.setData({ cartSyncing: false, cartUpdatingProductId: '' }) }
   },
 
   async clearCart() {
@@ -2434,17 +2469,11 @@ Page({
       ;(this.dialogs || wx).showToast({ title: '已清空本桌购物车', icon: 'none' })
     } catch (error) {
       if (!writeGuard.isCurrentWrite(write)) return
-      if (error && error.code === 'WECHAT_IDENTITY_REQUIRED') {
-        wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
-        this.setData({
-          error: '微信支付身份需要刷新。本次没有创建订单或占用商品；请重新扫描当前桌面的二维码后再提交。',
-          checkoutLocked: false,
-        })
-        return
-      }
       if (error && error.code === 'SHARED_CART_VERSION_CONFLICT') {
         await this.recoverSharedCart('同桌购物车已经更新，未执行清空，已为你刷新。',
           () => writeGuard.isCurrentWrite(write))
+      } else if (uncertainCartWrite(error)) {
+        await this.recoverSharedCart('本桌购物车已刷新，请核对后再操作。', () => writeGuard.isCurrentWrite(write))
       } else {
         this.setData({ error: customerErrorMessage(error, '购物车暂时无法清空，请稍后重试') })
       }
@@ -2474,6 +2503,8 @@ Page({
       if (error&&error.code==='SHARED_CART_VERSION_CONFLICT') {
         await this.recoverSharedCart('同桌购物车已经更新，已为你刷新，请确认后再操作。',
           () => writeGuard.isCurrentWrite(write))
+      } else if (uncertainCartWrite(error)) {
+        await this.recoverSharedCart('本桌购物车已刷新，请核对后再操作。', () => writeGuard.isCurrentWrite(write))
       } else {
         this.setData({ error:customerErrorMessage(error,'这件商品暂时没有移除，请稍后重试') })
       }
@@ -2680,11 +2711,11 @@ Page({
   },
 
   async openCheckout() {
-    if (this.data.orderReady === false) return false
     if (this.data.busy || this.data.checkoutMemberInviteVisible) return
     const tableRequest = this.currentTableRequest()
     if (!tableRequest || !this.isCurrentTableRequest(tableRequest)) return
     if (this.data.checkoutLocked) return this.checkOriginalCheckout(tableRequest)
+    if (this.data.orderReady === false || this.data.cartSyncing) return false
     if (!this.data.cart.length) return
     if (!this.isCurrentTableRequest(tableRequest)) return
     if (this.data.checkoutMemberInviteVisible) return
@@ -2863,6 +2894,8 @@ Page({
       const label = '已找到原单 ' + order.publicId + ' · ' + (order.status === 'cancelled' ? '已取消' : status)
       wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
       this.setData({checkoutLocked:false,checkoutConfirmVisible:false,lookupOrder:{id:order.publicId,state:order.status === 'cancelled' ? '已取消' : status},lookupText:label,success:label,error:''})
+      // This lookup can finish before the initial bill. Read a bill newer than the found order.
+      this.orderPaymentRead = null
       await Promise.all([this.refreshOrderPaymentState(table),this.refreshSharedCart(true,table)])
     } catch {
       if (current()) this.setData({lookupText:'暂时无法核对，可再查一次或请服务员核对。'})
@@ -2872,7 +2905,7 @@ Page({
   },
   dismissLookupResult() { this.setData({lookupOrder:null,success:''}) },
   retryOriginalSubmission() {
-    if (this.data.lookupMissing && !this.data.lookupChecking && !this.data.busy) return this.retryCheckout(this.currentTableRequest())
+    if (this.data.orderReady && this.data.lookupMissing && !this.data.lookupChecking && !this.data.busy) return this.retryCheckout(this.currentTableRequest())
   },
   async requestCheckoutHelp() {
     const table = this.currentTableRequest(), attempt = wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
@@ -3262,7 +3295,7 @@ Page({
       // confirm -> password flow. Authorization failure must never rewrite a
       // successful WeChat payment as a payment failure.
       const activeRequest = this.currentTableRequest()
-      await this.offerOrderNotifications('order_checkout', activeRequest).catch(() => {})
+      void this.offerOrderNotifications('order_checkout', activeRequest).catch(() => {})
       await this.confirmPaymentOutcome(pendingPayment, activeRequest)
     } catch (error) {
       if (!ownsPayment()) return
@@ -3471,6 +3504,7 @@ Page({
         options = []
       }
     }
+    if (!this.isCurrentTableRequest(tableRequest)) return
     const result = await requestWechatSubscription(options || [])
     if (!this.isCurrentTableRequest(tableRequest) || !result.outcomes.length) return
     this.setData({

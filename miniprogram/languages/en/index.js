@@ -1,5 +1,6 @@
 module.exports = {
   labels: {
+    "菜品信息已更新，请重新查看": "The item has changed. Check its details again.",
     "查原单": "Check original order",
     "请服务员核对": "Ask staff to check",
     "已请服务员核对": "Staff notified",

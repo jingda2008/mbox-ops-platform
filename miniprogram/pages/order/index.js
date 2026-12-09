@@ -953,6 +953,7 @@ Page({
       recommendationQuestionVisible: false, menuUpdatePending: false, detailProduct: null, checkoutMemberInviteVisible: false, error: '', success: '' })
   },
   async onShow() {
+    this.observeMenuImageNetwork()
     if (typeof getApp === 'function') getApp()?.language?.show(this)
     if (this.stopTransferObserver) this.stopTransferObserver()
     this.stopTransferObserver = observeTransfers(message => this.showTableTransfer(message))
@@ -1005,6 +1006,7 @@ Page({
     })
   },
   onHide() {
+    this.stopMenuImageNetwork()
     this.tabPointsRead = null
     this.setData({ firstPageAddReady: false, tabPoints: [], tabPointsError: '' })
     if (this.stopTransferObserver) this.stopTransferObserver()
@@ -1016,6 +1018,7 @@ Page({
     this.stopMenuWindowRefresh(); this.stopWaitingPoll(); this.stopSharedCartPolling(); this.stopServicePolling(); this.stopShakeRecommendation()
   },
   onUnload() {
+    this.stopMenuImageNetwork()
     this.tabPointsRead = null
     if (this.stopTransferObserver) this.stopTransferObserver()
     this.ticketReadGeneration = (this.ticketReadGeneration || 0) + 1
@@ -1785,6 +1788,38 @@ Page({
       this.applyFilters()
       this.setData({menuScrollTarget:this.data.browseOnly?'browse-menu-anchor':'connected-menu-anchor'})
     })
+  },
+  observeMenuImageNetwork() {
+    if (this.imageNetworkListener || !wx.onNetworkStatusChange || !wx.offNetworkStatusChange) return
+    let connected
+    this.imageNetworkListener = state => {
+      if (connected !== true && state.isConnected) this.retryFailedMenuImages()
+      connected = state.isConnected
+    }
+    wx.onNetworkStatusChange(this.imageNetworkListener)
+  },
+  stopMenuImageNetwork() {
+    if (this.imageNetworkListener) wx.offNetworkStatusChange(this.imageNetworkListener)
+    this.imageNetworkListener = null
+  },
+  retryFailedMenuImages() {
+    const patch = {}
+    const detail = this.data.detailProduct
+    if (detail && detail.imageFailed && detail.imageUrl) patch.detailProduct = {...detail, imageFailed:false}
+    const failed = this.data.products.filter(product => product.imageFailed && product.imageUrl)
+    if (failed.length) {
+      const urls = new Map()
+      const {apiBaseUrl} = getRuntimeConfig()
+      for (const product of failed) urls.set(product.productId, publicImageUrl(product.imageUrl,'menu',apiBaseUrl))
+      for (const key of ['products','visibleProducts']) {
+        this.data[key].forEach((product,index) => {
+          if (!urls.has(product.productId)) return
+          patch[key+'['+index+'].imageFailed'] = false
+          patch[key+'['+index+'].listImageUrl'] = urls.get(product.productId)
+        })
+      }
+    }
+    if (Object.keys(patch).length) this.setData(patch)
   },
   productImageFailed(event){
     if (event.currentTarget.dataset.loadGeneration !== undefined

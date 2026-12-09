@@ -342,3 +342,22 @@ test('a sole child filter disappears only when it shows every item under its par
     assert.equal(h.page.data.visibleProducts.length,1)
   } finally {h.dispose()}
 })
+
+test('recovering network retries failed photos without disturbing the cart, filters or loaded images',async()=>{
+  const h=createOrderPage({menuCount:3})
+  try {
+    await h.page.preparePage()
+    const page=h.page,first=page.data.products[0],second=page.data.products[1]
+    const event={type:'error',currentTarget:{dataset:{id:first.productId,imageIndex:0,loadGeneration:page.data.menuImageGeneration}}}
+    page.productImageFailed(event);page.productImageFailed(event)
+    assert.equal(page.data.visibleProducts[0].imageFailed,true)
+    const version=page.data.cartVersion,category=page.data.selectedCategory,other=second.listImageUrl
+    page.retryFailedMenuImages()
+    assert.equal(page.data.products[0].imageFailed,false)
+    assert.equal(page.data.visibleProducts[0].imageFailed,false)
+    assert.match(page.data.visibleProducts[0].listImageUrl,/menu-thumbnail/)
+    assert.equal(second.listImageUrl,other)
+    assert.equal(page.data.cartVersion,version)
+    assert.equal(page.data.selectedCategory,category)
+  } finally {h.dispose()}
+})

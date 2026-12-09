@@ -43,6 +43,17 @@ test('lost reply reads the original order, coalesces help and never submits a ne
   }finally{h.dispose()}
 })
 
+test('a pending original payment shows its status and opens the original bill',async()=>{
+  const h=createOrderPage({overrides:{checkoutSharedCart:async()=>{throw Error('lost')},
+    getCheckoutStatus:async()=>({order:{publicId:'ORD-PENDING',paymentStatus:'pending',status:'submitted'}})}})
+  try {
+    await h.page.preparePage();await h.page.addProduct(tap('p-0'));await h.page.submitOrder(null,false)
+    assert.equal(h.page.data.lookupOrder.id,'ORD-PENDING')
+    assert.equal(h.page.data.lookupOrder.state,'付款确认中')
+    assert.equal(h.page.data.checkoutLocked,false)
+  }finally{h.dispose()}
+})
+
 test('cross category search preserves the selected category and labels other results',async()=>{
   const h=createOrderPage()
   try{

@@ -2859,7 +2859,7 @@ Page({
         return
       }
       const order = result.order
-      const status = {paid:'已付款',unpaid:'待付款',partially_paid:'部分付款',refunded:'已退款',partially_refunded:'部分退款'}[order.paymentStatus] || '请查看桌账'
+      const status = {paid:'已付款',unpaid:'待付款',pending:'付款确认中',partially_paid:'部分付款',refunded:'已退款',partially_refunded:'部分退款'}[order.paymentStatus] || '请查看桌账'
       const label = '已找到原单 ' + order.publicId + ' · ' + (order.status === 'cancelled' ? '已取消' : status)
       wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
       this.setData({checkoutLocked:false,checkoutConfirmVisible:false,lookupOrder:{id:order.publicId,state:order.status === 'cancelled' ? '已取消' : status},lookupText:label,success:label,error:''})

@@ -1,3 +1,4 @@
+import { scanMenuOrderChanges, type MenuOrderChange } from './scan-menu-order.js';
 import { publicCatalogProduct, searchGuestCatalog } from './guest-commerce-service-api.js';
 import { parseProductServiceWindow, type ProductServiceWindow } from '../../src/shared/product-service-window.js';
 import { saveProductServiceWindow,validateProductServiceWindowOverlaps } from './product-service-window-repository.js';
@@ -386,17 +387,56 @@ export const catalogApiPlugin: FastifyPluginAsync<CatalogApiOptions> = async (
     const context = await resolveStaffContext(options, request);
     const data = await options.transactions.run(context.scope, async tx => {
       await assertLivePermission(tx, context.employeeId, CATALOG_PRODUCT_MANAGE_PERMISSION);
-      const rows = await searchGuestCatalog(tx, null, {
-        search: '', categoryCode: null, offset: 0, limit: 10001, tableMenuOrder: true,
-      });
-      if (rows.length > 10000) throw new CatalogRequestError('预览商品超出可读取范围');
-      return rows.map(row => {
+      const {rows, revision} = await readScanMenu(tx);
+      return {revision, data:rows.map(row => {
         const item = publicCatalogProduct(row);
-        return { id: item.productId, position: item.menuPosition, available: item.available,
+        return { id: item.productId, position: item.menuPosition, tier: item.menuTier, available: item.available,
           categoryName: item.categoryName, imageUrl: item.imageUrl, description: item.description };
-      });
+      })};
     }, {readOnly:true});
-    return reply.header('Cache-Control','private, no-store').send({data});
+    return reply.header('Cache-Control','private, no-store').send(data);
+  }));
+
+  app.post('/catalog/scan-menu-order', async (request, reply) => handleRoute(reply, async () => {
+    const context = await resolveStaffContext(options, request);
+    const body = readRecord(request.body, '菜单排序');
+    if (typeof body.revision !== 'string' || !/^[0-9a-f]{64}$/.test(body.revision)
+      || !Array.isArray(body.orderedIds) || body.orderedIds.length < 2 || body.orderedIds.length > 10000) {
+      throw new CatalogRequestError('请从扫码菜单选择要排序的商品');
+    }
+    const revision = body.revision, orderedIds = body.orderedIds.map(id => readUuid(id, '商品'));
+    const key = readIdempotencyKey(request);
+    const authorize = (tx: ScopedTransaction) => assertLivePermission(tx, context.employeeId, CATALOG_PRODUCT_MANAGE_PERMISSION);
+    const command: IdempotentCommand<JsonObject> = {
+      ...catalogCommand(request, context, 'catalog.scan-menu.reorder', key, {revision,orderedIds}),
+      retryCompletedAfter:undefined, authorizeReplay:authorize, transactionIsolation:'serializable', retryOnConflict:2,
+      resultCodec:{encode:value=>value, decode:value=>readJsonObject(value,'排序回执')},
+    };
+    const result = await options.commandExecutor.execute(command, async tx => {
+      await authorize(tx);
+      const current = await readScanMenu(tx);
+      if (current.revision !== revision) throw new CatalogConflictError('菜单顺序或可售状态已变化，请刷新后重新调整');
+      let changes: MenuOrderChange[];
+      try {
+        changes = scanMenuOrderChanges(current.slots, orderedIds);
+      } catch (error) {
+        throw new CatalogRequestError(error instanceof Error ? error.message : '菜单顺序无效');
+      }
+      await tx.query(`UPDATE mbox.products p SET menu_sort_order = v.sort_order, updated_at = clock_timestamp()
+        FROM unnest($3::uuid[],$4::integer[]) AS v(id,sort_order)
+        WHERE p.tenant_id=$1::uuid AND p.store_id=$2::uuid AND p.id=v.id`,
+        [tx.scope.tenantId,tx.scope.storeId,changes.map(item=>item.id),changes.map(item=>item.after)]);
+      return {
+        result:{updated:changes.length},
+        auditEvents:changes.map(item => ({actor:{type:'employee' as const,employeeId:context.employeeId},
+          action:'catalog.product.reordered',objectType:'product',objectId:item.id,businessDate:context.businessDate,
+          beforeData:{menuSortOrder:item.before},afterData:{menuSortOrder:item.after},requestId:request.id})),
+        outboxMessages:changes.map(item => ({businessEventKey:catalogEventKey('catalog.product.reordered:'+item.id,key),
+          aggregateType:'product',aggregateId:item.id,aggregateVersion:1,eventType:'catalog.product.reordered.v1',
+          payload:{productId:item.id,menuSortOrder:item.after}})),
+      };
+    });
+    return reply.send(executionResponse(result));
   }));
 
   app.get("/catalog/products", async (request, reply) =>
@@ -1312,6 +1352,14 @@ function mapMenuCategory(row: MenuCategoryRow): MenuCategory {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+async function readScanMenu(tx: ScopedTransaction) {
+  const rows = await searchGuestCatalog(tx, null, {search:'', categoryCode:null, offset:0, limit:10001, tableMenuOrder:true});
+  if (rows.length > 10000) throw new CatalogRequestError('预览商品超出可读取范围');
+  const slots = rows.map(row => ({id:row.id, sortOrder:row.menu_sort_order, tier:row.display_tier!}));
+  const revision = createHash('sha256').update(JSON.stringify(slots)).digest('hex');
+  return {rows, slots, revision};
 }
 
 async function listProducts(

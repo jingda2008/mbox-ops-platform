@@ -1,3 +1,4 @@
+import {ScanMenuOrderEditor, type ScanOrderItem} from './ScanMenuOrderEditor'
 import {menuDescriptionTranslations,menuLanguages} from '../shared/menu-description-translations'
 import { MenuImageAudit, checkMenuImage, catalogImageSource } from './MenuImageAudit'
 import {ActivityOperationsPanel} from './ActivityOperationsPanel'
@@ -47,6 +48,7 @@ const salesSpecificationOptions: ReadonlyArray<{ code: SalesSpecificationType; l
 ]
 
 interface ScanMenuItem {
+  tier: number
   id: string
   position: number
   available: boolean
@@ -227,6 +229,9 @@ export function CatalogManagementPanel({
   const [menuFilter, setMenuFilter] = useState<'' | 'visible' | 'hidden'>('visible')
   const [categoryFilter, setCategoryFilter] = useState('')
   const [scanMenu, setScanMenu] = useState<Map<string, ScanMenuItem>>(new Map())
+  const [menuRevision, setMenuRevision] = useState('')
+  const [orderDraft, setOrderDraft] = useState<{revision:string; items:ScanOrderItem[]} | null>(null)
+  const orderAttempt = useRef<{signature:string; key:string} | null>(null)
   const [returnId, setReturnId] = useState<string | null>(null)
   const [previewAt,setPreviewAt]=useState('')
   const [ticketsOpen,setTicketsOpen]=useState(false)
@@ -287,12 +292,13 @@ export function CatalogManagementPanel({
       const [loadedProducts, categoryResponse, scanResponse] = await Promise.all([
         loadAllProducts(api),
         api.getEndpoint<{ data: unknown }>('/api/catalog/menu-categories'),
-        api.getEndpoint<{ data: ScanMenuItem[] }>('/api/catalog/scan-menu-preview'),
+        api.getEndpoint<{ data: ScanMenuItem[]; revision:string }>('/api/catalog/scan-menu-preview'),
       ])
       setProducts(loadedProducts)
       setMenuCategories(readMenuCategories(categoryResponse.data))
       const snapshot = new Map(scanResponse.data.map(item => [item.id, item]))
       setScanMenu(snapshot)
+      setMenuRevision(scanResponse.revision)
       setPhase('ready')
       return snapshot
     } catch (error) {
@@ -337,6 +343,36 @@ export function CatalogManagementPanel({
     card?.scrollIntoView({block:'center'})
     card?.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true})
   }, [returnId, draft, phase])
+
+  function startOrderEdit() {
+    const items = visibleProducts.flatMap(product => {
+      const item = scanMenu.get(product.id)
+      return item ? [{id:item.id, name:product.name, position:item.position, tier:item.tier}] : []
+    })
+    orderAttempt.current = null
+    setNotice(null)
+    setOrderDraft({items,revision:menuRevision})
+    requestAnimationFrame(() => document.querySelector('.scan-order-editor')?.scrollIntoView({block:'start'}))
+  }
+
+  async function saveOrder(ids:string[], movedId:string) {
+    if (!orderDraft) return
+    const payload = {revision:orderDraft.revision, orderedIds:ids}
+    const signature = JSON.stringify(payload)
+    if (orderAttempt.current?.signature !== signature) {
+      orderAttempt.current = {signature, key:operationKey('scan-menu-order')}
+    }
+    await api.postEndpoint('/api/catalog/scan-menu-order', payload, {idempotencyKey:orderAttempt.current.key})
+    setOrderDraft(null)
+    const snapshot = await load()
+    if (!snapshot) {
+      setNotice({kind:'error',text:'顺序已保存，读取菜单失败，请重新读取商品。'})
+      return
+    }
+    setReturnId(movedId)
+    const position = snapshot.get(movedId)?.position
+    setNotice({kind:'success',text:position ? `顺序已保存，${products.find(p=>p.id===movedId)?.name} 现在排第 ${position} 位` : '顺序已保存，当前商品暂未在扫码菜单展示'})
+  }
 
   const menuCategoryOptions = useMemo(() => categorySelectOptions(menuCategories), [menuCategories])
 
@@ -990,7 +1026,9 @@ export function CatalogManagementPanel({
       {notice !== null && <p className={`catalog-management-notice is-${notice.kind}`} role="status">{notice.kind === 'success' && <Check size={17} />}{notice.text}</p>}
       {products.filter(product=>imageIssues[product.id]).map(product=><p key={product.id} className="catalog-management-notice is-error" role="status">{product.name} · {imageIssues[product.id]} <button type="button" onClick={()=>startEdit(product)}>更换图片</button></p>)}
       {phase === 'error' && <button type="button" onClick={() => void load()}>重新读取商品</button>}
-      {phase === 'ready' && <>
+      {phase === 'ready' && orderDraft && <ScanMenuOrderEditor items={orderDraft.items}
+        onCancel={() => {setOrderDraft(null);void load()}} onSave={saveOrder}/>}
+      {phase === 'ready' && !orderDraft && <>
         <div className="catalog-management-tools"><input aria-label="搜索配置商品" placeholder="搜索商品名、编号或分类" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="button" onClick={startCreate}><CirclePlus size={17} /> 新增商品</button><button type="button" className="catalog-reload" aria-label="刷新可售状态" onClick={() => void load()}><RefreshCw size={17}/></button></div>
         {ticketsOpen && canEditTickets && <ActivityOperationsPanel api={api} auth={auth} ticketCatalog/>}
         {draft !== null && <form className="catalog-management-form" onSubmit={(event) => void save(event)}>
@@ -1156,7 +1194,10 @@ export function CatalogManagementPanel({
           <label>菜单分类<select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}><option value="">全部分类</option>{[...new Set(products.map(p => p.categoryCode))].map(code => <option key={code} value={code}>{menuCategoryOptions.find(c => c.code === code)?.label ?? scanMenu.get(products.find(p => p.categoryCode === code)!.id)?.categoryName ?? code}</option>)}</select></label>
           <label>筛选销售状态<select value={saleFilter} onChange={e => setSaleFilter(e.target.value as ProductStatus | '')}><option value="">全部销售状态</option><option value="active">在售</option><option value="sold_out">售罄</option><option value="inactive">停用</option></select></label>
         </div>
-        <p className="catalog-result-count" role="status">{visibleProducts.length} 款商品{(saleFilter || categoryFilter || query) && <button type="button" onClick={() => {setSaleFilter(''); setCategoryFilter(''); setQuery('')}}>清除筛选</button>}</p>
+        <div className="catalog-results-heading"><p className="catalog-result-count" role="status">{visibleProducts.length} 款商品{(saleFilter || categoryFilter || query) && <button type="button" onClick={() => {setSaleFilter(''); setCategoryFilter(''); setQuery('')}}>清除筛选</button>}</p>
+          {canManageProduct && menuFilter === 'visible' && menuRevision && visibleProducts.some((p,i) => i>0 && scanMenu.get(p.id)?.tier === scanMenu.get(visibleProducts[i-1]!.id)?.tier)
+            && <button className="scan-order-entry" type="button" onClick={startOrderEdit}>调整顺序</button>}
+        </div>
         <div className="catalog-management-list">{visibleProducts.map(product => {
           const item = scanMenu.get(product.id)
           const hiddenReason = item ? null : hiddenMenuReason(product, menuCategories)

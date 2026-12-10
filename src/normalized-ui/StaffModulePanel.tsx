@@ -150,6 +150,7 @@ interface PerformancePhaseEvent {
 }
 
 interface InventoryItemView {
+  hasActiveBarcode?: boolean
   reasonableWasteQuantity:string
   id: string
   sku: string
@@ -167,6 +168,8 @@ interface InventoryItemView {
   latestPurchaseUnitCostMinor?: string | null
   latestReceivedAt?: string | null
 }
+
+type CreatedInventoryItem = Pick<InventoryItemView, 'id' | 'name' | 'sku' | 'categoryCode' | 'baseUnit' | 'packageVolumeMl'>
 
 interface PurchaseReceiptView {
   id: string
@@ -896,6 +899,7 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
   const [quantity, setQuantity] = useState('')
   const [reason, setReason] = useState('')
   const [scanCode, setScanCode] = useState('')
+  const [receiptSearch, setReceiptSearch] = useState('')
   const [receiptInventoryItemId, setReceiptInventoryItemId] = useState('')
   const [scannerOpen, setScannerOpen] = useState(false)
   const [batchCode, setBatchCode] = useState('')
@@ -909,7 +913,7 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
   const [newItemSku, setNewItemSku] = useState('')
   const [newItemName, setNewItemName] = useState('')
   const [newItemBaseUnit, setNewItemBaseUnit] = useState<'ml' | 'g' | 'piece'>('ml')
-  const [newItemCategoryCode, setNewItemCategoryCode] = useState('spirits.whisky')
+  const [newItemCategoryCode, setNewItemCategoryCode] = useState('')
   const [newItemPackageVolumeMl, setNewItemPackageVolumeMl] = useState('')
   const [newItemLowStockThreshold, setNewItemLowStockThreshold] = useState('')
   const [allStockRows, setAllStockRows] = useStaffViewState('inventory:all-rows', false)
@@ -925,6 +929,10 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
   const [recoverableReceipt, setRecoverableReceipt] = useState(() => Boolean(receiptCreate.pending()))
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [recipeProductId, setRecipeProductId] = useState<string | null>(null)
+  const [createdRecipeItem, setCreatedRecipeItem] = useState<{ productId: string; item: CreatedInventoryItem } | null>(null)
+  const [unknownBarcode, setUnknownBarcode] = useState('')
+  const [bindingForReceipt, setBindingForReceipt] = useState(false)
   const [catalogOpenRequest, setCatalogOpenRequest] = useState(0)
   const [publishProducts, setPublishProducts] = useState<InventoryPublishProduct[]>([])
   const [publishProductId, setPublishProductId] = useState('')
@@ -984,6 +992,7 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
   const receivedReceipts = view.receipts.filter((receipt) => receipt.status === 'received').slice(0, 8)
   const operationalItems = view.items
   const legacyLiquidItems = view.items.filter((item) => requiresMillilitreInventoryMigration(item.categoryCode, item.baseUnit))
+  const unboundItems = view.items.filter(item => item.hasActiveBarcode === false)
   const bindableItems = view.items
   const selectedBindableItem = bindableItems.find((item) => item.id === itemId) ?? null
   const selectedReceiptItem = bindableItems.find((item) => item.id === receiptInventoryItemId) ?? null
@@ -997,13 +1006,33 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
   }
 
   function chooseMode(nextMode: Exclude<typeof mode, null>) {
+    if (nextMode === 'create' && mode !== 'create') {
+      setNewItemSku(''); setNewItemName(''); setNewItemCategoryCode(''); setNewItemBaseUnit('piece')
+      setNewItemPackageVolumeMl(''); setNewItemLowStockThreshold('')
+    }
+    setRecipeProductId(null)
+    setBindingForReceipt(false)
+    setUnknownBarcode('')
     const next = mode === nextMode ? null : nextMode
     setMode(next)
     setNotice(next === null ? `已收起“${modeLabel[nextMode]}”` : `已切换至“${modeLabel[nextMode]}”，请填写并确认后再提交`)
     if (nextMode !== 'receive') setPendingReceipt(null)
   }
 
+  function openBarcodeBinding(item: InventoryItemView | undefined, fromReceipt: boolean) {
+    setMode('bind')
+    setRecipeProductId(null)
+    setBindingForReceipt(fromReceipt)
+    setItemId(item?.id ?? '')
+    setPackageQuantity(item?.baseUnit === 'ml' ? item.packageVolumeMl ?? '' : '1')
+    setScanCode(fromReceipt ? unknownBarcode : '')
+    setCodeType('barcode')
+    setNotice('请核对实物包装、物料和每包装数量。')
+    requestAnimationFrame(() => document.querySelector('.inventory-bind-form')?.scrollIntoView({block:'center'}))
+  }
+
   function acceptScan(code: string) {
+    if (code !== scanCode) setPackages('')
     setScanCode(code)
     setReceiptInventoryItemId('')
     setScannerOpen(false)
@@ -1024,7 +1053,7 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
     setBusy(true)
     setNotice('')
     try {
-      const item = await api.postEndpoint<InventoryItemView>('/api/inventory/items', {
+      const item = await api.postEndpoint<CreatedInventoryItem>('/api/inventory/items', {
         sku,
         name,
         itemType: newItemUsesMillilitres
@@ -1046,9 +1075,18 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
       setNewItemName('')
       setNewItemPackageVolumeMl('')
       setNewItemLowStockThreshold('')
-      setMode('bind')
-      setNotice(`${item.name} 已建立。下一步请绑定条码，随后即可扫码建立待收货单。`)
-      await onChanged()
+      if (recipeProductId) {
+        setCreatedRecipeItem({productId: recipeProductId, item})
+        setRecipeProductId(null)
+        setMode(null)
+        openTaskSection('products')
+      } else {
+        setMode('bind')
+        setPackageQuantity(item.baseUnit === 'ml' ? item.packageVolumeMl ?? '' : '1')
+        setScanCode('')
+      }
+      setNotice(recipeProductId ? `${item.name} 已建立` : `${item.name} 已建立。下一步可绑定实物包装码。`)
+      try { await onChanged() } catch { setNotice(`${item.name} 已建立。库存列表刷新失败，请重新读取。`) }
     } catch (error) {
       setNotice(inventoryActionMessage(error, '酒水物料未建立'))
     } finally {
@@ -1221,7 +1259,10 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
       setNotice('收货单已建立，库存尚未增加。请核对实物后进行第二次确认。')
       await receiptCreate.refresh(onChanged)
     } catch (error) {
-      setNotice(inventoryActionMessage(error, '收货单未建立；若提示条码未绑定，请由库存管理员先绑定'))
+      if (error instanceof NormalizedApiError && error.code === 'INVENTORY_BARCODE_UNBOUND') {
+        setUnknownBarcode(normalizedCode)
+        setNotice('该包装码尚未绑定，请手选物料收货或先绑定实物包装码。')
+      } else setNotice(inventoryActionMessage(error, '收货单未建立'))
     } finally {
       setRecoverableReceipt(Boolean(receiptCreate.pending()))
       setBusy(false)
@@ -1332,7 +1373,14 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
         codeType,
         packageQuantity,
       }, { idempotencyKey: operationIdempotency('inventory-barcode-bind') })
-      setNotice('条码已绑定。以后收货人员可直接扫码建立收货单。')
+      if (bindingForReceipt) {
+        setBindingForReceipt(false)
+        setUnknownBarcode('')
+        setReceiptInventoryItemId('')
+        setMode('receive')
+        setNotice('条码已绑定，请核对包装数量和采购总额后建立收货单。')
+      } else setNotice('条码已绑定。以后收货人员可直接扫码建立收货单。')
+      try { await onChanged() } catch { setNotice('条码已绑定。库存列表刷新失败，请重新读取。') }
     } catch (error) {
       setNotice(inventoryActionMessage(error, '条码绑定未完成'))
     } finally {
@@ -1357,53 +1405,22 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
       setScannerOpen(true)
     }}><ScanLine size={18} /> 扫码收货</button>}
     </div>
-    {canReceive && draftReceipts.length > 0 && <section className="inventory-draft-receipts" aria-label="待确认收货单">
-      <header><strong>待确认收货</strong><small>刷新或退出页面后仍可在这里继续。确认实物前不会增加库存。</small></header>
-      {draftReceipts.map((receipt) => <article key={receipt.id}><div><strong>{formatReceiptReference(receipt.publicId)}</strong><small>{receipt.lineCount} 项 · {formatDateTime(receipt.createdAt)}</small>{canViewInventoryCost && receipt.invoiceTotalMinor !== undefined && <small>本单采购总额 ¥{formatInventoryMinorString(receipt.invoiceTotalMinor)}</small>}{!canViewInventoryCost && <small>收货金额已保存；当前账号没有“查看采购成本”权限，金额在此隐藏。</small>}{receipt.lines.map((line) => <span key={`${line.inventoryItemId}:${line.batchCode}`}>{receiptLineSummary(line, canViewInventoryCost)}</span>)}</div><div><button type="button" disabled={busy} onClick={() => void confirmReceipt(receipt)}>{busy ? '正在处理' : '仅确认入库'}</button>{canPublishBeverage && <><button type="button" disabled={busy || !publishProductId} onClick={() => void previewReceiptAndPublish(receipt)}>生成发布预览</button><button type="button" disabled={busy || publishPreview?.receiptId !== receipt.id || publishPreview.productId !== publishProductId} onClick={() => void confirmReceiptAndPublish(receipt)}>按预览确认发布</button></>}</div></article>)}
-    </section>}
-    {(lowStock.length > 0 || lowStockOnly) && <button type="button" className="inventory-low-stock-filter" aria-pressed={lowStockOnly} onClick={()=>{setLowStockOnly(!lowStockOnly);setCategoryFilter('all');setStockQuery('')}}>{lowStockOnly ? '返回全部库存' : `查看需补货（${lowStock.length}）`}</button>}
-    <label className="inventory-lookup"><Search size={17} aria-hidden="true" />
-      <input type="search" aria-label="查找库存物料" placeholder="输入物料名称或 SKU" value={stockQuery}
-        onChange={event => setStockQuery(event.target.value)} /></label>
-    <label className="inventory-category-filter">查看库存<select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="all">全部库存（{view.items.length}）</option>{[...new Set(view.items.map((item) => item.categoryCode))].sort().map((code) => <option value={code} key={code}>{inventoryCategoryLabel(code)}（{view.items.filter((item) => item.categoryCode === code).length}）</option>)}</select></label>
-    {stockKeyword && stockResults}
+    <div className="inventory-task-grid" aria-label="常用库存操作">
+      {canReceive && <button type="button" aria-pressed={mode === 'receive'} onClick={() => chooseMode('receive')}><ScanLine size={20}/><strong>收货登记</strong><small>已有物料到货</small></button>}
+      {canManage && <button type="button" aria-pressed={mode === 'create'} onClick={() => chooseMode('create')}><PackageSearch size={20}/><strong>新建原料</strong><small>首次建立物料档案</small></button>}
+    </div>
     {notice !== '' && <p className="staff-module-notice" role="status">{notice}</p>}
-
-    {(canCount || auth.permissions.includes('inventory.count.approve')) && <InventoryStockCountPanel key={`stock-count:${auth.employee.id}`} api={api} auth={auth} refreshToken={view} onChanged={onChanged}
-      onRecount={canCount ? (id) => {
-        const item = operationalItems.find(candidate => candidate.id === id)
-        if (item) startQuickCount(item)
-        else setNotice('该物料暂不在当前库存列表，请刷新库存后核对物料状态，再提交新盘点。')
-      } : undefined} />}
-    {(canCount || canWaste || canReceive) && <div className="staff-module-actions" aria-label="库存操作">
-      {canReceive && <button type="button" className={mode === 'receive' ? 'is-active' : ''} aria-pressed={mode === 'receive'} onClick={() => chooseMode('receive')}>收货登记</button>}
-      {canCount && <button type="button" className={mode === 'count' ? 'is-active' : ''} aria-pressed={mode === 'count'} onClick={() => chooseMode('count')}>单项盘点</button>}
-      {canWaste && <button type="button" className={mode === 'waste' ? 'is-active' : ''} aria-pressed={mode === 'waste'} onClick={() => chooseMode('waste')}>登记损耗</button>}
-    </div>}
-    {(canManage || canBindBarcode || canCorrectInventoryCost) && <details className="staff-control-notes inventory-maintenance" open={mode === 'create' || mode === 'edit' || mode === 'bind' || mode === 'cost-correct' || undefined}>
-      <summary>物料维护与成本</summary>
-      <div className="staff-module-actions">
-      {canManage && <button type="button" className={mode === 'create' ? 'is-active' : ''} aria-pressed={mode === 'create'} onClick={() => chooseMode('create')}>新建库存物料</button>}
-      {canBindBarcode && <button type="button" className={mode === 'bind' ? 'is-active' : ''} aria-pressed={mode === 'bind'} onClick={() => chooseMode('bind')}>首次绑定条码</button>}
-      {canCorrectInventoryCost && <button type="button" className={mode === 'cost-correct' ? 'is-active' : ''} aria-pressed={mode === 'cost-correct'} onClick={() => chooseMode('cost-correct')}>核对后更正成本</button>}
-      </div>
-    </details>}
-    {!stockKeyword && mode === null && stockResults}
-    <details className="inventory-selling-guide"><summary>首次进货与上架指引</summary><section className="inventory-selling-flow" aria-label="酒水从建档到小程序可售流程"><header><div><strong>酒水四步入库发布</strong><small>同一物料可被整瓶、单杯、Shot 和鸡尾酒共同引用；发布必须先展示本次收货形成的真实成本与可售结果。</small></div><em>4 步</em></header><ol><li><b>01</b><span><strong>扫码或建立物料</strong><small>登记净含量、瓶数、采购总额、批次和供应商。</small></span>{canReceive && <button type="button" onClick={() => chooseMode('receive')}>扫码入库</button>}</li><li><b>02</b><span><strong>选择销售规格</strong><small>整瓶、单杯、Shot、鸡尾酒或自定义，均引用正式配方。</small></span>{canManageCatalog && <button type="button" onClick={() => {window.location.hash='work=products';setCatalogOpenRequest((current) => current + 1)}}>配置</button>}</li><li><b>03</b><span><strong>生成完整预览</strong><small>核对容量、单位/单份成本、扣减、可售份数、毛利和渠道。</small></span>{draftReceipts.length > 0 && <em>待预览 {draftReceipts.length}</em>}</li><li><b>04</b><span><strong>确认入库并发布</strong><small>确认前再次核对成本和可售数量，核对未通过时保留原库存。</small></span>{canManageCatalog && <button type="button" onClick={() => {window.location.hash='work=products';setCatalogOpenRequest((current) => current + 1)}}>检查商品</button>}</li></ol></section></details>
-    {legacyLiquidItems.length > 0 && <p className="staff-module-footnote" role="status">有 {legacyLiquidItems.length} 项在用酒水仍保留历史“瓶”底账。员工在配方、盘点和损耗中统一填写毫升，系统按已登记的单瓶净含量兼容换算；收货包装数和单位成本仍按底账单位显示，避免改写历史流水。</p>}
-    {canReceive && canPublishBeverage && (pendingReceipt !== null || draftReceipts.length > 0) && <label className="inventory-publish-product">关联销售商品与规格<select value={publishProductId} onChange={(event) => { setPublishProductId(event.target.value); setPublishPreview(null) }}><option value="">选择已配置商品</option>{publishProducts.map((product) => <option key={product.id} value={product.id}>{product.name} · {inventorySalesSpecificationLabel(product.salesSpecificationType)} · {product.code} · {product.status === 'active' ? '当前在售' : '待发布'}</option>)}</select><small>这里选择销售规格对应的正式商品；多个规格可以共同引用同一库存物料。确认前必须生成成本与可售预览。</small></label>}
-    {canReceive && canManageCatalog && !canViewInventoryCost && (pendingReceipt !== null || draftReceipts.length > 0) && <p className="staff-module-footnote">当前账号可以确认收货，但无“查看采购成本”权限，因此不能读取毛利预览或执行一键发布；可先仅入库，再由酒水上架管理员处理。</p>}
-    {publishPreview !== null && <section className="inventory-publish-preview" aria-label="入库发布预览"><header><div><strong>{publishPreview.productName} · {inventorySalesSpecificationLabel(publishPreview.salesSpecificationType)}</strong><small>配方第 {publishPreview.recipeVersion} 版 · 每批产出 {formatInventoryQuantity(publishPreview.yieldQuantity)} 份 · {formatReceiptReference(publishPreview.receiptId)}</small></div><em>{formatInventoryQuantity(publishPreview.sellableServings)} 份可售</em></header><div className="inventory-publish-metrics"><span><small>单份成本</small><strong>¥{formatInventoryMinor(publishPreview.costAmountMinor)}</strong></span><span><small>标准售价</small><strong>¥{formatInventoryMinor(publishPreview.standardPriceMinor)}</strong></span><span><small>单份毛利</small><strong>¥{formatInventoryMinor(publishPreview.grossProfitMinor)}</strong></span><span><small>毛利率</small><strong>{(publishPreview.marginBasisPoints / 100).toFixed(2)}%</strong></span></div><div className="inventory-publish-components">{publishPreview.components.map((component) => <article key={component.inventoryItemId}><strong>{component.itemName}</strong><span>本次增加 {formatInventoryQuantityWithUnit(component.incomingQuantity, component.baseUnit)} · 入库后可用 {formatInventoryQuantityWithUnit(component.totalAvailableAfterReceipt, component.baseUnit)}</span><span>库存单位成本 ¥{formatInventoryUnitCostMinor(component.sourceUnitCostMinor, component.baseUnit)}/{inventoryUnitLabel(component.baseUnit)}</span><span>每份扣减 {formatInventoryQuantityWithUnit(component.perServingDeduction, component.baseUnit)} · 成本 ¥{formatInventoryMinorDecimal(component.perServingCostMinor)}</span></article>)}</div><p>渠道：顾客扫码 {publishPreview.guestVisible && publishPreview.allowedChannels.includes('guest_qr') ? '可售' : '未开放'}；员工协助 {publishPreview.allowedChannels.includes('staff_assisted') ? '可售' : '未开放'}。确认时服务端会锁定并重新计算，预览不是绕过门禁的承诺。</p></section>}
     {mode === 'create' && <form className="staff-module-form inventory-create-form" onSubmit={(event) => void createInventoryItem(event)}>
       <header><strong>新建库存物料</strong><small>用于新酒款、食材、包装或配方原料。建立物料本身不增加库存；成本和数量请在后续收货单中如实登记并确认。</small></header>
-      <label>物料编号<input required maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,63}" value={newItemSku} onChange={(event) => setNewItemSku(event.target.value)} placeholder="例如 WHISKY-SIM-700ML" /></label>
+      <label>物料编号<input required maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" value={newItemSku} onChange={(event) => setNewItemSku(event.target.value)} placeholder="例如 WHISKY-SIM-700ML" /></label>
       <label>物料名称<input required maxLength={200} value={newItemName} onChange={(event) => setNewItemName(event.target.value)} placeholder="例如 演练用威士忌 700ml" /></label>
-      <label>库存品类<select value={newItemCategoryCode} onChange={(event) => { const categoryCode = event.target.value; setNewItemCategoryCode(categoryCode); setNewItemBaseUnit(preferredInventoryBaseUnit(categoryCode)) }}>{inventoryCategoryOptions.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
+      <label>库存品类<select required value={newItemCategoryCode} onChange={(event) => { const categoryCode = event.target.value; setNewItemCategoryCode(categoryCode); setNewItemBaseUnit(preferredInventoryBaseUnit(categoryCode)); setNewItemPackageVolumeMl('') }}><option value="">选择原料品类</option>{inventoryCategoryOptions.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
       <label>库存单位<select disabled={newItemUsesMillilitres} value={newItemBaseUnit} onChange={(event) => setNewItemBaseUnit(event.target.value as 'ml' | 'g' | 'piece')}><option value="ml">毫升（ml）</option><option value="g">克（g）</option><option value="piece">件</option></select><small>{newItemUsesMillilitres ? '该品类按毫升入库和扣减；瓶数仅作为条码包装量。' : '非液体物料按克或件管理；瓶、包等只作为包装描述。'}</small></label>
       <label>单瓶净含量<NumberInputWithUnit required={newItemUsesMillilitres} inputMode="decimal" unit="毫升/瓶" value={newItemPackageVolumeMl} onChange={(event) => setNewItemPackageVolumeMl(event.target.value)} placeholder="例如 700" /><small>按毫升库存的酒水必须填写；条码包装量会自动要求与此一致。</small></label>
       <label>安全库存（选填）<NumberInputWithUnit inputMode="decimal" unit={inventoryUnitLabel(newItemBaseUnit)} value={newItemLowStockThreshold} onChange={(event) => setNewItemLowStockThreshold(event.target.value)} placeholder={newItemBaseUnit === 'ml' ? '例如 1500' : '例如 3'} /></label>
-      <button type="submit" disabled={busy}>{busy ? '正在建立' : '建立物料并继续绑定条码'}</button>
+      <button type="submit" disabled={busy}>{busy ? '正在建立' : recipeProductId ? '建立原料并返回配方' : '建立物料并继续绑定条码'}</button>
     </form>}
+    {mode === 'create' && recipeProductId && <button type="button" disabled={busy} onClick={() => {setRecipeProductId(null); setMode(null); openTaskSection('products')}}>取消并返回配方</button>}
     {mode === 'edit' && <form className="staff-module-form inventory-create-form" onSubmit={(event) => void updateInventoryItem(event)}>
       <header><strong>编辑库存物料</strong><small>可修正名称、品类、净含量和安全库存；已有收货、盘点或配方记录的物料不直接改编号或库存单位，避免历史流水失真。</small></header>
       <label>物料名称<input required maxLength={200} value={newItemName} onChange={(event) => setNewItemName(event.target.value)} /></label>
@@ -1413,19 +1430,18 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
       <label>安全库存（选填）<NumberInputWithUnit inputMode="decimal" unit={inventoryUnitLabel(selectedEditItem?.baseUnit ?? '')} value={newItemLowStockThreshold} onChange={(event) => setNewItemLowStockThreshold(event.target.value)} /></label>
       <button type="submit" disabled={busy}>{busy ? '正在保存' : '保存物料资料'}</button>
     </form>}
-    {receivedReceipts.length > 0 && <details className="inventory-draft-receipts" aria-label="最近已确认收货">
-      <summary>最近已确认收货（{receivedReceipts.length}）</summary>
-      {receivedReceipts.map((receipt) => <article key={receipt.id}><div><strong>{formatReceiptReference(receipt.publicId)}</strong><small>{receipt.lineCount} 项 · 已确认 {receipt.receivedAt === null ? formatDateTime(receipt.createdAt) : formatDateTime(receipt.receivedAt)}</small>{canViewInventoryCost && receipt.invoiceTotalMinor !== undefined && <small>本单采购总额 ¥{formatInventoryMinorString(receipt.invoiceTotalMinor)}</small>}{receipt.lines.map((line) => <span key={`${line.inventoryItemId}:${line.batchCode}`}>{receiptLineSummary(line, canViewInventoryCost)}</span>)}</div></article>)}
-    </details>}
     {canWaste && <div hidden={mode!=='waste'}><InventoryWastePanel key={auth.employee.id} api={api} auth={auth} items={view.items} onChanged={onChanged}/></div>}
-    {(canWaste||auth.permissions.includes('inventory.count.approve'))&&<Suspense fallback={<p role="status">正在读取损耗复核…</p>}><InventoryWasteReviewPanel key={`waste-review:${auth.employee.id}`} api={api} auth={auth} items={view.items} onChanged={onChanged}/></Suspense>}
     {mode === 'count' && <form id="inventory-quick-count" className="staff-module-form" onSubmit={event=>void submitInventoryAction(event)}><header><strong>单项盘点</strong><small>提交后由有审批权限的岗位复核差异。液体统一填写毫升。</small></header><label>物料<select required value={itemId} onChange={event=>setItemId(event.target.value)}><option value="">请选择</option>{operationalItems.map(item=><option value={item.id} key={item.id}>{item.name} · 当前 {formatEmployeeInventoryQuantity(item)}</option>)}</select></label><label>实盘数量<NumberInputWithUnit required inputMode="decimal" unit={inventoryUnitLabel(inventoryEmployeeUnit(selectedOperationalItem?.categoryCode??'',selectedOperationalItem?.baseUnit??''))} value={quantity} onChange={event=>setQuantity(event.target.value)}/></label><label>差异说明（选填）<input maxLength={500} value={reason} onChange={event=>setReason(event.target.value)}/></label><button type="submit" disabled={busy}>{busy?'提交中':'提交盘点复核'}</button></form>}
     {mode === 'cost-correct' && <form id="inventory-cost-correction" className="staff-module-form" onSubmit={(event) => void submitCostCorrection(event)}><header><strong>核对后更正当前成本</strong><small>仅用于历史库存、盘点差异等无法由收货单自动恢复成本的情况。日常采购请继续只填数量和本批总额。</small></header><label>物料<select required value={itemId} onChange={(event) => setItemId(event.target.value)}><option value="">请选择</option>{view.items.map((item) => <option value={item.id} key={item.id}>{item.name} · 当前 {formatInventoryQuantityWithUnit(item.availableQuantity, item.baseUnit)}{item.costStatus === 'needs_review' ? ' · 成本待核对' : ''}</option>)}</select></label><label>核对后的当前单位成本<NumberInputWithUnit required inputMode="decimal" unit={`元/${inventoryUnitLabel(selectedCostCorrectionItem?.baseUnit ?? '')}`} value={costCorrectionYuan} onChange={(event) => setCostCorrectionYuan(event.target.value)} placeholder="例如 0.1286" /><small>{selectedCostCorrectionItem?.weightedUnitCostMinor === null || selectedCostCorrectionItem?.weightedUnitCostMinor === undefined ? '当前为待补成本；保存后会建立可追溯的当前成本。' : `当前为 ¥${formatInventoryUnitCostMinor(selectedCostCorrectionItem.weightedUnitCostMinor, selectedCostCorrectionItem.baseUnit)}/${inventoryUnitLabel(selectedCostCorrectionItem.baseUnit)}，请按凭证核对后填写新值。`} 按毫升管理的酒水填写每毫升成本；例如250毫升一瓶、每瓶10.40元，应填0.0416元/毫升，不能填10.40。请按真实凭证换算，系统不会自动把每瓶价格除以容量。系统会保存精确值，并自动更新后续配方和组合成本。</small></label><label>更正原因<input required minLength={2} maxLength={500} value={costCorrectionReason} onChange={(event) => setCostCorrectionReason(event.target.value)} placeholder="例如：盘点后核对到原始进货单" /></label><button type="submit" disabled={busy}>{busy ? '正在保存' : '保存更正并自动重算'}</button><button type="button" onClick={()=>{openTaskSection('products');setCatalogOpenRequest(value=>value+1)}}>返回原商品并刷新成本</button></form>}
     {canReceive && recoverableReceipt && <p className="staff-module-notice" role="status">有一张收货单待核对。 <button type="button" disabled={busy} onClick={() => void recoverReceiptCreation()}>恢复原收货单</button></p>}
     {mode === 'receive' && pendingReceipt === null && !recoverableReceipt && <form className="staff-module-form inventory-receipt-form" onSubmit={(event) => void createReceipt(event)}>
       <header><strong>手机扫码建立收货单</strong><small>常规操作只需扫码或选择物料、填写数量和本批实际采购成本；第一步不会改变库存。</small></header>
-      <label className="inventory-code-field">商品包装条形码或二维码<div><input autoComplete="off" maxLength={128} value={scanCode} onChange={(event) => { const code = event.target.value.replace(/\s/g, ''); setScanCode(code); if (code !== '') setReceiptInventoryItemId('') }} placeholder="扫码优先；也可在下方选择物料" /><button type="button" onClick={() => setScannerOpen(true)}><ScanLine size={17} />扫码</button></div></label>
-      <label>已建档物料（扫码不可用时）<select value={receiptInventoryItemId} onChange={(event) => { const next = event.target.value; setReceiptInventoryItemId(next); if (next !== '') setScanCode('') }}><option value="">不选，使用扫码</option>{bindableItems.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.packageVolumeMl === null ? inventoryUnitLabel(item.baseUnit) : `每瓶 ${formatInventoryQuantity(item.packageVolumeMl)} 毫升`}</option>)}</select></label>
+      <label className="inventory-code-field">商品包装条形码或二维码<div><input autoComplete="off" maxLength={128} value={scanCode} onChange={(event) => { const code = event.target.value.replace(/\s/g, ''); setScanCode(code); if (code !== '') setReceiptInventoryItemId(''); setPackages('') }} placeholder="扫码优先；也可在下方选择物料" /><button type="button" onClick={() => setScannerOpen(true)}><ScanLine size={17} />扫码</button></div></label>
+      {unknownBarcode && unknownBarcode === scanCode.trim() && <div role="status">该码尚未绑定。可在下方选择物料，按实际单位核对数量。
+        {canBindBarcode && <button type="button" disabled={busy} onClick={() => openBarcodeBinding(undefined, true)}>绑定此码后继续收货</button>}
+      </div>}
+      <label>按名称或 SKU 找原料<input type="search" value={receiptSearch} onChange={e => setReceiptSearch(e.target.value)}/></label>
+      <label>已建档物料（扫码不可用时）<select value={receiptInventoryItemId} onChange={(event) => { const next = event.target.value; setReceiptInventoryItemId(next); if (next !== '') { setScanCode(''); setUnknownBarcode(''); setPackages('') } }}><option value="">不选，使用扫码</option>{bindableItems.filter(item => item.id === receiptInventoryItemId || [item.name, item.sku].some(value => value.toLowerCase().includes(receiptSearch.trim().toLowerCase()))).map((item) => <option value={item.id} key={item.id}>{item.name} · {item.sku} · {item.packageVolumeMl === null ? inventoryUnitLabel(item.baseUnit) : `每瓶 ${formatInventoryQuantity(item.packageVolumeMl)} 毫升`}</option>)}</select></label>
       <label>采购凭证号（选填）<input maxLength={128} value={batchCode} onChange={(event) => setBatchCode(event.target.value)} placeholder="送货单号；不填则由系统自动编号" /></label>
       <label>{scanCode !== '' || selectedReceiptItem?.baseUnit === 'ml' ? '包装数量' : '实际入库数量'}<NumberInputWithUnit required inputMode="decimal" unit={scanCode !== '' || selectedReceiptItem?.baseUnit === 'ml' ? '个包装' : inventoryUnitLabel(selectedReceiptItem?.baseUnit ?? '')} value={packages} onChange={(event) => setPackages(event.target.value)} placeholder="1" /></label>
       <label>本批实际采购成本<NumberInputWithUnit required inputMode="decimal" unit="元" value={totalCostYuan} onChange={(event) => setTotalCostYuan(event.target.value)} placeholder="0.00" /><small>系统会按条码包装量和实际数量自动计算每瓶与库存单位成本，不需要填写 ¥/ml。</small></label>
@@ -1435,19 +1451,77 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
     {mode === 'receive' && pendingReceipt !== null && <section className="inventory-receipt-confirm"><header><strong>待实物确认</strong><small>{formatReceiptReference(pendingReceipt.publicId)} · {pendingReceipt.lineCount} 项</small></header><p>{scanCode === '' ? `物料 ${selectedReceiptItem?.name ?? '已选物料'}` : `条码 ${scanCode}`} · 凭证 {batchCode === '' ? '系统自动编号' : batchCode} · {scanCode !== '' || selectedReceiptItem?.baseUnit === 'ml' ? `${formatInventoryQuantity(packages)} 个包装` : formatInventoryQuantityWithUnit(packages, selectedReceiptItem?.baseUnit ?? '')} · 总额 ¥{totalCostYuan}。请核对净含量、数量、采购总额和送货单；发布前系统会按这张收货单重新核算单位成本。</p><div><button type="button" disabled={busy} onClick={() => void confirmReceipt(pendingReceipt)}>{busy ? '正在处理' : '仅确认实物入库'}</button>{canPublishBeverage && <><button type="button" disabled={busy || !publishProductId} onClick={() => void previewReceiptAndPublish(pendingReceipt)}>第三步：生成完整预览</button><button type="button" disabled={busy || publishPreview?.receiptId !== pendingReceipt.id || publishPreview.productId !== publishProductId} onClick={() => void confirmReceiptAndPublish(pendingReceipt)}>第四步：按预览入库发布</button></>}</div></section>}
     {mode === 'bind' && <form className="staff-module-form inventory-bind-form" onSubmit={(event) => void bindCode(event)}>
       <header><strong>首次绑定包装条码</strong><small>只在新物料或新包装首次出现时操作。条码只能绑定一个物料，绑定后普通收货岗位可直接扫码。</small></header>
-      <label>库存物料<select required value={itemId} onChange={(event) => setItemId(event.target.value)}><option value="">请选择</option>{bindableItems.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.sku} · 单位 {inventoryUnitLabel(item.baseUnit)}</option>)}</select></label>
+      <label>库存物料<select required value={itemId} onChange={(event) => {
+        const item = bindableItems.find(row => row.id === event.target.value)
+        setItemId(item?.id ?? ''); setPackageQuantity(item?.baseUnit === 'ml' ? item.packageVolumeMl ?? '' : '1')
+      }}><option value="">请选择</option>{bindableItems.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.sku} · 单位 {inventoryUnitLabel(item.baseUnit)}</option>)}</select></label>
       <label className="inventory-code-field">条形码或二维码<div><input required autoComplete="off" maxLength={128} value={scanCode} onChange={(event) => setScanCode(event.target.value.replace(/\s/g, ''))} /><button type="button" onClick={() => setScannerOpen(true)}><ScanLine size={17} />扫码</button></div></label>
       <label>码类型<select value={codeType} onChange={(event) => setCodeType(event.target.value as 'barcode' | 'qr')}><option value="barcode">商品条形码</option><option value="qr">二维码</option></select></label>
       <label>每个条码包装计入数量<NumberInputWithUnit required inputMode="decimal" unit={`${inventoryUnitLabel(selectedBindableItem?.baseUnit ?? '')}/包装`} value={packageQuantity} onChange={(event) => setPackageQuantity(event.target.value)} /><small>例如750毫升酒瓶填750；按整件计数的物料填1。</small></label>
       <button type="submit" disabled={busy}>{busy ? '正在绑定' : '确认绑定条码'}</button>
     </form>}
-    {!stockKeyword && mode !== null && stockResults}
+    {canReceive && canPublishBeverage && (pendingReceipt !== null || draftReceipts.length > 0) && <label className="inventory-publish-product">关联销售商品与规格<select value={publishProductId} onChange={(event) => { setPublishProductId(event.target.value); setPublishPreview(null) }}><option value="">选择已配置商品</option>{publishProducts.map((product) => <option key={product.id} value={product.id}>{product.name} · {inventorySalesSpecificationLabel(product.salesSpecificationType)} · {product.code} · {product.status === 'active' ? '当前在售' : '待发布'}</option>)}</select><small>这里选择销售规格对应的正式商品；多个规格可以共同引用同一库存物料。确认前必须生成成本与可售预览。</small></label>}
+    {canReceive && canManageCatalog && !canViewInventoryCost && (pendingReceipt !== null || draftReceipts.length > 0) && <p className="staff-module-footnote">当前账号可以确认收货，但无“查看采购成本”权限，因此不能读取毛利预览或执行一键发布；可先仅入库，再由酒水上架管理员处理。</p>}
+    {publishPreview !== null && <section className="inventory-publish-preview" aria-label="入库发布预览"><header><div><strong>{publishPreview.productName} · {inventorySalesSpecificationLabel(publishPreview.salesSpecificationType)}</strong><small>配方第 {publishPreview.recipeVersion} 版 · 每批产出 {formatInventoryQuantity(publishPreview.yieldQuantity)} 份 · {formatReceiptReference(publishPreview.receiptId)}</small></div><em>{formatInventoryQuantity(publishPreview.sellableServings)} 份可售</em></header><div className="inventory-publish-metrics"><span><small>单份成本</small><strong>¥{formatInventoryMinor(publishPreview.costAmountMinor)}</strong></span><span><small>标准售价</small><strong>¥{formatInventoryMinor(publishPreview.standardPriceMinor)}</strong></span><span><small>单份毛利</small><strong>¥{formatInventoryMinor(publishPreview.grossProfitMinor)}</strong></span><span><small>毛利率</small><strong>{(publishPreview.marginBasisPoints / 100).toFixed(2)}%</strong></span></div><div className="inventory-publish-components">{publishPreview.components.map((component) => <article key={component.inventoryItemId}><strong>{component.itemName}</strong><span>本次增加 {formatInventoryQuantityWithUnit(component.incomingQuantity, component.baseUnit)} · 入库后可用 {formatInventoryQuantityWithUnit(component.totalAvailableAfterReceipt, component.baseUnit)}</span><span>库存单位成本 ¥{formatInventoryUnitCostMinor(component.sourceUnitCostMinor, component.baseUnit)}/{inventoryUnitLabel(component.baseUnit)}</span><span>每份扣减 {formatInventoryQuantityWithUnit(component.perServingDeduction, component.baseUnit)} · 成本 ¥{formatInventoryMinorDecimal(component.perServingCostMinor)}</span></article>)}</div><p>渠道：顾客扫码 {publishPreview.guestVisible && publishPreview.allowedChannels.includes('guest_qr') ? '可售' : '未开放'}；员工协助 {publishPreview.allowedChannels.includes('staff_assisted') ? '可售' : '未开放'}。确认时服务端会锁定并重新计算，预览不是绕过门禁的承诺。</p></section>}
+    {canReceive && draftReceipts.length > 0 && <section className="inventory-draft-receipts" aria-label="待确认收货单">
+      <header><strong>待确认收货</strong><small>刷新或退出页面后仍可在这里继续。确认实物前不会增加库存。</small></header>
+      {draftReceipts.map((receipt) => <article key={receipt.id}><div><strong>{formatReceiptReference(receipt.publicId)}</strong><small>{receipt.lineCount} 项 · {formatDateTime(receipt.createdAt)}</small>{canViewInventoryCost && receipt.invoiceTotalMinor !== undefined && <small>本单采购总额 ¥{formatInventoryMinorString(receipt.invoiceTotalMinor)}</small>}{!canViewInventoryCost && <small>收货金额已保存；当前账号没有“查看采购成本”权限，金额在此隐藏。</small>}{receipt.lines.map((line) => <span key={`${line.inventoryItemId}:${line.batchCode}`}>{receiptLineSummary(line, canViewInventoryCost)}</span>)}</div><div><button type="button" disabled={busy} onClick={() => void confirmReceipt(receipt)}>{busy ? '正在处理' : '仅确认入库'}</button>{canPublishBeverage && <><button type="button" disabled={busy || !publishProductId} onClick={() => void previewReceiptAndPublish(receipt)}>生成发布预览</button><button type="button" disabled={busy || publishPreview?.receiptId !== receipt.id || publishPreview.productId !== publishProductId} onClick={() => void confirmReceiptAndPublish(receipt)}>按预览确认发布</button></>}</div></article>)}
+    </section>}
+    {(lowStock.length > 0 || lowStockOnly) && <button type="button" className="inventory-low-stock-filter" aria-pressed={lowStockOnly} onClick={()=>{setLowStockOnly(!lowStockOnly);setCategoryFilter('all');setStockQuery('')}}>{lowStockOnly ? '返回全部库存' : `查看需补货（${lowStock.length}）`}</button>}
+    <label className="inventory-lookup"><Search size={17} aria-hidden="true" />
+      <input type="search" aria-label="查找库存物料" placeholder="输入物料名称或 SKU" value={stockQuery}
+        onChange={event => setStockQuery(event.target.value)} /></label>
+    <label className="inventory-category-filter">查看库存<select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="all">全部库存（{view.items.length}）</option>{[...new Set(view.items.map((item) => item.categoryCode))].sort().map((code) => <option value={code} key={code}>{inventoryCategoryLabel(code)}（{view.items.filter((item) => item.categoryCode === code).length}）</option>)}</select></label>
+    {(canCount || auth.permissions.includes('inventory.count.approve')) && <InventoryStockCountPanel key={`stock-count:${auth.employee.id}`} api={api} auth={auth} refreshToken={view} onChanged={onChanged}
+      onRecount={canCount ? (id) => {
+        const item = operationalItems.find(candidate => candidate.id === id)
+        if (item) startQuickCount(item)
+        else setNotice('该物料暂不在当前库存列表，请刷新库存后核对物料状态，再提交新盘点。')
+      } : undefined} />}
+    {stockResults}
+    {(canCount || canWaste) && <div className="staff-module-actions" aria-label="库存操作">
+      {canCount && <button type="button" className={mode === 'count' ? 'is-active' : ''} aria-pressed={mode === 'count'} onClick={() => chooseMode('count')}>单项盘点</button>}
+      {canWaste && <button type="button" className={mode === 'waste' ? 'is-active' : ''} aria-pressed={mode === 'waste'} onClick={() => chooseMode('waste')}>登记损耗</button>}
+    </div>}
+    {(canManage || canBindBarcode || canCorrectInventoryCost) && <details className="staff-control-notes inventory-maintenance" open={mode === 'create' || mode === 'edit' || mode === 'bind' || mode === 'cost-correct' || undefined}>
+      <summary>物料维护与成本</summary>
+      <div className="staff-module-actions">
+      {canBindBarcode && <button type="button" className={mode === 'bind' ? 'is-active' : ''} aria-pressed={mode === 'bind'} onClick={() => chooseMode('bind')}>首次绑定条码</button>}
+      {canCorrectInventoryCost && <button type="button" className={mode === 'cost-correct' ? 'is-active' : ''} aria-pressed={mode === 'cost-correct'} onClick={() => chooseMode('cost-correct')}>核对后更正成本</button>}
+      </div>
+    </details>}
+    {unboundItems.length > 0 && (canBindBarcode || canReceive) && <details className="inventory-draft-receipts">
+      <summary>待绑定包装码（{unboundItems.length}）</summary>
+      {unboundItems.map(item => <article key={item.id}><span>{item.name} · {item.sku}</span>
+        {canReceive && !pendingReceipt && !recoverableReceipt && <button type="button" disabled={busy} onClick={() => {
+          setMode('receive'); setReceiptInventoryItemId(item.id); setScanCode(''); setUnknownBarcode('')
+          setBindingForReceipt(false); setRecipeProductId(null); setPackages('')
+          setNotice(`已选择${item.name}，请核对数量和本批采购总额。`)
+          requestAnimationFrame(() => document.querySelector('.inventory-receipt-form')?.scrollIntoView({block:'center'}))
+        }}>手选收货</button>}
+        {canBindBarcode && <button type="button" disabled={busy} onClick={() => openBarcodeBinding(item, false)}>绑定实物包装码</button>}
+      </article>)}
+    </details>}
+
+    {receivedReceipts.length > 0 && <details className="inventory-draft-receipts" aria-label="最近已确认收货">
+      <summary>最近已确认收货（{receivedReceipts.length}）</summary>
+      {receivedReceipts.map((receipt) => <article key={receipt.id}><div><strong>{formatReceiptReference(receipt.publicId)}</strong><small>{receipt.lineCount} 项 · 已确认 {receipt.receivedAt === null ? formatDateTime(receipt.createdAt) : formatDateTime(receipt.receivedAt)}</small>{canViewInventoryCost && receipt.invoiceTotalMinor !== undefined && <small>本单采购总额 ¥{formatInventoryMinorString(receipt.invoiceTotalMinor)}</small>}{receipt.lines.map((line) => <span key={`${line.inventoryItemId}:${line.batchCode}`}>{receiptLineSummary(line, canViewInventoryCost)}</span>)}</div></article>)}
+    </details>}
+    {(canWaste||auth.permissions.includes('inventory.count.approve'))&&<Suspense fallback={<p role="status">正在读取损耗复核…</p>}><InventoryWasteReviewPanel key={`waste-review:${auth.employee.id}`} api={api} auth={auth} items={view.items} onChanged={onChanged}/></Suspense>}
+    <details className="inventory-selling-guide"><summary>首次进货与上架指引</summary><section className="inventory-selling-flow" aria-label="酒水从建档到小程序可售流程"><header><div><strong>酒水四步入库发布</strong><small>同一物料可被整瓶、单杯、Shot 和鸡尾酒共同引用；发布必须先展示本次收货形成的真实成本与可售结果。</small></div><em>4 步</em></header><ol><li><b>01</b><span><strong>扫码或建立物料</strong><small>登记净含量、瓶数、采购总额、批次和供应商。</small></span>{canReceive && <button type="button" onClick={() => chooseMode('receive')}>扫码入库</button>}</li><li><b>02</b><span><strong>选择销售规格</strong><small>整瓶、单杯、Shot、鸡尾酒或自定义，均引用正式配方。</small></span>{canManageCatalog && <button type="button" onClick={() => {window.location.hash='work=products';setCatalogOpenRequest((current) => current + 1)}}>配置</button>}</li><li><b>03</b><span><strong>生成完整预览</strong><small>核对容量、单位/单份成本、扣减、可售份数、毛利和渠道。</small></span>{draftReceipts.length > 0 && <em>待预览 {draftReceipts.length}</em>}</li><li><b>04</b><span><strong>确认入库并发布</strong><small>确认前再次核对成本和可售数量，核对未通过时保留原库存。</small></span>{canManageCatalog && <button type="button" onClick={() => {window.location.hash='work=products';setCatalogOpenRequest((current) => current + 1)}}>检查商品</button>}</li></ol></section></details>
+    {legacyLiquidItems.length > 0 && <p className="staff-module-footnote" role="status">有 {legacyLiquidItems.length} 项在用酒水仍保留历史“瓶”底账。员工在配方、盘点和损耗中统一填写毫升，系统按已登记的单瓶净含量兼容换算；收货包装数和单位成本仍按底账单位显示，避免改写历史流水。</p>}
     <p className="staff-module-footnote">酒水按配方扣减库存；小吃和水果标记为暂不管理库存时不拦截下单。盘点须复核后生效，扫码进货必须经过建立收货单和实物确认两步。</p>
 
     {scannerOpen && <InventoryBarcodeScanner onClose={() => setScannerOpen(false)} onDetected={acceptScan}
       onManualInput={()=>{setScannerOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.staff-module-body .inventory-code-field input')?.focus())}} />}
 </>},
-    {id:'products',label:'商品与上架',visible:canManageCatalog,content:<>    {canManageCatalog && <CatalogManagementPanel api={api} auth={auth} placement="inventory" openRequest={catalogOpenRequest} onOpenInventoryCost={canCorrectInventoryCost ? id=>{setItemId(id);setMode('cost-correct');setNotice('已定位所选物料；更正后可返回原商品核对成本。');openTaskSection('stock');window.setTimeout(()=>document.getElementById('inventory-cost-correction')?.scrollIntoView({behavior:'smooth',block:'center'}),0)} : undefined} />}</>},
+    {id:'products',label:'商品与上架',visible:canManageCatalog,content:<>    {canManageCatalog && <CatalogManagementPanel api={api} auth={auth} placement="inventory" openRequest={catalogOpenRequest} createdRecipeItem={createdRecipeItem} onCreateRecipeItem={canManage ? productId => {
+      setRecipeProductId(productId); setMode('create'); setNewItemSku(''); setNewItemName('')
+      setNewItemCategoryCode(''); setNewItemBaseUnit('g')
+      setNewItemPackageVolumeMl(''); setNewItemLowStockThreshold(''); setNotice('')
+      openTaskSection('stock')
+      requestAnimationFrame(() => document.querySelector('.inventory-create-form')?.scrollIntoView({block:'center'}))
+    } : undefined} onOpenInventoryCost={canCorrectInventoryCost ? id=>{setItemId(id);setMode('cost-correct');setNotice('已定位所选物料；更正后可返回原商品核对成本。');openTaskSection('stock');window.setTimeout(()=>document.getElementById('inventory-cost-correction')?.scrollIntoView({behavior:'smooth',block:'center'}),0)} : undefined} />}</>},
     {id:'custody',label:'会员存酒',visible:auth.permissions.includes('bottle.manage.all'),content:<BottleCustodyPanel key={auth.employee.id} api={api} auth={auth}/>},
   ]}/></div>
 }

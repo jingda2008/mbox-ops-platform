@@ -52,8 +52,7 @@ test('inventory keeps product navigation through a slow read and keeps a draft t
     await expect(page.getByRole('button',{name:'收货与库存',exact:true})).toBeVisible()
     await page.getByRole('button',{name:'收货与库存',exact:true}).click()
   } finally { respond() }
-  await page.getByText('物料维护与成本',{exact:true}).click()
-  await page.getByRole('button',{name:'新建库存物料',exact:true}).click()
+  await page.getByRole('button',{name:/新建原料/}).click()
   await page.getByLabel('物料编号',{exact:true}).fill('AUDIT-DRAFT-001')
   await page.route('**/api/inventory?view=overview', route => route.fulfill({status:503,json:{error:{message:'隔离库存失败'}}}), {times:1})
   await page.getByRole('button',{name:/刷新库存/}).first().click()

@@ -494,10 +494,11 @@ test('店长可在经营配置中修改商品推荐字段并从服务端读回',
   const product = manager.page.locator('.catalog-management-list article').filter({ hasText: data.orderableProductName }).first()
   await expect(product).toBeVisible()
   await product.getByRole('button', { name: '编辑' }).click()
+  await manager.page.getByText('推荐、搜索与出品设置',{exact:true}).click()
   await manager.page.getByLabel('推荐优先级').fill('123')
   await manager.page.getByLabel('搜索文本').fill(`${data.orderableProductName} 浏览器验收推荐词`)
-  await manager.page.getByRole('button', { name: /保存并读回验证/ }).click()
-  await expect(manager.page.locator('.normalized-staff-action-shell').getByRole('status')).toContainText(`${data.orderableProductName} 已保存并从服务端读回`)
+  await manager.page.getByRole('button', { name: /保存商品修改/ }).click()
+  await expect(manager.page.locator('.normalized-staff-action-shell').getByRole('status').filter({hasText:'已保存并从服务端读回'})).toContainText(`${data.orderableProductName} 已保存并从服务端读回`)
 
   await manager.page.getByLabel('搜索配置商品').fill(data.orderableProductName)
   await manager.page.locator('.catalog-management-list article').filter({ hasText: data.orderableProductName }).first()

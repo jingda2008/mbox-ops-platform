@@ -323,14 +323,14 @@ test('rejecting a cart clear preserves any original checkout recorded while the 
   } finally { h.dispose() }
 })
 
-test('a sole child filter disappears only when it shows every item under its parent',async()=>{
+test('a sole store child is visible without a redundant all button',async()=>{
   const h=createOrderPage({menuCount:2})
   try {
     const group={categoryParentCode:'soft',categoryParentName:'软饮',categoryCode:'soda',categoryName:'气泡水',categoryButtonLabels:{en:'Soda'},categoryParentButtonLabels:{en:'Soft drinks'}}
     for(const product of h.menu) Object.assign(product,group)
     await h.page.preparePage()
     h.page.selectCategory({currentTarget:{dataset:{code:'soft'}}})
-    assert.equal(h.page.data.subcategories.length,0)
+    assert.deepEqual(Array.from(h.page.data.subcategories, c => c.code), ['soda'])
     assert.equal(h.page.data.visibleProducts.length,2)
     assert.equal(h.page.data.categories.find(row=>row.code==='soft').buttonLabels.en,'Soft drinks')
     Object.assign(h.menu[1],{categoryParentCode:null,categoryParentName:null,categoryCode:'soft',categoryName:'软饮'})
@@ -341,6 +341,121 @@ test('a sole child filter disappears only when it shows every item under its par
     h.page.selectSubcategory({currentTarget:{dataset:{code:'soda'}}})
     assert.equal(h.page.data.visibleProducts.length,1)
   } finally {h.dispose()}
+})
+
+test('a configured bundle is reachable through its only child and the complete bundle catalogue', async () => {
+  const select = code => ({currentTarget:{dataset:{code}}})
+  for (const browseOnly of [true, false]) {
+    const h = createOrderPage({menuCount:3})
+    try {
+      Object.assign(h.menu[0], {
+        name:'下午茶套餐', productKind:'bundle', categoryCode:'tea', categoryName:'下午茶',
+        categoryParentCode:'benefits', categoryParentName:'会员福利',
+        categoryParentButtonLabels:{en:'Member Benefits'}, categoryButtonLabels:{en:'Afternoon Tea'},
+        available:false, availabilityStatus:'scheduled', availableFrom:'12:00', availableUntil:'18:00',
+      })
+      Object.assign(h.menu[1], {productKind:'bundle', categoryCode:'bundles', categoryName:'组合甄选'})
+      if (browseOnly) await h.page.loadBrowseData('')
+      else await h.page.preparePage()
+      const page = h.page
+      assert.equal(page.data.browseOnly, browseOnly)
+      const ids = () => Array.from(page.data.visibleProducts, product => product.productId)
+      assert.equal(ids().filter(id => id === 'p-0').length, 1)
+      const root = page.data.categories.find(category => category.code === 'benefits')
+      assert.equal(root.name, '会员福利')
+      assert.equal(root.buttonLabels.en, 'Member Benefits')
+      page.selectCategory(select(root.code))
+      const child = page.data.subcategories.find(category => category.code === 'tea')
+      assert.equal(child.name, '下午茶')
+      assert.equal(child.buttonLabels.en, 'Afternoon Tea')
+      page.selectSubcategory(select(child.code))
+      assert.deepEqual(ids(), ['p-0'])
+      assert.equal(page.data.visibleProducts[0].available, false)
+      page.selectCategory(select('bundles'))
+      assert.deepEqual(ids().sort(), ['p-0','p-1'])
+      page.selectCategory(select('all'))
+      assert.deepEqual(ids().sort(), ['p-0','p-1','p-2'])
+    } finally { h.dispose() }
+  }
+})
+
+test('store category codes and names remain separate from shortcuts and legacy fallback groups', async () => {
+  const rows = [
+    {categoryCode:'123', categoryName:'其他', categorySortOrder:200},
+    {categoryParentCode:'other', categoryParentName:'其他烈酒', categoryCode:'gin', categoryName:'金酒'},
+    {productKind:'bundle', categoryCode:'bundles', categoryName:'组合甄选', categorySortOrder:2},
+    {categoryCode:'all', categoryName:'精选', categorySortOrder:4},
+    {categoryParentCode:'recommendation', categoryParentName:'推荐酒单', categoryCode:'daily', categoryName:'当日精选'},
+    {categoryCode:'wmls', categoryName:'wmls', categorySortOrder:1},
+    {categoryCode:'constructor', categoryName:''},
+    {categoryCode:'cocktail', categoryName:'cocktail'},
+  ]
+  const select = code => ({currentTarget:{dataset:{code}}})
+  for (const browse of [true, false]) {
+    const h = createOrderPage({menuCount:rows.length})
+    try {
+      rows.forEach((row, i) => Object.assign(h.menu[i], row))
+      if (browse) await h.page.loadBrowseData()
+      else await h.page.preparePage()
+      const page = h.page
+      const roots = page.data.categories
+      assert.equal(new Set(Array.from(roots, row => row.code)).size, roots.length)
+      for (const [code, name, id] of [
+        ['123','其他','p-0'], ['other','其他烈酒','p-1'], ['bundles','组合甄选','p-2'],
+        ['@category:all','精选','p-3'], ['@category:recommendation','推荐酒单','p-4'],
+        ['wmls','wmls','p-5'], ['@uncategorized','未分类','p-6'], ['cocktails','鸡尾酒','p-7'],
+      ]) {
+        assert.equal(roots.find(row => row.code === code)?.name, name)
+        page.selectCategory(select(code))
+        assert.deepEqual(Array.from(page.data.visibleProducts, row => row.productId), [id])
+      }
+      page.selectCategory(select('all'))
+      assert.equal(page.data.visibleProducts.length, rows.length)
+    } finally { h.dispose() }
+  }
+})
+
+test('ticket category buttons, date filter and cross-category search use the store hierarchy and language', async () => {
+  const select = code => ({currentTarget:{dataset:{code}}})
+  const base = {id:'friday', name:'整桌座位', startsAt:'2026-12-11T12:00:00Z', endsAt:'2026-12-11T14:00:00Z',
+    priceMinor:8000, remaining:1, categoryCode:'all', categoryName:'周五现场', categoryButtonLabels:{en:'Friday Live'},
+    categoryParentCode:'show', categoryParentName:'门票', categoryParentButtonLabels:{en:'Tickets'}, topCategorySortOrder:4}
+  for (const browse of [false,true]) {
+    let offers = [base, {...base,id:'saturday',startsAt:'2026-12-12T12:00:00Z',endsAt:'2026-12-12T14:00:00Z',
+      categoryCode:null,categoryName:null,categoryButtonLabels:null,categoryParentCode:null,categoryParentName:null,categoryParentButtonLabels:null}]
+    const h = createOrderPage({menuCount:1,overrides:{getTableTicketOffers:async()=>offers}})
+    try {
+      Object.assign(h.menu[0],{categoryCode:'house',categoryName:'店内饮品',categoryButtonLabels:{en:'House Drinks'}})
+      if (browse) await h.page.loadBrowseData('')
+      else await h.page.preparePage()
+      const page = h.page
+      await page.loadTableTicketOffers()
+      assert.equal(page.data.categories.find(r => r.code === 'show').buttonLabels.en,'Tickets')
+      assert.equal(page.data.categories.find(r => r.code === 'show').sortOrder,4)
+      page.selectCategory(select('show'))
+      assert.deepEqual(Array.from(page.data.visibleTickets,r=>r.id), ['friday','saturday'])
+      assert.deepEqual(Array.from(page.data.subcategories,r=>r.code), ['all','@category:all'])
+      assert.equal(page.data.subcategories[1].buttonLabels.en,'Friday Live')
+      page.selectSubcategory(select('@category:all'))
+      assert.deepEqual(Array.from(page.data.visibleTickets,r=>r.id), ['friday'])
+      page.selectCategory(select('show'))
+      page.chooseTicketDay({currentTarget:{dataset:{day:'2026-12-12'}}})
+      assert.deepEqual(Array.from(page.data.visibleTickets,r=>r.id), ['saturday'])
+      page.setData({uiLanguage:'en',uiMenuDescriptions:{}})
+      page.selectCategory(select('house'))
+      page.onSearchInput({detail:{value:'Friday Live'}})
+      assert.deepEqual(Array.from(page.data.visibleTickets,r=>[r.id,r.searchCategory]), [['friday','Friday Live']])
+      page.clearMenuSearch()
+      page.selectCategory(select('show'))
+      page.onSearchInput({detail:{value:'House Drinks'}})
+      assert.deepEqual(Array.from(page.data.visibleProducts,r=>[r.productId,r.searchCategory]), [['p-0','House Drinks']])
+      page.clearMenuSearch()
+      offers = [{...base, categoryParentName:'演出活动'}]
+      await page.loadTableTicketOffers()
+      assert.equal(page.data.categories.find(r=>r.code==='show').name,'演出活动')
+      assert.notEqual(page.data.ticketCategoryCode,'show')
+    } finally { h.dispose() }
+  }
 })
 
 test('recovering network retries failed photos without disturbing the cart, filters or loaded images',async()=>{

@@ -357,8 +357,10 @@ function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
     if (firstPage && firstPage.has(item.productId)) return firstPage.get(item.productId)
     const availability = menuAvailability(item)
     const salesTime = salesTimeText(item)
+    const categoryName = customerCategoryName(item)
     return Object.assign({}, item, bundleValuePresentation(item), {
-      categoryName: customerCategoryName(item),
+      categoryName,
+      ...(categoryName !== item.categoryName ? { sourceCategoryName: item.categoryName || '' } : {}),
       tasteLabels: [...new Set((Array.isArray((item.recommendation || {}).tasteTags) ? item.recommendation.tasteTags : []).map(tag => ({ refreshing: '清爽', layered: '层次丰富', strong: '浓郁' })[tag]).filter(Boolean))].concat(
         ['acidity','sweetness'].filter(key => item.tasteProfile && Number.isInteger(item.tasteProfile[key]) && item.tasteProfile[key]>=0 && item.tasteProfile[key]<=5)
           .map(key => `${key==='acidity'?'酸度':'甜度'} ${item.tasteProfile[key]}/5`)),
@@ -460,34 +462,53 @@ function categoryText(value, fallback) {
   return text || fallback
 }
 
+// Store codes accept letters, digits, dots, dashes and underscores. Keep virtual
+// navigation keys separate from merchant-defined categories with the same name.
+function menuNavigationCode(code, name) {
+  if (code === 'all' || code === 'recommendation') return '@category:' + code
+  if (code === 'other' && name === '其他') return '@other'
+  return code
+}
+
+function hasCatalogCategory(item) {
+  return Boolean(item && (Number.isInteger(item.categorySortOrder) || item.categoryParentName))
+}
+
+function legacyMenuValue(entries, code) {
+  return Object.prototype.hasOwnProperty.call(entries, code) ? entries[code] : undefined
+}
+
 function customerCategoryName(item) {
   const categoryCode = categoryText(item && item.categoryCode, 'other').toLowerCase()
-  const categoryName = categoryText(item && item.categoryName, '')
-  const legacyCategory = LEGACY_MENU_CATEGORY_HIERARCHY[categoryCode]
+  const categoryName = categoryText(item && (item.sourceCategoryName ?? item.categoryName), '')
+  const legacyCategory = legacyMenuValue(LEGACY_MENU_CATEGORY_HIERARCHY, categoryCode)
   // Old servers may echo an operational category code as its display name.
   // Do not expose that code to customers while the server is being upgraded;
   // the category configuration becomes authoritative as soon as it is present.
+  if (categoryName && hasCatalogCategory(item)) return categoryName
   if (!categoryName || categoryName.toLowerCase() === categoryCode) return legacyCategory ? legacyCategory.name : '其他'
   return categoryName
 }
 
 function menuCategoryIdentity(item) {
-  // Bundle browsing is exhaustive and independent of personalized recommendations.
-  if (item && item.productKind === 'bundle') {
-    return { topCode: 'bundles', topName: '套餐组合', topSortOrder: -0.5,
-      childCode: '', childName: '', childSortOrder: 0 }
-  }
   const categoryCode = categoryText(item && item.categoryCode, 'other')
   const normalizedCategoryCode = categoryCode.toLowerCase()
-  const rawCategoryName = categoryText(item && item.categoryName, '')
+  const rawCategoryName = categoryText(item && (item.sourceCategoryName ?? item.categoryName), '')
   const categoryName = customerCategoryName(item)
   const parentCode = categoryText(item && item.categoryParentCode, '')
   const parentName = categoryText(item && item.categoryParentName, '')
+  const configured = rawCategoryName && hasCatalogCategory(item)
+  // Older catalogues may only supply an internal code for a bundle.
+  if (item && item.productKind === 'bundle' && !parentCode
+    && !configured && (!rawCategoryName || rawCategoryName.toLowerCase() === normalizedCategoryCode)) {
+    return { topCode: 'bundles', topName: '套餐组合', topSortOrder: -0.5,
+      childCode: '', childName: '', childSortOrder: 0 }
+  }
   const categorySortOrder = Number.isFinite(Number(item && item.categorySortOrder))
     ? Number(item.categorySortOrder) : 9000
   const topCategorySortOrder = Number.isFinite(Number(item && item.topCategorySortOrder))
     ? Number(item.topCategorySortOrder) : categorySortOrder
-  const legacyCategory = LEGACY_MENU_CATEGORY_HIERARCHY[normalizedCategoryCode]
+  const legacyCategory = legacyMenuValue(LEGACY_MENU_CATEGORY_HIERARCHY, normalizedCategoryCode)
   // Only synthesize customer groups for old responses without category configuration.
   // Explicit names and parent codes are authoritative, including the default food/drinks roots.
   const customerGroups = {
@@ -497,13 +518,13 @@ function menuCategoryIdentity(item) {
     fruit: ['food_menu', '小食与果盘', 50], cold_food: ['food_menu', '小食与果盘', 50],
     snack: ['food_menu', '小食与果盘', 50], non_alcoholic: ['soft_drinks', '无酒精饮品', 60],
   }
-  const customerGroup = customerGroups[normalizedCategoryCode]
-  if (customerGroup && parentCode === ''
+  const customerGroup = legacyMenuValue(customerGroups, normalizedCategoryCode)
+  if (!configured && customerGroup && parentCode === ''
     && (!rawCategoryName || rawCategoryName.toLowerCase() === normalizedCategoryCode)) {
     return { topCode: customerGroup[0], topName: customerGroup[1], topSortOrder: customerGroup[2],
       childCode: normalizedCategoryCode, childName: categoryName, childSortOrder: categorySortOrder }
   }
-  const legacyUnparentedCategory = parentCode === '' && legacyCategory
+  const legacyUnparentedCategory = !configured && parentCode === '' && legacyCategory
     && (!rawCategoryName || rawCategoryName.toLowerCase() === normalizedCategoryCode)
   if (legacyUnparentedCategory) {
     return {
@@ -516,11 +537,11 @@ function menuCategoryIdentity(item) {
         ? Number(item.categorySortOrder) : legacyCategory.sortOrder,
     }
   }
-  const legacyUnconfigured = parentCode === '' && categoryName === '其他'
+  const legacyUnconfigured = parentCode === '' && categoryName === '其他' && !configured
   if (legacyUnconfigured) {
     return {
-      topCode: 'other',
-      topName: '其他',
+      topCode: '@uncategorized',
+      topName: '未分类',
       topSortOrder: 9000,
       childCode: '',
       childName: '',
@@ -528,10 +549,10 @@ function menuCategoryIdentity(item) {
     }
   }
   return {
-    topCode: parentCode || categoryCode,
+    topCode: menuNavigationCode(parentCode || categoryCode, parentName || categoryName),
     topName: parentName || categoryName,
     topSortOrder: topCategorySortOrder,
-    childCode: parentCode ? categoryCode : '',
+    childCode: parentCode ? menuNavigationCode(categoryCode, categoryName) : '',
     childName: parentCode ? categoryName : '',
     childSortOrder: categorySortOrder,
   }
@@ -548,6 +569,10 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
     || left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'zh-CN')
   ;(products || []).concat(tickets.filter(ticket => ticket.categoryCode)).forEach((item) => {
     const category = menuCategoryIdentity(item)
+    if (item.productKind === 'bundle') {
+      if (category.topCode !== 'bundles') rootsWithDirectItems.add('bundles')
+      if (connected && item.saleRank === 0) timedRoots.add('bundles')
+    }
     if (!category.childCode) rootsWithDirectItems.add(category.topCode)
     if (connected && item.saleRank === 0) {
       timedRoots.add(category.topCode)
@@ -567,9 +592,18 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
       childrenByRoot.set(category.topCode, children)
     }
   })
+  // Keep the all-bundles shortcut even if every bundle belongs to a store category.
+  if (rootsWithDirectItems.has('bundles') && !roots.has('bundles')) {
+    roots.set('bundles', { code: 'bundles', name: '套餐组合', sortOrder: -0.5 })
+  }
   const configuredTickets = Array.from(roots.values()).find(category => category.name === '门票')
-  const ticketCategoryCode = configuredTickets ? configuredTickets.code : previousTicketCode || '@tickets'
-  if (tickets.length || previousTicketCode) roots.set(ticketCategoryCode, {code: ticketCategoryCode, name: '门票', sortOrder: -1})
+  // A renamed store category must not inherit the old ticket shortcut.
+  const fallbackTicketCode = previousTicketCode && !roots.has(previousTicketCode) ? previousTicketCode : '@tickets'
+  const ticketCategoryCode = configuredTickets ? configuredTickets.code : fallbackTicketCode
+  if (configuredTickets && tickets.some(ticket => !ticket.categoryCode || menuCategoryIdentity(ticket).topCode !== ticketCategoryCode)) {
+    rootsWithDirectItems.add(ticketCategoryCode)
+  }
+  if ((tickets.length || previousTicketCode) && !roots.has(ticketCategoryCode)) roots.set(ticketCategoryCode, {code: ticketCategoryCode, name: '门票', sortOrder: -1})
   // Keep the full catalogue independent from the connected-only recommendation tab.
   const leadingCategories = [{ code: 'all', name: '全部', sortOrder: -2 }]
   const categories = leadingCategories.concat(
@@ -583,9 +617,10 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
     ? []
     : Array.from((childrenByRoot.get(topCode) || new Map()).values())
       .sort((left, right) => categoryOrder(left, right, timedChildren))
-  const subcategories = children.length === 0 || (children.length === 1 && !rootsWithDirectItems.has(topCode))
-    ? []
-    : [{ code: 'all', name: '全部', sortOrder: -1 }].concat(children)
+  // A sole child is still a named store destination. Add “全部” only if it
+  // offers a different view (siblings, or items assigned directly to the root).
+  const showAllChildren = children.length > 1 || (children.length === 1 && rootsWithDirectItems.has(topCode))
+  const subcategories = showAllChildren ? [{ code: 'all', name: '全部', sortOrder: -1 }, ...children] : children
   const subcategoryCode = subcategories.some((item) => item.code === selectedSubcategory)
     ? selectedSubcategory : 'all'
   return {
@@ -596,6 +631,11 @@ function menuCategoryState(products, selectedTopCategory, selectedSubcategory, c
     subcategories,
     selectedSubcategory: subcategoryCode,
   }
+}
+
+function menuCategoryDisplayName(name, labels, view) {
+  const label = labels?.[view.uiLanguage || 'zh'] || view.uiNames?.[name] || view.uiLabels?.[name]
+  return typeof label === 'string' ? label : name
 }
 
 function publicServiceName(value) {
@@ -900,6 +940,7 @@ Page({
         showArea: Boolean(offer.areaName && !(offer.name || '').includes(offer.areaName)),
         categoryCode: offer.categoryCode, categoryName: offer.categoryName, categorySortOrder: offer.categorySortOrder,
         categoryParentCode: offer.categoryParentCode, categoryParentName: offer.categoryParentName, topCategorySortOrder: offer.topCategorySortOrder,
+        categoryButtonLabels: offer.categoryButtonLabels, categoryParentButtonLabels: offer.categoryParentButtonLabels,
         cover: offer.coverUrl ? publicImageUrl(offer.coverUrl, 'menu') : '',
         price: money(offer.priceMinor), giftPoints: offer.giftPoints, day: beijingDate(offer.startsAt),
         time: dateTime(offer.startsAt), endTime: dateTime(offer.endsAt),
@@ -1882,14 +1923,18 @@ Page({
       const category = menuCategoryIdentity(item)
       const topCategoryMatches = this.data.selectedCategory === 'all'
         || category.topCode === this.data.selectedCategory
+        || (this.data.selectedCategory === 'bundles' && item.productKind === 'bundle')
       const subcategoryMatches = this.data.selectedSubcategory === 'all'
         || category.childCode === this.data.selectedSubcategory
       const inCategory = topCategoryMatches && subcategoryMatches
       if (!search) return inCategory
       const entry = this.data.uiProducts && this.data.uiProducts[item.productId]
       const translatedName = entry && entry[0] === item.name ? entry[1] : ''
-      const matches = [item.name, translatedName, item.description, menuDescriptions[item.productId], item.includedText].concat(item.aliases || [], item.tasteLabels || []).join(' ').toLowerCase().includes(search)
-      if (matches && !inCategory) elsewhere.push({...item, searchCategory:category.childName || category.topName})
+      const localChild = menuCategoryDisplayName(category.childName, item.categoryButtonLabels, this.data)
+      const localRoot = menuCategoryDisplayName(category.topName, category.childCode ? item.categoryParentButtonLabels : item.categoryButtonLabels, this.data)
+      const matches = [item.name, translatedName, item.description, menuDescriptions[item.productId], item.includedText,
+        category.childName, category.topName, localChild, localRoot].concat(item.aliases || [], item.tasteLabels || []).join(' ').toLowerCase().includes(search)
+      if (matches && !inCategory) elsewhere.push({...item, searchCategory:category.childCode ? localChild : localRoot})
       return matches && inCategory
     }).concat(elsewhere)
     const elsewhereTickets = []
@@ -1900,8 +1945,11 @@ Page({
         && (this.data.selectedSubcategory === 'all' || this.data.selectedSubcategory === category?.childCode)
         && (!inTicketCategory || !this.data.ticketDay || ticket.day === this.data.ticketDay)
       if (!search) return inCategory
-      const matches = ['门票', ticket.name, ticket.title, ticket.areaName, ticket.day, ticket.time, ticket.endTime].join(' ').toLowerCase().includes(search)
-      if (matches && !inCategory) elsewhereTickets.push({...ticket,searchCategory:category?.childName || category?.topName || '演出门票'})
+      const localChild = menuCategoryDisplayName(category?.childName, ticket.categoryButtonLabels, this.data)
+      const localRoot = menuCategoryDisplayName(category?.topName || '门票', category?.childCode ? ticket.categoryParentButtonLabels : ticket.categoryButtonLabels, this.data)
+      const matches = ['门票', ticket.name, ticket.title, ticket.areaName, ticket.day, ticket.time, ticket.endTime,
+        category?.childName, category?.topName, localChild, localRoot].join(' ').toLowerCase().includes(search)
+      if (matches && !inCategory) elsewhereTickets.push({...ticket,searchCategory:category?.childCode ? localChild : localRoot})
       return matches && inCategory
     }).concat(elsewhereTickets)
     // The catalogue comes in show-time, then price order from the ticket API.

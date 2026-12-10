@@ -345,7 +345,7 @@ export class InventoryConflictError extends Error {
 }
 
 export class InventoryNotFoundError extends Error {
-  constructor(resource: string, id: string) {
+  constructor(readonly resource: string, id: string) {
     super(`${resource} was not found: ${id}`);
     this.name = "InventoryNotFoundError";
   }
@@ -513,9 +513,10 @@ export class InventoryRepository {
         inventory_item_id: string;
         code_type: string;
         package_quantity: string;
+        status: string;
       }>(
         `
-      SELECT id, inventory_item_id, code_type, package_quantity::text
+      SELECT id, inventory_item_id, code_type, package_quantity::text, status
       FROM mbox.inventory_barcodes
       WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND code = $3
       FOR UPDATE
@@ -528,6 +529,7 @@ export class InventoryRepository {
       ),
       "barcode lookup",
     );
+    if (existing.status !== "active") throw new InventoryConflictError("此包装码曾停用，请核对原绑定记录");
     if (
       existing.inventory_item_id !== input.inventoryItemId ||
       existing.code_type !== (input.codeType ?? "barcode") ||
@@ -535,7 +537,7 @@ export class InventoryRepository {
         packageQuantity
     ) {
       throw new InventoryConflictError(
-        "Barcode is already bound to a different inventory package",
+        "此包装码已绑定其他物料或包装规格，请核对实物和原绑定记录",
       );
     }
     return { id: existing.id, replayed: true };

@@ -21,7 +21,7 @@ export function liveMiniHarness(platform, respond, options = {}) {
       if (result?.networkError) { input.fail({ errMsg: 'request:fail timeout', error: 12, errorMessage: 'network unavailable' }); return }
       const status = result?.status || 200, data = result?.data || {}
       if (platform === 'alipay-miniprogram' && status !== 200) input.fail({ error: 19, errorMessage: 'http status error', status, data: JSON.stringify(data) })
-      else input.success({ status, statusCode: status, data, header: {} })
+      else input.success({ status, statusCode: status, data, header: result?.headers || {} })
     }, error => { input.fail({ errMsg: error.message || 'request:fail', error: 12 }) })
   }
   const runtime = {

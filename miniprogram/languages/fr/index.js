@@ -453,6 +453,7 @@ module.exports = {
     "关闭登录": "Fermer l’enregistrement",
     "关闭订单明细": "Fermer les commandes en détail",
     "其中已过期": "dont il est passé.",
+    "未分类": "Sans catégorie",
     "其他": "Les autres",
     "其他烈酒": "Autres spiritueux",
     "其他问题": "Autres problèmes",

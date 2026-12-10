@@ -1,7 +1,7 @@
 const { parseInstant } = require('./format')
 const { getRuntimeConfig } = require('../config/index')
 const {
-  request, deviceKey, storeWechatIdentityToken, clearWechatIdentityToken, clearReservationCookie,
+  request, deviceKey, storeWechatIdentityToken, clearWechatIdentityToken, clearReservationCookie, reservationCookie,
 } = require('./request')
 const { randomId } = require('./id')
 
@@ -13,6 +13,7 @@ const MEMBER_LOGGED_OUT_KEY = 'mbox.membership.loggedOut.v1'
 let inFlightSession = null
 let inFlightIdentity = null
 let identityGeneration = 0
+let sessionRevision = 0
 function assertIdentityGeneration(generation) {
   if (identityGeneration !== generation) throw Object.assign(new Error('登录身份已变化，请重新确认本人身份。'), { code: 'COMMAND_RECOVERY_SCOPE_CHANGED' })
 }
@@ -118,6 +119,10 @@ async function authenticateWechat(config, checkoutOnly = false) {
       }
       return authenticated.accessToken
     }
+    const prior = wx.getStorageSync(WECHAT_PRINCIPAL_KEY)
+    if (!isMembershipLoggedOut() && prior && prior.principalId && prior.principalId !== authenticated.principal?.principalId) {
+      throw Object.assign(new Error('微信身份已变化，请重新确认本人身份。'), { code: 'COMMAND_RECOVERY_SCOPE_CHANGED' })
+    }
     storeWechatIdentityToken(authenticated.accessToken)
     wx.setStorageSync(WECHAT_EXPIRY_KEY, authenticated.expiresAt || '')
     wx.setStorageSync(WECHAT_PRINCIPAL_KEY, authenticated.principal || null)
@@ -137,7 +142,7 @@ async function authenticateWechat(config, checkoutOnly = false) {
 function ensureWechatIdentity(force) {
   const config = getRuntimeConfig()
   if (!config.wechatIdentityEnabled || isMembershipLoggedOut()) return Promise.resolve(null)
-  if (inFlightIdentity && !force) return inFlightIdentity
+  if (inFlightIdentity) return inFlightIdentity
   const expiry = parseInstant(wx.getStorageSync(WECHAT_EXPIRY_KEY) || '')
   const token = wx.getStorageSync('mbox.wechat.identity.accessToken.v1')
   if (!force && expiry > Date.now() + 60_000 && typeof token === 'string' && token.length >= 32) return Promise.resolve(token)
@@ -182,14 +187,13 @@ async function issueReservationSession(provider, providerAssertion) {
   assertIdentityGeneration(generation)
   const data = response.data || response
   wx.setStorageSync(EXPIRY_KEY, data.expiresAt || '')
-  return true
+  sessionRevision += 1
+  return { generation, revision: sessionRevision }
 }
 
 async function openReservationSession(force) {
   const generation = identityGeneration
   const config = getRuntimeConfig()
-  const expiry = parseInstant(wx.getStorageSync(EXPIRY_KEY) || '')
-  if (!force && expiry > Date.now() + 60_000) return true
 
   let provider = 'anonymous'
   let providerAssertion = anonymousAssertion()
@@ -206,8 +210,15 @@ async function openReservationSession(force) {
   return issueReservationSession(provider, providerAssertion)
 }
 
-function ensureCustomerSession(force) {
-  if (inFlightSession && !force) return inFlightSession
+function ensureCustomerSession(force, rejectedSession) {
+  if (rejectedSession) assertIdentityGeneration(rejectedSession.generation)
+  if (inFlightSession) return inFlightSession
+  if (rejectedSession && rejectedSession.revision !== sessionRevision) force = false
+  const expiry = parseInstant(wx.getStorageSync(EXPIRY_KEY) || '')
+  if (!force && expiry > Date.now() + 60_000 && reservationCookie()) {
+    return Promise.resolve({ generation: identityGeneration, revision: sessionRevision })
+  }
+  wx.removeStorageSync(EXPIRY_KEY)
   const pending = openReservationSession(Boolean(force))
   inFlightSession = pending
   pending.finally(() => {
@@ -236,12 +247,7 @@ async function restartAnonymousCustomerSession() {
   clearCustomerSession()
   rotateAnonymousAssertion()
   markMembershipLoggedOut()
-  await issueReservationSession('anonymous', anonymousAssertion())
-}
-
-function renewReservationSessionOnly() {
-  wx.removeStorageSync(EXPIRY_KEY)
-  clearReservationCookie()
+  await ensureCustomerSession(true)
 }
 
 module.exports = {
@@ -251,7 +257,6 @@ module.exports = {
   obtainWechatCheckoutToken: () => authenticateWechat(getRuntimeConfig(), true),
   clearCustomerSession,
   restartAnonymousCustomerSession,
-  renewReservationSessionOnly,
   isCustomerSessionInvalid,
   isWechatIdentityUnavailable,
   isMembershipLoggedOut,

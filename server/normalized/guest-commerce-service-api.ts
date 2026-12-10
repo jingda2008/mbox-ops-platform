@@ -1335,8 +1335,8 @@ export async function searchGuestCatalog(
   query: Readonly<{ search: string; categoryCode: string | null; limit: number; offset: number; productIds?: readonly string[]; includeSoldOut?: boolean; tableMenuOrder?: boolean }>,
   customerId: string | null = null,
 ): Promise<CatalogMenuRow[]> {
-  // Clients without the table-menu capability keep the original page order and bounds.
-  const ranked = query.tableMenuOrder === true && tableSessionId !== null
+  // Staff preview requests the same table-menu order without binding a guest or occupying a table.
+  const ranked = query.tableMenuOrder === true
   const pageOrder = `recommendation_rank, product.recommendation_priority DESC, guest_menu_position,
     bundle_rank, margin_rank DESC, product.category_code, product.name, product.id`
   const searchPattern = `%${escapeLike(query.search)}%`

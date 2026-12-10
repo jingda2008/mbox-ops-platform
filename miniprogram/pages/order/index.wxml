@@ -90,7 +90,7 @@
       </view>
     </view>
     <view wx:if="{{subcategories.length}}" class="category-options" aria-label="细分类">
-      <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedSubcategory === item.code}}" hover-class="subcategory-option--pressed" bindtap="selectSubcategory">
+      <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{(selectedSubcategory === item.code || (subcategories.length === 1 && selectedSubcategory === 'all')) ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{(selectedSubcategory === item.code || (subcategories.length === 1 && selectedSubcategory === 'all'))}}" hover-class="subcategory-option--pressed" bindtap="selectSubcategory">
         <text class="subcategory-option__label"><block wx:if="{{item.buttonLabels && item.buttonLabels[uiLanguage || 'zh']}}">{{item.buttonLabels[uiLanguage || 'zh']}}</block><block wx:else>{{item.name}}</block></text>
       </button>
     </view>
@@ -182,7 +182,7 @@
       </view>
     </view>
     <view wx:if="{{subcategories.length}}" class="category-options" aria-label="细分类">
-      <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{selectedSubcategory === item.code ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{selectedSubcategory === item.code}}" hover-class="subcategory-option--pressed" bindtap="selectSubcategory">
+      <button wx:for="{{subcategories}}" wx:key="code" class="subcategory-option {{(selectedSubcategory === item.code || (subcategories.length === 1 && selectedSubcategory === 'all')) ? 'is-active' : ''}}" data-code="{{item.code}}" aria-pressed="{{(selectedSubcategory === item.code || (subcategories.length === 1 && selectedSubcategory === 'all'))}}" hover-class="subcategory-option--pressed" bindtap="selectSubcategory">
         <text class="subcategory-option__label"><block wx:if="{{item.buttonLabels && item.buttonLabels[uiLanguage || 'zh']}}">{{item.buttonLabels[uiLanguage || 'zh']}}</block><block wx:else>{{item.name}}</block></text>
       </button>
     </view>

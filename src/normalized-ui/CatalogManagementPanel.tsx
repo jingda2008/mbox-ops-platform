@@ -1,12 +1,13 @@
+import {ScanMenuOrderEditor, type ScanOrderItem} from './ScanMenuOrderEditor'
 import {menuDescriptionTranslations,menuLanguages} from '../shared/menu-description-translations'
 import { MenuImageAudit, checkMenuImage, catalogImageSource } from './MenuImageAudit'
 import {ActivityOperationsPanel} from './ActivityOperationsPanel'
 import { ProductSaleQuantityEditor } from './ProductSaleQuantityEditor'
 import { useStaffViewState } from './staff-view-state'
 import { ServiceWindowFields } from './ServiceWindowFields'
-import { serviceWindowState, parseProductServiceWindow, type ProductServiceWindow } from '../shared/product-service-window'
+import { DEFAULT_PRODUCT_SERVICE_WINDOW, serviceWindowState, parseProductServiceWindow, type ProductServiceWindow } from '../shared/product-service-window'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, CirclePlus, LoaderCircle, PackageOpen, Pencil } from 'lucide-react'
+import { Check, ChevronDown, CirclePlus, LoaderCircle, PackageOpen, Pencil, RefreshCw } from 'lucide-react'
 import { NormalizedApiClient, type StaffAuthView } from '../normalized-api'
 import {
   inventoryEmployeeUnit,
@@ -22,6 +23,9 @@ import { NumberInputWithUnit } from './NumberInputWithUnit'
 import { sanitizeProductDisplaySnapshot } from '../shared/product-display-snapshot'
 import { publicProductTasteProfile } from '../shared/product-taste-profile'
 import { calculateBundleCostRange } from '../shared/bundle-cost-range'
+
+const editorSections = [['basic','商品资料'],['stock','配方与库存'],['sale','上架设置']] as const
+type EditorSection = typeof editorSections[number][0]
 
 type ProductStatus = 'active' | 'sold_out' | 'inactive'
 type ProductKind = 'single' | 'bundle'
@@ -45,6 +49,17 @@ const salesSpecificationOptions: ReadonlyArray<{ code: SalesSpecificationType; l
   { code: 'cocktail', label: '鸡尾酒' },
   { code: 'custom', label: '自定义' },
 ]
+
+interface ScanMenuItem {
+  availabilityStatus?: string
+  tier: number
+  id: string
+  position: number
+  available: boolean
+  categoryName: string
+  imageUrl: string | null
+  description: string | null
+}
 
 interface CatalogProduct {
   availabilityReasons?:string[]
@@ -203,13 +218,25 @@ export function CatalogManagementPanel({
   placement = 'settings',
   openRequest = 0,
   onOpenInventoryCost,
+  onCreateRecipeItem,
+  createdRecipeItem,
 }: {
   api: NormalizedApiClient
   auth: StaffAuthView
   placement?: 'inventory' | 'settings'
   openRequest?: number
   onOpenInventoryCost?(inventoryItemId:string):void
+  onCreateRecipeItem?(productId: string): void
+  createdRecipeItem?: { productId: string; item: InventoryItemOption } | null
 }) {
+  const [saleFilter, setSaleFilter] = useState<ProductStatus | ''>('')
+  const [menuFilter, setMenuFilter] = useState<'' | 'visible' | 'hidden'>('visible')
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [scanMenu, setScanMenu] = useState<Map<string, ScanMenuItem>>(new Map())
+  const [menuRevision, setMenuRevision] = useState('')
+  const [orderDraft, setOrderDraft] = useState<{revision:string; items:ScanOrderItem[]} | null>(null)
+  const orderAttempt = useRef<{signature:string; key:string} | null>(null)
+  const [returnId, setReturnId] = useState<string | null>(null)
   const [previewAt,setPreviewAt]=useState('')
   const [ticketsOpen,setTicketsOpen]=useState(false)
   const canEditTickets=auth.permissions.some(p=>p==='community.activity.manage'||p==='community.activity.publish')
@@ -228,6 +255,9 @@ export function CatalogManagementPanel({
   const [choiceProductStatus,setChoiceProductStatus]=useState<'all'|'active'|'ready'>('all')
   const [draft, setDraft] = useState<ProductDraft | null>(null)
   const [categoryDraft, setCategoryDraft] = useState<MenuCategoryDraft | null>(null)
+  const [editorSection, setEditorSection] = useState<EditorSection>('basic')
+  const [recipeDirty, setRecipeDirty] = useState(false)
+  const recipeRead = useRef(0)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [busy, setBusy] = useState(false)
   const [categoryBusy, setCategoryBusy] = useState(false)
@@ -242,6 +272,7 @@ export function CatalogManagementPanel({
   const [recipeYield, setRecipeYield] = useState('1')
   const [recipeComponents, setRecipeComponents] = useState<Record<string, RecipeComponentDraft>>({})
   const [recipeInstructionsSnapshot, setRecipeInstructionsSnapshot] = useState<Record<string, unknown>>({})
+  const [recipeSearch, setRecipeSearch] = useState('')
   const [recipeCategoryFilter, setRecipeCategoryFilter] = useState('')
   const [recipeBusy, setRecipeBusy] = useState(false)
   const [recipeCost, setRecipeCost] = useState<RecipeCostPreview | null>(null)
@@ -251,16 +282,36 @@ export function CatalogManagementPanel({
   const performancePhaseRequest = useRef(0)
   const consumedOpenRequest = useRef(0)
 
+  const consumedItem = useRef<string | null>(null)
+  useEffect(() => {
+    if (!createdRecipeItem || consumedItem.current === createdRecipeItem.item.id) return
+    consumedItem.current = createdRecipeItem.item.id
+    if (draft?.id !== createdRecipeItem.productId) return
+    const { item } = createdRecipeItem
+    setInventoryItems(items => [...items.filter(existing => existing.id !== item.id), item])
+    setEditorSection('stock')
+    setRecipeDirty(true)
+    setRecipeSearch('')
+    setRecipeCategoryFilter(item.categoryCode)
+    setRecipeComponents(components => ({ ...components, [item.id]: { quantity: '', expectedWasteQuantity: '0' } }))
+    setNotice({kind:'success', text:`${item.name} 已加入当前配方草稿，请填写每份用量后保存配方。`})
+  }, [createdRecipeItem, draft?.id])
+
   const load = useCallback(async () => {
     setPhase('loading')
     try {
-      const [loadedProducts, categoryResponse] = await Promise.all([
+      const [loadedProducts, categoryResponse, scanResponse] = await Promise.all([
         loadAllProducts(api),
         api.getEndpoint<{ data: unknown }>('/api/catalog/menu-categories'),
+        api.getEndpoint<{ data: ScanMenuItem[]; revision:string }>('/api/catalog/scan-menu-preview'),
       ])
       setProducts(loadedProducts)
       setMenuCategories(readMenuCategories(categoryResponse.data))
+      const snapshot = new Map(scanResponse.data.map(item => [item.id, item]))
+      setScanMenu(snapshot)
+      setMenuRevision(scanResponse.revision)
       setPhase('ready')
+      return snapshot
     } catch (error) {
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : '商品或菜单分类读取失败' })
       setPhase('error')
@@ -286,10 +337,53 @@ export function CatalogManagementPanel({
 
   const visibleProducts = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase('zh-CN')
-    if (normalized === '') return products
-    return products.filter((product) => [product.code, product.name, product.categoryCode]
-      .some((value) => value.toLocaleLowerCase('zh-CN').includes(normalized)))
-  }, [products, query])
+    return products.filter(product => {
+      if (saleFilter && product.status !== saleFilter) return false
+      if (categoryFilter && categoryFilter !== product.categoryCode) return false
+      if (menuFilter && (menuFilter === 'visible') !== scanMenu.has(product.id)) return false
+      const category = menuCategories.find(item => item.code === product.categoryCode)
+      return [product.code, product.name, product.categoryCode, category?.displayName ?? '']
+        .some(value => value.toLocaleLowerCase('zh-CN').includes(normalized))
+    }).sort((a, b) => (scanMenu.get(a.id)?.position ?? Infinity) - (scanMenu.get(b.id)?.position ?? Infinity)
+      || a.menuSortOrder - b.menuSortOrder || a.name.localeCompare(b.name, 'zh-CN'))
+  }, [products, query, menuCategories, saleFilter, menuFilter, categoryFilter, scanMenu])
+
+  useEffect(() => {
+    if (draft || phase !== 'ready' || !returnId) return
+    const card = document.getElementById('catalog-product-' + returnId)
+    card?.scrollIntoView({block:'center'})
+    card?.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true})
+  }, [returnId, draft, phase])
+
+  function startOrderEdit() {
+    const items = visibleProducts.flatMap(product => {
+      const item = scanMenu.get(product.id)
+      return item ? [{id:item.id, name:product.name, position:item.position, tier:item.tier}] : []
+    })
+    orderAttempt.current = null
+    setNotice(null)
+    setOrderDraft({items,revision:menuRevision})
+    requestAnimationFrame(() => document.querySelector('.scan-order-editor')?.scrollIntoView({block:'start'}))
+  }
+
+  async function saveOrder(ids:string[], movedId:string) {
+    if (!orderDraft) return
+    const payload = {revision:orderDraft.revision, orderedIds:ids}
+    const signature = JSON.stringify(payload)
+    if (orderAttempt.current?.signature !== signature) {
+      orderAttempt.current = {signature, key:operationKey('scan-menu-order')}
+    }
+    await api.postEndpoint('/api/catalog/scan-menu-order', payload, {idempotencyKey:orderAttempt.current.key})
+    setOrderDraft(null)
+    const snapshot = await load()
+    if (!snapshot) {
+      setNotice({kind:'error',text:'顺序已保存，读取菜单失败，请重新读取商品。'})
+      return
+    }
+    setReturnId(movedId)
+    const position = snapshot.get(movedId)?.position
+    setNotice({kind:'success',text:position ? `顺序已保存，${products.find(p=>p.id===movedId)?.name} 现在排第 ${position} 位` : '顺序已保存，当前商品暂未在扫码菜单展示'})
+  }
 
   const menuCategoryOptions = useMemo(() => categorySelectOptions(menuCategories), [menuCategories])
 
@@ -306,16 +400,28 @@ export function CatalogManagementPanel({
   }
   const recipeCategories = useMemo(() => [...new Set(inventoryItems.map((item) => item.categoryCode))]
     .sort((left, right) => inventoryCategoryLabel(left).localeCompare(inventoryCategoryLabel(right), 'zh-CN')), [inventoryItems])
-  const visibleRecipeItems = recipeCategoryFilter === ''
-    ? inventoryItems
-    : inventoryItems.filter((item) => item.categoryCode === recipeCategoryFilter)
+  const recipeKeyword = recipeSearch.trim().toLowerCase()
+  const visibleRecipeItems = inventoryItems.filter(item => (!recipeCategoryFilter || item.categoryCode === recipeCategoryFilter)
+    && (!recipeKeyword || [item.name,item.sku].some(value=>value.toLowerCase().includes(recipeKeyword))))
   const performancePhaseDirty = performancePhaseState === 'ready'
     && !samePerformancePhases(performancePhaseCodes, savedPerformancePhaseCodes)
   const isInventoryFlow = placement === 'inventory'
   const currentProduct = draft?.id === null || draft === null
     ? null
     : products.find((product) => product.id === draft.id) ?? null
-  const currentSaleBlockers = currentProduct === null ? [] : sellingBlockers(currentProduct)
+  const currentSaleBlockers = currentProduct === null ? [] : scanMenu.get(currentProduct.id)?.available ? []
+    : [...new Set([...(scanMenu.has(currentProduct.id) ? [] : [hiddenMenuReason(currentProduct, menuCategories)]), ...sellingBlockers(currentProduct)])]
+  if (currentProduct && !scanMenu.get(currentProduct.id)?.available && !currentSaleBlockers.length) {
+    currentSaleBlockers.push('扫码菜单当前暂不可点')
+  }
+  const trackedSingle = draft?.productKind === 'single' && draft.inventoryControlMode === 'tracked'
+  const continueToRecipe = draft?.id === null && trackedSingle && canManageInventory
+  const needsRecipe = trackedSingle && (draft?.id === null || (recipeState === 'ready' ? recipeVersion === null : !currentProduct?.inventoryConfigurationComplete))
+  const publicIntent = draft?.status === 'active' && draft.guestVisible && draft.allowedChannels.includes('guest_qr')
+  const saveLabel = continueToRecipe ? '建档并继续配方' : draft?.id === null && draft.status === 'inactive' ? '先保存为停用'
+    : publicIntent && (!currentProduct || currentProduct.status !== 'active' || !currentProduct.guestVisible || !currentProduct.allowedChannels.includes('guest_qr')) ? '保存上架设置'
+    : '保存商品修改'
+  const listingHint = draft && listingDraftHint(draft, menuCategories, needsRecipe, canManageInventory, canViewInventoryCost)
   const draftBundleEconomics = useMemo(() => {
     if (!canViewInventoryCost || draft === null || draft.productKind !== 'bundle') return null
     const bundleComponents = Object.entries(draft.componentQuantities).map(([productId, quantity]) => ({
@@ -352,6 +458,8 @@ export function CatalogManagementPanel({
   }
 
   const resetRecipeEditor = () => {
+    recipeRead.current++
+    setRecipeDirty(false)
     setRecipeState('idle')
     setInventoryItems([])
     setRecipeVersion(null)
@@ -359,18 +467,21 @@ export function CatalogManagementPanel({
     setRecipeComponents({})
     setRecipeInstructionsSnapshot({})
     setRecipeCategoryFilter('')
+    setRecipeSearch('')
     setRecipeBusy(false)
     setRecipeCost(null)
   }
 
   const loadRecipeEditor = async (productId: string) => {
     if (!canManageInventory) return
+    const read = ++recipeRead.current
     setRecipeState('loading')
     try {
       const [dashboardResponse, recipeResponse] = await Promise.all([
         api.getEndpoint<{ data: unknown }>('/api/inventory?view=recipe-items'),
         api.getEndpoint<{ data: unknown }>(`/api/inventory/products/${productId}/recipe`),
       ])
+      if (read !== recipeRead.current) return
       const items = readInventoryItems(dashboardResponse.data)
       const recipe = readActiveRecipe(recipeResponse.data)
       const itemById = new Map(items.map((item) => [item.id, item]))
@@ -394,10 +505,13 @@ export function CatalogManagementPanel({
       })))
       if (recipe !== null && canViewInventoryCost) {
         const costResponse = await api.getEndpoint<{ data: unknown }>(`/api/inventory/products/${productId}/recipe-cost`)
+        if (read !== recipeRead.current) return
         setRecipeCost(readRecipeCostPreview(costResponse.data, productId))
       } else setRecipeCost(null)
+      setRecipeDirty(false)
       setRecipeState('ready')
     } catch (error) {
+      if (read !== recipeRead.current) return
       setRecipeState('error')
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : '商品库存配方读取失败' })
     }
@@ -429,7 +543,9 @@ export function CatalogManagementPanel({
   const startCreate = () => {
     resetPerformancePhaseEditor()
     resetRecipeEditor()
-    setDraft(emptyDraft(menuCategories))
+    setEditorSection('basic')
+    setDraft({...emptyDraft(menuCategories),code:'MENU-'+crypto.randomUUID().slice(0,13).toUpperCase(), categoryCode:categoryFilter})
+    requestAnimationFrame(() => document.querySelector('.catalog-management-form')?.scrollIntoView({block:'start'}))
     setShowAdvanced(false)
     setNotice(null)
   }
@@ -490,7 +606,10 @@ export function CatalogManagementPanel({
     }
   }
 
-  const startEdit = (product: CatalogProduct) => {
+  const startEdit = (product: CatalogProduct, section:EditorSection = 'basic') => {
+    setEditorSection(section)
+    setReturnId(product.id)
+    requestAnimationFrame(() => document.querySelector('.catalog-management-form')?.scrollIntoView({block:'start'}))
     resetPerformancePhaseEditor()
     resetRecipeEditor()
     setDraft({
@@ -544,7 +663,7 @@ export function CatalogManagementPanel({
     setShowAdvanced(false)
     setNotice(null)
     if (canConfigurePerformancePhase) void loadProductPerformancePhases(product.id)
-    if (canManageInventory && product.productKind === 'single' && product.inventoryControlMode === 'tracked') {
+    if (section === 'stock' && canManageInventory && product.productKind === 'single' && product.inventoryControlMode === 'tracked') {
       void loadRecipeEditor(product.id)
     }
   }
@@ -567,15 +686,47 @@ export function CatalogManagementPanel({
       costChangeReason: '',
       componentQuantities: {},choiceGroups:[],
     })
+    setEditorSection('basic')
     resetPerformancePhaseEditor()
     resetRecipeEditor()
     setNotice({ kind: 'success', text: `已预填${label}销售商品。商品编号已使用内部编号，避免与库存条码冲突；保存后为它配置售价，并在配方中引用同一库存物料。` })
   }
 
+  const editMenuImage = (product:CatalogProduct) => {
+    startEdit(product)
+    requestAnimationFrame(() => {
+      const group = document.querySelector<HTMLDetailsElement>('.catalog-management-form .listing-media')
+      if (group) {group.open = true; group.scrollIntoView({block:'center'})}
+    })
+  }
+
   const closeDraft = () => {
+    setEditorSection('basic')
     resetPerformancePhaseEditor()
     resetRecipeEditor()
     setDraft(null)
+  }
+
+  function showEditorSection(section: EditorSection) {
+    setEditorSection(section)
+    if (section === 'stock' && draft?.id && trackedSingle && recipeState === 'idle') void loadRecipeEditor(draft.id)
+  }
+
+  function prepareScanListing() {
+    if (!draft) return
+    const missing = !draft.name.trim() ? '填写商品名称'
+      : !draft.categoryCode ? '选择顾客菜单分类'
+      : draft.id === null && moneyToMinor(draft.priceYuan, false) == null ? '填写有效的标准售价'
+      : canViewInventoryCost && draft.productKind === 'single' && !trackedSingle && moneyToMinor(draft.costYuan,true) == null ? '填写每份成本金额' : ''
+    if (missing) {
+      setEditorSection('basic')
+      setNotice({kind:'error',text:'上架前请先'+missing+'。'})
+      return
+    }
+    setDraft(current => current && {...current, status:'active', guestVisible:true,
+      allowedChannels:current.allowedChannels.includes('guest_qr') ? current.allowedChannels : [...current.allowedChannels,'guest_qr']})
+    setEditorSection('sale')
+    setNotice(null)
   }
 
   const updateDraft = <Key extends keyof ProductDraft>(key: Key, value: ProductDraft[Key]) => {
@@ -618,6 +769,7 @@ export function CatalogManagementPanel({
   })
 
   const toggleRecipeComponent = (inventoryItemId: string) => {
+    setRecipeDirty(true)
     setRecipeComponents((current) => {
       const next = { ...current }
       if (inventoryItemId in next) delete next[inventoryItemId]
@@ -631,6 +783,7 @@ export function CatalogManagementPanel({
     key: keyof RecipeComponentDraft,
     value: string,
   ) => {
+    setRecipeDirty(true)
     setRecipeComponents((current) => ({
       ...current,
       [inventoryItemId]: { ...current[inventoryItemId], [key]: value },
@@ -677,8 +830,10 @@ export function CatalogManagementPanel({
         { idempotencyKey: operationKey('inventory-recipe') },
       )
       await loadRecipeEditor(draft.id)
-      await load()
-      setNotice({ kind: 'success', text: `${draft.name} 的库存配方已保存并读回核对` })
+      const snapshot = await load()
+      if (!snapshot) { setNotice({kind:'error',text:'配方已保存，商品状态读取失败，请重新读取商品。'});return }
+      setEditorSection('sale')
+      setNotice({ kind: 'success', text: `${draft.name} 的库存配方已保存并读回核对。请核对上架设置。` })
     } catch (error) {
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : '商品库存配方未保存' })
     } finally {
@@ -729,6 +884,11 @@ export function CatalogManagementPanel({
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
     if (draft === null || busy) return
+    if (recipeDirty && trackedSingle) {
+      setEditorSection('stock')
+      setNotice({kind:'error',text:'配方用量还有修改，请先保存配方，再保存商品资料。'})
+      return
+    }
     const minimum = readInteger(draft.recommendationMinGuests, 1, 200)
     const maximum = readInteger(draft.recommendationMaxGuests, 1, 200)
     const priority = readInteger(draft.recommendationPriority, 0, 1000)
@@ -759,7 +919,14 @@ export function CatalogManagementPanel({
     try { parseProductServiceWindow(draft.serviceWindow) } catch (error) { fieldProblems.push(error instanceof Error ? error.message : '时段配置无效') }
     if(!draft.serviceWindow&&(Boolean(draft.availableFrom)!==Boolean(draft.availableUntil)||draft.availableFrom!==''&&draft.availableFrom===draft.availableUntil))fieldProblems.push('供应时间：开始与结束需同时填写且不能相同；跨午夜可使用较早的结束时间')
     if(!inventoryCostIsAutomatic&&canViewInventoryCost&&(costAmount===undefined||draft.status==='active'&&costAmount===null))fieldProblems.push('非库存商品成本：在售前须填写有效成本；库存商品和套餐成本由配方自动计算')
-    if(fieldProblems.length){setNotice({kind:'error',text:fieldProblems.join('；')});return}
+    if (fieldProblems.length) {
+      const first = fieldProblems[0]!
+      if (first.startsWith('非库存商品成本')) setEditorSection('basic')
+      else if (!['推荐','制作','单次'].some(prefix => first.startsWith(prefix))) setEditorSection('sale')
+      else setEditorSection('basic')
+      setNotice({kind:'error',text:fieldProblems.join('；')})
+      return
+    }
     // Keep narrowing explicit for the typed command payload after listing every invalid field.
     if(minimum===null||maximum===null||priority===null||prepMinutes===null||holdMinutes===null||sortOrder===null||maxOrderQuantity===null||kdsPriority===null||fulfillmentSlaSeconds===undefined||sceneTags===null||intentTags===null||tasteTags===null||dwellTags===null)return
     if (draft.id === null && draft.status === 'active' && !canViewInventoryCost && !inventoryCostIsAutomatic) {
@@ -771,7 +938,7 @@ export function CatalogManagementPanel({
         setNotice({ kind: 'error', text: '新建跟踪库存商品请先保存为停用；完成配方和入库后，再切换为在售。' })
         return
       }
-      if (recipeState === 'ready' && recipeVersion === null) {
+      if (needsRecipe) {
         setNotice({ kind: 'error', text: '请先保存库存扣减配方；没有配方的跟踪库存酒水不能切换为在售。' })
         return
       }
@@ -842,6 +1009,7 @@ export function CatalogManagementPanel({
     const costChanged = canViewInventoryCost && !inventoryCostIsAutomatic && costAmount !== undefined
       && (draft.id === null || currentCost === null || currentCost === undefined || currentCost !== costAmount)
     if (costChanged && draft.id !== null && draft.costChangeReason.trim().length < 2) {
+      setEditorSection('basic')
       setNotice({ kind: 'error', text: '修改成本时请填写至少2个字的成本变更原因' })
       return
     }
@@ -896,7 +1064,7 @@ export function CatalogManagementPanel({
       const saved = draft.id === null
         ? await api.postEndpoint<CatalogProduct>('/api/catalog/products', payload, { idempotencyKey: operationKey('catalog-create') })
         : await api.patchEndpoint<CatalogProduct>(`/api/catalog/products/${draft.id}`, payload, { idempotencyKey: operationKey('catalog-update') })
-      await load()
+      const snapshot = await load()
       const task = Symbol()
       imageChecks.current.set(saved.id,task)
       setImageIssues(current => {
@@ -911,8 +1079,22 @@ export function CatalogManagementPanel({
             setImageIssues(current=>({...current,[saved.id]:reason}))
         })
       }
+      if (continueToRecipe && snapshot) {
+        startEdit(saved, 'stock')
+        setNotice({kind:'success',text:`${saved.name} 已建档，顾客当前不可见。选择原料并填写每份用量后保存配方。`})
+        return
+      }
       closeDraft()
-      setNotice({ kind: 'success', text: `${saved.name} 已保存并从服务端读回${standardPrice === undefined ? '' : '，包含标准售价'}` })
+      if (!snapshot) { setNotice({kind:'error', text:`${saved.name} 已保存，菜单回读失败，请重新读取商品。`}); return }
+      setMenuFilter(snapshot.has(saved.id) ? 'visible' : 'hidden')
+      setCategoryFilter(current => current ? saved.categoryCode : '')
+      setSaleFilter('')
+      setQuery('')
+      setReturnId(saved.id)
+      const guestItem = snapshot.get(saved.id)
+      const outcome = guestItem ? `顾客可见 · ${guestItem.available ? '可扫码下单' : unavailableMenuLabel(guestItem.availabilityStatus)} · 菜单第 ${guestItem.position} 位`
+        : `普通顾客扫码不可见 · ${hiddenMenuReason(saved, menuCategories)}`
+      setNotice({ kind: 'success', text: `${saved.name} 已保存并从服务端读回 · ${outcome}` })
     } catch (error) {
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : '商品配置未保存' })
       await load().catch(() => undefined)
@@ -923,20 +1105,185 @@ export function CatalogManagementPanel({
 
   return <section className={`catalog-management ${isInventoryFlow ? 'is-inventory-flow ' : ''}${expanded ? 'is-expanded' : ''}`} aria-label={isInventoryFlow ? '酒水上架流程' : '商品与推荐配置'}>
     <button type="button" className="catalog-management-trigger" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-      <span><PackageOpen size={19} /><strong>{isInventoryFlow ? '酒水上架流程' : '商品、售价与推荐'}</strong><small>{isInventoryFlow ? '第 2–4 步：销售规格、预览与上架核对' : '上架、搜索、人数范围、优先级、成本和组合'}</small></span>
+      <span><PackageOpen size={19} /><strong>{isInventoryFlow ? '扫码菜单' : '商品、售价与推荐'}</strong><small>{isInventoryFlow ? '普通顾客视角 · 点商品即可编辑' : '上架、搜索、人数范围、优先级、成本和组合'}</small></span>
       <span>{products.length > 0 ? `${products.length}项` : '经营配置'} <ChevronDown size={17} /></span>
     </button>
     {expanded && <div className="catalog-management-body">
       {phase === 'loading' && <p className="catalog-management-state"><LoaderCircle className="is-spinning" size={18} /> 正在读取商品</p>}
       {notice !== null && <p className={`catalog-management-notice is-${notice.kind}`} role="status">{notice.kind === 'success' && <Check size={17} />}{notice.text}</p>}
-      {products.filter(product=>imageIssues[product.id]).map(product=><p key={product.id} className="catalog-management-notice is-error" role="status">{product.name} · {imageIssues[product.id]} <button type="button" onClick={()=>startEdit(product)}>更换图片</button></p>)}
+      {products.filter(product=>imageIssues[product.id]).map(product=><p key={product.id} className="catalog-management-notice is-error" role="status">{product.name} · {imageIssues[product.id]} <button type="button" onClick={()=>editMenuImage(product)}>更换图片</button></p>)}
       {phase === 'error' && <button type="button" onClick={() => void load()}>重新读取商品</button>}
-      {phase === 'ready' && <>
+      {phase === 'ready' && orderDraft && <ScanMenuOrderEditor items={orderDraft.items}
+        onCancel={() => {setOrderDraft(null);void load()}} onSave={saveOrder}/>}
+      {phase === 'ready' && !orderDraft && <>
+        {!draft && <div className="catalog-management-tools"><input aria-label="搜索配置商品" placeholder="搜索商品名、编号或分类" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="button" onClick={startCreate}><CirclePlus size={17} /> 新增商品</button><button type="button" className="catalog-reload" aria-label="刷新可售状态" onClick={() => void load()}><RefreshCw size={17}/></button></div>}
+        {ticketsOpen && canEditTickets && <ActivityOperationsPanel api={api} auth={auth} ticketCatalog/>}
+        {draft !== null && <form className="catalog-management-form" onInvalidCapture={event => {
+            const input = event.target as HTMLElement
+            const section = input.closest<HTMLElement>('[data-section]')?.dataset.section as EditorSection | undefined
+            if (section) setEditorSection(section)
+            for (let parent = input.parentElement; parent; parent = parent.parentElement) if (parent instanceof HTMLDetailsElement) parent.open = true
+            requestAnimationFrame(() => input.focus())
+          }} onSubmit={(event) => void save(event)}>
+          <header><strong>{draft.id === null ? '新增商品' : `编辑 ${draft.name}`}</strong><span>{draft.id !== null && draft.productKind === 'bundle' && draft.status !== 'inactive' && <button type="button" onClick={() => { updateDraft('status', 'inactive'); setNotice(null) }}>标记停用（尚未保存）</button>}<button type="button" disabled={busy || recipeBusy} onClick={closeDraft}>取消</button></span></header>
+          <div className="listing-preview" aria-label="本次商品设置">
+            <div className="listing-photo">{draft.imageUrl ? <img src={draft.imageUrl} alt=""/> : <PackageOpen aria-hidden="true" size={23}/>}</div>
+            <div><small>{menuCategories.find(c=>c.code===draft.categoryCode)?.displayName || '待选菜单分类'}</small><strong>{draft.name.trim() || '待填写商品名称'}</strong></div>
+            <b>{draft.priceYuan.trim() ? '¥'+draft.priceYuan : '待定价'}</b>
+            <p>{listingHint}</p>
+          </div>
+          <nav className="listing-editor-nav" aria-label="商品编辑内容">{editorSections.filter(([section]) => section !== 'stock' || trackedSingle || draft.productKind === 'bundle' || !!draft.id).map(([section,label]) =>
+            <button type="button" key={section} aria-pressed={editorSection===section} onClick={() => showEditorSection(section)}>{section === 'stock' && !trackedSingle ? (draft.productKind === 'bundle' ? '套餐与库存' : '备货数量') : label}</button>)}</nav>
+          <section className="catalog-form-grid listing-fields" data-section="basic" hidden={editorSection!=='basic'}>
+            <label>商品名称<input required maxLength={160} value={draft.name} onChange={(event) => updateDraft('name', event.target.value)} /></label>
+            <label>顾客菜单分类<select required value={draft.categoryCode} onChange={(event) => updateCategory(event.target.value)}>{!menuCategoryOptions.some((option) => option.code === draft.categoryCode) && <option value={draft.categoryCode}>{draft.categoryCode ? '当前分类（其他分类）' : '请选择菜单分类'}</option>}{menuCategoryOptions.map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select></label>
+            <label>标准售价<NumberInputWithUnit disabled={!canManagePrice} inputMode="decimal" unit="元" value={draft.priceYuan} onChange={(event) => updateDraft('priceYuan', event.target.value)} />{!canManagePrice && <small>当前岗位不能定价；不会在保存后尝试补写售价。</small>}</label>
+            {draft.productKind === 'single' && draft.inventoryControlMode === 'not_managed' && (canViewInventoryCost
+              ? <label>成本金额<NumberInputWithUnit inputMode="decimal" unit="元" value={draft.costYuan} onChange={e=>updateDraft('costYuan',e.target.value)}/><small>在售前填写每份成本。</small></label>
+              : <p className="catalog-permission-note">当前账号没有成本权限。新商品可先保存为停用。</p>)}
+            {canViewInventoryCost && draft.inventoryControlMode !== 'tracked' && draft.productKind !== 'bundle' && draft.id !== null && currentProduct !== null
+              && moneyToMinor(draft.costYuan, true) !== currentProduct.costAmountMinor
+              && <label className="catalog-wide">成本变更原因<input required minLength={2} maxLength={500} value={draft.costChangeReason} placeholder="例如：供应商进价调整，按本次采购单更新" onChange={(event) => updateDraft('costChangeReason', event.target.value)} /></label>}
+            <label>商品类型<select value={draft.productKind} onChange={(event) => updateDraft('productKind', event.target.value as ProductKind)}><option value="single">单品</option><option value="bundle">组合商品</option></select></label>
+            <label>销售规格<select disabled={draft.productKind === 'bundle'} value={draft.salesSpecificationType} onChange={(event) => updateDraft('salesSpecificationType', event.target.value as SalesSpecificationType)}>{salesSpecificationOptions.map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select><small>配方决定每卖一份扣多少原料。</small></label>
+            <label>库存方式<select disabled={draft.productKind === 'bundle'} value={draft.productKind === 'bundle' ? 'tracked' : draft.inventoryControlMode} onChange={(event) => updateDraft('inventoryControlMode', event.target.value as InventoryControlMode)}><option value="tracked">跟踪库存（酒水等）</option><option value="not_managed">暂不管理数量（小吃水果）</option></select></label>
+            <label>出品岗位<select disabled={draft.productKind === 'bundle'} value={draft.productKind === 'bundle' ? 'none' : draft.fulfillmentStation} onChange={(event) => updateDraft('fulfillmentStation', event.target.value as FulfillmentStation)}><option value="bar">吧台</option><option value="kitchen">后厨</option><option value="cashier">收银</option><option value="none">无需出品</option></select></label>
+            {draft.id !== null && draft.productKind === 'single' && draft.inventoryControlMode === 'tracked' && (draft.salesSpecificationType === 'whole_bottle' || draft.salesSpecificationType === 'glass') && <div className="catalog-wide catalog-sales-companion"><strong>整瓶与单杯共用库存</strong><small>两种销售形态必须各自有商品、售价和配方，才能按不同用量正确扣减同一物料。</small><button type="button" onClick={() => startSalesCompanion(draft.salesSpecificationType === 'whole_bottle' ? 'glass' : 'whole_bottle')}>新建{draft.salesSpecificationType === 'whole_bottle' ? '单杯' : '整瓶'}版本</button></div>}
+            <details className="listing-options catalog-wide listing-media"><summary>商品编号、图片与文案</summary><div className="catalog-form-grid">
+            <label>商品编号<input required disabled={draft.id !== null} pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,63}" value={draft.code} onChange={(event) => updateDraft('code', event.target.value)} /></label>
+              <label className="catalog-wide">商品文案<input maxLength={1000} value={draft.description} onChange={(event) => updateDraft('description', event.target.value)} /></label>
+              {draft.description.trim() && <details className="catalog-wide"><summary>配料与商品文案翻译</summary>
+                <p>常见配料自动翻译。新配方或专属文案可在这里补充。</p>
+                {Object.entries(menuLanguages).map(([code,label])=>{
+                  const source=draft.description.trim()
+                  const translations=menuDescriptionTranslations(draft.snapshot.menuDescriptionI18n,source)
+                  return <label key={code}>{label}<textarea maxLength={1000} value={translations[code] || ''} onChange={e=>updateDraft('snapshot',{...draft.snapshot,menuDescriptionI18n:{source,translations:{...translations,[code]:e.target.value}}})}/></label>
+                })}
+              </details>}
+              <label>酸度<select value={draft.acidity} onChange={event=>updateDraft('acidity',event.target.value)}><option value="">未评价</option>{[0,1,2,3,4,5].map(level=><option key={level} value={level}>{level}/5</option>)}</select></label>
+              <label>甜度<select value={draft.sweetness} onChange={event=>updateDraft('sweetness',event.target.value)}><option value="">未评价</option>{[0,1,2,3,4,5].map(level=><option key={level} value={level}>{level}/5</option>)}</select></label>
+              <small className="catalog-wide">门店感官评分：0最低、5最高；未评价留空，不代表零。不是糖含量或酸碱度检测值。</small>
+              <label className="catalog-wide">菜单图片<select value={menuImageOptions.some((option) => option.url === draft.imageUrl) ? draft.imageUrl : ''} onChange={(event) => updateDraft('imageUrl', event.target.value)}><option value="">从下方图片库选择或暂不设置</option>{menuImageOptions.map((option) => <option value={option.url} key={option.url}>{option.label}</option>)}</select></label>
+              <label className="catalog-wide">已选图片<input readOnly value={draft.imageUrl} placeholder="请选择受控菜单素材，或从下方图片库上传（单张不超过 200KB）" /></label>
+              <div className="catalog-wide">{auth.permissions.includes('media.asset.menu.manage') ? <MediaAssetPicker api={api} purpose="menu" value={draft.imageUrl} onChange={(imageUrl) => updateDraft('imageUrl', imageUrl)} label="上传或选择菜单图片" /> : <small>可选择上方已有菜单图片；上传新图片需商品图片管理权限。</small>}</div>
+            </div></details>
+            <details className="listing-options catalog-wide"><summary>推荐、搜索与出品设置</summary><div className="catalog-form-grid">
+            <label>搜索文本<input maxLength={4000} value={draft.searchText} onChange={(event) => updateDraft('searchText', event.target.value)} /></label>
+            <label>推荐最少人数<NumberInputWithUnit inputMode="numeric" unit="人" value={draft.recommendationMinGuests} onChange={(event) => updateDraft('recommendationMinGuests', event.target.value)} /></label>
+            <label>推荐最多人数<NumberInputWithUnit inputMode="numeric" unit="人" value={draft.recommendationMaxGuests} onChange={(event) => updateDraft('recommendationMaxGuests', event.target.value)} /></label>
+            <label>推荐优先级<NumberInputWithUnit inputMode="numeric" unit="级" value={draft.recommendationPriority} onChange={(event) => updateDraft('recommendationPriority', event.target.value)} /></label>
+            <label className="catalog-check"><input type="checkbox" checked={draft.recommendationEnabled} onChange={(event) => updateDraft('recommendationEnabled', event.target.checked)} />参与商品推荐</label>
+            <button type="button" className="catalog-advanced-toggle catalog-wide" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((value) => !value)}>{showAdvanced ? '收起更多设置' : '更多推荐与出品设置'}<ChevronDown size={17} /></button>
+            {showAdvanced && <>
+
+              <label>单笔最大数量<NumberInputWithUnit inputMode="numeric" min={1} max={9999} unit="份/单" value={draft.maxOrderQuantity} onChange={(event) => updateDraft('maxOrderQuantity', event.target.value)} /></label>
+              <label>KDS优先级<NumberInputWithUnit inputMode="numeric" min={0} max={1000} unit="级" value={draft.kdsPriority} onChange={(event) => updateDraft('kdsPriority', event.target.value)} /></label>
+              <label>出品时限<NumberInputWithUnit inputMode="numeric" min={30} max={14400} unit="秒" placeholder="按岗位默认" value={draft.fulfillmentSlaSeconds} onChange={(event) => updateDraft('fulfillmentSlaSeconds', event.target.value)} /></label>
+              <label>预计准备<NumberInputWithUnit inputMode="numeric" min={0} max={240} unit="分钟" value={draft.recommendationExpectedPrepMinutes} onChange={(event) => updateDraft('recommendationExpectedPrepMinutes', event.target.value)} /></label>
+              <label>推荐保留<NumberInputWithUnit inputMode="numeric" min={0} max={240} unit="分钟" value={draft.recommendationHoldMinutes} onChange={(event) => updateDraft('recommendationHoldMinutes', event.target.value)} /></label>
+              <label>升级推荐商品<select value={draft.recommendationUpgradeProductId} onChange={(event) => updateDraft('recommendationUpgradeProductId', event.target.value)}><option value="">无</option>{products.filter((product) => product.id !== draft.id).map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+              <label className="catalog-wide">场景标签（英文逗号分隔）<input value={draft.recommendationSceneTags} placeholder="date,friends,celebration" onChange={(event) => updateDraft('recommendationSceneTags', event.target.value)} /></label>
+              <label>意图标签<input value={draft.recommendationIntentTags} placeholder="relaxed,energetic" onChange={(event) => updateDraft('recommendationIntentTags', event.target.value)} /></label>
+              <label>口味标签<input value={draft.recommendationTasteTags} placeholder="refreshing,layered" onChange={(event) => updateDraft('recommendationTasteTags', event.target.value)} /></label>
+              <fieldset><legend>客人预计停留</legend>{([['one_set','听一场演出'],['stay_longer','多待一会'],['no_rush','不限时间']] as const).map(([code,label])=><label key={code}><input type="checkbox" checked={draft.recommendationDwellTags.split(',').includes(code)} onChange={event=>updateDraft('recommendationDwellTags',(event.target.checked?[...new Set([...draft.recommendationDwellTags.split(',').filter(Boolean),code])]:draft.recommendationDwellTags.split(',').filter(value=>value!==code)).join(','))}/>{label}</label>)}</fieldset>
+              <label className="catalog-check"><input type="checkbox" checked={draft.recommendationSingleWaveEligible} onChange={(event) => updateDraft('recommendationSingleWaveEligible', event.target.checked)} />可一次出齐</label>
+            </>}
+            {canConfigurePerformancePhase && draft.id === null && <p className="catalog-performance-phase-note catalog-wide">请先创建商品，再配置适用演出阶段；新商品默认不受阶段限制。</p>}
+            {canConfigurePerformancePhase && draft.id !== null && <section className="catalog-performance-phase catalog-wide" aria-label="商品适用演出阶段">
+              <header><div><strong>适用演出阶段</strong><small>只在所选演出阶段提供；不选择则不限阶段。</small></div><em>{performancePhaseCodes.length === 0 ? '不限阶段' : `已选 ${performancePhaseCodes.length} 项`}</em></header>
+              {performancePhaseState === 'loading' && <p><LoaderCircle className="is-spinning" size={17} /> 正在读取当前配置</p>}
+              {performancePhaseState === 'error' && <button type="button" onClick={() => void loadProductPerformancePhases(draft.id!)}>重新读取阶段配置</button>}
+              {performancePhaseState === 'ready' && <>
+                <div className="catalog-performance-phase-options">{performancePhaseOptions.map((option) => <label key={option.code}><input type="checkbox" checked={performancePhaseCodes.includes(option.code)} onChange={() => togglePerformancePhase(option.code)} /><span>{option.label}</span></label>)}</div>
+                {performancePhaseDirty && <p>阶段选择有未保存修改，请先单独保存或恢复后再保存商品资料。</p>}
+                <label>配置原因<input minLength={2} maxLength={240} value={performancePhaseReason} placeholder={performancePhaseCodes.length === 0 ? '例如：取消阶段限制，恢复全时段推荐' : '例如：仅在乐队现场与中场推荐'} onChange={(event) => setPerformancePhaseReason(event.target.value)} /></label>
+                <button type="button" disabled={performancePhaseBusy || performancePhaseReason.trim().length < 2} onClick={() => void savePerformancePhases()}>{performancePhaseBusy ? '保存中' : '单独保存阶段配置'}</button>
+              </>}
+            </section>}
+            </div></details>
+          </section>
+          <section className="catalog-form-grid listing-fields" data-section="stock" hidden={editorSection!=='stock'}>
+            {draft.id && canManageProduct && <ProductSaleQuantityEditor key={draft.id} api={api} productId={draft.id} onSaved={async () => { await load() }} />}
+            {canViewInventoryCost && (draft.inventoryControlMode === 'tracked' || draft.productKind === 'bundle')
+              && <p className="catalog-permission-note">{draft.productKind === 'bundle'
+                ? '套餐成本由固定组成和客人实际选择的单品成本计算，日常不在商品页手填；成交后按实际选择冻结成本。'
+                : `库存成本由已确认收货、库存加权成本和正式配方自动计算；日常不在商品页手填。当前状态：${currentProduct?.costAmountMinor == null ? '待补成本' : `¥${minorToYuan(currentProduct.costAmountMinor)}/份`}。`}</p>}
+            {draftBundleEconomics !== null && <section className={`catalog-bundle-economics catalog-wide${draftBundleEconomics.minimumGrossProfitMinor !== null && draftBundleEconomics.minimumGrossProfitMinor <= 0 ? ' is-risk' : ''}`} aria-label="套餐成本与最低毛利预览">
+              <header><div><strong>套餐成本与最低毛利</strong><small>覆盖全部已配置候选项；临时售罄的选项恢复供应后仍可能被选择，因此也计入区间。</small></div><em>{draftBundleEconomics.costRange.status === 'complete' ? '已核算' : '待补数据'}</em></header>
+              {draftBundleEconomics.costRange.status === 'complete'
+                ? <><div className="catalog-bundle-economics__metrics"><span><small>每份成本</small><strong>{formatCostRange(draftBundleEconomics.costRange.minimumCostMinor!, draftBundleEconomics.costRange.maximumCostMinor!)}</strong></span><span><small>最低毛利</small><strong>{draftBundleEconomics.minimumGrossProfitMinor === null ? '售价待填' : formatSignedYuan(draftBundleEconomics.minimumGrossProfitMinor)}</strong></span><span><small>最低毛利率</small><strong>{draftBundleEconomics.minimumMarginBasisPoints === null ? '售价待填' : formatBasisPoints(draftBundleEconomics.minimumMarginBasisPoints)}</strong></span></div><p>最低毛利按成本最高的合法选择计算；实际订单会按客人逐份选择重新计算，不使用套餐平均成本。</p></>
+                : <p>{draftBundleEconomics.costRange.status === 'cost_incomplete'
+                  ? `以下候选或固定商品成本待补：${draftBundleEconomics.costRange.missingProductIds.map((productId) => products.find((product) => product.id === productId)?.name ?? productId).join('、')}。系统不会用零成本推算毛利。`
+                  : '请补齐固定组成、必选数量和候选数量，完成后才会显示可信成本区间。'}</p>}
+            </section>}
+
+            {canManageInventory && draft.productKind === 'single' && draft.inventoryControlMode === 'tracked' && <section className="catalog-recipe catalog-wide" aria-label="商品库存配方">
+              <header><div><strong>库存扣减配方</strong><small>订单出品时按此配方扣减真实物料；小吃水果选择“暂不管理数量”即可跳过。</small></div><em>{recipeVersion === null ? '尚未配置' : `第 ${recipeVersion} 版`}</em></header>
+              {draft.id === null && <p>先保存商品资料，接下来选择原料和每份用量。</p>}
+              {draft.id !== null && recipeState === 'loading' && <p><LoaderCircle className="is-spinning" size={17} /> 正在读取库存物料与当前配方</p>}
+              {draft.id !== null && recipeState === 'error' && <button type="button" onClick={() => void loadRecipeEditor(draft.id!)}>重新读取库存配方</button>}
+              {draft.id !== null && recipeState === 'ready' && <>
+                {onCreateRecipeItem && <button type="button" disabled={recipeBusy} onClick={() => onCreateRecipeItem(draft.id!)}>新建原料并加入配方</button>}
+                <label>每份配方产出数量<NumberInputWithUnit inputMode="numeric" min={1} max={1000} unit="份" value={recipeYield} onChange={(event) => {setRecipeDirty(true);setRecipeYield(event.target.value)}} /></label>
+                {inventoryItems.length === 0
+                  ? <p>当前还没有库存物料。请先在“库存与瓶存”中扫码或手工建立物料，再回来配置配方。</p>
+                  : <><label>找配方原料<input type="search" value={recipeSearch} placeholder="输入原料名或 SKU" onChange={e=>setRecipeSearch(e.target.value)}/></label><label>按原料品类筛选<select value={recipeCategoryFilter} onChange={(event) => setRecipeCategoryFilter(event.target.value)}><option value="">全部原料</option>{recipeCategories.map((category) => <option key={category} value={category}>{inventoryCategoryLabel(category)}</option>)}</select><small>已选原料不会因筛选而丢失；可切换品类继续添加。</small></label><div className="catalog-recipe-items">{visibleRecipeItems.map((item) => {
+                    const component = recipeComponents[item.id]
+                    const requiresMigration = requiresMillilitreInventoryMigration(item.categoryCode, item.baseUnit)
+                    return <article key={item.id} className={component === undefined ? '' : 'is-selected'}>
+                      <label><input type="checkbox" checked={component !== undefined} onChange={() => toggleRecipeComponent(item.id)} /><span><strong>{item.name}</strong><small>{inventoryCategoryLabel(item.categoryCode)} · {item.sku} · 员工录入 {inventoryUnitLabel(inventoryEmployeeUnit(item.categoryCode, item.baseUnit))}{requiresMigration ? '（历史瓶数自动换算）' : ''}</small></span></label>
+                      {component !== undefined && <div><label>每份用量<NumberInputWithUnit inputMode="decimal" unit={inventoryUnitLabel(inventoryEmployeeUnit(item.categoryCode, item.baseUnit))} value={component.quantity} onChange={(event) => updateRecipeComponent(item.id, 'quantity', event.target.value)} /></label><label>预计损耗<NumberInputWithUnit inputMode="decimal" unit={inventoryUnitLabel(inventoryEmployeeUnit(item.categoryCode, item.baseUnit))} value={component.expectedWasteQuantity} onChange={(event) => updateRecipeComponent(item.id, 'expectedWasteQuantity', event.target.value)} /></label></div>}
+                    </article>
+                  })}</div>{visibleRecipeItems.length === 0 && <p>没有符合条件的原料，请调整名称或品类。</p>}</>}
+                <button type="button" className="listing-recipe-save" disabled={recipeBusy || inventoryItems.length === 0}
+                  onClick={() => {if (recipeDirty || recipeVersion === null) void saveRecipe(); else setEditorSection('sale')}}>
+                  {recipeBusy ? '正在保存配方' : recipeDirty || recipeVersion === null ? '保存配方并继续上架' : '继续上架设置'}
+                </button>
+                {canViewInventoryCost && recipeCost !== null && <section className="catalog-recipe-cost" aria-label="配方成本核算">
+                  <header><div><strong>配方成本核算</strong><small>只读取已确认收货形成的移动加权库存成本。保存配方或确认收货后，系统会自动更新当前成本；历史订单不会改写。</small></div><em>{recipeCost.costAmountMinor === null ? '待补成本' : `¥${minorToYuan(recipeCost.costAmountMinor)}/份`}</em></header>
+                  {recipeCost.costAmountMinor === null
+                    ? <p>以下物料成本待补或待核对：{recipeCost.components.filter((component) => component.componentCostMinor === null).map((component) => component.itemName).join('、')}。请在库存页核对原料的收货数量与采购总额；历史成本更正需要独立授权。补齐后重新核算，套餐上架仍需通过成本校验。</p>
+                    : <div className="catalog-recipe-cost-lines">{recipeCost.components.map((component) => <span key={component.inventoryItemId}>{component.itemName} · {component.componentCostMinor === null ? '待补成本' : `¥${minorToYuan(component.componentCostMinor)}`}</span>)}</div>}
+                  {onOpenInventoryCost && auth.permissions.includes('inventory.cost.correct') && recipeCost.components.filter(component=>component.componentCostMinor===null).map(component=><button type="button" key={component.inventoryItemId} onClick={()=>onOpenInventoryCost(component.inventoryItemId)}>核对 {component.itemName} 的库存成本</button>)}
+                </section>}
+              </>}
+            </section>}
+            {!canManageInventory && draft.productKind === 'single' && draft.inventoryControlMode === 'tracked' && <section className="catalog-recipe catalog-wide" aria-label="商品库存配方权限说明">
+              <header><div><strong>库存扣减配方</strong><small>该商品需要配方才能按真实物料扣减和通过小程序可售校验。</small></div><em>需要授权</em></header>
+              <p>当前账号没有“库存管理”权限，因此不能查看或调整配方。请由管理员分配库存管理权限，或请有该权限的同事完成配置；商品资料入口仍可正常使用。</p>
+            </section>}
+          {draft.productKind === 'bundle' && <section className="catalog-components"><strong>组合内容</strong><div>{singleProducts.map((product) => <label key={product.id} className={product.id in draft.componentQuantities ? 'is-selected' : ''}><input type="checkbox" checked={product.id in draft.componentQuantities} onChange={() => toggleComponent(product.id)} /><span>{product.name}</span>{product.id in draft.componentQuantities && <NumberInputWithUnit aria-label={`${product.name}数量`} inputMode="numeric" unit="份" value={draft.componentQuantities[product.id]} onChange={(event) => updateDraft('componentQuantities', { ...draft.componentQuantities, [product.id]: event.target.value })} />}</label>)}</div></section>}
+          {draft.productKind==='bundle'&&<section className="catalog-components catalog-choice-groups"><header><div><strong>客人必选项</strong><small>例如“任选一款鸡尾酒”；客人未选完时不能加入购物车，所选具体菜品会进入出品。</small></div><button type="button" onClick={addChoiceGroup}><CirclePlus size={16}/>新增必选组</button></header><div className="catalog-choice-filters"><input type="search" value={choiceProductQuery} onChange={(event)=>setChoiceProductQuery(event.target.value)} placeholder="搜索菜品名、编号或分类" aria-label="搜索套餐候选菜品"/><select value={choiceProductCategory} onChange={(event)=>setChoiceProductCategory(event.target.value)} aria-label="按分类筛选套餐候选菜品"><option value="">全部分类</option>{menuCategoryOptions.map((category)=><option key={category.code} value={category.code}>{category.label}</option>)}</select><select value={choiceProductStatus} onChange={(event)=>setChoiceProductStatus(event.target.value as 'all'|'active'|'ready')} aria-label="按状态筛选套餐候选菜品"><option value="all">全部状态</option><option value="active">仅已启用</option><option value="ready">仅配方完整</option></select></div>{draft.choiceGroups.map((group,groupIndex)=><article key={group.id??`${group.code}-${groupIndex}`} className="catalog-choice-group"><div className="catalog-choice-group__head"><label>组编号<input required pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,63}" value={group.code} onChange={(event)=>updateChoiceGroup(groupIndex,{ code:event.target.value })}/></label><label>客人看到的提示<input required maxLength={80} value={group.name} onChange={(event)=>updateChoiceGroup(groupIndex,{ name:event.target.value })}/></label><label>必须选择<NumberInputWithUnit inputMode="numeric" min={1} max={20} unit="款" value={group.selectionCount} onChange={(event)=>updateChoiceGroup(groupIndex,{ selectionCount:event.target.value })}/></label><button type="button" onClick={()=>updateDraft('choiceGroups',draft.choiceGroups.filter((_,index)=>index!==groupIndex))}>删除本组</button></div><div>{singleProducts.filter((product)=>product.id in group.optionQuantities||choiceCandidateMatches(product)).map((product)=><label key={product.id} className={product.id in group.optionQuantities?'is-selected':''}><input type="checkbox" checked={product.id in group.optionQuantities} onChange={()=>toggleChoiceOption(groupIndex,product.id)}/><span>{product.name}<small>{product.categoryCode} · {statusLabel(product.status)} · {product.allowedChannels.includes('staff_assisted')?'可协助点单':'不可协助点单'} · {product.guestVisible&&product.allowedChannels.includes('guest_qr')?'顾客可见':'顾客不可见'} · {product.inventoryConfigurationComplete?'配方完整':'配方待补'} · {product.inventoryAvailable?'当前有库存':'当前库存不足'}</small></span>{product.id in group.optionQuantities&&<NumberInputWithUnit aria-label={`${product.name}每次选择包含数量`} inputMode="numeric" unit="份" value={group.optionQuantities[product.id]} onChange={(event)=>updateChoiceGroup(groupIndex,{ optionQuantities:{ ...group.optionQuantities,[product.id]:event.target.value } })}/>}</label>)}</div></article>)}</section>}
+          </section>
+          <section className="catalog-form-grid listing-fields" data-section="sale" hidden={editorSection!=='sale'}>
+            {(!draft.guestVisible || draft.status !== 'active' || !draft.allowedChannels.includes('guest_qr')) &&
+              <button className="listing-publish-choice catalog-wide" type="button" disabled={needsRecipe || (draft.id === null && (!canManagePrice || (draft.productKind === 'single' && !canViewInventoryCost)))} onClick={prepareScanListing}>设为在售并开放顾客扫码</button>}
+            <label>销售状态<select value={draft.status} onChange={(event) => updateDraft('status', event.target.value as ProductStatus)}><option value="active" disabled={needsRecipe}>在售</option><option value="sold_out">售罄</option><option value="inactive">停用</option></select><small>保存后生效，并显示普通顾客当前能否看到和下单。</small></label>
+            <label className="catalog-check"><input type="checkbox" checked={draft.guestVisible} onChange={(event) => updateDraft('guestVisible', event.target.checked)} />顾客菜单可见</label>
+              <label>菜单排序<NumberInputWithUnit inputMode="numeric" min={0} max={100000} unit="序号" value={draft.sortOrder} onChange={(event) => updateDraft('sortOrder', event.target.value)} /><small>同一可售层级内，序号小的排在前面。</small></label>
+            <ServiceWindowFields value={draft.serviceWindow} initialWindow={scheduleFromLegacy(draft.availableFrom, draft.availableUntil)}
+              onChange={value => setDraft(current => current && {...current, serviceWindow:value, availableFrom:'', availableUntil:''})}/>
+            {!draft.serviceWindow && <small className="catalog-wide">顾客看得见 · 依菜单展示日期　顾客能下单 · {draft.availableFrom && draft.availableUntil ? `${draft.availableFrom} 至 ${draft.availableUntil}` : '全天'}</small>}
+            <details><summary>菜单展示起止日期（北京时间，选填）</summary>
+              <label>开始<input type="datetime-local" value={draft.visibleFrom} onChange={e=>updateDraft('visibleFrom',e.target.value)}/></label>
+              <label>结束<input type="datetime-local" value={draft.visibleUntil} onChange={e=>updateDraft('visibleUntil',e.target.value)}/></label></details>
+              <fieldset className="catalog-wide"><legend>允许下单渠道</legend>{[['guest_qr', '顾客扫码'], ['staff_assisted', '员工协助'], ['cashier', '收银'], ['reservation', '预约'], ['integration', '系统接入']].map(([value, label]) => <label className="catalog-check" key={value}><input type="checkbox" checked={draft.allowedChannels.includes(value)} onChange={() => updateDraft('allowedChannels', draft.allowedChannels.includes(value) ? draft.allowedChannels.filter((item) => item !== value) : [...draft.allowedChannels, value])} />{label}</label>)}</fieldset>
+            {canManagePrice && <label className="catalog-wide">调价原因<input maxLength={500} value={draft.priceReason} onChange={(event) => updateDraft('priceReason', event.target.value)} /></label>}
+            {currentProduct && isInventoryFlow && <details className="listing-options catalog-wide"><summary>已保存商品的可售检查</summary>
+            {isInventoryFlow && <section className={`catalog-sale-readiness catalog-wide${currentSaleBlockers.length === 0 && currentProduct !== null ? ' is-ready' : ''}`} aria-label="酒水小程序可售检查"><header><div><strong>已保存的扫码菜单状态</strong><small>{draft.id === null ? '新酒水先保存为停用；保存后可配置配方并读取真实可售状态。' : currentSaleBlockers.length === 0 ? '该商品已通过当前的售价、配方、库存和小程序菜单校验。' : '请按以下提示完成；保存商品状态不等于顾客已经可以下单。'}</small></div><em>{draft.id === null ? '待建档' : currentSaleBlockers.length === 0 ? '小程序可售' : '待完成'}</em></header>{currentProduct !== null && currentSaleBlockers.length > 0 && <ul>{currentSaleBlockers.map((item) => <li key={item}>{item}</li>)}</ul>}</section>}
+            </details>}
+          </section>
+          {draft.id === null && !trackedSingle && canManagePrice && (draft.productKind === 'bundle' || canViewInventoryCost) && editorSection === 'basic' &&
+            <button type="button" className="listing-next" onClick={prepareScanListing}>准备扫码上架</button>}
+          {!(editorSection === 'stock' && draft.id && trackedSingle && canManageInventory) && <button type="submit" className="catalog-save" disabled={busy || recipeBusy || performancePhaseDirty}>{busy ? <LoaderCircle className="is-spinning" size={18} /> : <Check size={18} />}{performancePhaseDirty ? '请先处理阶段配置' : saveLabel}</button>}
+        </form>}
+        <details hidden={draft !== null} className="catalog-extra-tools"><summary>菜单分类、图片与时段预览</summary>
+          {canEditTickets && <button type="button" aria-expanded={ticketsOpen} onClick={()=>setTicketsOpen(v=>!v)}>门票上架</button>}
         <details><summary>预览指定时段的扫码菜单</summary><label>门店日期与时间<input type="datetime-local" value={previewAt} onChange={e=>setPreviewAt(e.target.value)}/></label>
           {previewAt&&<MenuTimePreview at={previewAt} products={products} categories={menuCategories}/>}
         </details>
-        {isInventoryFlow && <section className="catalog-selling-flow" aria-label="酒水上架步骤说明"><header><strong>第 2 步：选择销售规格并配置配方</strong><small>选择整瓶、单杯、Shot、鸡尾酒或自定义规格，保存售价与真实扣减配方，再回到入库卡生成发布预览。</small></header><ol><li><b>2</b><span><strong>销售规格</strong><small>同一库存物料可被多个销售规格共同引用。</small></span></li><li><b>3</b><span><strong>生成完整预览</strong><small>配置每份用量、损耗、售价和渠道。</small></span></li><li><b>4</b><span><strong>确认入库并发布</strong><small>核对本次成本后，确认入库并上架</small></span></li></ol><p>“在售”仅是商品状态；顾客可点还要通过配方和实时库存校验，系统不会因方便操作而跳过。</p></section>}
-        <MenuImageAudit products={products} edit={startEdit}/>
+        {isInventoryFlow && <details><summary>查看入库与上架步骤</summary><section className="catalog-selling-flow" aria-label="酒水上架步骤说明"><header><strong>第 2 步：选择销售规格并配置配方</strong><small>选择整瓶、单杯、Shot、鸡尾酒或自定义规格，保存售价与真实扣减配方，再回到入库卡生成发布预览。</small></header><ol><li><b>2</b><span><strong>销售规格</strong><small>同一库存物料可被多个销售规格共同引用。</small></span></li><li><b>3</b><span><strong>生成完整预览</strong><small>配置每份用量、损耗、售价和渠道。</small></span></li><li><b>4</b><span><strong>确认入库并发布</strong><small>核对本次成本后，确认入库并上架</small></span></li></ol><p>“在售”仅是商品状态；顾客可点还要通过配方和实时库存校验，系统不会因方便操作而跳过。</p></section></details>}
+        <MenuImageAudit products={products} edit={editMenuImage}/>
         <section className="catalog-menu-categories" aria-label="顾客菜单分类">
           <header><div><strong>顾客菜单分类</strong><small>一级入口和二级分类都在这里配置；小程序只显示名称、顺序和可见性，不再把内部分类编号给顾客看。</small></div><button type="button" onClick={startCreateCategory}><CirclePlus size={16} /> 新增分类</button></header>
           {categoryDraft !== null && <form className="catalog-menu-category-form" onSubmit={(event) => void saveMenuCategory(event)}>
@@ -956,138 +1303,42 @@ export function CatalogManagementPanel({
             ? <p>还没有菜单分类。请先创建一级分类，再为“酒水”等一级分类添加二级分类。</p>
             : <div className="catalog-menu-category-list">{menuCategories.map((category) => <article key={category.id} className={category.parentCode === null ? 'is-root' : 'is-child'}><div><strong>{category.parentCode === null ? category.displayName : `└ ${category.displayName}`}</strong><small>{category.code} · 排序 {category.sortOrder} · {category.productCount} 个商品 · {category.guestVisible ? '顾客可见' : '顾客隐藏'}</small></div><button type="button" onClick={() => startEditCategory(category)}><Pencil size={15} /> 编辑</button></article>)}</div>}
         </section>
-        <div className="catalog-management-tools"><input aria-label="搜索配置商品" placeholder="搜索商品名、编号或分类" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="button" onClick={startCreate}><CirclePlus size={17} /> 新增商品</button>{canEditTickets && <button type="button" aria-expanded={ticketsOpen} onClick={()=>setTicketsOpen(v=>!v)}>门票上架</button>}<button type="button" onClick={() => void load()}>刷新可售状态</button></div>
-        {ticketsOpen && canEditTickets && <ActivityOperationsPanel api={api} auth={auth} ticketCatalog/>}
-        {draft !== null && <form className="catalog-management-form" onSubmit={(event) => void save(event)}>
-          <header><strong>{draft.id === null ? '新增商品' : `编辑 ${draft.name}`}</strong><span>{draft.id !== null && draft.productKind === 'bundle' && draft.status !== 'inactive' && <button type="button" onClick={() => { updateDraft('status', 'inactive'); setNotice(null) }}>标记停用（尚未保存）</button>}<button type="button" onClick={closeDraft}>取消</button></span></header>
-          <div className="catalog-form-grid">
-            <label>商品编号<input required disabled={draft.id !== null} pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,63}" value={draft.code} onChange={(event) => updateDraft('code', event.target.value)} /></label>
-            <label>商品名称<input required maxLength={160} value={draft.name} onChange={(event) => updateDraft('name', event.target.value)} /></label>
-            <label>顾客菜单分类<select required value={draft.categoryCode} onChange={(event) => updateCategory(event.target.value)}>{!menuCategoryOptions.some((option) => option.code === draft.categoryCode) && <option value={draft.categoryCode}>当前分类（其他分类）</option>}{menuCategoryOptions.map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select><small>分类名称、层级、顺序和顾客可见性在上方统一配置。</small></label>
-            <label>商品类型<select value={draft.productKind} onChange={(event) => updateDraft('productKind', event.target.value as ProductKind)}><option value="single">单品</option><option value="bundle">组合商品</option></select></label>
-            <label>销售规格<select disabled={draft.productKind === 'bundle'} value={draft.salesSpecificationType} onChange={(event) => updateDraft('salesSpecificationType', event.target.value as SalesSpecificationType)}>{salesSpecificationOptions.map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}</select><small>规格只描述销售形态；真实库存始终由下方配方引用，不重复建立库存。</small></label>
-            {draft.id !== null && draft.productKind === 'single' && draft.inventoryControlMode === 'tracked' && (draft.salesSpecificationType === 'whole_bottle' || draft.salesSpecificationType === 'glass') && <div className="catalog-wide catalog-sales-companion"><strong>整瓶与单杯共用库存</strong><small>两种销售形态必须各自有商品、售价和配方，才能按不同用量正确扣减同一物料。</small><button type="button" onClick={() => startSalesCompanion(draft.salesSpecificationType === 'whole_bottle' ? 'glass' : 'whole_bottle')}>新建{draft.salesSpecificationType === 'whole_bottle' ? '单杯' : '整瓶'}版本</button></div>}
-            <label>出品岗位<select disabled={draft.productKind === 'bundle'} value={draft.productKind === 'bundle' ? 'none' : draft.fulfillmentStation} onChange={(event) => updateDraft('fulfillmentStation', event.target.value as FulfillmentStation)}><option value="bar">吧台</option><option value="kitchen">后厨</option><option value="cashier">收银</option><option value="none">无需出品</option></select></label>
-            <label>销售状态<select value={draft.status} onChange={(event) => updateDraft('status', event.target.value as ProductStatus)}><option value="active">在售</option><option value="sold_out">售罄</option><option value="inactive">停用</option></select><small>状态更改需点击底部“保存并读回验证”；保存成功后才会影响小程序菜单。</small></label>
-            <label>库存方式<select disabled={draft.productKind === 'bundle'} value={draft.productKind === 'bundle' ? 'tracked' : draft.inventoryControlMode} onChange={(event) => updateDraft('inventoryControlMode', event.target.value as InventoryControlMode)}><option value="tracked">跟踪库存（酒水等）</option><option value="not_managed">暂不管理数量（小吃水果）</option></select></label>
-            {draft.id && canManageProduct && <ProductSaleQuantityEditor key={draft.id} api={api} productId={draft.id} onSaved={load} />}
-            <label>搜索文本<input maxLength={4000} value={draft.searchText} onChange={(event) => updateDraft('searchText', event.target.value)} /></label>
-            <label>标准售价<NumberInputWithUnit disabled={!canManagePrice} inputMode="decimal" unit="元" value={draft.priceYuan} onChange={(event) => updateDraft('priceYuan', event.target.value)} />{!canManagePrice && <small>当前岗位不能定价；不会在保存后尝试补写售价。</small>}</label>
-            {canViewInventoryCost && (draft.inventoryControlMode === 'tracked' || draft.productKind === 'bundle')
-              ? <p className="catalog-permission-note">{draft.productKind === 'bundle'
-                ? '套餐成本由固定组成和客人实际选择的单品成本计算，日常不在商品页手填；成交后按实际选择冻结成本。'
-                : `库存成本由已确认收货、库存加权成本和正式配方自动计算；日常不在商品页手填。当前状态：${currentProduct?.costAmountMinor == null ? '待补成本' : `¥${minorToYuan(currentProduct.costAmountMinor)}/份`}。`}</p>
-              : canViewInventoryCost
-              ? <label>成本金额<NumberInputWithUnit inputMode="decimal" unit="元" value={draft.costYuan} onChange={(event) => updateDraft('costYuan', event.target.value)} /><small>非库存商品可由有权限人员更正成本；修改成本需单独填写原因。</small></label>
-              : <p className="catalog-permission-note">成本已受权限保护。你可以保存商品资料，但系统不会读取、显示或改写成本。</p>}
-            {draftBundleEconomics !== null && <section className={`catalog-bundle-economics catalog-wide${draftBundleEconomics.minimumGrossProfitMinor !== null && draftBundleEconomics.minimumGrossProfitMinor <= 0 ? ' is-risk' : ''}`} aria-label="套餐成本与最低毛利预览">
-              <header><div><strong>套餐成本与最低毛利</strong><small>覆盖全部已配置候选项；临时售罄的选项恢复供应后仍可能被选择，因此也计入区间。</small></div><em>{draftBundleEconomics.costRange.status === 'complete' ? '已核算' : '待补数据'}</em></header>
-              {draftBundleEconomics.costRange.status === 'complete'
-                ? <><div className="catalog-bundle-economics__metrics"><span><small>每份成本</small><strong>{formatCostRange(draftBundleEconomics.costRange.minimumCostMinor!, draftBundleEconomics.costRange.maximumCostMinor!)}</strong></span><span><small>最低毛利</small><strong>{draftBundleEconomics.minimumGrossProfitMinor === null ? '售价待填' : formatSignedYuan(draftBundleEconomics.minimumGrossProfitMinor)}</strong></span><span><small>最低毛利率</small><strong>{draftBundleEconomics.minimumMarginBasisPoints === null ? '售价待填' : formatBasisPoints(draftBundleEconomics.minimumMarginBasisPoints)}</strong></span></div><p>最低毛利按成本最高的合法选择计算；实际订单会按客人逐份选择重新计算，不使用套餐平均成本。</p></>
-                : <p>{draftBundleEconomics.costRange.status === 'cost_incomplete'
-                  ? `以下候选或固定商品成本待补：${draftBundleEconomics.costRange.missingProductIds.map((productId) => products.find((product) => product.id === productId)?.name ?? productId).join('、')}。系统不会用零成本推算毛利。`
-                  : '请补齐固定组成、必选数量和候选数量，完成后才会显示可信成本区间。'}</p>}
-            </section>}
-            <label>推荐最少人数<NumberInputWithUnit inputMode="numeric" unit="人" value={draft.recommendationMinGuests} onChange={(event) => updateDraft('recommendationMinGuests', event.target.value)} /></label>
-            <label>推荐最多人数<NumberInputWithUnit inputMode="numeric" unit="人" value={draft.recommendationMaxGuests} onChange={(event) => updateDraft('recommendationMaxGuests', event.target.value)} /></label>
-            <label>推荐优先级<NumberInputWithUnit inputMode="numeric" unit="级" value={draft.recommendationPriority} onChange={(event) => updateDraft('recommendationPriority', event.target.value)} /></label>
-            <details><summary>菜品对客可见时间（北京时间）</summary>
-              <label>开始<input type="datetime-local" value={draft.visibleFrom} onChange={e=>updateDraft('visibleFrom',e.target.value)}/></label>
-              <label>结束<input type="datetime-local" value={draft.visibleUntil} onChange={e=>updateDraft('visibleUntil',e.target.value)}/></label></details>
-            <label className="catalog-check"><input type="checkbox" checked={draft.guestVisible} onChange={(event) => updateDraft('guestVisible', event.target.checked)} />顾客菜单可见</label>
-            <label className="catalog-check"><input type="checkbox" checked={draft.recommendationEnabled} onChange={(event) => updateDraft('recommendationEnabled', event.target.checked)} />参与商品推荐</label>
-            {isInventoryFlow && <section className={`catalog-sale-readiness catalog-wide${currentSaleBlockers.length === 0 && currentProduct !== null ? ' is-ready' : ''}`} aria-label="酒水小程序可售检查"><header><div><strong>第 4 步：小程序可售检查</strong><small>{draft.id === null ? '新酒水先保存为停用；保存后可配置配方并读取真实可售状态。' : currentSaleBlockers.length === 0 ? '该商品已通过当前的售价、配方、库存和小程序菜单校验。' : '请按以下提示完成；保存商品状态不等于顾客已经可以下单。'}</small></div><em>{draft.id === null ? '待建档' : currentSaleBlockers.length === 0 ? '小程序可售' : '待完成'}</em></header>{currentProduct !== null && currentSaleBlockers.length > 0 && <ul>{currentSaleBlockers.map((item) => <li key={item}>{item}</li>)}</ul>}</section>}
-            {canManagePrice && <label className="catalog-wide">调价原因<input maxLength={500} value={draft.priceReason} onChange={(event) => updateDraft('priceReason', event.target.value)} /></label>}
-            {canViewInventoryCost && draft.inventoryControlMode !== 'tracked' && draft.productKind !== 'bundle' && draft.id !== null && currentProduct !== null
-              && moneyToMinor(draft.costYuan, true) !== currentProduct.costAmountMinor
-              && <label className="catalog-wide">成本变更原因<input required minLength={2} maxLength={500} value={draft.costChangeReason} placeholder="例如：供应商进价调整，按本次采购单更新" onChange={(event) => updateDraft('costChangeReason', event.target.value)} /></label>}
-            <button type="button" className="catalog-advanced-toggle catalog-wide" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((value) => !value)}>{showAdvanced ? '收起更多设置' : '更多设置（供应、标签与渠道）'}<ChevronDown size={17} /></button>
-            {showAdvanced && <>
-              <label>菜单排序<NumberInputWithUnit inputMode="numeric" min={0} max={100000} unit="序号" value={draft.sortOrder} onChange={(event) => updateDraft('sortOrder', event.target.value)} /></label>
-              <label>单笔最大数量<NumberInputWithUnit inputMode="numeric" min={1} max={9999} unit="份/单" value={draft.maxOrderQuantity} onChange={(event) => updateDraft('maxOrderQuantity', event.target.value)} /></label>
-              <ServiceWindowFields value={draft.serviceWindow} onChange={value=>updateDraft('serviceWindow',value)}/>
-              {!draft.serviceWindow&&<><label>供应开始<input type="time" value={draft.availableFrom} onChange={(event) => updateDraft('availableFrom', event.target.value)} /></label>
-              <label>供应结束<input type="time" value={draft.availableUntil} onChange={(event) => updateDraft('availableUntil', event.target.value)} /></label></>}
-              <label>KDS优先级<NumberInputWithUnit inputMode="numeric" min={0} max={1000} unit="级" value={draft.kdsPriority} onChange={(event) => updateDraft('kdsPriority', event.target.value)} /></label>
-              <label>出品时限<NumberInputWithUnit inputMode="numeric" min={30} max={14400} unit="秒" placeholder="按岗位默认" value={draft.fulfillmentSlaSeconds} onChange={(event) => updateDraft('fulfillmentSlaSeconds', event.target.value)} /></label>
-              <label>预计准备<NumberInputWithUnit inputMode="numeric" min={0} max={240} unit="分钟" value={draft.recommendationExpectedPrepMinutes} onChange={(event) => updateDraft('recommendationExpectedPrepMinutes', event.target.value)} /></label>
-              <label>推荐保留<NumberInputWithUnit inputMode="numeric" min={0} max={240} unit="分钟" value={draft.recommendationHoldMinutes} onChange={(event) => updateDraft('recommendationHoldMinutes', event.target.value)} /></label>
-              <label>升级推荐商品<select value={draft.recommendationUpgradeProductId} onChange={(event) => updateDraft('recommendationUpgradeProductId', event.target.value)}><option value="">无</option>{products.filter((product) => product.id !== draft.id).map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
-              <label className="catalog-wide">场景标签（英文逗号分隔）<input value={draft.recommendationSceneTags} placeholder="date,friends,celebration" onChange={(event) => updateDraft('recommendationSceneTags', event.target.value)} /></label>
-              <label>意图标签<input value={draft.recommendationIntentTags} placeholder="relaxed,energetic" onChange={(event) => updateDraft('recommendationIntentTags', event.target.value)} /></label>
-              <label>口味标签<input value={draft.recommendationTasteTags} placeholder="refreshing,layered" onChange={(event) => updateDraft('recommendationTasteTags', event.target.value)} /></label>
-              <fieldset><legend>客人预计停留</legend>{([['one_set','听一场演出'],['stay_longer','多待一会'],['no_rush','不限时间']] as const).map(([code,label])=><label key={code}><input type="checkbox" checked={draft.recommendationDwellTags.split(',').includes(code)} onChange={event=>updateDraft('recommendationDwellTags',(event.target.checked?[...new Set([...draft.recommendationDwellTags.split(',').filter(Boolean),code])]:draft.recommendationDwellTags.split(',').filter(value=>value!==code)).join(','))}/>{label}</label>)}</fieldset>
-              <label className="catalog-wide">商品文案<input maxLength={1000} value={draft.description} onChange={(event) => updateDraft('description', event.target.value)} /></label>
-              {draft.description.trim() && <details className="catalog-wide"><summary>配料与商品文案翻译</summary>
-                <p>常见配料自动翻译。新配方或专属文案可在这里补充。</p>
-                {Object.entries(menuLanguages).map(([code,label])=>{
-                  const source=draft.description.trim()
-                  const translations=menuDescriptionTranslations(draft.snapshot.menuDescriptionI18n,source)
-                  return <label key={code}>{label}<textarea maxLength={1000} value={translations[code] || ''} onChange={e=>updateDraft('snapshot',{...draft.snapshot,menuDescriptionI18n:{source,translations:{...translations,[code]:e.target.value}}})}/></label>
-                })}
-              </details>}
-              <label>酸度<select value={draft.acidity} onChange={event=>updateDraft('acidity',event.target.value)}><option value="">未评价</option>{[0,1,2,3,4,5].map(level=><option key={level} value={level}>{level}/5</option>)}</select></label>
-              <label>甜度<select value={draft.sweetness} onChange={event=>updateDraft('sweetness',event.target.value)}><option value="">未评价</option>{[0,1,2,3,4,5].map(level=><option key={level} value={level}>{level}/5</option>)}</select></label>
-              <small className="catalog-wide">门店感官评分：0最低、5最高；未评价留空，不代表零。不是糖含量或酸碱度检测值。</small>
-              <label className="catalog-wide">菜单图片<select value={menuImageOptions.some((option) => option.url === draft.imageUrl) ? draft.imageUrl : ''} onChange={(event) => updateDraft('imageUrl', event.target.value)}><option value="">从下方图片库选择或暂不设置</option>{menuImageOptions.map((option) => <option value={option.url} key={option.url}>{option.label}</option>)}</select></label>
-              <label className="catalog-wide">已选图片<input readOnly value={draft.imageUrl} placeholder="请选择受控菜单素材，或从下方图片库上传（单张不超过 200KB）" /></label>
-              <div className="catalog-wide">{auth.permissions.includes('media.asset.menu.manage') ? <MediaAssetPicker api={api} purpose="menu" value={draft.imageUrl} onChange={(imageUrl) => updateDraft('imageUrl', imageUrl)} label="上传或选择菜单图片" /> : <small>可选择上方已有菜单图片；上传新图片需商品图片管理权限。</small>}</div>
-              <label className="catalog-check"><input type="checkbox" checked={draft.recommendationSingleWaveEligible} onChange={(event) => updateDraft('recommendationSingleWaveEligible', event.target.checked)} />可一次出齐</label>
-              <fieldset className="catalog-wide"><legend>允许下单渠道</legend>{[['guest_qr', '顾客扫码'], ['staff_assisted', '员工协助'], ['cashier', '收银'], ['reservation', '预约'], ['integration', '系统接入']].map(([value, label]) => <label className="catalog-check" key={value}><input type="checkbox" checked={draft.allowedChannels.includes(value)} onChange={() => updateDraft('allowedChannels', draft.allowedChannels.includes(value) ? draft.allowedChannels.filter((item) => item !== value) : [...draft.allowedChannels, value])} />{label}</label>)}</fieldset>
-            </>}
-            {canConfigurePerformancePhase && draft.id === null && <p className="catalog-performance-phase-note catalog-wide">请先创建商品，再配置适用演出阶段；新商品默认不受阶段限制。</p>}
-            {canConfigurePerformancePhase && draft.id !== null && <section className="catalog-performance-phase catalog-wide" aria-label="商品适用演出阶段">
-              <header><div><strong>适用演出阶段</strong><small>只在所选演出阶段提供；不选择则不限阶段。</small></div><em>{performancePhaseCodes.length === 0 ? '不限阶段' : `已选 ${performancePhaseCodes.length} 项`}</em></header>
-              {performancePhaseState === 'loading' && <p><LoaderCircle className="is-spinning" size={17} /> 正在读取当前配置</p>}
-              {performancePhaseState === 'error' && <button type="button" onClick={() => void loadProductPerformancePhases(draft.id!)}>重新读取阶段配置</button>}
-              {performancePhaseState === 'ready' && <>
-                <div className="catalog-performance-phase-options">{performancePhaseOptions.map((option) => <label key={option.code}><input type="checkbox" checked={performancePhaseCodes.includes(option.code)} onChange={() => togglePerformancePhase(option.code)} /><span>{option.label}</span></label>)}</div>
-                {performancePhaseDirty && <p>阶段选择有未保存修改，请先单独保存或恢复后再保存商品资料。</p>}
-                <label>配置原因<input minLength={2} maxLength={240} value={performancePhaseReason} placeholder={performancePhaseCodes.length === 0 ? '例如：取消阶段限制，恢复全时段推荐' : '例如：仅在乐队现场与中场推荐'} onChange={(event) => setPerformancePhaseReason(event.target.value)} /></label>
-                <button type="button" disabled={performancePhaseBusy || performancePhaseReason.trim().length < 2} onClick={() => void savePerformancePhases()}>{performancePhaseBusy ? '保存中' : '单独保存阶段配置'}</button>
-              </>}
-            </section>}
-            {canManageInventory && draft.productKind === 'single' && draft.inventoryControlMode === 'tracked' && <section className="catalog-recipe catalog-wide" aria-label="商品库存配方">
-              <header><div><strong>库存扣减配方</strong><small>订单出品时按此配方扣减真实物料；小吃水果选择“暂不管理数量”即可跳过。</small></div><em>{recipeVersion === null ? '尚未配置' : `第 ${recipeVersion} 版`}</em></header>
-              {draft.id === null && <p>请先把商品保存为停用状态，再返回编辑并配置物料配方；配方和真实成本核对完成前不要上架。</p>}
-              {draft.id !== null && recipeState === 'loading' && <p><LoaderCircle className="is-spinning" size={17} /> 正在读取库存物料与当前配方</p>}
-              {draft.id !== null && recipeState === 'error' && <button type="button" onClick={() => void loadRecipeEditor(draft.id!)}>重新读取库存配方</button>}
-              {draft.id !== null && recipeState === 'ready' && <>
-                <label>每份配方产出数量<NumberInputWithUnit inputMode="numeric" min={1} max={1000} unit="份" value={recipeYield} onChange={(event) => setRecipeYield(event.target.value)} /></label>
-                {inventoryItems.length === 0
-                  ? <p>当前还没有库存物料。请先在“库存与瓶存”中扫码或手工建立物料，再回来配置配方。</p>
-                  : <><label>先按原料品类筛选<select value={recipeCategoryFilter} onChange={(event) => setRecipeCategoryFilter(event.target.value)}><option value="">全部原料</option>{recipeCategories.map((category) => <option key={category} value={category}>{inventoryCategoryLabel(category)}</option>)}</select><small>已选原料不会因筛选而丢失；可切换品类继续添加。</small></label><div className="catalog-recipe-items">{visibleRecipeItems.map((item) => {
-                    const component = recipeComponents[item.id]
-                    const requiresMigration = requiresMillilitreInventoryMigration(item.categoryCode, item.baseUnit)
-                    return <article key={item.id} className={component === undefined ? '' : 'is-selected'}>
-                      <label><input type="checkbox" checked={component !== undefined} onChange={() => toggleRecipeComponent(item.id)} /><span><strong>{item.name}</strong><small>{inventoryCategoryLabel(item.categoryCode)} · {item.sku} · 员工录入 {inventoryUnitLabel(inventoryEmployeeUnit(item.categoryCode, item.baseUnit))}{requiresMigration ? '（历史瓶数自动换算）' : ''}</small></span></label>
-                      {component !== undefined && <div><label>每份用量<NumberInputWithUnit inputMode="decimal" unit={inventoryUnitLabel(inventoryEmployeeUnit(item.categoryCode, item.baseUnit))} value={component.quantity} onChange={(event) => updateRecipeComponent(item.id, 'quantity', event.target.value)} /></label><label>预计损耗<NumberInputWithUnit inputMode="decimal" unit={inventoryUnitLabel(inventoryEmployeeUnit(item.categoryCode, item.baseUnit))} value={component.expectedWasteQuantity} onChange={(event) => updateRecipeComponent(item.id, 'expectedWasteQuantity', event.target.value)} /></label></div>}
-                    </article>
-                  })}</div>{visibleRecipeItems.length === 0 && <p>该品类暂未录入物料。可在“库存与瓶存”先建立或补齐分类。</p>}</>}
-                <button type="button" disabled={recipeBusy || inventoryItems.length === 0} onClick={() => void saveRecipe()}>{recipeBusy ? '保存中' : '保存配方并刷新可售检查'}</button>
-                {canViewInventoryCost && recipeCost !== null && <section className="catalog-recipe-cost" aria-label="配方成本核算">
-                  <header><div><strong>配方成本核算</strong><small>只读取已确认收货形成的移动加权库存成本。保存配方或确认收货后，系统会自动更新当前成本；历史订单不会改写。</small></div><em>{recipeCost.costAmountMinor === null ? '待补成本' : `¥${minorToYuan(recipeCost.costAmountMinor)}/份`}</em></header>
-                  {recipeCost.costAmountMinor === null
-                    ? <p>以下物料成本待补或待核对：{recipeCost.components.filter((component) => component.componentCostMinor === null).map((component) => component.itemName).join('、')}。请在库存页核对原料的收货数量与采购总额；历史成本更正需要独立授权。补齐后重新核算，套餐上架仍需通过成本校验。</p>
-                    : <div className="catalog-recipe-cost-lines">{recipeCost.components.map((component) => <span key={component.inventoryItemId}>{component.itemName} · {component.componentCostMinor === null ? '待补成本' : `¥${minorToYuan(component.componentCostMinor)}`}</span>)}</div>}
-                  {onOpenInventoryCost && auth.permissions.includes('inventory.cost.correct') && recipeCost.components.filter(component=>component.componentCostMinor===null).map(component=><button type="button" key={component.inventoryItemId} onClick={()=>onOpenInventoryCost(component.inventoryItemId)}>核对 {component.itemName} 的库存成本</button>)}
-                </section>}
-              </>}
-            </section>}
-            {!canManageInventory && draft.productKind === 'single' && draft.inventoryControlMode === 'tracked' && <section className="catalog-recipe catalog-wide" aria-label="商品库存配方权限说明">
-              <header><div><strong>库存扣减配方</strong><small>该商品需要配方才能按真实物料扣减和通过小程序可售校验。</small></div><em>需要授权</em></header>
-              <p>当前账号没有“库存管理”权限，因此不能查看或调整配方。请由管理员分配库存管理权限，或请有该权限的同事完成配置；商品资料入口仍可正常使用。</p>
-            </section>}
-          </div>
-          {draft.productKind === 'bundle' && <section className="catalog-components"><strong>组合内容</strong><div>{singleProducts.map((product) => <label key={product.id} className={product.id in draft.componentQuantities ? 'is-selected' : ''}><input type="checkbox" checked={product.id in draft.componentQuantities} onChange={() => toggleComponent(product.id)} /><span>{product.name}</span>{product.id in draft.componentQuantities && <NumberInputWithUnit aria-label={`${product.name}数量`} inputMode="numeric" unit="份" value={draft.componentQuantities[product.id]} onChange={(event) => updateDraft('componentQuantities', { ...draft.componentQuantities, [product.id]: event.target.value })} />}</label>)}</div></section>}
-          {draft.productKind==='bundle'&&<section className="catalog-components catalog-choice-groups"><header><div><strong>客人必选项</strong><small>例如“任选一款鸡尾酒”；客人未选完时不能加入购物车，所选具体菜品会进入出品。</small></div><button type="button" onClick={addChoiceGroup}><CirclePlus size={16}/>新增必选组</button></header><div className="catalog-choice-filters"><input type="search" value={choiceProductQuery} onChange={(event)=>setChoiceProductQuery(event.target.value)} placeholder="搜索菜品名、编号或分类" aria-label="搜索套餐候选菜品"/><select value={choiceProductCategory} onChange={(event)=>setChoiceProductCategory(event.target.value)} aria-label="按分类筛选套餐候选菜品"><option value="">全部分类</option>{menuCategoryOptions.map((category)=><option key={category.code} value={category.code}>{category.label}</option>)}</select><select value={choiceProductStatus} onChange={(event)=>setChoiceProductStatus(event.target.value as 'all'|'active'|'ready')} aria-label="按状态筛选套餐候选菜品"><option value="all">全部状态</option><option value="active">仅已启用</option><option value="ready">仅配方完整</option></select></div>{draft.choiceGroups.map((group,groupIndex)=><article key={group.id??`${group.code}-${groupIndex}`} className="catalog-choice-group"><div className="catalog-choice-group__head"><label>组编号<input required pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,63}" value={group.code} onChange={(event)=>updateChoiceGroup(groupIndex,{ code:event.target.value })}/></label><label>客人看到的提示<input required maxLength={80} value={group.name} onChange={(event)=>updateChoiceGroup(groupIndex,{ name:event.target.value })}/></label><label>必须选择<NumberInputWithUnit inputMode="numeric" min={1} max={20} unit="款" value={group.selectionCount} onChange={(event)=>updateChoiceGroup(groupIndex,{ selectionCount:event.target.value })}/></label><button type="button" onClick={()=>updateDraft('choiceGroups',draft.choiceGroups.filter((_,index)=>index!==groupIndex))}>删除本组</button></div><div>{singleProducts.filter((product)=>product.id in group.optionQuantities||choiceCandidateMatches(product)).map((product)=><label key={product.id} className={product.id in group.optionQuantities?'is-selected':''}><input type="checkbox" checked={product.id in group.optionQuantities} onChange={()=>toggleChoiceOption(groupIndex,product.id)}/><span>{product.name}<small>{product.categoryCode} · {statusLabel(product.status)} · {product.allowedChannels.includes('staff_assisted')?'可协助点单':'不可协助点单'} · {product.guestVisible&&product.allowedChannels.includes('guest_qr')?'顾客可见':'顾客不可见'} · {product.inventoryConfigurationComplete?'配方完整':'配方待补'} · {product.inventoryAvailable?'当前有库存':'当前库存不足'}</small></span>{product.id in group.optionQuantities&&<NumberInputWithUnit aria-label={`${product.name}每次选择包含数量`} inputMode="numeric" unit="份" value={group.optionQuantities[product.id]} onChange={(event)=>updateChoiceGroup(groupIndex,{ optionQuantities:{ ...group.optionQuantities,[product.id]:event.target.value } })}/>}</label>)}</div></article>)}</section>}
-          <button type="submit" className="catalog-save" disabled={busy || performancePhaseDirty}>{busy ? <LoaderCircle className="is-spinning" size={18} /> : <Check size={18} />}{performancePhaseDirty ? '请先处理阶段配置' : '保存并读回验证'}</button>
-        </form>}
-        <div className="catalog-management-list">{visibleProducts.map((product) => {
-          const blockers = sellingBlockers(product)
-          const categoryLabel = menuCategoryOptions.find((option) => option.code === product.categoryCode)?.label ?? '其他分类'
-          return <article key={product.id}><div><strong>{product.name}</strong><span>{product.code} · {categoryLabel} · {product.productKind === 'bundle' ? '组合' : stationLabel(product.fulfillmentStation)}</span><small>{statusLabel(product.status)} · {product.inventoryControlMode === 'tracked' ? '跟踪库存' : '暂不管理数量'} · {product.guestVisible ? '顾客可见' : '顾客隐藏'} · {product.standardPrice?.amountMinor == null ? '未定价' : `¥${minorToYuan(product.standardPrice.amountMinor)}`}</small>{isInventoryFlow && <small className={blockers.length === 0 ? 'catalog-sale-state is-ready' : 'catalog-sale-state'}>{blockers.length === 0 ? '小程序可售' : `待完成：${blockers[0]}${blockers.length>1?`（另有${blockers.length-1}项）`:''}`}</small>}{blockers.length>1&&<details><summary>查看全部原因</summary><ul>{blockers.map(reason=><li key={reason}>{reason}</li>)}</ul></details>}</div><button type="button" onClick={() => startEdit(product)}><Pencil size={16} /> 编辑</button></article>
+        </details>
+        {!draft && <>
+        <div className="catalog-menu-tabs" aria-label="菜单展示范围">{([['visible','顾客可见',scanMenu.size],['hidden','顾客不可见',products.filter(p => !scanMenu.has(p.id)).length],['','全部',products.length]] as const).map(([value,label,count]) =>
+          <button key={label} type="button" aria-pressed={menuFilter === value} onClick={() => {setMenuFilter(value);setReturnId(null)}}>{label} <b>{count}</b></button>)}</div>
+        <div className="catalog-status-filters">
+          <label>菜单分类<select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}><option value="">全部分类</option>{[...new Set(products.map(p => p.categoryCode))].map(code => <option key={code} value={code}>{menuCategoryOptions.find(c => c.code === code)?.label ?? scanMenu.get(products.find(p => p.categoryCode === code)!.id)?.categoryName ?? code}</option>)}</select></label>
+          <label>筛选销售状态<select value={saleFilter} onChange={e => setSaleFilter(e.target.value as ProductStatus | '')}><option value="">全部销售状态</option><option value="active">在售</option><option value="sold_out">售罄</option><option value="inactive">停用</option></select></label>
+        </div>
+        <div className="catalog-results-heading"><p className="catalog-result-count" role="status">{visibleProducts.length} 款商品{(saleFilter || categoryFilter || query) && <button type="button" onClick={() => {setSaleFilter(''); setCategoryFilter(''); setQuery('')}}>清除筛选</button>}</p>
+          {canManageProduct && menuFilter === 'visible' && menuRevision && visibleProducts.some((p,i) => i>0 && scanMenu.get(p.id)?.tier === scanMenu.get(visibleProducts[i-1]!.id)?.tier)
+            && <button className="scan-order-entry" type="button" onClick={startOrderEdit}>调整顺序</button>}
+        </div>
+        <div className="catalog-management-list">{visibleProducts.map(product => {
+          const item = scanMenu.get(product.id)
+          const hiddenReason = item ? null : hiddenMenuReason(product, menuCategories)
+          const photo = item?.imageUrl || catalogImageSource(product.productSnapshot)
+          const saleBlockers = sellingBlockers(product)
+          const blockers = [...new Set([...(hiddenReason ? [hiddenReason] : []), ...saleBlockers])]
+          const category = menuCategoryOptions.find(option => option.code === product.categoryCode)?.label ?? '其他分类'
+          return <article key={product.id} id={'catalog-product-' + product.id} className={`catalog-status-card ${returnId === product.id ? 'is-returned' : ''}`}>
+            <div className="catalog-product-photo">{photo ? <img loading="lazy" src={photo} alt="" /> : <PackageOpen aria-hidden="true" size={24}/>}</div>
+            <div><button className="catalog-product-name" type="button" onClick={() => startEdit(product)}>{product.name}</button>
+            <span>{item?.categoryName ?? category} · 菜单序号 {product.menuSortOrder}</span>
+            <div className="catalog-status-pair">
+              <b data-tone={product.status}>{statusLabel(product.status)}</b>
+              <b data-tone={item ? 'visible' : 'hidden'}>{hiddenReason === null ? '顾客可见' : '顾客不可见'}</b>
+            </div>
+            {product.serviceWindow && <small>展示 {dailyWindowText(product.serviceWindow.visibleStartMinute, product.serviceWindow.visibleEndMinute)}<br/>下单 {dailyWindowText(product.serviceWindow.saleStartMinute, product.serviceWindow.saleEndMinute)}</small>}
+            {hiddenReason && <small>{hiddenReason}</small>}
+            {item && <small>扫码菜单第 {item.position} 位 · {item.available ? '可下单' : unavailableMenuLabel(item.availabilityStatus)}</small>}
+            {blockers.length > 1 && <details><summary>查看全部原因</summary><ul>{blockers.map(reason => <li key={reason}>{reason}</li>)}</ul></details>}
+          </div><aside><strong>{product.standardPrice?.amountMinor == null ? '未定价' : '¥' + minorToYuan(product.standardPrice.amountMinor)}</strong>
+            <button type="button" onClick={() => startEdit(product)}><Pencil size={15}/> 编辑</button>
+          </aside></article>
         })}</div>
+        </>}
       </>}
     </div>}
   </section>
@@ -1263,18 +1514,69 @@ function readInventoryItems(value: unknown): InventoryItemOption[] {
   ))
 }
 
+function unavailableMenuLabel(status?: string) {
+  if (status === 'scheduled') return '暂不可点 · 当前不在可售时段'
+  if (status === 'inventory_unavailable') return '暂不可点 · 可售库存或备货不足'
+  if (status === 'configuration_incomplete') return '暂不可点 · 请核对配方或套餐组成'
+  return '暂不可点'
+}
+
+function listingDraftHint(draft:ProductDraft, categories:MenuCategory[], needsRecipe:boolean, canManageInventory:boolean, canViewInventoryCost:boolean) {
+  if (!draft.name.trim()) return '先填写顾客在菜单上看到的商品名。'
+  if (!draft.categoryCode) return '请选择顾客从哪个菜单分类找到这款商品。'
+  if (needsRecipe) return draft.id === null && canManageInventory ? '建档后接着填配方，商品暂时隐藏。'
+    : canManageInventory ? '上架前先在“配方与库存”保存每份用料。' : '上架前需要有库存管理权限的同事完成配方。'
+  if (draft.id === null && draft.status === 'inactive' && draft.productKind === 'single' && draft.inventoryControlMode === 'not_managed' && canViewInventoryCost) return '填好售价和每份成本后，可以准备扫码上架，也可以先存为停用。'
+  if (draft.status !== 'active') return draft.status === 'sold_out' ? '已选择售罄，保存后普通顾客扫码不可见。' : '已选择停用，保存后普通顾客扫码不可见。'
+  if (draft.productKind === 'single' && draft.inventoryControlMode === 'not_managed' && canViewInventoryCost && moneyToMinor(draft.costYuan,true) == null) return '上架前需在“商品资料”填写每份成本。'
+  if (!draft.guestVisible || !draft.allowedChannels.includes('guest_qr')) return '已选择在售，普通顾客扫码入口仍关闭。'
+  if (!draft.priceYuan.trim()) return '请核对有效售价，保存后将读取实际菜单结果。'
+  const category = categories.find(c=>c.code===draft.categoryCode)
+  const parent = categories.find(c=>c.code===category?.parentCode)
+  if ([category,parent].some(c=>c && !c.guestVisible)) return '商品已选公开，但所属菜单分类隐藏。'
+  return '已选择顾客扫码上架。保存后核对当前时段、库存和实际菜单位置。'
+}
+
+function dailyWindowText(start: number, end: number) {
+  if (start === 0 && end === 1440) return '全天'
+  return `${windowMinute(start)}–${end >= 1440 ? '次日 ' : ''}${windowMinute(end)}`
+}
+
+function hiddenMenuReason(product: CatalogProduct, categories: MenuCategory[]) {
+  if (product.status !== 'active') return product.status === 'inactive' ? '商品已停用' : '商品已标记售罄'
+  if (!product.guestVisible) return '商品未公开展示'
+  if (!product.allowedChannels.includes('guest_qr')) return '未开放扫码点单'
+  if (product.standardPrice?.amountMinor == null) return '缺少有效售价'
+  const now = Date.now()
+  const outside = (from:string|null, until:string|null) => (!!from && Date.parse(from)>now) || (!!until && Date.parse(until)<=now)
+  if (outside(product.visibleFrom, product.visibleUntil)) return '不在商品展示日期内'
+  const category = categories.find(c => c.code === product.categoryCode)
+  const parent = category?.parentCode && categories.find(c => c.code === category.parentCode)
+  for (const c of [category, parent]) {
+    if (c && (!c.guestVisible || outside(c.visibleFrom, c.visibleUntil))) return `分类「${c.displayName}」当前隐藏`
+  }
+  return '当前未进入普通顾客扫码菜单，请核对展示时段'
+}
+
+function scheduleFromLegacy(from: string, until: string): ProductServiceWindow {
+  if (!from || !until || from === until) return DEFAULT_PRODUCT_SERVICE_WINDOW
+  const minute = (time: string) => Number(time.slice(0,2))*60 + Number(time.slice(3,5))
+  const start = minute(from), end = minute(until) + (until <= from ? 1440 : 0)
+  return {...DEFAULT_PRODUCT_SERVICE_WINDOW, saleStartMinute:start, saleEndMinute:end,
+    visibleStartMinute:end > 1440 ? start : 0, visibleEndMinute:Math.max(1440,end)}
+}
+
 function MenuTimePreview({at,products,categories}:{at:string;products:CatalogProduct[];categories:MenuCategory[]}) {
-  const instant=new Date(at+':00+08:00'), clock=at.slice(11,16)
+  const instant=new Date(at+':00+08:00')
   if(!Number.isFinite(instant.getTime()))return null
   const within=(from:string|null,until:string|null)=>(!from||Date.parse(from)<=instant.getTime())&&(!until||instant.getTime()<Date.parse(until))
   const menu=products.filter(p=>{
-    if(p.status!=='active'||!p.guestVisible||!p.allowedChannels.includes('guest_qr')||!within(p.visibleFrom,p.visibleUntil))return false
+    if(p.standardPrice?.amountMinor == null || p.status!=='active'||!p.guestVisible||!p.allowedChannels.includes('guest_qr')||!within(p.visibleFrom,p.visibleUntil))return false
     const category=categories.find(c=>c.code===p.categoryCode)
     const parent=category?.parentCode ? categories.find(c=>c.code===category.parentCode) : null
     if([category,parent].some(c=>c&&(!c.guestVisible||!within(c.visibleFrom,c.visibleUntil))))return false
-    if(p.serviceWindow)return serviceWindowState(p.serviceWindow,instant).active
-    const start=p.availableFrom?.slice(0,5),end=p.availableUntil?.slice(0,5)
-    return !start||!end||(start<end?clock>=start&&clock<end:clock>=start||clock<end)
+    if(p.serviceWindow)return serviceWindowState(p.serviceWindow,instant,'Asia/Shanghai','visible').active
+    return true
   }).sort((a,b)=>Number(!!b.serviceWindow||!!b.availableFrom)-Number(!!a.serviceWindow||!!a.availableFrom)||a.menuSortOrder-b.menuSortOrder||a.code.localeCompare(b.code))
   return <div><p>按供应时段预览 · {menu.length} 款。实际库存、价格和专属资格以扫码时为准。</p>
     <ul>{menu.slice(0,8).map(p=><li key={p.id}>{p.name}</li>)}</ul></div>
@@ -1408,10 +1710,6 @@ function formatBasisPoints(basisPoints: number): string {
 
 function operationKey(prefix: string): string {
   return `${prefix}-${crypto.randomUUID()}`
-}
-
-function stationLabel(value: FulfillmentStation): string {
-  return value === 'bar' ? '吧台' : value === 'kitchen' ? '后厨' : value === 'cashier' ? '收银' : '无需出品'
 }
 
 function statusLabel(value: ProductStatus): string {

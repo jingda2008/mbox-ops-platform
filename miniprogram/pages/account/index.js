@@ -216,7 +216,7 @@ Page({
           + ((order.items || []).length > 2 ? ' …' : ''),
         roundText: this.historyMode ? (order.tableCode ? order.tableCode + '桌' : '原桌号未留存') : `第 ${order.round} 轮`,
         statusText: order.paymentStatus === 'refunded' && order.status === 'submitted' && order.items?.length && order.items.every(item => item.status === 'cancelled')
-          ? ORDER_STATUS.cancelled : ORDER_STATUS[order.status] || '状态待确认',
+          ? ORDER_STATUS.cancelled : order.tableServiceEnded ? '已收台' : ORDER_STATUS[order.status] || '状态待确认',
         paymentText: paymentLabel(order),
         createdAtText: dateTime(order.createdAt),
         paidAtText: order.paidAt ? dateTime(order.paidAt) : '',

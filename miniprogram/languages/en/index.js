@@ -452,6 +452,7 @@ module.exports = {
     "关闭登录": "Closed the registration.",
     "关闭订单明细": "Close the order clearly.",
     "其中已过期": "It has passed.",
+    "未分类": "Uncategorized",
     "其他": "Other",
     "其他烈酒": "Other spirits",
     "其他问题": "Other issues",

@@ -1,7 +1,7 @@
 const { parseInstant } = require('./format')
 const { getRuntimeConfig } = require('../config/index')
 const { request } = require('./request')
-const { ensureCustomerSession, isCustomerSessionInvalid, renewReservationSessionOnly } = require('./auth')
+const { ensureCustomerSession, isCustomerSessionInvalid } = require('./auth')
 const { randomId } = require('./id')
 
 const flights = new Map()
@@ -28,8 +28,7 @@ function assertCurrent(context) {
 }
 async function currentContext() {
   const requestedConfiguration = configuredScope()
-  await ensureCustomerSession(false)
-  if (!sessionCredential()) await ensureCustomerSession(true)
+  let session = await ensureCustomerSession(false)
   if (requestedConfiguration !== configuredScope() || !sessionCredential()) {
     throw failure('RESERVATION_SUBMISSION_SCOPE_CHANGED', '预约身份或门店已变化，请重新读取本人预约；原请求已保留。')
   }
@@ -48,8 +47,7 @@ async function currentContext() {
       return context
     } catch (error) {
       if (turn || !isCustomerSessionInvalid(error)) throw error
-      renewReservationSessionOnly()
-      await ensureCustomerSession(true)
+      session = await ensureCustomerSession(true, session)
     }
   }
 }

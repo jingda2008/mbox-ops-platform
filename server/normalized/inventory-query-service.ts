@@ -20,6 +20,7 @@ export interface InventoryItemView {
   reservedQuantity: string;
   availableQuantity: string;
   lowStockThreshold: string | null;
+  hasActiveBarcode: boolean;
   lowStock: boolean;
   wholeUnitCount: boolean;
   reasonableWasteQuantity: string;
@@ -108,6 +109,7 @@ interface ItemRow extends Record<string, unknown> {
   reserved_quantity: string;
   available_quantity: string;
   low_stock_threshold: string | null;
+  has_active_barcode: boolean;
   low_stock: boolean;
   whole_unit_count: boolean;
   reasonable_waste_quantity: string;
@@ -276,6 +278,9 @@ export class InventoryQueryService {
           item.category_code, balance.on_hand_quantity::text, balance.reserved_quantity::text,
           (balance.on_hand_quantity - balance.reserved_quantity)::text AS available_quantity,
           item.low_stock_threshold::text,
+          EXISTS(SELECT 1 FROM mbox.inventory_barcodes b
+            WHERE (b.tenant_id,b.store_id,b.inventory_item_id)=(item.tenant_id,item.store_id,item.id)
+              AND b.status='active') AS has_active_barcode,
           (item.low_stock_threshold IS NOT NULL
             AND balance.on_hand_quantity - balance.reserved_quantity <= item.low_stock_threshold) AS low_stock,
           item.whole_unit_count, item.reasonable_waste_quantity::text,
@@ -415,6 +420,7 @@ export class InventoryQueryService {
           reservedQuantity: row.reserved_quantity,
           availableQuantity: row.available_quantity,
           lowStockThreshold: row.low_stock_threshold,
+          hasActiveBarcode: row.has_active_barcode,
           lowStock: row.low_stock,
           wholeUnitCount: row.whole_unit_count,
           reasonableWasteQuantity: row.reasonable_waste_quantity,

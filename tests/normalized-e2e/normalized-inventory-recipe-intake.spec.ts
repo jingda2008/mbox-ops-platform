@@ -1,0 +1,63 @@
+import { readFile } from 'node:fs/promises'
+import { expect, test } from '@playwright/test'
+
+test('从原配方建档后保留草稿，并从未绑实物码继续收货', async ({page}) => {
+  test.setTimeout(90_000)
+  const fixture = JSON.parse(await readFile('artifacts/normalized-browser/fixture.json', 'utf8'))
+  await page.goto(fixture.staffUrl)
+  await page.getByLabel('门店口令').fill(fixture.dailyCredential)
+  await page.getByRole('button', {name:/验证设备/}).click()
+  await page.getByLabel('员工账号').fill('liyan')
+  await page.getByLabel('四位 PIN').fill(fixture.employeePin)
+  await page.getByRole('button', {name:/进入工作台/}).click()
+  await expect(page.getByTestId('normalized-workspace')).toBeVisible()
+  const unique = Date.now()
+  const name = '隔离配方原料' + unique
+  const product = '隔离配方商品' + unique
+  const apiProduct = await page.request.post('/api/catalog/products', {
+    headers:{'idempotency-key':'product-' + unique},
+    data:{ code:'PROD-' + unique,name:product,categoryCode:'drinks',fulfillmentStation:'bar',productKind:'single', inventoryControlMode:'tracked',status:'inactive' }
+  })
+  expect(apiProduct.ok(), await apiProduct.text()).toBe(true)
+  await page.goto('/staff/inventory')
+  await page.getByRole('button',{name:'商品与上架',exact:true}).click()
+  await page.getByLabel('搜索配置商品').fill(product)
+  await page.locator('.catalog-management-list article').filter({hasText:product}).getByRole('button',{name:'编辑'}).click()
+  await page.getByLabel('每份配方产出数量').fill('3')
+  await page.getByRole('button',{name:'新建原料并加入配方'}).click()
+  await page.getByLabel('物料编号').fill('RAW-' + unique)
+  await page.getByLabel('物料名称',{exact:true}).fill(name)
+  await page.getByRole('button',{name:'建立原料并返回配方'}).click()
+  await expect(page.getByLabel('每份配方产出数量')).toHaveValue('3')
+  const component = page.locator('.catalog-recipe article').filter({hasText:name})
+  await expect(component.getByRole('checkbox')).toBeChecked()
+  await component.getByLabel('每份用量').fill('4')
+  const saved = page.waitForResponse(r => r.request().method()==='PUT' && r.url().endsWith('/recipe'))
+  await page.getByRole('button',{name:'保存配方并刷新可售检查'}).click()
+  expect((await saved).ok()).toBe(true)
+  await page.getByRole('button',{name:'收货与库存',exact:true}).click()
+  await page.getByText(/^待绑定包装码（/).click()
+  const pending = page.locator('.inventory-draft-receipts article').filter({hasText:name})
+  await pending.getByRole('button',{name:'手选收货'}).click()
+  const selected = page.locator('.inventory-receipt-form').getByLabel('已建档物料（扫码不可用时）')
+  await expect(selected.locator('option:checked')).toContainText(name)
+  await expect(page.getByLabel('实际入库数量')).toHaveValue('')
+
+  const code = 'PACK-' + unique
+  const receipt = page.locator('.inventory-receipt-form')
+  await receipt.getByPlaceholder('扫码优先；也可在下方选择物料').fill(code)
+  await receipt.getByLabel('包装数量').fill('1')
+  await receipt.getByLabel('本批实际采购成本').fill('12')
+  await receipt.getByRole('button',{name:/建立待收货单/}).click()
+  await receipt.getByRole('button',{name:'绑定此码后继续收货'}).click()
+  const bind = page.locator('.inventory-bind-form')
+  await bind.getByLabel('库存物料').selectOption({label:name + ' · RAW-' + unique + ' · 单位 克'})
+  await bind.getByLabel('每个条码包装计入数量').fill('100')
+  await bind.getByRole('button',{name:'确认绑定条码'}).click()
+  await expect(receipt.getByPlaceholder('扫码优先；也可在下方选择物料')).toHaveValue(code)
+  await expect(receipt.getByLabel('本批实际采购成本')).toHaveValue('12')
+  const created = page.waitForResponse(r => r.request().method()==='POST' && r.url().endsWith('/api/inventory/receipts'))
+  await receipt.getByRole('button',{name:/建立待收货单/}).click()
+  expect((await created).status()).toBe(201)
+  await expect(page.locator('.inventory-receipt-confirm')).toBeVisible()
+})

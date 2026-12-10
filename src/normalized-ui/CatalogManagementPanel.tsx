@@ -203,12 +203,16 @@ export function CatalogManagementPanel({
   placement = 'settings',
   openRequest = 0,
   onOpenInventoryCost,
+  onCreateRecipeItem,
+  createdRecipeItem,
 }: {
   api: NormalizedApiClient
   auth: StaffAuthView
   placement?: 'inventory' | 'settings'
   openRequest?: number
   onOpenInventoryCost?(inventoryItemId:string):void
+  onCreateRecipeItem?(productId: string): void
+  createdRecipeItem?: { productId: string; item: InventoryItemOption } | null
 }) {
   const [previewAt,setPreviewAt]=useState('')
   const [ticketsOpen,setTicketsOpen]=useState(false)
@@ -250,6 +254,18 @@ export function CatalogManagementPanel({
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const performancePhaseRequest = useRef(0)
   const consumedOpenRequest = useRef(0)
+
+  const consumedItem = useRef<string | null>(null)
+  useEffect(() => {
+    if (!createdRecipeItem || consumedItem.current === createdRecipeItem.item.id) return
+    consumedItem.current = createdRecipeItem.item.id
+    if (draft?.id !== createdRecipeItem.productId) return
+    const { item } = createdRecipeItem
+    setInventoryItems(items => [...items.filter(existing => existing.id !== item.id), item])
+    setRecipeCategoryFilter(item.categoryCode)
+    setRecipeComponents(components => ({ ...components, [item.id]: { quantity: '', expectedWasteQuantity: '0' } }))
+    setNotice({kind:'success', text:`${item.name} 已加入当前配方草稿，请填写每份用量后保存配方。`})
+  }, [createdRecipeItem, draft?.id])
 
   const load = useCallback(async () => {
     setPhase('loading')
@@ -1053,6 +1069,7 @@ export function CatalogManagementPanel({
               {draft.id !== null && recipeState === 'loading' && <p><LoaderCircle className="is-spinning" size={17} /> 正在读取库存物料与当前配方</p>}
               {draft.id !== null && recipeState === 'error' && <button type="button" onClick={() => void loadRecipeEditor(draft.id!)}>重新读取库存配方</button>}
               {draft.id !== null && recipeState === 'ready' && <>
+                {onCreateRecipeItem && <button type="button" disabled={recipeBusy} onClick={() => onCreateRecipeItem(draft.id!)}>新建原料并加入配方</button>}
                 <label>每份配方产出数量<NumberInputWithUnit inputMode="numeric" min={1} max={1000} unit="份" value={recipeYield} onChange={(event) => setRecipeYield(event.target.value)} /></label>
                 {inventoryItems.length === 0
                   ? <p>当前还没有库存物料。请先在“库存与瓶存”中扫码或手工建立物料，再回来配置配方。</p>

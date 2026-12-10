@@ -276,6 +276,68 @@ integration("normalized inventory API PostgreSQL integration", () => {
     expect(first.json().data.packageVolumeMl).toBe("750.000000");
   });
 
+  it('reports an unknown scan, binds with dedicated authority, and checks authorization again on replay', async () => {
+    const code = `SCAN-${randomUUID()}`;
+    const item = await createItem(`BAR-${randomUUID()}`, '待绑包装', true, randomUUID());
+    const receive = { method:'POST' as const, url:'/api/inventory/receipts', headers:headers(managerId,randomUUID()),
+      payload:{currency:'CNY',invoiceTotalMinor:'100',lines:[{scanCode:code,packages:'1',totalCostMinor:'100'}]} };
+    const missing = await app.inject(receive);
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json().error.code).toBe('INVENTORY_BARCODE_UNBOUND');
+    const bind = { method:'POST' as const, url:`/api/inventory/items/${item.id}/barcodes`, headers:headers(viewerId,randomUUID()),
+      payload:{code,codeType:'barcode',packageQuantity:'6'} };
+    const readItem = async () => (await app.inject({method:'GET',url:'/api/inventory',headers:headers(viewerId,randomUUID())})).json().data.items.find((row:{id:string})=>row.id===item.id);
+    expect((await readItem()).hasActiveBarcode).toBe(false);
+    expect((await app.inject(bind)).statusCode).toBe(403);
+    await grant(pool,viewerRoleId,['inventory.barcode.bind']);
+    try {
+      expect((await app.inject(bind)).statusCode).toBe(200);
+      expect((await readItem()).hasActiveBarcode).toBe(true);
+      expect((await app.inject({...receive,headers:headers(managerId,randomUUID())})).statusCode).toBe(201);
+      expect((await app.inject({...receive,headers:headers(viewerId,randomUUID())})).statusCode).toBe(403);
+    } finally {
+      await pool.query("DELETE FROM mbox.role_permission_assignments a USING mbox.staff_permission_definitions p WHERE a.permission_id=p.id AND a.role_id=$1 AND p.code='inventory.barcode.bind'",[viewerRoleId]);
+    }
+    expect((await app.inject(bind)).statusCode).toBe(403);
+  });
+
+  it.each([
+    { label: 'blank', threshold: null, expected: null },
+    { label: 'omitted', threshold: undefined, expected: null },
+    { label: 'zero', threshold: '0', expected: '0.000000' },
+    { label: 'positive', threshold: '2.5', expected: '2.500000' },
+  ])('creates a raw material with a $label optional safety stock', async ({ threshold, expected }) => {
+    const response = await app.inject({
+      method: 'POST', url: '/api/inventory/items',
+      headers: headers(managerId, `raw-material-${randomUUID()}`),
+      payload: {
+        sku: `RAW-${randomUUID()}`, name: '新配方原料', itemType: 'ingredient',
+        baseUnit: 'g', categoryCode: 'ingredient.other',
+        ...(threshold === undefined ? {} : { lowStockThreshold: threshold }),
+        packageVolumeMl: null, wholeUnitCount: false, reasonableWasteQuantity: '0',
+      },
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json().data.lowStockThreshold).toBe(expected);
+    const stored = await pool.query(`SELECT item.low_stock_threshold::text AS threshold,
+      balance.on_hand_quantity::text AS quantity FROM mbox.inventory_items item
+      JOIN mbox.inventory_balances balance ON balance.inventory_item_id=item.id
+      WHERE item.id=$1`, [response.json().data.id]);
+    expect(stored.rows).toEqual([{ threshold: expected, quantity: '0.000000' }]);
+  });
+
+  it.each(['-1', 'abc', '1.1234567'])('rejects invalid safety stock %s without creating a material', async (threshold) => {
+    const sku = `INVALID-${randomUUID()}`;
+    const response = await app.inject({
+      method: 'POST', url: '/api/inventory/items',
+      headers: headers(managerId, `invalid-threshold-${randomUUID()}`),
+      payload: { sku, name: '无效安全库存原料', itemType: 'ingredient', baseUnit: 'g',
+        categoryCode: 'ingredient.other', lowStockThreshold: threshold },
+    });
+    expect(response.statusCode).toBe(400);
+    expect((await pool.query('SELECT id FROM mbox.inventory_items WHERE sku=$1', [sku])).rows).toEqual([]);
+  });
+
   it("updates historical inventory metadata without rewriting SKU or base unit", async () => {
     const update = {
       method: "PATCH" as const,

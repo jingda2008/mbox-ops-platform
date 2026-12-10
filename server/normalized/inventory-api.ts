@@ -1206,8 +1206,17 @@ async function execute<Result>(
   if(current.employeeId!==context.employeeId||current.scope.storeId!==context.scope.storeId||current.scope.tenantId!==context.scope.tenantId)throw new StaffAccessDeniedError('账号已变化');
   // Authorization belongs before both cache and durable receipt lookup. A
   // replay skips the mutation handler, but must never skip current authority.
+  const checkPermission = async (tx: ScopedTransaction) => {
+    const repository = options.createStaffAccessRepository?.(tx) ?? new StaffAccessRepository(tx);
+    if (operationScope === 'inventory.barcode.bind') {
+      const access = await repository.resolve(context.employeeId);
+      if (!access.permissions.includes('inventory.manage')) assertInventoryPermission(access.permissions, 'inventory.barcode.bind');
+      return access;
+    }
+    return repository.assertPermission(context.employeeId, permission);
+  };
   const authorize = async (tx: ScopedTransaction) => {
-    currentPermissions = (await (options.createStaffAccessRepository?.(tx) ?? new StaffAccessRepository(tx)).assertPermission(context.employeeId, permission)).permissions;
+    currentPermissions = (await checkPermission(tx)).permissions;
     if(operationScope==='inventory.cost.correct' || operationScope==='inventory.recipe.cost.apply')assertInventoryPermission(currentPermissions,'inventory.cost.view');
     if(operationScope==='inventory.receipt.receive-and-publish' || operationScope==='inventory.receipt.receive-and-publish-preview'){
       assertInventoryPermission(currentPermissions,'catalog.product.manage');
@@ -1225,10 +1234,7 @@ async function execute<Result>(
       resultCodec,
     },
     async (transaction) => {
-      const access = await (
-        options.createStaffAccessRepository?.(transaction) ??
-        new StaffAccessRepository(transaction)
-      ).assertPermission(context.employeeId, permission);
+      const access = await checkPermission(transaction);
       if (durableWaste) {
         // The generic command's row lock serializes this key, including after
         // cache expiry/deletion. The immutable domain result never expires.
@@ -1460,7 +1466,7 @@ function readInventoryItem(body: JsonObject): CreateInventoryItemInput {
       "categoryCode",
     ),
     lowStockThreshold:
-      body.lowStockThreshold === undefined
+      body.lowStockThreshold === undefined || body.lowStockThreshold === null
         ? null
         : readDecimal(body.lowStockThreshold, "lowStockThreshold", true),
     wholeUnitCount: readBoolean(body.wholeUnitCount ?? false, "wholeUnitCount"),
@@ -1784,6 +1790,8 @@ function mapError(error: unknown): {
       code: "STAFF_NOT_ACTIVE",
       message: "当前员工账号不可用",
     };
+  if (error instanceof InventoryNotFoundError && error.resource === 'active inventory barcode')
+    return { status: 404, code: 'INVENTORY_BARCODE_UNBOUND', message: '该包装码尚未绑定。请选择已建档物料收货，或先绑定包装码。' };
   if (error instanceof InventoryNotFoundError)
     return {
       status: 404,

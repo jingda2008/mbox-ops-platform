@@ -390,7 +390,7 @@ export const catalogApiPlugin: FastifyPluginAsync<CatalogApiOptions> = async (
       const {rows, revision} = await readScanMenu(tx);
       return {revision, data:rows.map(row => {
         const item = publicCatalogProduct(row);
-        return { id: item.productId, position: item.menuPosition, tier: item.menuTier, available: item.available,
+        return { id: item.productId, position: item.menuPosition, tier: item.menuTier, available: item.available, availabilityStatus:item.availabilityStatus,
           categoryName: item.categoryName, imageUrl: item.imageUrl, description: item.description };
       })};
     }, {readOnly:true});

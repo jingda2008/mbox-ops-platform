@@ -1117,3 +1117,28 @@
 .service-daily-range .service-next-day { grid-column:1/-1; color:#385a43; }
 .service-time-check summary { min-height:44px; align-content:center; color:#285d40; }
 .service-time-check output { display:block; padding:8px; background:#eaf3e9; border-radius:6px; }
+
+.catalog-management .listing-fields[hidden], .catalog-management .catalog-extra-tools[hidden] { display:none; }
+.catalog-management-form:has(.listing-editor-nav) { scroll-margin-top:102px; gap:14px; background:#fff; border:1px solid #cddacf; border-radius:12px; padding:14px; }
+.listing-preview { display:grid; grid-template-columns:48px minmax(0,1fr) auto; gap:10px; align-items:center; padding:13px; border-radius:10px; background:#eef5ef; color:#213d2d; }
+.listing-photo { width:48px; height:48px; border-radius:8px; display:grid; place-items:center; background:#dceadd; color:#40644e; overflow:hidden; }
+.listing-photo img { width:100%; height:100%; object-fit:cover; }
+.listing-preview div:nth-child(2) { display:grid; min-width:0; gap:3px; }
+.listing-preview strong { font-size:17px; overflow-wrap:anywhere; }
+.listing-preview small { color:#47674f; font-size:12px; }
+.listing-preview p { grid-column:1/-1; margin:0; padding-top:8px; border-top:1px solid #cdded0; font-size:13px; line-height:1.5; }
+.listing-editor-nav { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); border-bottom:1px solid #d5dfd6; }
+.listing-editor-nav button { min-height:44px; padding:0 2px; background:transparent; border:0; border-bottom:3px solid transparent; color:#546457; font:inherit; font-size:14px; }
+.listing-editor-nav [aria-pressed=true] { border-bottom-color:#276443; color:#1c5137; font-weight:750; }
+.listing-fields { gap:12px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.listing-fields label { font-size:13px; }
+.listing-fields label > small { font-weight:400; }
+.listing-options > summary { min-height:44px; align-content:center; color:#345940; font-size:14px; cursor:pointer; }
+.listing-options { border-top:1px solid #e2e9e1; }
+.listing-fields .listing-publish-choice { border:1px solid #a6bdac; border-radius:8px; background:#ebf5ed; color:#235336; min-height:44px; font-weight:700; }
+@media(max-width:600px) {
+  .listing-fields[data-section=basic] > label:first-child, .listing-fields .catalog-wide { grid-column:1/-1; }
+  .listing-fields[data-section=stock], .listing-fields[data-section=sale] { grid-template-columns:minmax(0,1fr); }
+  .catalog-management-form:has(.listing-editor-nav) { padding:10px; }
+}
+.listing-next { min-height:44px; border:1px solid #adc6b3; border-radius:8px; background:#edf6ee; color:#215636; font:inherit; font-weight:700; }

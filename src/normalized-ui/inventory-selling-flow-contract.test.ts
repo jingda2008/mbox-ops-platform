@@ -24,7 +24,7 @@ describe('inventory-to-sale workflow contract', () => {
     expect(catalog).toContain('库存扣减配方未完成')
     expect(catalog).toContain('当前可售库存不足，请完成入库或盘点')
     expect(catalog).toContain("status: 'inactive'")
-    expect(catalog).toContain('保存配方并刷新可售检查')
+    expect(catalog).toContain('保存配方并继续上架')
     expect(catalog).toContain('历史瓶数自动换算')
     expect(catalog).toContain('inventoryQuantityForStorage(')
     expect(catalog).toContain('inventoryQuantityForEmployee(')

@@ -59,7 +59,11 @@ function storedCookie(name) {
   migrateLegacyCookie()
   const value = wx.getStorageSync(COOKIE_STORAGE_KEYS[name])
   const parsed = parseCookiePair(value)
-  return parsed && parsed.name === name ? parsed.pair : ''
+  return parsed && parsed.name === name && parsed.value ? parsed.pair : ''
+}
+
+function reservationCookie() {
+  return storedCookie(RESERVATION_COOKIE_NAME)
 }
 
 function requestCredentialDomain(path) {
@@ -195,6 +199,7 @@ function rememberCookies(headers, responseCookies, options) {
     // the current table's guest session.  Reservation and identity domains
     // deliberately remain outside this table-scope guard.
     if (parsed.name === GUEST_COOKIE_NAME && !allowGuest) return
+    if (parsed.name === RESERVATION_COOKIE_NAME && options.allowReservation === false) return
     const storageKey = COOKIE_STORAGE_KEYS[parsed.name]
     if (cookieWasCleared(setCookieValue, parsed)) wx.removeStorageSync(storageKey)
     else wx.setStorageSync(storageKey, parsed.pair)
@@ -227,6 +232,8 @@ function request(path, options) {
   const expectedTableScope = guardGuestCookiePersistence
     ? String(settings.expectedTableScope || tableRequestScope(session))
     : null
+  const reservationAtSend = settings.credentialDomain === 'none' ? '' : reservationCookie()
+  const issuingReservation = path === '/api/public/reservation/session' && settings.method === 'POST'
   const guestRequest = requestCredentialDomain(path) === 'guest'
   const transfer = guestRequest && currentTransfer(session)
   if (transfer) return Promise.reject(Object.assign(new Error(transfer), { code: 'GUEST_TABLE_TRANSFERRED', statusCode: 409 }))
@@ -251,7 +258,16 @@ function request(path, options) {
           if (settings.credentialDomain !== 'none') {
             const guestCookieScopeMatches = expectedTableScope === null
               || tableRequestScope(getTableSession()) === expectedTableScope
-            rememberCookies(response.header, response.cookies, { allowGuest: guestCookieScopeMatches })
+            // A late response for an expired cookie may clear it after its replacement arrived.
+            rememberCookies(response.header, response.cookies, {
+              allowGuest: guestCookieScopeMatches,
+              allowReservation: issuingReservation || reservationAtSend === reservationCookie(),
+            })
+            if (issuingReservation && response.statusCode >= 200 && response.statusCode < 300 &&
+                !allSetCookieValues(response.header, response.cookies).some(value => {
+                  const parsed = parseCookiePair(value)
+                  return parsed && parsed.name === RESERVATION_COOKIE_NAME && !cookieWasCleared(value, parsed)
+                })) throw Object.assign(new Error('预约会话凭据未收到，请重试。'), { code: 'RESERVATION_COOKIE_MISSING' })
           }
           if (response.statusCode >= 200 && response.statusCode < 300) return resolve(response.data)
           const body = response.data || {}
@@ -307,4 +323,4 @@ function clearReservationCookie() {
   wx.removeStorageSync(LEGACY_COOKIE_KEY)
 }
 
-module.exports = { request, deviceKey, storeWechatIdentityToken, clearWechatIdentityToken, clearReservationCookie }
+module.exports = { request, deviceKey, storeWechatIdentityToken, clearWechatIdentityToken, clearReservationCookie, reservationCookie }

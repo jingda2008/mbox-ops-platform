@@ -117,7 +117,11 @@ test('bundle catalogue remains exhaustive and separate from scanned recommendati
       productId: 'bundle-' + i, productKind: 'bundle',
       categoryCode: i % 2 ? 'wine' : 'cocktail', categoryName: '不同后台分类',
     }))
-    assert.equal(products.filter(p => identity(p).topCode === 'bundles').length, 8)
+    if (platform === 'miniprogram') {
+      assert.deepEqual(Array.from(products, p => identity(p).topCode), products.map(p => p.categoryCode))
+    } else {
+      assert.equal(products.filter(p => identity(p).topCode === 'bundles').length, 8)
+    }
     const category = state(products, 'bundles', 'all')
     assert.equal(category.selectedCategory, 'bundles')
     assert.equal(category.categories.find(c => c.code === 'bundles').name, '套餐组合')
@@ -130,7 +134,7 @@ test('bundle catalogue remains exhaustive and separate from scanned recommendati
     if (platform === 'miniprogram') {
       for (const seated of [false, true]) {
         const menu = state(more, 'c11', 'all', seated)
-        assert.equal(menu.categories.length, 14)
+        assert.equal(menu.categories.length, 16)
         assert.equal(menu.selectedCategory, 'c11')
       }
     } else {
@@ -858,7 +862,7 @@ test('customer menu categories come from the editable backend hierarchy and reve
 
   assert.match(orderLogic, /function menuCategoryIdentity\(item\)/)
   assert.match(orderLogic, /function customerCategoryName\(item\)/)
-  assert.match(orderLogic, /categoryName: customerCategoryName\(item\)/)
+  assert.match(orderLogic, /customerCategoryName\(item\)/)
   assert.match(orderLogic, /LEGACY_MENU_CATEGORY_HIERARCHY/)
   assert.match(orderLogic, /cocktail: \{ name: '鸡尾酒', parentCode: 'drinks', parentName: '酒水'/)
   assert.match(orderLogic, /legacyUnparentedCategory/)

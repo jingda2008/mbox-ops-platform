@@ -3,7 +3,7 @@ const { randomId } = require('./id')
 const { recoverableGuestCommand } = require('./recoverable-command')
 const { getTableSession, rememberTableConnection, clearTableConnection } = require('./session')
 const { tableRequestScope } = require('./table-request-scope')
-const { ensureCustomerSession, ensureWechatIdentity, renewReservationSessionOnly, isCustomerSessionInvalid, isWechatIdentityUnavailable, clearMembershipLoggedOut, obtainWechatIdentityForMembership, obtainWechatCheckoutToken } = require('./auth')
+const { ensureCustomerSession, ensureWechatIdentity, isCustomerSessionInvalid, isWechatIdentityUnavailable, clearMembershipLoggedOut, obtainWechatIdentityForMembership, obtainWechatCheckoutToken } = require('./auth')
 const { checkoutRecommendationAttribution } = require('./recommendation-attribution')
 
 async function loadGuestSession() {
@@ -99,13 +99,21 @@ function publicIdentityScope() {
 async function ensureBoundCustomerSession() {
   const before = publicIdentityScope()
   const bound = wx.getStorageSync('mbox.wechat.identity.principal.v1') || wx.getStorageSync('mbox.public.identity.assertion') || wx.getStorageSync('mbox.membership.loggedOut.v1')
-  await ensureCustomerSession(false)
+  const session = await ensureCustomerSession(false)
   if (bound && before !== publicIdentityScope()) throw Object.assign(new Error('登录身份已变化，请重新核对当前状态。'), { code: 'COMMAND_RECOVERY_SCOPE_CHANGED' })
+  return session
 }
 async function publicRequest(path, options) {
-  await ensureBoundCustomerSession()
+  const expectedTable = options?.expectedTableScope
+  const assertTable = () => {
+    if (expectedTable) assertMenuTableScope(expectedTable)
+  }
+  assertTable()
+  const session = await ensureBoundCustomerSession()
+  assertTable()
   const identity = publicIdentityScope()
   const assertIdentity = () => {
+    assertTable()
     if (identity !== publicIdentityScope()) throw Object.assign(new Error('会员身份已变化，请重新读取当前状态；原请求结果仍需核对。'), { code: 'COMMAND_RECOVERY_SCOPE_CHANGED' })
   }
   try {
@@ -116,8 +124,7 @@ async function publicRequest(path, options) {
     assertIdentity()
     if (!isCustomerSessionInvalid(error)) throw error
     // 只续预约会话 cookie，不清除微信身份，避免现网微信身份接口缺失时把会员冲成访客。
-    renewReservationSessionOnly()
-    await ensureCustomerSession(true)
+    await ensureCustomerSession(true, session)
     assertIdentity()
     try {
       const response = await request(path, Object.assign({ requireTableSession: false }, options || {}))

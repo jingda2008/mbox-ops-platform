@@ -1,3 +1,4 @@
+import { publicCatalogProduct, searchGuestCatalog } from './guest-commerce-service-api.js';
 import { parseProductServiceWindow, type ProductServiceWindow } from '../../src/shared/product-service-window.js';
 import { saveProductServiceWindow,validateProductServiceWindowOverlaps } from './product-service-window-repository.js';
 import {nativePhysicalExecutor, NativePhysicalNotCommittedError} from './native-physical-command.js';
@@ -379,6 +380,23 @@ export const catalogApiPlugin: FastifyPluginAsync<CatalogApiOptions> = async (
         offset: query.offset, limit: query.limit};
     }, {readOnly:true});
     return reply.send({data});
+  }));
+
+  app.get('/catalog/scan-menu-preview', async (request, reply) => handleRoute(reply, async () => {
+    const context = await resolveStaffContext(options, request);
+    const data = await options.transactions.run(context.scope, async tx => {
+      await assertLivePermission(tx, context.employeeId, CATALOG_PRODUCT_MANAGE_PERMISSION);
+      const rows = await searchGuestCatalog(tx, null, {
+        search: '', categoryCode: null, offset: 0, limit: 10001, tableMenuOrder: true,
+      });
+      if (rows.length > 10000) throw new CatalogRequestError('预览商品超出可读取范围');
+      return rows.map(row => {
+        const item = publicCatalogProduct(row);
+        return { id: item.productId, position: item.menuPosition, available: item.available,
+          categoryName: item.categoryName, imageUrl: item.imageUrl, description: item.description };
+      });
+    }, {readOnly:true});
+    return reply.header('Cache-Control','private, no-store').send({data});
   }));
 
   app.get("/catalog/products", async (request, reply) =>

@@ -64,6 +64,7 @@ test('员工从商品与上架巡检图片、编辑菜单名称，从体验分�
   await page.goto('/staff/inventory')
   await page.getByRole('button',{name:'商品与上架',exact:true}).click()
   await page.route(/menu-thumbnail|variant=menu320/,route=>route.abort('failed'))
+  await page.getByText('菜单分类、图片与时段预览',{exact:true}).click()
   await page.getByText('菜单图片巡检',{exact:true}).click()
   await page.getByRole('button',{name:'检查在售商品图片'}).click()
   await expect(page.getByText(/已查 \d+ 项/)).toBeVisible({timeout:30000})

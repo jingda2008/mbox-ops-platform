@@ -1,7 +1,7 @@
 {
   "name": "@mbox/ops-platform",
   "private": true,
-  "version": "1.0.0-rc.341",
+  "version": "1.0.0-rc.342",
   "type": "module",
   "packageManager": "npm@11.12.1",
   "engines": {

@@ -808,6 +808,38 @@ integration('CommerceCommandService PostgreSQL concurrency', () => {
     expect(unauthorized.selectedTable).toBeUndefined()
   })
 
+  it('preserves delivered balances, zero-price proof age and station visibility in production notices', async () => {
+    const runner = new ScopedPostgresTransactionRunner(asPool(pool))
+    await runner.run({tenantId,storeId}, async tx => {
+      const orders = await tx.query<{id:string; public_id:string}>(`
+        INSERT INTO mbox.orders(tenant_id,store_id,table_session_id,public_id,channel,status,
+          subtotal_amount_minor,discount_amount_minor,total_amount_minor,submitted_at,updated_at)
+        SELECT $1,$2,$3,public_id,'guest_qr','submitted',1000,1000-total,total,now(),now()-age
+        FROM (VALUES ('notice-delivered',1000,interval '2 minutes'),
+          ('notice-aged-proof',0,interval '90 seconds'),('notice-fresh-proof',0,interval '89 seconds')) v(public_id,total,age)
+        RETURNING id,public_id`,[tenantId,storeId,sessionOneId])
+      for (const order of orders.rows) {
+        const delivered = order.public_id === 'notice-delivered'
+        await tx.query(`INSERT INTO mbox.order_items(tenant_id,store_id,order_id,product_id,quantity,
+          unit_price_minor,total_amount_minor,fulfillment_station,status,product_snapshot)
+          VALUES($1,$2,$3,$4,1,1000,1000,'bar',$5,'{"inventoryControlMode":"not_managed"}')`,
+        [tenantId,storeId,order.id,productBId,delivered?'delivered':'submitted'])
+      }
+      const ids = new Set(orders.rows.map(o=>o.public_id))
+      const forRole = async (audience: Parameters<typeof readOrderProductionNotices>[2]) =>
+        (await readOrderProductionNotices(tx,employeeId,audience)).filter(n=>ids.has(n.orderNumber))
+      const cashier = await forRole({cashier:true,manager:false,service:false,stations:[]})
+      expect(cashier).toHaveLength(2)
+      expect(cashier).toEqual(expect.arrayContaining([
+        expect.objectContaining({orderNumber:'notice-delivered',issue:'balance',dueMinor:1000,checkPayment:false,stations:[]}),
+        expect.objectContaining({orderNumber:'notice-aged-proof',issue:'proof',dueMinor:null,checkPayment:false,stations:[]}),
+      ]))
+      const manager = await forRole({cashier:false,manager:true,service:false,stations:[]})
+      expect(manager.map(n=>[n.orderNumber,n.issue])).toEqual([['notice-aged-proof','proof']])
+      expect(await forRole({cashier:false,manager:false,service:false,stations:['bar']})).toEqual([])
+    })
+  })
+
   it('recovers only the paid original line and retains one task and one print source on retry', async () => {
     const order = randomUUID(), item = randomUUID()
     await pool.query(`INSERT INTO mbox.orders(id,tenant_id,store_id,table_session_id,public_id,channel,status,

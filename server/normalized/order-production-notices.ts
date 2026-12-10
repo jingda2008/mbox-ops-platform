@@ -14,12 +14,15 @@ export async function readOrderProductionNotices(tx: ScopedTransaction, employee
       WHERE s.tenant_id=$1 AND s.store_id=$2 AND s.status IN ('open','closing')
         AND o.status NOT IN ('draft','cancelled') AND o.fulfillment_state<>'cancelled'
         AND ($4 OR $6 OR ($5 AND s.primary_service_employee_id IS NOT DISTINCT FROM $3) OR cardinality($7::text[])>0)
-    ), lookup_orders AS (SELECT id FROM originals), ${orderCollectionBalancesSql('lookup')}, evidence AS MATERIALIZED (
-      SELECT o.*, needs.stations,needs.live,needs.missing,
-        balance.amount AS due,
-        CASE WHEN needs.stations IS NOT NULL THEN mbox.order_production_allowed(o.tenant_id,o.store_id,o.id) ELSE false END AS allowed,
-        CASE WHEN balance.received_minor>0 THEN mbox.order_consumption_settled(o.tenant_id,o.store_id,o.id) ELSE false END AS settled
-      FROM originals o JOIN collection_balances balance ON balance.id=o.id CROSS JOIN LATERAL (
+    ), candidates AS (
+      SELECT o.*,needs.stations,needs.live,needs.missing,
+        needs.live IS NOT NULL AND ($6 OR needs.live && $7) AS may_block,
+        needs.missing IS NOT NULL AND ($6 OR needs.missing && $7)
+          AND o.updated_at<=now()-interval '90 seconds' AS may_miss,
+        o.total_amount_minor=0 AND needs.stations IS NOT NULL AND (o.collect OR $6)
+          AND o.updated_at<=now()-interval '90 seconds' AS may_need_proof,
+        o.total_amount_minor>0 AND (o.collect OR needs.live && $7) AS may_owe
+      FROM originals o CROSS JOIN LATERAL (
         SELECT array_agg(DISTINCT i.fulfillment_station) AS stations,
           array_agg(DISTINCT i.fulfillment_station) FILTER(WHERE k.status IN ('pending','accepted','preparing','ready','failed')) AS live,
           array_agg(DISTINCT i.fulfillment_station) FILTER(WHERE k.id IS NULL AND i.status='submitted') AS missing
@@ -27,15 +30,25 @@ export async function readOrderProductionNotices(tx: ScopedTransaction, employee
           ON (k.tenant_id,k.store_id,k.order_item_id,k.station_code)=(i.tenant_id,i.store_id,i.id,i.fulfillment_station)
         WHERE (i.tenant_id,i.store_id,i.order_id)=(o.tenant_id,o.store_id,o.id)
           AND i.fulfillment_station IN ('kitchen','bar') AND i.status NOT IN ('cancelled','delivered')
-      ) needs WHERE needs.stations IS NOT NULL OR o.collect
+      ) needs
+    ), notice_orders AS MATERIALIZED (
+      -- Only discard orders for which every notice is already impossible.
+      -- In particular, a collector can still have a balance on a delivered order.
+      SELECT * FROM candidates WHERE may_block OR may_miss OR may_need_proof OR may_owe
+    ), lookup_orders AS (SELECT id FROM notice_orders), ${orderCollectionBalancesSql('lookup')},
+    evidence AS MATERIALIZED (
+      SELECT o.*,balance.amount AS due,
+        CASE WHEN o.may_block OR o.may_need_proof OR (o.may_owe AND balance.amount>0 AND o.stations IS NOT NULL)
+          THEN mbox.order_production_allowed(o.tenant_id,o.store_id,o.id) ELSE false END AS allowed,
+        CASE WHEN balance.received_minor>0 AND (o.may_miss OR o.may_need_proof OR (o.may_owe AND balance.amount>0))
+          THEN mbox.order_consumption_settled(o.tenant_id,o.store_id,o.id) ELSE false END AS settled
+      FROM notice_orders o JOIN collection_balances balance ON balance.id=o.id
     ), issues AS (
       SELECT e.*, CASE
-        WHEN NOT allowed AND live IS NOT NULL AND ($6 OR live && $7) THEN 'blocked'
-        WHEN settled AND missing IS NOT NULL AND ($6 OR missing && $7)
-          AND updated_at<=now()-interval '90 seconds' THEN 'missing'
-        WHEN NOT allowed AND NOT settled AND total_amount_minor=0 AND stations IS NOT NULL AND (collect OR $6)
-          AND updated_at<=now()-interval '90 seconds' THEN 'proof'
-        WHEN NOT settled AND due>0 AND total_amount_minor>0 AND (collect OR allowed AND live && $7)
+        WHEN may_block AND NOT allowed THEN 'blocked'
+        WHEN may_miss AND settled THEN 'missing'
+        WHEN may_need_proof AND NOT allowed AND NOT settled THEN 'proof'
+        WHEN may_owe AND NOT settled AND due>0 AND (collect OR allowed)
           THEN CASE WHEN stations IS NULL THEN 'balance' WHEN allowed THEN 'tab' ELSE 'collect' END
       END AS issue
       FROM evidence e

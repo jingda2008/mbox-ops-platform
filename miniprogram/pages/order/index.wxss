@@ -1865,6 +1865,9 @@
 .page.order-page .menu-member-entry { width: 100%; display: flex; align-items: center; gap: 12rpx; min-height: 44px; padding: 12rpx 22rpx; margin-bottom: 12rpx; background: #edf3ed; color: #254c3e; border-radius: 16rpx; font-size: 26rpx; }
 .menu-member-entry-link { margin-left: auto; font-size: 24rpx; }
 .checkout-member-mask { z-index: 70; }
+.checkout-confirm__feedback { flex: 0 0 auto; margin: 10rpx 0; padding: 14rpx 18rpx; border: 1rpx solid #e2c9b6; border-radius: 12rpx; background: #fff4e9; color: #7c3f25; font-size: 24rpx; line-height: 1.5; overflow-wrap: anywhere; }
+.checkout-confirm__feedback > text { display: block; }
+.checkout-confirm__feedback > button { width: auto; min-height: 44px; margin: 6rpx 0 0; padding: 4rpx 8rpx; color: #315d46; text-align: left; }
 .checkout-member-sheet { width: 100%; box-sizing: border-box; max-height: 85vh; overflow-y: auto; padding: 32rpx 28rpx 28rpx; border-radius: 28rpx 28rpx 0 0; background: #f8f3e9; }
 .checkout-member-heading { display: flex; align-items: center; gap: 12rpx; }
 .checkout-member-terms { display: flex; align-items: center; flex-wrap: wrap; gap: 2rpx; margin-top: 14rpx; color: #716d66; font-size: 23rpx; }
@@ -2141,3 +2144,12 @@
 .checkout-lookup{padding:8rpx 20rpx;font-size:24rpx;overflow-wrap:anywhere;color:#204b38}.checkout-lookup view{display:flex;gap:16rpx}.checkout-lookup button{margin:0;padding:4rpx 12rpx;font-size:24rpx}
 
 .checkout-found{display:flex;align-items:center;justify-content:space-between;gap:16rpx;padding:8rpx 16rpx}.checkout-found navigator{min-width:0;color:#24563f}.checkout-found text{display:block;overflow-wrap:anywhere}.checkout-found text+text{font-size:22rpx}.checkout-found button{flex:none;margin:0;min-width:72rpx}
+
+.page.page .menu-filter-line { flex-wrap: wrap; }
+.page.page .available-filter { flex: none; margin: 0; padding: 0 16rpx; min-height: 44px; border: 1rpx solid #bccabe; border-radius: 28rpx; background: #fff; color: #344c3d; font-size: 22rpx; line-height: 54rpx; }
+.page.page .available-filter.is-active { color: #fff; background: #315d46; border-color: #315d46; }
+.list-spec, .product-table-quantity { display: block; line-height: 1.35; overflow-wrap: anywhere; }
+.list-spec { color: #645c53; font-size: 21rpx; }
+.product-table-quantity { color: #315d46; font-size: 22rpx; font-weight: 600; }
+
+.page.page .menu-filter-line .search-box { flex: 1 1 120px; }

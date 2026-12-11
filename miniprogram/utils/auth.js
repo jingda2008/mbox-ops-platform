@@ -14,6 +14,14 @@ let inFlightSession = null
 let inFlightIdentity = null
 let identityGeneration = 0
 let sessionRevision = 0
+const memberListeners = new Set()
+function observeMemberIdentity(listener) {
+  memberListeners.add(listener)
+  return () => memberListeners.delete(listener)
+}
+function notifyMemberIdentity() {
+  for (const listener of memberListeners) listener()
+}
 function assertIdentityGeneration(generation) {
   if (identityGeneration !== generation) throw Object.assign(new Error('登录身份已变化，请重新确认本人身份。'), { code: 'COMMAND_RECOVERY_SCOPE_CHANGED' })
 }
@@ -27,10 +35,12 @@ function markMembershipLoggedOut() {
   inFlightIdentity = null
   inFlightSession = null
   wx.setStorageSync(MEMBER_LOGGED_OUT_KEY, '1')
+  notifyMemberIdentity()
 }
 
 function clearMembershipLoggedOut() {
   wx.removeStorageSync(MEMBER_LOGGED_OUT_KEY)
+  notifyMemberIdentity()
 }
 
 function anonymousAssertion() {
@@ -126,6 +136,7 @@ async function authenticateWechat(config, checkoutOnly = false) {
     storeWechatIdentityToken(authenticated.accessToken)
     wx.setStorageSync(WECHAT_EXPIRY_KEY, authenticated.expiresAt || '')
     wx.setStorageSync(WECHAT_PRINCIPAL_KEY, authenticated.principal || null)
+    notifyMemberIdentity()
     return authenticated.accessToken
   } catch (error) {
     if (isWechatIdentityUnavailable(error) || (error && error.statusCode === 404)) {
@@ -236,6 +247,7 @@ function clearCustomerSession() {
   wx.removeStorageSync(WECHAT_EXPIRY_KEY)
   wx.removeStorageSync(WECHAT_PRINCIPAL_KEY)
   clearWechatIdentityToken()
+  notifyMemberIdentity()
 }
 
 function rotateAnonymousAssertion() {
@@ -251,6 +263,7 @@ async function restartAnonymousCustomerSession() {
 }
 
 module.exports = {
+  observeMemberIdentity,
   getCustomerIdentityGeneration: () => identityGeneration,
   ensureCustomerSession,
   ensureWechatIdentity,

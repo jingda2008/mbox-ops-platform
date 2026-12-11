@@ -16,6 +16,24 @@ function identityScope() {
   return JSON.stringify([wx.getStorageSync('mbox.wechat.identity.principal.v1') || null, wx.getStorageSync('mbox.membership.loggedOut.v1') || null])
 }
 
+// The guest cookie and the WeChat member have separate lifetimes on one device.
+const GUEST_MEMBER_KEY = 'mbox.guest.member-binding.v1'
+function guestMember() {
+  const principal = wx.getStorageSync('mbox.wechat.identity.principal.v1')
+  return !wx.getStorageSync('mbox.membership.loggedOut.v1') && principal?.principalId || ''
+}
+function confirmedGuestMember() {
+  const binding = wx.getStorageSync(GUEST_MEMBER_KEY)
+  const member = guestMember()
+  return !!member && binding?.member === member && binding.confirmed === true && !!wx.getStorageSync(GUEST_COOKIE_KEY)
+}
+function guestCookieNeedsIdentityRefresh() {
+  if (!wx.getStorageSync(GUEST_COOKIE_KEY)) return false
+  const binding = wx.getStorageSync(GUEST_MEMBER_KEY)
+  const member = guestMember()
+  return binding ? binding.member !== member || (!!member && !binding.verified) : !!member
+}
+
 const COOKIE_STORAGE_KEYS = Object.freeze({
   [RESERVATION_COOKIE_NAME]: RESERVATION_COOKIE_KEY,
   [GUEST_COOKIE_NAME]: GUEST_COOKIE_KEY,
@@ -144,7 +162,7 @@ function buildHeaders(path, extraHeaders, settings) {
     }
   }
   if (settings && settings.credentialDomain === 'guest+wechat_identity') {
-    const identityToken = settings.scanIdentityToken || wx.getStorageSync(WECHAT_TOKEN_KEY)
+    const identityToken = settings.scanIdentityToken === undefined ? wx.getStorageSync(WECHAT_TOKEN_KEY) : settings.scanIdentityToken
     // A table scan may still create a browse-only guest session if WeChat
     // login is temporarily unavailable.  It must never fabricate a bearer or
     // send it to another guest endpoint.
@@ -201,8 +219,12 @@ function rememberCookies(headers, responseCookies, options) {
     if (parsed.name === GUEST_COOKIE_NAME && !allowGuest) return
     if (parsed.name === RESERVATION_COOKIE_NAME && options.allowReservation === false) return
     const storageKey = COOKIE_STORAGE_KEYS[parsed.name]
+    if (parsed.name === GUEST_COOKIE_NAME) wx.removeStorageSync(GUEST_MEMBER_KEY)
     if (cookieWasCleared(setCookieValue, parsed)) wx.removeStorageSync(storageKey)
-    else wx.setStorageSync(storageKey, parsed.pair)
+    else {
+      wx.setStorageSync(storageKey, parsed.pair)
+      if (parsed.name === GUEST_COOKIE_NAME && options.scanBinding) wx.setStorageSync(GUEST_MEMBER_KEY, options.scanBinding)
+    }
   })
 }
 
@@ -240,11 +262,22 @@ function request(path, options) {
   if (!config.apiBaseUrl || !config.storeId) return Promise.reject(new Error('尚未配置 API 地址或门店编号'))
   if (settings.requireTableSession !== false && !session.tableCode) return Promise.reject(new Error('请先扫描桌码进入当前桌次'))
   return new Promise((resolve, reject) => {
+    const header = buildHeaders(path, settings.headers, settings)
+    const scan = isWechatGuestScanRequest(path,settings)
+    const assistedPoints = path.split('?',1)[0] === '/api/guest/shared-cart/assisted-points'
+    const member = scan || assistedPoints ? guestMember() : ''
+    const guestAtScan = scan && wx.getStorageSync(GUEST_COOKIE_KEY)
+    if (assistedPoints) {
+      const binding = wx.getStorageSync(GUEST_MEMBER_KEY)
+      if (!member || !binding?.verified || binding.member !== member || !header.cookie || (settings.method==='POST' && !confirmedGuestMember())) {
+        throw new Error('请先确认当前会员与本桌的连接，再核对代点积分')
+      }
+    }
     wx.request({
       url: `${config.apiBaseUrl}${path}`,
       method: settings.method || 'GET',
       data: settings.data,
-      header: buildHeaders(path, settings.headers, settings),
+      header,
       timeout: config.requestTimeoutMs,
       success(response) {
         try {
@@ -255,12 +288,15 @@ function request(path, options) {
           }
           // An anonymous public preview must not turn a server misconfiguration
           // into a newly persisted member or guest session on the device.
+          const scannedVisit = scan && member && header.authorization && response.statusCode===200 &&
+            settings.data?.expectedCartScope && response.data?.data?.cartScope===settings.data.expectedCartScope
           if (settings.credentialDomain !== 'none') {
             const guestCookieScopeMatches = expectedTableScope === null
               || tableRequestScope(getTableSession()) === expectedTableScope
             // A late response for an expired cookie may clear it after its replacement arrived.
             rememberCookies(response.header, response.cookies, {
               allowGuest: guestCookieScopeMatches,
+              scanBinding: scan && {member,verified: !!member && !!header.authorization, confirmed: !!scannedVisit && response.data.data.status==='active'},
               allowReservation: issuingReservation || reservationAtSend === reservationCookie(),
             })
             if (issuingReservation && response.statusCode >= 200 && response.statusCode < 300 &&
@@ -268,6 +304,12 @@ function request(path, options) {
                   const parsed = parseCookiePair(value)
                   return parsed && parsed.name === RESERVATION_COOKIE_NAME && !cookieWasCleared(value, parsed)
                 })) throw Object.assign(new Error('预约会话凭据未收到，请重试。'), { code: 'RESERVATION_COOKIE_MISSING' })
+          }
+          // A same-device scan can validate the member and reuse the cookie issued seconds earlier.
+          if (scannedVisit && response.data.data.status==='already_active' &&
+            expectedTableScope===tableRequestScope(getTableSession()) && guestAtScan && guestAtScan===wx.getStorageSync(GUEST_COOKIE_KEY)) {
+            const binding=wx.getStorageSync(GUEST_MEMBER_KEY)
+            if(binding?.verified && binding.member===member)wx.setStorageSync(GUEST_MEMBER_KEY,{...binding,confirmed:true})
           }
           if (response.statusCode >= 200 && response.statusCode < 300) return resolve(response.data)
           const body = response.data || {}
@@ -323,4 +365,4 @@ function clearReservationCookie() {
   wx.removeStorageSync(LEGACY_COOKIE_KEY)
 }
 
-module.exports = { request, deviceKey, storeWechatIdentityToken, clearWechatIdentityToken, clearReservationCookie, reservationCookie }
+module.exports = { request, confirmedGuestMember, guestCookieNeedsIdentityRefresh, deviceKey, storeWechatIdentityToken, clearWechatIdentityToken, clearReservationCookie, reservationCookie }

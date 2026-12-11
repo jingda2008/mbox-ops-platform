@@ -56,6 +56,10 @@ App({
     if (!hasTableScanLaunch(options)) return
     try {
       this.globalData.tableSession = applyLaunchSession(Object.assign({}, options || {}, { forceTableScan: true }), this.globalData.config || getRuntimeConfig())
+      // A warm QR launch can leave the same order page visible, without a page onShow.
+      const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : []
+      const page = pages[pages.length - 1]
+      if (page && page.onTableRescan) page.onTableRescan()
     } catch (error) {
       this.globalData.tableConnectionError = customerErrorMessage(error, '桌码无法识别，请重新扫码')
     }

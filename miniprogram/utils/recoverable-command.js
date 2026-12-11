@@ -89,11 +89,14 @@ function recoverableGuestCommand(operation, body, send, options) {
 }
 // Digest is only a local ownership boundary; never an authorization credential.
 function commandIdentityScope() { return checksum(recoveryScope({ customerOnly: true })) }
-function pendingGuestCommandMatches(operation, body, options) {
+function pendingGuestCommandKey(operation, body, options) {
   try {
     const key = `mbox.command.v2:${checksum(recoveryScope(options))}:${checksum(operation)}`
     const stored = wx.getStorageSync(key)
-    return Boolean(stored && stored.bodyHash === checksum(JSON.stringify(body)))
-  } catch (_) { return false }
+    return stored && stored.bodyHash === checksum(JSON.stringify(body)) && typeof stored.key === 'string' ? stored.key : null
+  } catch (_) { return null }
 }
-module.exports = { recoverableGuestCommand, commandIdentityScope, pendingGuestCommandMatches }
+function pendingGuestCommandMatches(operation, body, options) {
+  return Boolean(pendingGuestCommandKey(operation, body, options))
+}
+module.exports = { recoverableGuestCommand, commandIdentityScope, pendingGuestCommandMatches, pendingGuestCommandKey }

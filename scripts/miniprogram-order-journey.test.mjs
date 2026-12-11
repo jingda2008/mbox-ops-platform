@@ -476,3 +476,236 @@ test('recovering network retries failed photos without disturbing the cart, filt
     assert.equal(page.data.selectedCategory,category)
   } finally {h.dispose()}
 })
+
+test('ticket date remains binding during cross-category search and can be cleared without losing the query', () => {
+  const {page} = pageFixture('order')
+  page.ticketMenuRows = [
+    {id:'one', day:'2026-12-11', name:'冬季演出'},
+    {id:'two', day:'2026-12-12', name:'冬季演出特别场'},
+  ]
+  page.setData({selectedCategory:page.data.ticketCategoryCode, selectedSubcategory:'all',
+    products:[{productId:'drink', name:'演出特饮', categoryCode:'drink', available:true}]})
+  page.chooseTicketDay({currentTarget:{dataset:{day:'2026-12-11'}}})
+  page.onSearchInput({detail:{value:'演出'}})
+  assert.deepEqual(Array.from(page.data.visibleTickets, t => t.id), ['one'])
+  assert.equal(page.data.visibleProducts[0].productId, 'drink')
+  page.onSearchInput({detail:{value:'特别场'}})
+  assert.equal(page.data.visibleTickets.length, 0)
+  page.chooseTicketDay({currentTarget:{dataset:{day:''}}})
+  assert.equal(page.data.searchText, '特别场')
+  assert.deepEqual(Array.from(page.data.visibleTickets, t => t.id), ['two'])
+})
+
+for (const mode of ['browse', 'table']) {
+  test(mode + ' filters availability without changing menu order, category or specifications', async () => {
+    const h = createOrderPage({menuCount:4})
+    try {
+      Object.assign(h.menu[0], {available:false, availabilityStatus:'scheduled', availableFrom:'18:00', availableUntil:'02:00'})
+      Object.assign(h.menu[1], {available:false, availabilityStatus:'inventory_unavailable'})
+      h.menu[2].specification = '330 ml'
+      if (mode === 'browse') await h.page.loadBrowseData()
+      else await h.page.preparePage()
+      h.page.ticketMenuRows = [{id:'sold',saleText:'已停售'}, {id:'open',saleText:''}]
+      h.page.selectCategory({currentTarget:{dataset:{code:'all'}}})
+      const before = Array.from(h.page.data.visibleProducts)
+      assert.equal(before.find(p => p.productId === 'p-0').dailySaleStart, '18:00')
+      assert.equal(before.find(p => p.productId === 'p-1').availabilityText, '已售罄')
+      h.page.toggleOnlyAvailable()
+      assert.deepEqual(Array.from(h.page.data.visibleProducts, p => p.productId), before.filter(p => p.available).map(p => p.productId))
+      assert.equal(h.page.data.visibleProducts.find(p => p.productId === 'p-2').specification, '330 ml')
+      assert.deepEqual(Array.from(h.page.data.visibleTickets, t => t.id), ['open'])
+      h.page.toggleOnlyAvailable()
+      assert.deepEqual(Array.from(h.page.data.visibleProducts, p => p.productId), before.map(p => p.productId))
+    } finally { h.dispose() }
+  })
+}
+
+test('a table cart updates the product quantity and subtotal together and ignores an older reply', async () => {
+  const h = createOrderPage()
+  try {
+    await h.page.preparePage()
+    await h.page.addProduct(tap('p-0'))
+    const {cart,cartVersion,cartGeneration} = h.page.data
+    assert.equal(h.page.data.cartQuantityByProduct['p-0'], 1)
+    const cartState = {generation:cartGeneration, version:cartVersion+1, totalAmountMinor:2400}
+    h.page.updateCart([cart[0], {...cart[0],quantity:2,subtotalAmountMinor:1600}], cartState)
+    assert.equal(h.page.data.cartQuantityByProduct['p-0'], 3)
+    assert.equal(h.page.data.cartTotalCompact, '¥24')
+    assert.equal(h.page.updateCart([], {...cartState,version:cartVersion}), false)
+    assert.equal(h.page.data.cartQuantityByProduct['p-0'], 3)
+    h.page.updateCart([], {...cartState,version:cartVersion+2,totalAmountMinor:0})
+    assert.equal(h.page.data.cartQuantityByProduct['p-0'], undefined)
+    assert.equal(h.page.data.cartTotalCompact, '¥0')
+  } finally { h.dispose() }
+})
+
+function rescannedCartFixture(overrides = {}) {
+  let visit = 'test-cart-scope-a'
+  const h = createOrderPage({ overrides: {
+    getGuestSession: async () => {
+      h.state.calls.push('identity')
+      h.state.session.cartScope = visit
+      return { data: { status: 'active', cartProtocolVersion: 2, table: { code: h.state.session.tableCode } } }
+    },
+    checkCheckoutCouponAvailability: async () => ({ available: false }),
+    getCheckoutPoints: async () => ({ ticketCheckout: false }),
+    prepareSharedCartUpgrade: async () => ({ status: 'not_offered' }),
+    ...overrides,
+  } })
+  function scan({ code = 'A01', cartScope = visit, connected = false } = {}) {
+    visit = cartScope
+    h.state.session = { ...h.state.session, tableCode: code,
+      scanNonce: h.state.session.scanNonce + '-next', cartScope: connected ? visit : '' }
+  }
+  return { ...h, scan }
+}
+
+for (const entry of ['openCheckout', 'openCartDetails', 'confirmCheckout']) {
+  for (const connected of [false, true]) {
+    test('rescan refreshes ' + entry + ' once and requires fresh confirmation, already connected=' + connected, async () => {
+      const writes = []
+      const accepted = deferred()
+      const h = rescannedCartFixture({ checkoutSharedCart: async (input, key) => {
+        writes.push({ input, key })
+        await accepted.promise
+        return { data: { order: { publicId: 'ORDER-1' }, settlement: { payableAmountMinor: 1600 },
+          sharedCart: { generation: 2, version: 0, totalAmountMinor: 0, lines: [] } } }
+      } })
+      try {
+        await h.page.preparePage()
+        await h.page.addProduct(tap('p-0'))
+        if (entry === 'confirmCheckout') await h.page.openCheckout()
+        const added = h.state.cart.lines[0]
+        h.state.cart = { ...h.state.cart, version: 2, totalAmountMinor: 1600, lines: [
+          added, { ...added, productId: 'p-1', name: h.menu[1].name },
+        ] }
+        h.scan({ connected })
+        await Promise.all([h.page[entry](), h.page[entry](), h.page.confirmCheckout()])
+        assert.equal(h.state.calls.filter(s => s === 'identity').length, 2)
+        assert.equal(h.state.calls.filter(s => s === 'cart').length, 2)
+        assert.equal(h.page.data.checkoutConfirmVisible, false)
+        assert.equal(h.page.data.cartCount, 2)
+        assert.equal(h.page.data.cartTotal, '¥16.00')
+        assert.match(h.page.data.success, /购物车已刷新/)
+        await h.page.confirmCheckout() // A queued tap from the dismissed sheet.
+        assert.equal(writes.length, 0)
+        await h.page.openCheckout()
+        await h.page.walletCheck?.promise
+        const pay = h.page.confirmCheckout()
+        await h.page.confirmCheckout()
+        accepted.resolve()
+        await pay
+        assert.equal(writes.length, 1)
+        assert.equal(writes[0].input.expectedVersion, 2)
+        assert.ok(writes[0].key)
+      } finally { accepted.resolve(); h.dispose() }
+    })
+  }
+}
+
+test('rescan with an unknown checkout reads only the original key', async () => {
+  const writes = [], lookups = []
+  let original = null
+  const h = rescannedCartFixture({
+    checkoutSharedCart: async (_input, key) => { writes.push(key); throw Error('lost checkout reply') },
+    getCheckoutStatus: async key => { lookups.push(key); return { order: original } },
+  })
+  try {
+    await h.page.preparePage()
+    await h.page.addProduct(tap('p-0'))
+    await h.page.submitOrder(null, false)
+    assert.equal(h.page.data.checkoutLocked, true)
+    h.scan()
+    original = { publicId: 'ORIGINAL', paymentStatus: 'paid', status: 'submitted' }
+    await Promise.all([h.page.openCheckout(), h.page.openCheckout()])
+    assert.equal(h.page.data.lookupOrder.id, 'ORIGINAL')
+    assert.equal(h.page.data.checkoutConfirmVisible, false)
+    assert.equal(writes.length, 1)
+    assert.deepEqual(lookups, [writes[0], writes[0]])
+  } finally { h.dispose() }
+})
+
+test('rescan during confirmation invalidates the old click even after reconnecting to the same visit', async () => {
+  const untilReady = deferred()
+  const h = rescannedCartFixture()
+  try {
+    await h.page.preparePage()
+    await h.page.addProduct(tap('p-0'))
+    await h.page.openCheckout()
+    await h.page.walletCheck?.promise
+    h.page.checkoutUpgradeReady = () => untilReady.promise
+    const pending = h.page.confirmCheckout()
+    assert.equal(h.page.data.busy, true)
+    h.scan({ connected: true })
+    untilReady.resolve(true)
+    await pending
+    assert.equal(h.page.data.checkoutConfirmVisible, false)
+    assert.match(h.page.data.success, /购物车已刷新/)
+    assert.equal(h.state.calls.includes('submit'), false)
+  } finally { untilReady.resolve(true); h.dispose() }
+})
+
+test('scanning another table loads only its empty cart and discards the old confirmation', async () => {
+  const h = rescannedCartFixture()
+  try {
+    await h.page.preparePage()
+    await h.page.addProduct(tap('p-0'))
+    await h.page.openCheckout()
+    h.state.cart = { generation: 1, version: 0, totalAmountMinor: 0, lines: [] }
+    h.scan({ code: 'B02', cartScope: 'other-visit' })
+    await h.page.confirmCheckout()
+    assert.equal(h.page.data.table.code, 'B02')
+    assert.equal(h.page.data.cartCount, 0)
+    assert.equal(h.page.data.checkoutConfirmVisible, false)
+    assert.equal(h.state.calls.includes('submit'), false)
+  } finally { h.dispose() }
+})
+
+test('a rescan while the order is being created looks up the committed order without a second POST', async () => {
+  const reply = deferred(), sent = deferred()
+  const writes = [], lookups = []
+  const h = rescannedCartFixture({
+    checkoutSharedCart: async (_input, key) => { writes.push(key); sent.resolve(); await reply.promise; throw Error('reply lost') },
+    getCheckoutStatus: async key => { lookups.push(key); return { order: { publicId: 'ORDER-1', paymentStatus: 'paid', status: 'submitted' } } },
+  })
+  try {
+    await h.page.preparePage()
+    await h.page.addProduct(tap('p-0'))
+    await h.page.openCheckout()
+    await h.page.walletCheck?.promise
+    const paying = h.page.confirmCheckout()
+    await sent.promise
+    h.scan()
+    await h.page.confirmCheckout()
+    reply.resolve()
+    await paying
+    assert.equal(h.page.data.lookupOrder?.id, 'ORDER-1')
+    assert.equal(h.page.data.checkoutConfirmVisible, false)
+    assert.equal(writes.length, 1)
+    assert.deepEqual(lookups, writes)
+  } finally { reply.resolve(); h.dispose() }
+})
+
+test('an unavailable cart after a rescan leaves the checkout closed and supports a read retry', async () => {
+  let failCart = false
+  const h = rescannedCartFixture({ getSharedCart: async () => {
+    if (failCart) throw Object.assign(Error('unavailable'), { code: 'SHARED_CART_UNAVAILABLE' })
+    return h.state.cart
+  } })
+  try {
+    await h.page.preparePage()
+    await h.page.addProduct(tap('p-0'))
+    await h.page.openCheckout()
+    failCart = true
+    h.scan()
+    await h.page.confirmCheckout()
+    assert.equal(h.page.data.orderReady, false)
+    assert.equal(h.page.data.checkoutConfirmVisible, false)
+    assert.ok(h.page.data.error)
+    failCart = false
+    await h.page.retryOrderLoad()
+    assert.equal(h.page.data.orderReady, true)
+    assert.equal(h.page.data.cartCount, 1)
+    assert.equal(h.state.calls.includes('submit'), false)
+  } finally { h.dispose() }
+})

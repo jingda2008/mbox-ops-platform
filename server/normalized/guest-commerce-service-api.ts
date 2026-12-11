@@ -7,7 +7,8 @@ import {adoptAssistedPoints,readAssistedPoints} from './assisted-points-proposal
 import { NativeCommandNotCommittedError } from './command-executor.js'
 import { ChannelPricingRepository } from './channel-pricing-repository.js'
 import { ChannelDistributionRepository } from './channel-distribution-repository.js'
-import { findCheckoutPriceQuote, lockCheckoutPriceSource } from './channel-checkout-quote.js'
+import { isCurrentAdoptedProposal } from './assisted-points-status.js'
+import { AssistedPointsReplacedError, findCheckoutPriceQuote, lockCheckoutPriceSource } from './channel-checkout-quote.js'
 import {LoyaltyAccrualRepository} from './loyalty-accrual-repository.js'
 import {RecommendationFinancialAttributionRepository} from './recommendation-financial-attribution-repository.js'
 import {TablePrepaymentRepository,TablePrepaymentError} from './table-prepayment-repository.js'
@@ -546,11 +547,15 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
   }))
   app.get('/guest/shared-cart/assisted-points',async(request,reply)=>handleRoute(reply,async()=>{
     const ctx=await requireTableContext(options,request,'guest.order.create')
-    const data=await options.transactions.run(ctx.scope,async tx=>{
+    const previous=(request.query as {previousId?:string}).previousId
+    const previousId=previous===undefined ? null : readUuid(previous,'previousId')
+    const result=await options.transactions.run(ctx.scope,async tx=>{
       if(!await lockBoundGuestTablePosition(tx,ctx))throw new GuestAuthenticationRequiredError()
-      return readAssistedPoints(tx,ctx.tableSessionId,ctx.customerId)
+      const data=await readAssistedPoints(tx,ctx.tableSessionId,ctx.customerId)
+      if(data || !previousId)return {data}
+      return {data,previousAdopted:await isCurrentAdoptedProposal(tx,ctx.tableSessionId,ctx.customerId,previousId)}
     })
-    return reply.header('cache-control','no-store').send({data})
+    return reply.header('cache-control','no-store').send(result)
   }))
   app.post('/guest/shared-cart/assisted-points',async(request,reply)=>handleRoute(reply,async()=>{
     const ctx=await requireTableContext(options,request,'guest.order.create')
@@ -2893,6 +2898,8 @@ async function handleRoute(reply: FastifyReply, operation: () => Promise<unknown
   try {
     return await operation()
   } catch (error) {
+    const cause=error instanceof NativeCommandNotCommittedError ? error.original : error
+    if(cause instanceof AssistedPointsReplacedError)return reply.code(409).send({error:{code:'ASSISTED_POINTS_REPLACED',message:cause.message,commitDisposition:'not_committed'}})
     if(error instanceof NativeCommandNotCommittedError && (error.original instanceof PricingAuthorizationDeniedError||error.original instanceof CheckoutCartPricingError||error.original instanceof GuestAuthenticationRequiredError))return reply.code(409).send({error:{code:'NATIVE_BUSINESS_NOT_COMMITTED',message:error.original.message,commitDisposition:'not_committed'}})
     // A durable receipt records a rolled-back attempt. Preserve the original
     // business classifier (duplicate confirmation, stock, table credit, etc.).

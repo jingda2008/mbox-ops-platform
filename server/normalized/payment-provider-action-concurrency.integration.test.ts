@@ -134,16 +134,36 @@ const deferred = () => { let resolve!: () => void; const promise = new Promise<v
 
   it('commits one order/payment/action for concurrent original-key shared-cart HTTP checkout',async()=>{
     const f=await fixture(false),app=Fastify({logger:{level:'error'}}),online=new OnlinePaymentService(runner,secret,null)
+    const otherCustomer = randomUUID()
+    await admin.query('INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($1::uuid,$2,$3,$1::text)', [otherCustomer,scope.tenantId,scope.storeId])
+    await admin.query("INSERT INTO mbox.table_session_customers(tenant_id,store_id,table_session_id,customer_id,relationship) VALUES($1,$2,$3,$4,'guest')",[scope.tenantId,scope.storeId,f.session,otherCustomer])
+    const otherActor = await seedActiveGuestTableAuthority(admin,{...scope,tableSessionId:f.session,customerId:otherCustomer})
     const commands=new NormalizedCommandExecutor(runner)
     await app.register(guestCommerceServiceApiPlugin,{prefix:'/api',transactions:runner,commandExecutor:commands,commerce:new CommerceCommandService(commands),payments:new PaymentCommandService(commands,new NormalizedPaymentCapabilityAuthorization()),onlinePayments:online,
-      resolveGuestContext:async()=>({scope,sessionKind:'table',customerId:f.customer,tableSessionId:f.session,reservationId:null,tableCode:'FIXTURE',tableDisplayName:'Fixture',businessDate:date,expiresAt:new Date(Date.now()+3_600_000).toISOString(),capabilities:['guest.session.read','guest.menu.read','guest.order.create'],actorRef:f.actorRef}),
+      resolveGuestContext:async req=>({scope,sessionKind:'table',customerId:req.headers['x-fixture-guest']==='second'?otherCustomer:f.customer,tableSessionId:f.session,reservationId:null,tableCode:'FIXTURE',tableDisplayName:'Fixture',businessDate:date,expiresAt:new Date(Date.now()+3_600_000).toISOString(),capabilities:['guest.session.read','guest.menu.read','guest.order.create'],actorRef:req.headers['x-fixture-guest']==='second'?otherActor:f.actorRef}),
       resolvePublicContext:async()=>({scope}),resolveDeviceFingerprint:()=>`device-${f.customer}`,paymentMode:'simulation',paymentActionSecret:secret})
     try {
       const empty=await app.inject({method:'GET',url:'/api/guest/shared-cart'});expect(empty.statusCode,empty.body).toBe(200)
       const cart=empty.json().data
       const added=await app.inject({method:'POST',url:'/api/guest/shared-cart/lines',headers:{'idempotency-key':randomUUID()},payload:{productId:product,delta:1,expectedGeneration:cart.generation,expectedVersion:cart.version}})
       expect(added.statusCode,added.body).toBe(200)
-      const filled=added.json().data,key=randomUUID(),request={method:'POST' as const,url:'/api/guest/shared-cart/checkout',headers:{'idempotency-key':key},payload:{expectedGeneration:filled.generation,expectedVersion:filled.version}}
+      const readCart = async (guest: string) => {
+        const response = await app.inject({method:'GET',url:'/api/guest/shared-cart',headers:{'x-fixture-guest':guest}})
+        expect(response.statusCode,response.body).toBe(200)
+        return response.json().data
+      }
+      const secondView = await readCart('second')
+      expect(secondView.lines[0].quantity).toBe(1)
+      const decrease = await app.inject({method:'POST',url:'/api/guest/shared-cart/lines',headers:{'x-fixture-guest':'second','idempotency-key':randomUUID()},payload:{productId:product,delta:-1,expectedGeneration:secondView.generation,expectedVersion:secondView.version}})
+      expect(decrease.statusCode,decrease.body).toBe(200)
+      const firstView = await readCart('first')
+      expect(firstView.lines).toHaveLength(0)
+      const refill = await app.inject({method:'POST',url:'/api/guest/shared-cart/lines',headers:{'x-fixture-guest':'second','idempotency-key':randomUUID()},payload:{productId:product,delta:1,expectedGeneration:firstView.generation,expectedVersion:firstView.version}})
+      expect(refill.statusCode,refill.body).toBe(200)
+      const filled=await readCart('first')
+      expect(filled.lines[0].quantity).toBe(1)
+      expect(filled.version).toBe(refill.json().data.version)
+      const key=randomUUID(),request={method:'POST' as const,url:'/api/guest/shared-cart/checkout',headers:{'idempotency-key':key},payload:{expectedGeneration:filled.generation,expectedVersion:filled.version}}
       const results=await Promise.all([app.inject(request),app.inject(request)])
       expect(results.map(r=>r.statusCode).sort(),results.map(r=>r.body).join('\n')).toEqual([200,201])
       const replay=await app.inject(request);expect(replay.statusCode,replay.body).toBe(200);expect(replay.json().meta.replayed).toBe(true)

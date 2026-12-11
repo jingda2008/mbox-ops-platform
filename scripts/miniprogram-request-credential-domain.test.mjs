@@ -361,3 +361,26 @@ test('the mini-program API opts into the combined credential only for redemption
   assert.equal(fixture.calls[3].path, '/api/public/mini/redemptions/redemption-a/cancel')
   assert.equal(fixture.calls[3].options.credentialDomain, undefined)
 })
+
+test('assisted points can use only the guest cookie issued for the current verified member',async()=>{
+  const {requestModule:transport,calls,storage,responses}=await loadRequestModule()
+  const principal='mbox.wechat.identity.principal.v1',path='/api/guest/shared-cart/assisted-points'
+  const scan=async(member,token)=>{
+    responses.push(responseWith('__Host-mbox_guest_session=desk-'+member+'; Path=/; Secure; HttpOnly'))
+    await transport.request('/api/guest/session/scan',{method:'POST',credentialDomain:'guest+wechat_identity',scanIdentityToken:token})
+  }
+  const token='verified-current-member-token-longer-than-32'
+  storage.set(principal,{principalId:'A'})
+  await scan('A',token);await transport.request(path)
+  assert.equal(calls.at(-1).header.cookie,'__Host-mbox_guest_session=desk-A')
+  storage.set(principal,{principalId:'B'})
+  assert.equal(transport.guestCookieNeedsIdentityRefresh(),true)
+  const n=calls.length
+  await assert.rejects(transport.request(path),/当前会员/)
+  await assert.rejects(transport.request(path,{method:'POST',data:{id:'A-request'}}),/当前会员/)
+  assert.equal(calls.length,n)
+  await scan('B','');await assert.rejects(transport.request(path),/当前会员/)
+  await scan('B',token);await transport.request(path)
+  assert.equal(transport.guestCookieNeedsIdentityRefresh(),false)
+  assert.equal(calls.at(-1).header.cookie,'__Host-mbox_guest_session=desk-B')
+})

@@ -306,6 +306,7 @@ async function loadOrderPage(state) {
         recordWechatNotificationAuthorization: async () => undefined, createServiceTask: async () => null,
         getServiceRequests: async () => null,
       }
+      if (specifier === '../../utils/auth') return {observeMemberIdentity: () => () => {}}
       if (specifier === '../../config/index') return { getRuntimeConfig: () => ({ isDevelopment: false, membershipInviteCooldownHours: 24 }) }
       if (specifier === '../../utils/session') return {
         getTableSession: () => state.session,

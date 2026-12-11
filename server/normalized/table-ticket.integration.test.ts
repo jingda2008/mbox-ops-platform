@@ -33,6 +33,8 @@ import {ActivityOperationsService} from './activity-operations-service.js'
 import {AssistedOrderContextRepository} from './assisted-order-context.js'
 import {offerTabPoints,confirmTabPoints} from './existing-tab-points.js'
 import {proposeMove,decideMove} from './table-ticket-reschedule.js'
+import {guestCommerceServiceApiPlugin} from './guest-commerce-service-api.js'
+import {OnlinePaymentService} from './online-payment-service.js'
 import Fastify from 'fastify'
 import {PromotionalLoyaltyWorker} from './promotional-loyalty-worker.js'
 import {reservationReceptionApiPlugin} from './reservation-reception-api.js'
@@ -837,10 +839,96 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     expect(await run(tx => new CheckoutPointsRepository(tx).available(customer))).toMatchObject({earnMinorPerPoint: 2000, minorPerPoint: 100})
     const quote=await run(tx=>staffPointsProposal(tx,employee,session,'MBX-SERVICE-TEST',[{productId:product,quantity:1}],null))
     expect(quote.maximumPoints).toBe(260)
-    const proposal=await run(tx=>staffPointsProposal(tx,employee,session,'MBX-SERVICE-TEST',[{productId:product,quantity:1}],200))
-    await expect(run(tx=>adoptAssistedPoints(tx,{customerId:randomUUID(),tableSessionId:session,actorRef:ref},proposal.id!))).rejects.toThrow()
-    const adopted=await run(tx=>adoptAssistedPoints(tx,{customerId:customer,tableSessionId:session,actorRef:ref},proposal.id!))
+    // Preserve the empty-cart employee draft flow, then exercise the same bill using guest-selected portions.
+    await run(async tx=>{
+      await tx.query('SAVEPOINT manual_draft')
+      const draft=await staffPointsProposal(tx,employee,session,'MBX-SERVICE-TEST',[{productId:product,quantity:1}],200)
+      const result=await adoptAssistedPoints(tx,{customerId:customer,tableSessionId:session,actorRef:ref},draft.id!)
+      expect(result.cart.lines[0]?.quantity).toBe(1)
+      expect(result.quote.payableMinor).toBe(6000)
+      await tx.query('ROLLBACK TO SAVEPOINT manual_draft')
+    })
+    const readCart=()=>run(tx=>new GuestSharedCartRepository(tx,customer).getOrCreateOpen(session,'GSC'+randomUUID().replaceAll('-','').toUpperCase()))
+    const adjust=async(delta:number)=>{
+      const cart=await readCart()
+      return run(tx=>new GuestSharedCartRepository(tx,customer).adjust(session,cart.publicId,{productId:product,delta,
+        expectedGeneration:cart.generation,expectedVersion:cart.version,operationId:randomUUID(),actorSessionRef:ref}))
+    }
+    const suggest=(points:number|null,reviewId?:string)=>run(tx=>staffPointsProposal(tx,employee,session,'MBX-SERVICE-TEST',[],points,{reviewId}))
+    await adjust(1)
+    const first=await suggest(null)
+    await adjust(1)
+    await expect(suggest(200,first.reviewId)).rejects.toThrow('重新读取')
+    const second=await suggest(null)
+    const outdated=await suggest(200,second.reviewId)
+    await adjust(-1)
+    const accept=(id:string,customerId=customer)=>run(tx=>adoptAssistedPoints(tx,{customerId,tableSessionId:session,actorRef:ref},id))
+    await expect(accept(outdated.id!)).rejects.toThrow('购物车已变化')
+    const original=await readCart()
+    const latest=await suggest(null)
+    expect(latest).toMatchObject({maximumPoints:260,subtotalMinor:26000,lines:[{productId:product,quantity:1,amountMinor:26000}]})
+    let proposal=await suggest(200,latest.reviewId)
+    const neighbor=randomUUID()
+    await admin.query("INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($3::uuid,$1,$2,$3::text)",[...args,neighbor])
+    const neighborMember=(await admin.query("INSERT INTO mbox.customer_memberships(tenant_id,store_id,customer_id,member_no) VALUES($1,$2,$3,'MBX-SAME-DESK') RETURNING id",[...args,neighbor])).rows[0].id
+    await admin.query("INSERT INTO mbox.loyalty_accounts(tenant_id,store_id,membership_id,customer_id,available_points) VALUES($1,$2,$3,$4,550)",[...args,neighborMember,neighbor])
+    await admin.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','same-desk-fixture',550,550,now()-interval '1 day',now()+interval '1 year')",[...args,neighborMember,neighbor])
+    await admin.query("INSERT INTO mbox.table_session_customers(tenant_id,store_id,table_session_id,customer_id,relationship) VALUES($1,$2,$3,$4,'guest')",[...args,session,neighbor])
+    const neighborRef=await seedActiveGuestTableAuthority(admin,{...scope,tableSessionId:session,customerId:neighbor})
+    const neighborBalance=async()=>(await admin.query('SELECT available_points FROM mbox.loyalty_accounts WHERE customer_id=$1',[neighbor])).rows[0].available_points
+    expect(await neighborBalance()).toBe(550)
+    await expect(accept(proposal.id!,randomUUID())).rejects.toThrow()
+    const app=Fastify(),commands=new NormalizedCommandExecutor(runner)
+    const secret='local-only-assisted-recovery-test-payment-secret'
+    const recover=async()=>{
+      const response=await app.inject({method:'POST',url:'/api/guest/shared-cart/assisted-points',
+        headers:{'idempotency-key':'assisted-points-'+proposal.id},payload:{id:proposal.id}})
+      expect(response.statusCode,response.body).toBe(200)
+      return response.json()
+    }
+    const adopted=await (async()=>{
+      try{
+        await app.register(guestCommerceServiceApiPlugin,{prefix:'/api',transactions:runner,commandExecutor:commands,
+          commerce:new CommerceCommandService(commands),payments:new PaymentCommandService(commands,new NormalizedPaymentCapabilityAuthorization()),
+          onlinePayments:new OnlinePaymentService(runner,secret,null),paymentMode:'simulation',paymentActionSecret:secret,
+          resolveGuestContext:req=>({scope,sessionKind:'table',customerId:req.headers['x-test-member']==='neighbor'?neighbor:customer,tableSessionId:session,reservationId:null,
+            tableCode:'DIN',tableDisplayName:'餐桌',businessDate,expiresAt:new Date(Date.now()+3600000).toISOString(),
+            capabilities:['guest.order.create','guest.session.read'],actorRef:req.headers['x-test-member']==='neighbor'?neighborRef:ref}),
+          resolvePublicContext:()=>({scope}),resolveDeviceFingerprint:()=>customer})
+        const expiredId=proposal.id!
+        await admin.query("UPDATE mbox.assisted_points_proposals SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[expiredId])
+        const history=(id:string,other=false)=>app.inject({method:'GET',url:'/api/guest/shared-cart/assisted-points?previousId='+id,
+          headers:other?{'x-test-member':'neighbor'}:{}})
+        expect((await history(expiredId)).json()).toEqual({data:null,previousAdopted:false})
+        const rejected=await app.inject({method:'POST',url:'/api/guest/shared-cart/assisted-points',
+          headers:{'idempotency-key':'assisted-points-'+expiredId},payload:{id:expiredId}})
+        expect(rejected.statusCode).toBe(409)
+        expect(rejected.json().error.commitDisposition).toBe('not_committed')
+        expect((await admin.query('SELECT count(*)::int n FROM mbox.orders WHERE table_session_id=$1',[session])).rows[0].n).toBe(0)
+        proposal=await suggest(200,latest.reviewId)
+        const neighborRead=await app.inject({method:'GET',url:'/api/guest/shared-cart/assisted-points',headers:{'x-test-member':'neighbor'}})
+        expect(neighborRead.statusCode).toBe(200)
+        expect(neighborRead.json().data).toBeNull()
+        const neighborConfirm=()=>app.inject({method:'POST',url:'/api/guest/shared-cart/assisted-points',
+          headers:{'x-test-member':'neighbor','idempotency-key':'assisted-points-'+proposal.id},payload:{id:proposal.id}})
+        expect((await neighborConfirm()).statusCode).toBe(409)
+        const first=await recover()
+        expect((await history(proposal.id!)).json()).toEqual({data:null,previousAdopted:true})
+        expect((await history(proposal.id!,true)).json()).toEqual({data:null,previousAdopted:false})
+        expect((await neighborConfirm()).statusCode).toBe(409)
+        expect(first.meta.replayed).toBe(false)
+        const retries=await Promise.all([recover(),recover()])
+        for(const replay of retries){
+          expect(replay.meta.replayed).toBe(true)
+          expect(replay.data).toEqual(first.data)
+        }
+        return retries[0].data
+      }finally{await app.close()}
+    })()
+    expect(adopted.cart).toMatchObject({cartPublicId:original.publicId,generation:original.generation,version:original.version,
+      lines:[{productId:product,quantity:1,portionIds:original.lines[0]!.portionIds}]})
     expect(adopted.quote).toMatchObject({subtotalMinor:26000,payableMinor:6000,pointsUsed:200})
+    await expect(accept(proposal.id!)).rejects.toThrow()
     const order=await placeDining(session,customer,ref,adopted)
     const collect=()=>collectDining(order.id)
     const pendingTicket=(await admin.query(`SELECT k.* FROM mbox.table_tickets k JOIN mbox.checkout_point_lots l
@@ -869,6 +957,12 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await tx.query('ROLLBACK TO SAVEPOINT pending_dining_capture')
     })
     const initialReceipt=await collect()
+    await run(tx=>new CheckoutPointsRepository(tx).consume(order.id))
+    const holds=await admin.query("SELECT points,status FROM mbox.checkout_point_holds WHERE quote_id=$1",[adopted.quote.id])
+    expect(holds.rows).toEqual([{points:200,status:'consumed'}])
+    expect(await neighborBalance()).toBe(550)
+    expect((await admin.query("SELECT customer_id FROM mbox.checkout_point_holds WHERE quote_id=$1",[adopted.quote.id])).rows).toEqual([{customer_id:customer}])
+    expect((await admin.query("SELECT count(*)::int n FROM mbox.orders WHERE table_session_id=$1",[session])).rows[0].n).toBe(1)
     expect(initialReceipt.amountMinor).toBe(6000)
     const k=pendingTicket
     const missing=await admin.query(`DELETE FROM mbox.checkout_portion_order_items map USING mbox.order_items item

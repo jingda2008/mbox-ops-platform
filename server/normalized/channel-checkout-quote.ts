@@ -3,6 +3,8 @@ import { CheckoutCouponQuoteRepository } from './checkout-coupon-quote-repositor
 import { CheckoutCartPricingError } from './checkout-cart-pricing.js'
 import type { ScopedTransaction } from './transaction-runner.js'
 
+export class AssistedPointsReplacedError extends CheckoutCartPricingError {}
+
 type CheckoutPriceSource = 'channel_quote' | 'checkout_quote'
 
 /** Both quote types retain their original owner and authorization mechanism. */
@@ -18,7 +20,11 @@ export async function lockCheckoutPriceSource(tx: ScopedTransaction, id: string)
 }
 
 export async function findCheckoutPriceQuote(tx:ScopedTransaction,context:{customerId:string;tableSessionId:string;actorRef:string},id:string,source?:CheckoutPriceSource){
- if((source ?? await checkoutPriceSource(tx,id))==='checkout_quote')return{...await new CheckoutCouponQuoteRepository(tx).find(id,context.customerId),sourceType:'checkout_quote' as const}
+ if((source ?? await checkoutPriceSource(tx,id))==='checkout_quote'){
+   const quote=await new CheckoutCouponQuoteRepository(tx).find(id,context.customerId)
+   if(quote.assistedProposalReplaced)throw new AssistedPointsReplacedError('服务员已重新发起积分申请，原付款确认已关闭。')
+   return {...quote,sourceType:'checkout_quote' as const}
+ }
  const row=(await tx.query<{id:string;table_session_id:string;snapshot:{cart?:{id:string;generation:number;version:number};subtotalMinor:number;discountMinor:number;payableMinor:number;currency:string};expires_at:string;current:boolean}>(`SELECT q.*,q.expires_at::text,
   q.expires_at>clock_timestamp() AND EXISTS(SELECT 1 FROM mbox.guest_shared_carts c WHERE (c.tenant_id,c.store_id,c.id)=(q.tenant_id,q.store_id,(q.snapshot->'cart'->>'id')::uuid)
    AND c.table_session_id=q.table_session_id AND c.status='open' AND c.generation=(q.snapshot->'cart'->>'generation')::bigint AND c.version=(q.snapshot->'cart'->>'version')::bigint) AS current

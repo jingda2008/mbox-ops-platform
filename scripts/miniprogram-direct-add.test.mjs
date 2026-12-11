@@ -31,6 +31,6 @@ test('pending checkout explains blocked menu, cart quantity and bundle actions',
   for (const action of ['addProduct','changeQuantity','confirmBundleProduct']) {
     assert.equal(await page[action](event('p-0')), false)
   }
-  assert.deepEqual(state.calls.map(([name,options]) => [name,options.title]), Array(3).fill(['toast','上一笔提交待确认，请点购物车「继续确认」']))
+  assert.deepEqual(state.calls.map(([name,options]) => [name,options.title]), Array(3).fill(['toast','上一笔结果待确认，请点「查看原订单」']))
   assert.equal(page.data.checkoutLocked,true)
 })

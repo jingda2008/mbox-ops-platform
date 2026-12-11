@@ -1,6 +1,6 @@
-const { request, deviceKey } = require('./request')
+const { request, deviceKey, confirmedGuestMember, guestCookieNeedsIdentityRefresh } = require('./request')
 const { randomId } = require('./id')
-const { recoverableGuestCommand } = require('./recoverable-command')
+const { recoverableGuestCommand, pendingGuestCommandMatches } = require('./recoverable-command')
 const { getTableSession, rememberTableConnection, clearTableConnection } = require('./session')
 const { tableRequestScope } = require('./table-request-scope')
 const { getCustomerIdentityGeneration, ensureCustomerSession, ensureWechatIdentity, isCustomerSessionInvalid, isWechatIdentityUnavailable, clearMembershipLoggedOut, obtainWechatIdentityForMembership, obtainWechatCheckoutToken } = require('./auth')
@@ -21,7 +21,7 @@ async function loadGuestSession() {
   const needsScan = Boolean(session.tableToken) && (
     wx.getStorageSync('mbox.connected.table.token') !== session.tableToken
     || String(rememberedConnection.scanNonce || '') !== String(session.scanNonce || '')
-    || !session.cartScope
+    || !session.cartScope || guestCookieNeedsIdentityRefresh()
   )
   if (needsScan) {
     if (rememberedConnection.status === 'waiting_for_table'
@@ -41,15 +41,35 @@ async function loadGuestSession() {
     // route receives the identity bearer only to bind this new table session
     // to the canonical WeChat customer for JSAPI; all later guest calls use
     // the HttpOnly guest credential alone.
-    await ensureWechatIdentity(false).catch(() => undefined)
+    const refreshMember = !!session.cartScope && guestCookieNeedsIdentityRefresh()
+    const token = await ensureWechatIdentity(false).catch(() => undefined)
+    if (refreshMember && !token && wx.getStorageSync('mbox.wechat.identity.principal.v1')?.principalId && !wx.getStorageSync('mbox.membership.loggedOut.v1'))
+      throw new Error('暂时无法核对当前会员，请恢复网络后重新读取')
+    const scanOwner = publicIdentityScope()
+    const scanCurrent = () => isCurrentScope() && scanOwner === publicIdentityScope() && session.scanNonce === getTableSession().scanNonce
+    const missingCookie = () => !wx.getStorageSync('mbox.http.cookie.guest.v2')
+    const scan = () => request('/api/guest/session/scan', {
+      method: 'POST', requireTableSession: false,
+      credentialDomain: 'guest+wechat_identity', scanIdentityToken: token || '',
+      data: { tableQrToken: session.tableToken, deviceKey: deviceKey(),
+        ...(missingCookie() ? {needsGuestCredential:true} : {}),
+        ...(refreshMember && token ? {expectedCartScope:session.cartScope} : {}) },
+      ...requestOptions, isCurrentIdentity: scanCurrent,
+    })
     let connected
-    try { connected = await request('/api/guest/session/scan', {
-      method: 'POST',
-      requireTableSession: false,
-      credentialDomain: 'guest+wechat_identity',
-      data: { tableQrToken: session.tableToken, deviceKey: deviceKey() },
-      ...requestOptions,
-    }) } catch(error) {
+    try {
+      if (!scanCurrent()) throw scopeChanged()
+      connected = await scan()
+      if (!scanCurrent()) throw scopeChanged()
+      // Older servers coalesce scans for five seconds without issuing a cookie.
+      if (connected.data?.status === 'already_active' && missingCookie()) {
+        await new Promise(resolve => setTimeout(resolve, 5100))
+        if (!scanCurrent()) throw scopeChanged()
+        connected = await scan()
+        if (!scanCurrent()) throw scopeChanged()
+        if (connected.data?.status === 'already_active' && missingCookie()) throw new Error('暂时未能连接本桌，请重新读取购物车')
+      }
+    } catch(error) {
       if(!isCurrentScope())throw scopeChanged()
       if(error&&error.code==='TABLE_QR_INVALID')error.message='桌台同步未成功，请重新扫描有效桌码；核验前不能向原桌下单。'
       throw error
@@ -781,10 +801,59 @@ async function checkout(items, checkoutUpgradeOfferPublicId, idempotencyKey, rec
     },
   })
 }
-async function getAssistedPointsProposal(){return (await request('/api/guest/shared-cart/assisted-points')).data}
-async function adoptAssistedPointsProposal(id){return (await recoverableGuestCommand('adopt-assisted-points',{id},key=>request('/api/guest/shared-cart/assisted-points',{
-  method:'POST',headers:{'idempotency-key':key},data:{id}
-}))).data}
+async function verifyAssistedPointsMember(){
+  if(confirmedGuestMember())return
+  const session=getTableSession(),scope=tableRequestScope(session),owner=publicIdentityScope()
+  const current=()=>scope===tableRequestScope(getTableSession()) && owner===publicIdentityScope() && session.scanNonce===getTableSession().scanNonce
+  const token=await ensureWechatIdentity(false)
+  if(!token || !session.cartScope || !session.tableToken || !current())throw new Error('请先确认当前会员与本桌的连接')
+  await request('/api/guest/session/scan',{method:'POST',requireTableSession:false,credentialDomain:'guest+wechat_identity',
+    scanIdentityToken:token,expectedTableScope:scope,isCurrentIdentity:current,
+    data:{tableQrToken:session.tableToken,deviceKey:deviceKey(),expectedCartScope:session.cartScope}})
+  if(!current() || !confirmedGuestMember())throw new Error('暂时无法核对当前会员，请重新读取代点申请')
+}
+function unavailableAssistedProposal() {
+  return Object.assign(new Error('原积分申请已失效，请联系服务员重新发起。'), {code:'ASSISTED_PROPOSAL_UNAVAILABLE'})
+}
+async function getAssistedPointsProposal(saved, current){
+  const pending = saved?.requestKey ? saved : null
+  const path='/api/guest/shared-cart/assisted-points' + (pending ? '?previousId='+encodeURIComponent(pending.id) : '')
+  let result=await request(path)
+  if(!result.data && !pending)return null
+  if(!confirmedGuestMember()){
+    await verifyAssistedPointsMember()
+    if(current && !current())return null
+    result=await request(path)
+  }
+  if(result.data || !pending || (current && !current()) || result.previousAdopted===true)return result.data
+  if(pending.quoteId){
+    if(result.previousAdopted===false)throw Object.assign(new Error('服务员已重新发起积分申请，原付款确认已关闭。'),{code:'ASSISTED_POINTS_REPLACED'})
+    return null
+  }
+  if(result.previousAdopted===false || Date.now()-pending.createdAt>23*3600000)throw unavailableAssistedProposal()
+  // Legacy servers return only the pending proposal. Once its absence is verified,
+  // the original ID and key can only replay its receipt or return a rejection.
+  await adoptAssistedPointsProposal(pending.id,pending.requestKey)
+  return null
+}
+async function adoptAssistedPointsProposal(id,requestKey){
+  const owner=publicIdentityScope()
+  await verifyAssistedPointsMember()
+  if(owner!==publicIdentityScope())throw new Error('会员已经切换，请重新读取代点申请')
+  const body={id}, legacy='adopt-assisted-points'
+  const operation=pendingGuestCommandMatches(legacy,body)?legacy:legacy+':'+id
+  try {
+    return (await recoverableGuestCommand(operation,body,key=>request('/api/guest/shared-cart/assisted-points',{
+      method:'POST',headers:{'idempotency-key':key},data:body
+    }),{legacyOperation:legacy,initialKey:requestKey || 'assisted-points-'+id})).data
+  } catch(error) {
+    if(error.code==='NATIVE_BUSINESS_NOT_COMMITTED' && error.commitDisposition==='not_committed'
+      && error.message==='当前会员、桌次或代点单已变化，请核对原单')throw unavailableAssistedProposal()
+    if(error.code==='NATIVE_BUSINESS_NOT_COMMITTED' && error.commitDisposition==='not_committed'
+      && error.message==='本桌购物车已变化，请重新核对')throw Object.assign(new Error(error.message),{code:'ASSISTED_CART_CHANGED'})
+    throw error
+  }
+}
 async function getSharedCart() { return (await request('/api/guest/shared-cart')).data }
 async function addIssuedCouponProduct(productId, issuedCouponBenefitId, expectedGeneration, expectedVersion, bundleSelections) {
   const intent = { productId, issuedCouponBenefitId, bundleSelections: Array.isArray(bundleSelections) ? bundleSelections : [] }

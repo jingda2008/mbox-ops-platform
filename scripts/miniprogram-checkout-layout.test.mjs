@@ -26,6 +26,7 @@ test('expanded checkout keeps payment visible and every form control scrollable 
       await page.setContent(`<style>html,body{margin:0;font-family:sans-serif}view,block,scroll-view{display:block}scroll-view{overflow-y:auto!important}button{box-sizing:border-box;font-family:inherit}text{overflow-wrap:anywhere}${style.replace(/(-?[\d.]+)rpx\b/g, (_, n) => `${Number(n)*width/750}px`)}</style>${markup}<div style="position:fixed;bottom:0;left:0;right:0;height:85px;z-index:9999;background:white">navigation</div>`)
       await page.evaluate(() => {
         document.querySelector('.ticket-pay-options').style.display='none'
+        document.querySelector('.checkout-confirm__feedback').style.display='none'
         document.querySelectorAll('.checkout-upgrade,.checkout-upgrade__message,.cart-line__selection,.cart-line__unavailable,.coupon-portion').forEach(el => el.remove())
       })
       const assertFooter = async () => {
@@ -68,6 +69,30 @@ test('expanded checkout keeps payment visible and every form control scrollable 
         const box=await button.boundingBox()
         assert.ok(box && box.height>=44 && box.x>=0 && box.x+box.width<=width+1 && box.y>=0 && box.y+box.height<=height-85+1,handler+' reachable at '+width+'x'+height)
         await button.click({trial:true,timeout:1000})
+      }
+      for (const retry of [false, true]) {
+        const message = retry ? '点单连接尚未确认，请重新读取点单信息。' : '确认期间购物车或优惠已变化，请重新核对后提交。'
+        await page.locator('.checkout-confirm__feedback').evaluate((feedback, {message, retry}) => {
+          feedback.style.display=''
+          feedback.querySelectorAll('text').forEach((text, index) => {
+            text.style.display=index === 0 ? 'block' : 'none'
+            if (index === 0) text.textContent=message
+          })
+          feedback.querySelector('button').style.display=retry ? 'block' : 'none'
+        }, {message, retry})
+        const feedback = page.locator('.checkout-confirm__feedback')
+        assert.equal(await feedback.evaluate(el => Boolean(el.closest('.checkout-confirm__sheet')) && !el.closest('scroll-view')), true, 'checkout feedback stays inside the sheet, outside the scrolling form')
+        const box=await feedback.boundingBox(), footer=await page.locator('.checkout-confirm__footer').boundingBox()
+        assert.ok(box.y >= 0 && box.y + box.height <= footer.y + 1, `error remains visible above payment at ${width}x${height}`)
+        await assertFooter()
+        if (retry) {
+          const retryButton=feedback.locator('button'), target=await retryButton.boundingBox()
+          assert.ok(target.height >= 44 && target.y >= 0 && target.y + target.height <= height - 85 + 1, 'connection recovery remains reachable')
+          await retryButton.click({trial:true,timeout:1000})
+        }
+        if (!retry && process.env.MBOX_CHECKOUT_FEEDBACK_SCREENSHOTS && [320,393,720].includes(width)) {
+          await page.screenshot({path:resolve(process.env.MBOX_CHECKOUT_FEEDBACK_SCREENSHOTS, `checkout-feedback-${width}x${height}.png`)})
+        }
       }
     }
   } finally { await browser.close() }

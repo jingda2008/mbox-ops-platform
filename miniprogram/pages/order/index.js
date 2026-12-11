@@ -82,6 +82,7 @@ const FOUND_ORDER_KEY = 'mbox.guest.found-order.v1'
 const ASSISTED_CONFIRM_KEY = 'mbox.guest.assisted-confirm.v1'
 const ASSISTED_EXPIRED = '原积分申请已失效，请联系服务员重新发起。'
 const ASSISTED_CART_CHANGED = '本桌菜品已变化，请联系服务员重新发起积分申请。'
+const ASSISTED_REPLACED = '服务员已重新发起积分申请，原付款确认已关闭。'
 const ASSISTED_VERIFY = '暂时无法核对积分申请，请联网后重新查看。'
 
 function staffCartRevision(proposal,generation,version) {
@@ -944,6 +945,13 @@ Page({
     this.lastStaffProposal=null
     this.setData({assistedPointsProposal:null,error:message})
   },
+  hideReviewedStaffQuote(quoteId) {
+    if(!quoteId || this.data.couponQuote?.id!==quoteId || this.assistedQuoteId!==quoteId)return
+    this.assistedQuoteId=null
+    this.invalidateCheckoutCoupons(false,false)
+    this.couponPickerBefore=null
+    this.setData({checkoutConfirmVisible:false,couponPickerOpen:false,couponEntryOpen:false})
+  },
   clearStaffPointsView() {
     clearTimeout(this.staffPointsTimer)
     this.staffPointsRead=null
@@ -984,6 +992,11 @@ Page({
     try{
       const proposal=await getAssistedPointsProposal(saved,current)
       if(!current())return
+      if(saved?.quoteId && currentVisitRecord(ASSISTED_CONFIRM_KEY)?.quoteId!==saved.quoteId)return
+      if(saved?.quoteId && proposal && proposal.id!==saved.id){
+        this.hideReviewedStaffQuote(saved.quoteId)
+        this.expireStaffPoints(saved.id,ASSISTED_REPLACED)
+      }
       if(!proposal && !recovery && known){this.expireStaffPoints(known.id);return}
       if(proposal){
         if(staffCartRevision(proposal,this.data.cartGeneration,this.data.cartVersion)>0){
@@ -1004,14 +1017,21 @@ Page({
         schedule(Number.isFinite(remaining) ? Math.max(1000,Math.min(600000,remaining+50)) : 15000)
       }
       const reviewingSavedQuote=saved?.quoteId && this.data.checkoutConfirmVisible && this.data.couponQuote?.id===saved.quoteId
+      if(reviewingSavedQuote)schedule(5000)
       this.setData({assistedPointsProposal:proposal || (reviewingSavedQuote ? null : recovery) || null,
         ...(proposal && [ASSISTED_EXPIRED,ASSISTED_CART_CHANGED,ASSISTED_VERIFY].includes(this.data.error) ? {error:''} : {})})
       if(event && !proposal && !recovery)(this.dialogs || wx).showToast({title:'本桌暂无待确认代点单',icon:'none'})
     }catch(e){
       if(!current())return
+      if(e.code==='ASSISTED_POINTS_REPLACED'){
+        this.hideReviewedStaffQuote(saved?.quoteId)
+        this.expireStaffPoints(saved?.id,ASSISTED_REPLACED)
+        return
+      }
       if(e.code==='ASSISTED_PROPOSAL_UNAVAILABLE'){this.expireStaffPoints(saved?.id);return}
       if(known && !saved && known.expiresAt<=Date.now()){this.expireStaffPoints(known.id);return}
       if(known || saved){
+        this.hideReviewedStaffQuote(saved?.quoteId)
         this.setData({assistedPointsProposal:null,error:ASSISTED_VERIFY})
         schedule(15000)
       }
@@ -1065,6 +1085,7 @@ Page({
         generation:result.quote.generation,version:result.quote.version})
       this.lastStaffProposal=null
       this.assistedQuoteId=result.quote.id
+      this.staffPointsTimer=setTimeout(()=>{if(owner===currentStaffPointsOwner() && this.isCurrentTableRequest(guard))void this.readStaffPoints()},5000)
       this.checkoutLineNotes={...this.checkoutLineNotes,...result.notes}
       this.setData({assistedPointsProposal:null,checkoutConfirmVisible:true,pointsPickerOpen:true,pointsInput:String(result.quote.pointsUsed),
         couponSelections:[],couponQuote:result.quote,couponQuoteTotal:money(result.quote.payableMinor),couponNeedsReview:false})
@@ -2033,7 +2054,10 @@ Page({
       if(this.staffPointsOffline){
         this.staffPointsRead=null
         clearTimeout(this.staffPointsTimer)
-        if(this.data.assistedPointsProposal)this.setData({assistedPointsProposal:null,error:ASSISTED_VERIFY})
+        if(this.data.assistedPointsProposal || (this.assistedQuoteId && this.data.checkoutConfirmVisible)){
+          this.hideReviewedStaffQuote(this.assistedQuoteId)
+          this.setData({assistedPointsProposal:null,error:ASSISTED_VERIFY})
+        }
       }else if(connected===false){
         void this.readStaffPoints()
       }
@@ -3372,6 +3396,12 @@ Page({
         submitMeasured = true
         if (!this.isCurrentTableRequest(tableRequest)) return
         const data = result.data || result
+        if(attempt.staffPointsOwner && currentVisitRecord(ASSISTED_CONFIRM_KEY)?.quoteId===attempt.couponQuoteId){
+          wx.removeStorageSync(ASSISTED_CONFIRM_KEY)
+          this.staffPointsRead=null
+          clearTimeout(this.staffPointsTimer)
+          this.assistedQuoteId=null
+        }
         if (this.checkoutInviteFunnelScope && this.checkoutInviteFunnelScope === tableRequest.scope && data.order && data.order.publicId) {
           this.checkoutInviteFunnelScope = null
           reportCheckoutChoice(this.membershipInviteScene,'order_submitted')
@@ -3407,6 +3437,14 @@ Page({
         if (recovering) {
           this.setData({ checkoutLocked: true,
             error: '暂时查不到这笔订单。请查看桌账或联系服务人员核对，不要重新提交订单。' })
+          return
+        }
+        if (error?.code==='ASSISTED_POINTS_REPLACED' && attempt.staffPointsOwner && error.commitDisposition==='not_committed') {
+          wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
+          const saved=currentVisitRecord(ASSISTED_CONFIRM_KEY)
+          this.hideReviewedStaffQuote(attempt.couponQuoteId)
+          if(saved?.quoteId===attempt.couponQuoteId)this.expireStaffPoints(saved.id,ASSISTED_REPLACED)
+          this.setData({checkoutLocked:false,checkoutConfirmVisible:false,error:ASSISTED_REPLACED})
           return
         }
         if (error && error.code === 'SHARED_CART_VERSION_CONFLICT') {

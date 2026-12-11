@@ -412,3 +412,18 @@ for(const backend of ['explicit expiry','old server','adopted','read failure'])t
  else await assert.rejects(read,{code:backend==='read failure'?'NETWORK_ERROR':'ASSISTED_PROPOSAL_UNAVAILABLE'})
  assert.equal(f.calls.filter(c=>c.method==='POST').length,backend==='old server'?1:0)
 })
+
+
+for(const previousAdopted of [true,false,undefined])test('reviewed staff quote uses a read-only status check: '+previousAdopted,async()=>{
+ const saved={id:'16000000-0000-4000-8000-000000000011',requestKey:'original-request-key',quoteId:'already-reviewed'}
+ const f=fixture(async c=>{
+   assert.equal(c.method,'GET');assert.equal(c.query,'?previousId='+saved.id)
+   return {data:{data:null,previousAdopted}}
+ })
+ f.storage.set('mbox.http.cookie.guest.v2','__Host-mbox_guest_session=verified-member')
+ f.storage.set('mbox.guest.member-binding.v1',{member:'audit-a',verified:true,confirmed:true})
+ const read=f.api.getAssistedPointsProposal(saved,()=>true)
+ if(previousAdopted===false)await assert.rejects(read,{code:'ASSISTED_POINTS_REPLACED'})
+ else assert.equal(await read,null)
+ assert.equal(f.calls.length,1)
+})

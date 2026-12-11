@@ -816,7 +816,7 @@ function unavailableAssistedProposal() {
   return Object.assign(new Error('原积分申请已失效，请联系服务员重新发起。'), {code:'ASSISTED_PROPOSAL_UNAVAILABLE'})
 }
 async function getAssistedPointsProposal(saved, current){
-  const pending = saved?.requestKey && !saved.quoteId ? saved : null
+  const pending = saved?.requestKey ? saved : null
   const path='/api/guest/shared-cart/assisted-points' + (pending ? '?previousId='+encodeURIComponent(pending.id) : '')
   let result=await request(path)
   if(!result.data && !pending)return null
@@ -825,7 +825,11 @@ async function getAssistedPointsProposal(saved, current){
     if(current && !current())return null
     result=await request(path)
   }
-  if(result.data || !pending || !current() || result.previousAdopted===true)return result.data
+  if(result.data || !pending || (current && !current()) || result.previousAdopted===true)return result.data
+  if(pending.quoteId){
+    if(result.previousAdopted===false)throw Object.assign(new Error('服务员已重新发起积分申请，原付款确认已关闭。'),{code:'ASSISTED_POINTS_REPLACED'})
+    return null
+  }
   if(result.previousAdopted===false || Date.now()-pending.createdAt>23*3600000)throw unavailableAssistedProposal()
   // Legacy servers return only the pending proposal. Once its absence is verified,
   // the original ID and key can only replay its receipt or return a rejection.

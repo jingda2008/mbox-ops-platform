@@ -49,7 +49,7 @@ export async function staffPointsProposal(tx:ScopedTransaction,employee:string,s
   if(!Number.isSafeInteger(points)||points<1||points>maximumPoints)throw new CheckoutCartPricingError('请按本单最新可用积分重新填写')
   const cart=originalCart??await getCart()
   if(!shared && (cart.lines.length || cart.guestWritesFrozen))throw new CheckoutCartPricingError('本桌已有待结菜品或正在核对，请先处理原购物车')
-  await tx.query("UPDATE mbox.assisted_points_proposals SET status='superseded' WHERE tenant_id=$1 AND store_id=$2 AND table_session_id=$3 AND status='pending'",[...scope,session])
+  await tx.query("UPDATE mbox.assisted_points_proposals SET status='superseded' WHERE tenant_id=$1 AND store_id=$2 AND table_session_id=$3 AND (status='pending' OR (status='adopted' AND cart_generation=$4))",[...scope,session,cart.generation])
   const result=(await tx.query<{id:string}>(`INSERT INTO mbox.assisted_points_proposals(tenant_id,store_id,table_session_id,
     customer_id,employee_id,lines,points,subtotal_minor,location_version,cart_generation,cart_version)
     VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11) RETURNING id`,[...scope,session,member.customer_id,employee,
@@ -98,10 +98,10 @@ export async function adoptAssistedPoints(tx:ScopedTransaction,ctx:{customerId:s
       }
     }
   }
+  await tx.query("UPDATE mbox.assisted_points_proposals SET status='adopted' WHERE tenant_id=$1 AND store_id=$2 AND id=$3",[tx.scope.tenantId,tx.scope.storeId,id])
   const q=await new CheckoutCouponQuoteRepository(tx).prepare({customerId:ctx.customerId,tableSessionId:ctx.tableSessionId,
     expectedGeneration:cart.generation,expectedVersion:cart.version,selections:[],points:p.points,requestKey:'assisted-'+id})
   if(q.subtotalMinor!==Number(p.subtotal_minor))throw new CheckoutCartPricingError('菜品金额已变化，请服务员重新核价')
-  await tx.query("UPDATE mbox.assisted_points_proposals SET status='adopted' WHERE tenant_id=$1 AND store_id=$2 AND id=$3",[tx.scope.tenantId,tx.scope.storeId,id])
   return {cart,notes,quote:{id:q.id,generation:q.generation,version:q.version,current:q.current,expiresAt:q.expiresAt,pointsUsed:q.pointsUsed,
     subtotalMinor:q.subtotalMinor,discountMinor:q.discountMinor,payableMinor:q.payableMinor,currency:q.currency}}
 }

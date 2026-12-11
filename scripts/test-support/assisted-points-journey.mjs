@@ -1,20 +1,33 @@
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
-import {createOrderPage,sleep} from './order-performance-harness.mjs'
+import {createOrderPage,deferred,sleep} from './order-performance-harness.mjs'
 import {liveMiniHarness} from '../miniprogram-live-contract-harness.mjs'
 
-export async function checkAssistedPointsJourney({product,send,propose,expire,legacy}) {
+export async function checkAssistedPointsJourney({product,send,propose,expire,legacy,clickOrder='original'}) {
   const platform=resolve(process.env.MBOX_RESCAN_TEST_PACKAGE || 'miniprogram')
   const scan={path:'pages/order/index',query:{scene:'abcdefgh01234567abcdefgh01234567'}}
   const connection={status:'active',cartProtocolVersion:2,cartScope:'isolated_table_visit_001',table:{code:'BAR3'}}
   const calls=[]
   const offline=[false,false]
+  let lostReceipt=null
+  const simultaneousArrivals=new Set()
+  const bothSubmitted=deferred()
   function device(actor){
     const net=liveMiniHarness(platform,async input=>{
       if(offline[actor])return {networkError:true}
+      if(clickOrder==='simultaneous' && input.path.endsWith('/points-settlement')){
+        simultaneousArrivals.add(actor)
+        if(simultaneousArrivals.size===2)bothSubmitted.resolve()
+        await bothSubmitted.promise
+      }
       const response=await send(actor,input.path+input.query,input.method,input.data,input.headers['idempotency-key'])
       calls.push({actor,path:input.path,method:input.method,status:response.statusCode})
-      return {status:response.statusCode,data:response.json()}
+      const data=response.json()
+      if(actor===1 && clickOrder!=='original' && input.path.endsWith('/points-settlement') && data.data?.order && !lostReceipt){
+        lostReceipt=data.data.order.publicId
+        return {networkError:true}
+      }
+      return {status:response.statusCode,data}
     })
     const member='member-'+actor
     net.storage.set('mbox.wechat.identity.principal.v1',{principalId:member})
@@ -24,6 +37,8 @@ export async function checkAssistedPointsJourney({product,send,propose,expire,le
     const h=createOrderPage({platform,realScan:true,pollCart:true,menuCount:2,overrides:{
       getMenu:async()=>[{productId:product,name:'测试饮品',productKind:'single',amountMinor:39000,currency:'CNY',available:true,categoryCode:'drink'}],
       getGuestSession:async()=>{h.session.rememberTableConnection(connection);return {data:connection}},
+      getCheckoutStatus:net.api.getCheckoutStatus,
+      getTableOrders:async()=>{if(lostReceipt)throw Error('桌账暂时离线');return []},
       getSharedCart:net.api.getSharedCart,adjustSharedCart:net.api.adjustSharedCart,
       getAssistedPointsProposal:net.api.getAssistedPointsProposal,adoptAssistedPointsProposal:net.api.adoptAssistedPointsProposal,
       getCheckoutPoints:async()=>({ticketCheckout:false}),checkCheckoutCouponAvailability:async()=>({available:false}),
@@ -52,6 +67,45 @@ export async function checkAssistedPointsJourney({product,send,propose,expire,le
       assert.ok(h.page.data.orderReady)
     }
     if(!legacy)await edit(1,1)
+    if(clickOrder!=='original'){
+      await propose(0)
+      await read()
+      await a.h.page.adoptStaffPoints()
+      assert.equal(a.h.page.data.checkoutConfirmVisible,true)
+      await propose(1)
+      const clickA=()=>a.h.page.confirmCheckout()
+      if(clickOrder==='A first'){
+        // A clicks before B even reads the replacement.
+        await clickA()
+        assert.equal(a.h.page.data.checkoutConfirmVisible,false,a.h.page.data.error)
+      }else if(clickOrder==='refresh'){
+        const deadline=Date.now()+8000
+        while(a.h.page.data.checkoutConfirmVisible && Date.now()<deadline)await sleep(50)
+        assert.equal(a.h.page.data.checkoutConfirmVisible,false)
+        assert.equal(a.h.page.data.couponQuote,null)
+        await clickA()
+      }
+      await b.h.page.readStaffPoints()
+      await b.h.page.adoptStaffPoints()
+      assert.equal(b.h.page.data.checkoutConfirmVisible,true)
+      const clickB=()=>Promise.all([b.h.page.confirmCheckout(),b.h.page.confirmCheckout()])
+      if(clickOrder==='simultaneous')await Promise.all([clickA(),clickB()])
+      else {
+        await clickB()
+        if(clickOrder==='B first')await clickA()
+      }
+      assert.equal(a.h.page.data.checkoutConfirmVisible,false,a.h.page.data.error)
+      assert.equal(a.h.page.data.checkoutLocked,false,a.h.page.data.error)
+      const aResponses=calls.filter(c=>c.actor===0 && c.path.endsWith('/points-settlement')).map(c=>c.status)
+      assert.deepEqual(aResponses,clickOrder==='refresh'?[]:[409])
+      assert.ok(lostReceipt,'B settlement must commit before its response is lost')
+      b.h.app.onShow(scan)
+      await b.h.page.scanReload.reload
+      await b.h.page.checkOriginalCheckout()
+      assert.equal(b.h.page.data.lookupOrder?.id,lostReceipt)
+      assert.equal(calls.filter(c=>c.actor===1 && c.path.endsWith('/points-settlement')).length,1)
+      return {orderId:lostReceipt,originalOrderRecovered:true,aResponses,bSubmits:1}
+    }
     const stale=await propose()
     await read()
     assert.equal(a.h.page.data.assistedPointsProposal.id,stale)
@@ -88,6 +142,6 @@ export async function checkAssistedPointsJourney({product,send,propose,expire,le
     assert.equal(replay.data.order.publicId,placed.id)
     await b.h.page.refreshSharedCart()
     assert.equal(b.h.page.data.cartCount,0)
-    return {originalOrderRecovered:replay.data.order.publicId===placed.id,uiSubmits:a.settlements.length,confirmedPoints:390}
+    return {orderId:placed.id,originalOrderRecovered:replay.data.order.publicId===placed.id,uiSubmits:a.settlements.length,confirmedPoints:390}
   }finally{a.h.dispose();b.h.dispose()}
 }

@@ -227,7 +227,7 @@ export function KitchenProductionBoard({api,employeeId,blocked,onChanged,onLegac
                 `${row.tableCode} ${group.name} 已备好 ${row.unmade} 份，票号 ${shortOrder(row.orderPublicId)}`)}
             </div>
           })
-          return <div className="bar-ticket-group" key={group.key}>{selectGroup}
+          return <div className={receipts.length===1 ? 'bar-ticket-group bar-ticket-single' : 'bar-ticket-group'} key={group.key}>{selectGroup}
             {receipts.length===1?receipts:<details><summary>按原单确认备好 · {receipts.length} 单</summary>{receipts}</details>}
           </div>
         })}{data&&groups.length===0&&<p>{query.trim()?'没有匹配的待制作出品':'当前没有待制作的出品'}</p>}</div>

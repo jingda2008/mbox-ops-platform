@@ -140,3 +140,37 @@
 .bar-ticket-ready > span { flex: 1 1 7rem; min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
 .bar-ticket-ready small { display: block; color: #495e51; font-weight: 400; }
 .bar-ticket-ready button { min-height: 44px; padding: .35rem .7rem; background: #27563e; color: white; border-radius: 8px; }
+
+@media (min-width: 761px) {
+  .bar-ticket-single {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    align-content: start;
+  }
+  .bar-ticket-single > .kitchen-group {
+    grid-area: 1 / 1;
+    min-height: 44px;
+    padding: 4px 6px;
+    border: 0;
+  }
+  .bar-ticket-single .bar-ticket-ready { display: contents; }
+  .bar-ticket-single .bar-ticket-ready > span {
+    grid-area: 2 / 1;
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 0 6px 3px;
+    font-size: 12px;
+  }
+  .bar-ticket-single .bar-ticket-ready small { overflow-wrap: anywhere; }
+  .bar-ticket-single .bar-ticket-ready button {
+    grid-area: 1 / 2 / 3 / 3;
+    align-self: center;
+    min-width: 44px;
+    max-width: 64px;
+    margin-right: 4px;
+    padding: 3px 5px;
+    font-size: 14px;
+  }
+}

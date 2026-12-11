@@ -917,6 +917,45 @@ integration('quantity after-sales PostgreSQL candidate',()=>{
     expect((await pool.query("SELECT count(*)::int n FROM mbox.inventory_movements WHERE order_item_id=$1 AND movement_type='return'",[row.itemId])).rows[0].n).toBe(0)
     await expect(runner.run(scope,tx=>new ItemQuantityFulfillmentRepository(tx).complete({itemId:row.itemId,taskId:row.taskId,employeeId,quantity:1,eventKey:`late-whole-ready-${randomUUID()}`}))).rejects.toThrow()
   })
+  it.each(['customer_left','automatic_cutoff'] as const)('shows original receipts to the paying guest after %s',async kind=>{
+    await grantActor(employeeId,['table.close','table.turnover_unsettled'])
+    const visit = await freshTableSession()
+    const guestId = randomUUID()
+    await pool.query('INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($1,$2,$3,$4)',
+      [guestId,tenantId,storeId,`close-guest-${guestId}`])
+    const expected = new Map<string,string>()
+    for (const state of ['pending','ready','cancelled','delivered'] as const) {
+      const row = await item('pending',0,visit.id)
+      await pool.query("UPDATE mbox.orders SET created_by_employee_id=NULL,created_by_customer_id=$2,channel='guest_qr' WHERE id=$1",[row.orderId,guestId])
+      await payment(row.orderId)
+      await runner.run(scope,tx=>new PaymentRepository(tx).syncOrderPaymentStatus(row.orderId))
+      if(state!=='pending'){
+        await pool.query("UPDATE mbox.order_items SET status=$2 WHERE id=$1",[row.itemId,state])
+        const taskState = state==='delivered' ? 'ready' : state
+        await pool.query("UPDATE mbox.kds_tasks SET status=$2 WHERE id=$1",[row.taskId,taskState])
+        await pool.query(`INSERT INTO mbox.kds_task_events(tenant_id,store_id,kds_task_id,event_type,to_status,actor_employee_id)
+          VALUES($1,$2,$3,$4,$5,$6)`,[tenantId,storeId,row.taskId,`task.${taskState}`,taskState,employeeId])
+      }
+      expected.set(row.itemId,({pending:'已收台 · 未确认出品',ready:'已出品',cancelled:'已取消',delivered:'delivered'})[state])
+    }
+    const key=randomUUID()
+    if(kind==='automatic_cutoff'){
+      await pool.query("UPDATE mbox.table_sessions SET business_date='2026-09-12' WHERE id=$1",[visit.id])
+      await pool.query("INSERT INTO mbox.store_automatic_table_turnover_policies(tenant_id,store_id,enabled,operating_starts_at) VALUES($1,$2,true,TIME '12:00') ON CONFLICT(tenant_id,store_id) DO UPDATE SET enabled=true",[tenantId,storeId])
+      await runner.run(scope,tx=>new PostgresAutomaticTableTurnoverRepository(tx).close({scope,tableSessionId:visit.id,businessDate,reasonNote:'营业结束核对原单',idempotencyKey:key}))
+    }else{
+      await runner.run(scope,tx=>new PostgresTableCustomerLeftTurnoverRepository(tx).close({scope,employeeId,tableSessionId:visit.id,businessDate,reasonNote:'员工确认客人离店',idempotencyKey:key}))
+    }
+    const history=await runner.run(scope,tx=>loadGuestCustomerOrderHistory(tx,guestId),{readOnly:true})
+    expect(history).toHaveLength(expected.size)
+    for(const order of history){
+      expect(order).toMatchObject({paymentStatus:'paid',tableServiceEnded:true,payableAmountMinor:0,totalAmountMinor:4000})
+      expect(order.refundedAmountMinor??0).toBe(0)
+      const line=order.items[0]!
+      expect(line.progressText??line.status).toBe(expected.get(line.id))
+    }
+  })
+
   it('keeps a paid refund and real made-goods return available after the original table is closed',async()=>{
     await grantActor(employeeId,['refund.request','table.close','table.turnover_unsettled','inventory.receive'])
     await grantActor(reviewerId,['refund.approve','refund.execute'],100000)

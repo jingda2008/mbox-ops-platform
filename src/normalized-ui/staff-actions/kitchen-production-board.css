@@ -119,3 +119,24 @@
 @media (min-width: 761px) {
   .three-screen-production .kitchen-pane > h2 { padding-block: 5px; }
 }
+
+.bar-ticket-group {
+  min-width: 0;
+  border: 1px solid #cbd9ce;
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+}
+.bar-ticket-group > .kitchen-group { width: 100%; }
+.bar-ticket-group summary { padding: .55rem .7rem; cursor: pointer; }
+.bar-ticket-ready {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem .65rem;
+  padding: .4rem .65rem;
+  border-top: 1px solid #dce6dd;
+}
+.bar-ticket-ready > span { flex: 1 1 7rem; min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.bar-ticket-ready small { display: block; color: #495e51; font-weight: 400; }
+.bar-ticket-ready button { min-height: 44px; padding: .35rem .7rem; background: #27563e; color: white; border-radius: 8px; }

@@ -18,6 +18,7 @@ export interface GuestTableOrderItemView {
 }
 
 export interface GuestTableOrderView {
+  tableServiceEnded?: boolean
   refundedAmountMinor?: number
   netCollectedMinor?: number
   points?:CheckoutPointsView
@@ -55,6 +56,8 @@ interface GuestTableOrderRow extends Record<string, unknown> {
   gross_paid_minor?: string | number
   receivable_reduction_minor?:string|number
   has_unresolved_unpaid_stop?:boolean
+  settled_turnover?: boolean
+  closed_item_progress?: string | null
   quantity_facts?:GuestQuantityFacts|null
   item_note: string | null
   collection_help?: boolean
@@ -80,7 +83,7 @@ interface GuestTableOrderRow extends Record<string, unknown> {
   item_id: string
   unit_price_minor: string | number
   item_total_amount_minor: string | number
-  components: GuestTableOrderItemView['components']
+  components: Array<{name:string;quantity:number;quantity_facts?:GuestQuantityFacts|null;closed_item_progress?:string|null}>
   product_name: string
   quantity: number
   item_status: GuestTableOrderItemView['status']
@@ -133,6 +136,12 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
       SELECT ordering.id, ordering.tenant_id, ordering.store_id,
         ordering.public_id, ordering.original_table_code, ordering.business_date, ordering.channel, ordering.status,
         ordering.payment_status, ordering.created_by_customer_id,
+        ordering.status <> 'cancelled' AND ordering.payment_status IN ('paid','partially_refunded')
+          AND NOT (ordering.total_amount_minor>0 AND refunds.goods_returned_minor>=ordering.total_amount_minor
+            AND receipt.gross_paid_minor=refunds.refunded_amount_minor)
+          AND EXISTS (SELECT 1 FROM mbox.table_customer_left_turnover_events closed
+            WHERE (closed.tenant_id,closed.store_id,closed.table_session_id) =
+                  (ordering.tenant_id,ordering.store_id,ordering.table_session_id)) AS settled_turnover,
         ${tableSessionId === null ? 'false' : `CASE WHEN ordering.created_by_customer_id IN (SELECT id FROM family) THEN
           (${collectionHandoffEligible('ordering')}) ELSE false END`} AS collection_help,
         ordering.created_at, ordering.fulfillment_activated_at, ordering.currency, ordering.total_amount_minor,
@@ -201,7 +210,7 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
     SELECT ordering.public_id, ordering.original_table_code, ordering.business_date::text, ordering.round_number,
       ${tableSessionId === null ? `EXISTS (SELECT 1 FROM mbox.guest_order_call_contacts c
         WHERE (c.tenant_id,c.store_id,c.order_id)=(ordering.tenant_id,ordering.store_id,ordering.id)) AS has_call_contact,` : ''}
-      ordering.channel, ordering.status AS order_status,
+      ordering.channel, ordering.status AS order_status, ordering.settled_turnover,
       CASE WHEN $3::uuid IS NULL THEN 'private' ELSE 'shared' END AS visibility,
       COALESCE(ordering.created_by_customer_id IN (SELECT id FROM family), false) AS is_mine,
       ordering.created_at::text AS order_created_at,
@@ -217,7 +226,8 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
       item.unit_price_minor::text, item.total_amount_minor::text AS item_total_amount_minor,
       point_line.discount_minor::text AS points_discount_minor,
       ${guestQuantityFactsSql('item')} AS quantity_facts,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('name',child.product_snapshot->>'name','quantity',child.quantity,'quantity_facts',${guestQuantityFactsSql('child')})
+      ${closedItemProgressSql('item')} AS closed_item_progress,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('name',child.product_snapshot->>'name','quantity',child.quantity,'quantity_facts',${guestQuantityFactsSql('child')},'closed_item_progress',${closedItemProgressSql('child')})
         ORDER BY child.created_at,child.id) FROM mbox.order_items child
         WHERE child.tenant_id=item.tenant_id AND child.store_id=item.store_id
           AND child.order_id=item.order_id AND child.parent_order_item_id=item.id), '[]'::jsonb) AS components
@@ -245,6 +255,7 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
     if (order === undefined) {
       order = {
         publicId: row.public_id,
+        ...(row.settled_turnover ? {tableServiceEnded:true} : {}),
         ...(row.has_call_contact ? {canRevokeCallContact:true} : {}),
         round: Number(row.round_number),
         channel: row.channel,
@@ -288,8 +299,9 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
       unitPriceMinor: safeMinor(row.unit_price_minor),
       ...(row.points_discount_minor == null ? {} : {pointsDiscountMinor:safeMinor(String(row.points_discount_minor))}),
       totalAmountMinor: safeMinor(row.item_total_amount_minor),
-      components: row.components.map(component=>({name:component.name,quantity:component.quantity,...quantityProgress((component as typeof component&{quantity_facts?:GuestQuantityFacts|null}).quantity_facts)})),
-      ...quantityProgress(row.quantity_facts),
+      components: row.components.map(component=>({name:component.name,quantity:component.quantity,
+        ...quantityProgress(component.quantity_facts,component.closed_item_progress)})),
+      ...quantityProgress(row.quantity_facts,row.closed_item_progress),
       status: row.item_status,
     })
   }
@@ -298,11 +310,35 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
   return [...orders.values()]
 }
 
-interface GuestQuantityFacts {remakePreparing?:number;remakeReady?:number;remakeDelivered?:number;remakePending?:number;redelivery?:number;total:number;held:number;stopped:number;preparing:number;ready:number;delivered:number}
+// Older unportioned orders have no per-unit history. Only an employee's original
+// KDS receipt proves preparation. A closed visit by itself proves neither delivery nor return.
+function closedItemProgressSql(item: 'item' | 'child') {
+  return `CASE WHEN ordering.settled_turnover AND ${item}.status='cancelled' THEN
+    CASE WHEN EXISTS (SELECT 1 FROM mbox.audit_events audit
+      WHERE (audit.tenant_id,audit.store_id,audit.object_type,audit.object_id) =
+            (${item}.tenant_id,${item}.store_id,'order_item',${item}.id::text)
+        AND audit.action='order_item.refund_fulfillment_cancelled') THEN '已退菜'
+    ELSE (SELECT CASE
+      WHEN bool_or(event.to_status='cancelled' AND event.metadata->>'source'='confirmed_refund') THEN '已退菜'
+      WHEN bool_or(event.to_status='cancelled') THEN '已取消'
+      WHEN bool_or(event.to_status='ready' AND event.actor_employee_id IS NOT NULL) THEN '已出品'
+      WHEN ${item}.product_snapshot->>'productKind'='bundle' THEN '已收台'
+      ELSE '已收台 · 未确认出品' END
+      FROM mbox.kds_tasks task JOIN mbox.kds_task_events event
+        ON (event.tenant_id,event.store_id,event.kds_task_id)=(task.tenant_id,task.store_id,task.id)
+      WHERE (task.tenant_id,task.store_id,task.order_item_id)=(${item}.tenant_id,${item}.store_id,${item}.id)
+        AND task.remake_of_task_id IS NULL)
+    END END`
+}
+
+interface GuestQuantityFacts {turnoverClosed?:number;turnoverReady?:number;remakePreparing?:number;remakeReady?:number;remakeDelivered?:number;remakePending?:number;redelivery?:number;total:number;held:number;stopped:number;preparing:number;ready:number;delivered:number}
 function guestQuantityFactsSql(item:'item'|'child'){
   return `(SELECT CASE WHEN count(*)>0 THEN jsonb_build_object('total',count(*),
     'held',count(*) FILTER(WHERE unit.held_by_case_id IS NOT NULL AND NOT unit.operationally_stopped),
     'stopped',count(*) FILTER(WHERE unit.operationally_stopped),
+    'turnoverClosed',count(*) FILTER(WHERE unit.stopped_by_case_id IS NULL AND unit.closed_by_turnover_event_id IS NOT NULL),
+    'turnoverReady',count(*) FILTER(WHERE unit.stopped_by_case_id IS NULL AND unit.closed_by_turnover_event_id IS NOT NULL
+      AND latest.id IS NULL AND unit.production_state='ready'),
     'preparing',count(*) FILTER(WHERE latest.id IS NULL AND unit.production_state IN ('unmade','started') AND unit.held_by_case_id IS NULL AND NOT unit.operationally_stopped),
     'ready',count(*) FILTER(WHERE latest.id IS NULL AND unit.production_state='ready' AND unit.held_by_case_id IS NULL AND NOT unit.operationally_stopped),
     'delivered',count(*) FILTER(WHERE unit.production_state='delivered'),
@@ -314,9 +350,12 @@ function guestQuantityFactsSql(item:'item'|'child'){
     LEFT JOIN LATERAL(SELECT part.id,part.production_state,part.cancelled_at FROM mbox.quantity_remake_units part WHERE part.tenant_id=unit.tenant_id AND part.store_id=unit.store_id AND part.unit_id=unit.id ORDER BY part.generation DESC LIMIT 1) latest ON true
     WHERE unit.tenant_id=${item}.tenant_id AND unit.store_id=${item}.store_id AND unit.order_item_id=${item}.id)`
 }
-function quantityProgress(facts:GuestQuantityFacts|null|undefined):{progressText?:string}{
-  if(!facts)return {}
-  const parts:Array<[string,number]>=[['暂停',facts.held],['已停止',facts.stopped],['准备中',facts.preparing],['已备齐',facts.ready],['已送达记录',facts.delivered],['待补送',facts.redelivery??0],['重新准备中',facts.remakePreparing??0],['重做已备齐',facts.remakeReady??0],['重做已送达',facts.remakeDelivered??0],['门店处理中',facts.remakePending??0]]
+function quantityProgress(facts:GuestQuantityFacts|null|undefined, closedProgress?:string|null):{progressText?:string}{
+  if(!facts)return closedProgress ? {progressText:closedProgress} : {}
+  if(closedProgress==='已退菜')return {progressText:closedProgress}
+  const closed = closedProgress && closedProgress!=='已取消' ? facts.turnoverClosed??0 : 0
+  const readyBeforeClose = closed ? facts.turnoverReady??0 : 0
+  const parts:Array<[string,number]>=[['暂停',facts.held],['已停止',facts.stopped-closed],['已出品',readyBeforeClose],['已收台',closed-readyBeforeClose],['准备中',facts.preparing],['已备齐',facts.ready],['已送达记录',facts.delivered],['待补送',facts.redelivery??0],['重新准备中',facts.remakePreparing??0],['重做已备齐',facts.remakeReady??0],['重做已送达',facts.remakeDelivered??0],['门店处理中',facts.remakePending??0]]
   if(!Number.isSafeInteger(facts.total)||facts.total<1||parts.some(([,count])=>!Number.isSafeInteger(count)||count<0||count>facts.total))throw new Error('原商品数量进度无效')
   return {progressText:parts.filter(([,count])=>count>0).map(([label,count])=>`${label} ${count} 份`).join(' · ')}
 }

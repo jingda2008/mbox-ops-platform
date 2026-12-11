@@ -120,6 +120,7 @@ export interface GuestSharedCartCheckoutResult extends GuestOrderResult {
 }
 
 export interface GuestTableOrder {
+  tableServiceEnded?: boolean
   publicId: string
   round: number
   channel: 'guest_qr' | 'staff_assisted' | 'cashier' | 'reservation' | 'integration'
@@ -651,6 +652,7 @@ function isTableOrder(value: unknown): value is GuestTableOrder {
     && Number.isSafeInteger(value.payableAmountMinor)
     && (value.receivableIncreaseMinor === undefined || (Number.isSafeInteger(value.receivableIncreaseMinor) && Number(value.receivableIncreaseMinor) >= 0))
     && (value.receivableReductionMinor === undefined || (Number.isSafeInteger(value.receivableReductionMinor) && Number(value.receivableReductionMinor) >= 0))
+    && (value.tableServiceEnded === undefined || typeof value.tableServiceEnded === 'boolean')
     && (value.settlementReviewRequired === undefined || typeof value.settlementReviewRequired === 'boolean')
     && typeof value.currency === 'string'
     && Array.isArray(value.items)

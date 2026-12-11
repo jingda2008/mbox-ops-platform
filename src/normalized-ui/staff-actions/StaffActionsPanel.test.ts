@@ -18,6 +18,8 @@ describe('StaffActionsPanel', () => {
     expect(prioritizeActionFact(production, null, item => item.taskId, 48)).toHaveLength(40)
     expect(filterFulfillmentQueue(tasks, 'delivery', '')).toHaveLength(20)
     expect(filterFulfillmentQueue(tasks, 'production', ' b05 ').map(item => item.taskId)).toEqual(['task-32'])
+    tasks[32]!.order={publicId:'original-bar-ticket-32',note:null}
+    expect(filterFulfillmentQueue(tasks,'production','ORIGINAL-BAR-TICKET-32').map(row=>row.taskId)).toEqual(['task-32'])
     tasks[32]!.readyForDelivery = true
     expect(filterFulfillmentQueue(tasks, 'production', 'b05')).toHaveLength(0)
     expect(filterFulfillmentQueue(tasks, 'delivery', 'b05')).toHaveLength(1)

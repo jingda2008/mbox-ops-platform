@@ -75,7 +75,7 @@ for(const [code,station,label] of [['shenliangliang','kitchen','后厨'],['lengy
     await expect(page).toHaveURL(/view=all/)
     const link=page.getByRole('button',{name:`到${label}制作屏完成`,exact:true}).first()
     await expect(link).toBeVisible()
-    await expect(link.locator('..').getByRole('button',{name:'制作完成',exact:true})).toHaveCount(0)
+    await expect(link.locator('..').getByRole('button',{name:station==='bar'?'确认酒水已备好':'制作完成',exact:true})).toHaveCount(0)
     await link.click();await expect(page).toHaveURL(new RegExp(`screen=${station}`))
     await page.getByRole('button',{name:'本页 2 份已放好',exact:true}).click()
     await expect.poll(async()=>{const r=await page.request.get(`/api/commerce/kitchen-board?station=${station}`);return (await r.json()).data.batches.filter((b:{id:string;units:{state:string}[]})=>b.id===newBatch.id&&b.units.some(u=>u.state==='started')).length}).toBe(0)

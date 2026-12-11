@@ -1082,17 +1082,24 @@ Page({
 
   beginTableRequest(session) {
     this.finishQuantityReview(false)
-    const scope = tableRequestScope(session || getTableSession())
+    const current = session || getTableSession()
+    const scope = tableRequestScope(current)
     if (this.prepaymentConsentScope !== scope) { this.prepaymentConsentScope = scope; this.setData({ prepaymentConsent: false, prepaymentAmount: '', prepaymentBusy: false }) }
-    return this.ensureTableRequestGuard().begin(scope)
+    const request = this.ensureTableRequestGuard().begin(scope)
+    request.scanNonce = current.scanNonce
+    return request
   },
   rebaseTableRequest(request) {
-    const rebased = this.ensureTableRequestGuard().rebase(request, tableRequestScope(getTableSession()))
+    const session = getTableSession()
+    if (request.scanNonce !== session.scanNonce) return false
+    const rebased = this.ensureTableRequestGuard().rebase(request, tableRequestScope(session))
     if (rebased) this.visibleTableScope = request.scope
     return rebased
   },
   currentTableRequest() { return this.ensureTableRequestGuard().current() },
-  isCurrentTableRequest(request) { return this.ensureTableRequestGuard().isCurrent(request) },
+  isCurrentTableRequest(request) {
+    return this.ensureTableRequestGuard().isCurrent(request) && request.scanNonce === getTableSession().scanNonce
+  },
   invalidateTableRequests() {
     clearTimeout(this.performanceTimer)
     this.finishQuantityReview(false)
@@ -1328,7 +1335,8 @@ Page({
     this.imageFallbackIds = new Set()
     this.orderLoadStartedAt = Date.now()
     this.setData({ menuLoadingMore: false, menuUpdateBusy: false, firstPageAddReady: false, orderReady: false, paymentStateReady: false, membershipStatus: 'unknown', checkoutMemberInviteVisible: false, menuInviteAvailable: false, membershipTerms: null })
-    const scopeChanged = this.visibleTableScope !== request.scope
+    const scopeChanged = this.visibleTableScope !== request.scope || this.visibleScanNonce !== request.scanNonce
+    this.visibleScanNonce = request.scanNonce
     const retainedCartScope = !scopeChanged && session.cartScope
       && this.data.connectionState === 'active' && this.cartSnapshotScope === tableSessionCacheScope()
     this.visibleTableScope = request.scope
@@ -2652,6 +2660,8 @@ Page({
 
   openCartDetails() {
     if (!this.data.cart.length) return
+    const request = this.currentTableRequest()
+    if (request && !this.isCurrentTableRequest(request)) return this.refreshRescannedCart(request)
     this.setData({ checkoutConfirmVisible: true, cartExpanded: false, error: '' })
     void this.readCheckoutCouponAvailability()
     void this.readTicketCheckout()
@@ -2843,15 +2853,30 @@ Page({
     } finally { if (guard.finishWrite(write)) this.setData({ cartSyncing: false }) }
   },
 
+  async refreshRescannedCart(previous) {
+    // A hidden or replaced page cannot act on the new scan.
+    const active = this.currentTableRequest()
+    if (!previous || !active || previous.generation !== active.generation || this.isCurrentTableRequest(active)) return
+    this.closeCheckoutConfirm()
+    const hadDiscount = this.data.couponNeedsReview || this.data.couponSelections.length > 0 || !!this.data.couponQuote || !!this.data.pointsInput
+    this.invalidateCheckoutCoupons(true, hadDiscount)
+    const loading = this.preparePage()
+    const request = this.currentTableRequest()
+    await loading
+    if (!this.isCurrentTableRequest(request) || !this.data.orderReady) return
+    if (this.data.checkoutLocked) return this.checkOriginalCheckout(request)
+    if (this.data.pendingPayment || this.data.error || this.data.success) return
+    const message = this.data.cart.length ? '本桌购物车已刷新，请核对后再操作。' : '本桌共享购物车为空，请先加入商品'
+    this.setData({ success: message })
+    ;(this.dialogs || wx).showToast({ title: message, icon: 'none' })
+  },
+
   async openCheckout() {
-    if (this.data.busy || this.data.checkoutMemberInviteVisible) return
+    if (this.data.busy || this.data.checkoutMemberInviteVisible || (!this.data.cart.length && !this.data.checkoutLocked)) return
     const tableRequest = this.currentTableRequest()
-    if (!tableRequest || !this.isCurrentTableRequest(tableRequest)) return
+    if (!this.isCurrentTableRequest(tableRequest)) return this.refreshRescannedCart(tableRequest)
     if (this.data.checkoutLocked) return this.checkOriginalCheckout(tableRequest)
     if (this.data.orderReady === false || this.data.cartSyncing) return false
-    if (!this.data.cart.length) return
-    if (!this.isCurrentTableRequest(tableRequest)) return
-    if (this.data.checkoutMemberInviteVisible) return
     if (this.data.cartWritesFrozen) {
       this.setData({ error: '服务人员正在核对本桌点单，完成后才能付款。' })
       return
@@ -2923,6 +2948,10 @@ Page({
   },
 
   async confirmCheckout() {
+    if (!this.data.checkoutConfirmVisible || !this.data.cart.length || this.data.busy) return
+    const current = this.currentTableRequest()
+    if (!this.isCurrentTableRequest(current)) return this.refreshRescannedCart(current)
+    const tableRequest = Object.assign({}, current)
     if (this.data.ticketPreviewLoading || this.data.pointsLoading || this.data.couponLoading) return
     if (this.data.ticketPreview?.maximumPoints && !this.data.ticketChoice) {
       this.setData({checkoutScrollTarget:''}, () => this.setData({checkoutScrollTarget:'checkout-methods'}))
@@ -2933,9 +2962,6 @@ Page({
       return
     }
     if (this.data.orderReady === false || this.data.cartSyncing || this.data.checkoutLocked) return
-    if (!this.data.checkoutConfirmVisible || !this.data.cart.length || this.data.busy) return
-    const tableRequest = Object.assign({}, this.currentTableRequest())
-    if (!this.isCurrentTableRequest(tableRequest)) return
     if (this.maybeInviteCheckoutMember(tableRequest)) return
     // Snapshot the final click before a prerequisite can yield to a cart poll,
     // coupon refresh or new table scan. The submitted draft stays immutable.
@@ -3003,6 +3029,7 @@ Page({
       if (this.checkoutOperation === operation) {
         this.checkoutOperation = null
         this.setData({ busy: false })
+        if (!this.isCurrentTableRequest(tableRequest)) await this.refreshRescannedCart(tableRequest)
       }
     }
   },
@@ -3222,6 +3249,7 @@ Page({
       if (this.checkoutOperation === operation) {
         this.checkoutOperation = null
         this.setData({ busy: false })
+        if (!this.isCurrentTableRequest(tableRequest)) await this.refreshRescannedCart(tableRequest)
       }
     }
   },

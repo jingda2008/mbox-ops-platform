@@ -8,7 +8,7 @@ function harness(platform, mode = 'confirm') {
   const source = readFileSync(new URL(`../${platform}/pages/order/index.js`, import.meta.url), 'utf8')
   const tree = ts.createSourceFile('index.js', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   const page = tree.statements.find(n => ts.isExpressionStatement(n) && ts.isCallExpression(n.expression) && n.expression.expression.getText(tree) === 'Page').expression.arguments[0]
-  const methods = page.properties.filter(n => ['checkoutDraft', 'checkoutDraftMatches', 'submitOrder', 'confirmDuplicateCheckout'].includes(n.name?.getText(tree)))
+  const methods = page.properties.filter(n => ['checkoutDraft', 'checkoutDraftMatches', 'submitOrder', 'confirmDuplicateCheckout', 'refreshRescannedCart'].includes(n.name?.getText(tree)))
   const rejected = tree.statements.find(n => ts.isVariableStatement(n) && n.declarationList.declarations.some(d => d.name.getText(tree) === 'CHECKOUT_REJECTED_BEFORE_ORDER')).getText(tree)
   const storage = new Map(), calls = [], modals = []
   let seq = 0, scope = 'table-one', generation = 1, instance

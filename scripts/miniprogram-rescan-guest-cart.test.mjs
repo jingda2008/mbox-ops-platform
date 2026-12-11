@@ -437,3 +437,37 @@ test('changing the cart after reviewing a staff quote closes its old checkout sh
     assert.match(h.page.data.error,/联系服务员重新发起/)
   }finally{h.dispose()}
 })
+
+
+test('an inconclusive lookup keeps the original request; a confirmed rollback unlocks and waits for a fresh cart',async()=>{
+  let lookup={},cartUnavailable=false
+  const keys=[]
+  const h=guest({
+    getSharedCart:async()=>{if(cartUnavailable)throw Error('cart offline');return cart(1,1)},
+    getCheckoutStatus:async()=>lookup,
+    checkoutSharedCart:async(_input,key)=>{
+      keys.push(key)
+      if(keys.length===1)throw Error('lost response')
+      cartUnavailable=true
+      throw Object.assign(Error('原请求未提交'),{code:'NATIVE_BUSINESS_NOT_COMMITTED',commitDisposition:'not_committed',statusCode:409})
+    },
+  })
+  try{
+    await start(h);await review(h);await h.page.confirmCheckout()
+    assert.equal(h.page.data.checkoutLocked,true)
+    assert.equal(h.page.data.lookupMissing,false)
+    await h.page.retryOriginalSubmission()
+    assert.equal(keys.length,1)
+    lookup={order:null}
+    await h.page.checkOriginalCheckout()
+    await h.page.retryOriginalSubmission()
+    assert.deepEqual(keys,[keys[0],keys[0]])
+    assert.equal(h.page.data.checkoutLocked,false)
+    assert.equal(h.page.data.orderReady,false)
+    assert.equal(h.state.storage.has('mbox.pending.guest.checkout.v1'),false)
+    cartUnavailable=false
+    await h.page.retryOrderLoad()
+    assert.equal(h.page.data.orderReady,true)
+    assert.equal(h.page.data.cartCount,1)
+  }finally{h.dispose()}
+})

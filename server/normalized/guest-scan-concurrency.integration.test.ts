@@ -76,7 +76,10 @@ integration('guest scans preserve identity and location under contention', () =>
     await admin.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','fixture',1600,1600,now()-interval '1 day',now()+interval '1 year')",[tenantId,storeId,membership,customer])
     return membership
   }
-  it.each(['original','A first','B first','simultaneous','refresh'])('settles only the designated member after staff reissue: %s',async clickOrder=>{
+  it.each([
+    ...['original','A first','B first','simultaneous','refresh'].map(clickOrder=>({clickOrder,loseDenial:false})),
+    ...['A first','B first','simultaneous'].map(clickOrder=>({clickOrder,loseDenial:true})),
+  ])('settles only the designated member after staff reissue: $clickOrder, lost denial $loseDenial',async({clickOrder,loseDenial})=>{
     const legacy=process.env.MBOX_TEST_LEGACY_STAFF_POINTS==='1'
     const f=await fixture(1,2),table=f.tables[0]!,{tenantId,storeId}=f.scope
     await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])
@@ -102,7 +105,7 @@ integration('guest scans preserve identity and location under contention', () =>
         payload:{tableSessionId:table.sessionId,memberNo,points,...(legacy?{items:[{productId:product,quantity:1}]}:{reviewId})}})
       const harnessPath='../../scripts/test-support/assisted-points-journey.mjs'
       const {checkAssistedPointsJourney}=await import(harnessPath)
-      const result=await checkAssistedPointsJourney({legacy,product,clickOrder,
+      const result=await checkAssistedPointsJourney({legacy,product,clickOrder,loseDenial,
         send:(actor:number,url:string,method:'GET'|'POST',payload:Record<string,unknown>|undefined,key?:string)=>application.app.inject({
           method,url,headers:{...guestHeaders[actor],...(key?{'idempotency-key':key}:{})},...(payload?{payload}:{})}),
         expire:(id:string)=>admin.query("UPDATE mbox.assisted_points_proposals SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[id]),
@@ -118,7 +121,7 @@ integration('guest scans preserve identity and location under contention', () =>
       expect(orders).toEqual([{public_id:result.orderId,payment_status:'paid',created_by_customer_id:f.customers[payer]}])
       expect(balances).toEqual(payer===0?[1210,1600]:[1600,1210])
       expect(debits).toEqual([{membership_id:memberships[payer],points_delta:-390}])
-      console.log('staff_points_journey',JSON.stringify({legacy,clickOrder,...result,orders:orders.length,debits:debits.length,balances}))
+      console.log('staff_points_journey',JSON.stringify({legacy,clickOrder,loseDenial,...result,orders:orders.length,debits:debits.length,balances}))
     }finally{await application.app.close()}
   },45000)
   it.each([false,true])('recovers the original order and cart after the first rescan response is lost (legacy %s)',async legacy=>{

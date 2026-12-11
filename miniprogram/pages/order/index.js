@@ -3277,11 +3277,12 @@ Page({
       const result = await getCheckoutStatus(attempt.idempotencyKey)
       if (!current()) return
       this.recordOrderTiming('find_order',lookupStarted,Boolean(result.order))
-      if (!result.order) {
+      if (result.order === null) {
         this.setData({lookupMissing:true,lookupText:'暂未查到原单，可稍后再查或请服务员核对。'})
         return
       }
       const order = result.order
+      if (typeof order?.publicId !== 'string' || !order.publicId) throw new Error('订单查询结果不完整')
       const status = {paid:'已付款',unpaid:'待付款',pending:'付款确认中',partially_paid:'部分付款',refunded:'已退款',partially_refunded:'部分退款'}[order.paymentStatus] || '请查看桌账'
       const label = '已找到原单 ' + order.publicId + ' · ' + (order.status === 'cancelled' ? '已取消' : status)
       saveVisitRecord(FOUND_ORDER_KEY,order.publicId)
@@ -3434,17 +3435,25 @@ Page({
       } catch (error) {
         if (!submitMeasured) this.recordOrderTiming('submit', submitStartedAt, false)
         if (!this.isCurrentTableRequest(tableRequest)) return
-        if (recovering) {
-          this.setData({ checkoutLocked: true,
-            error: '暂时查不到这笔订单。请查看桌账或联系服务人员核对，不要重新提交订单。' })
+        const replaced = error?.code === 'ASSISTED_POINTS_REPLACED' && attempt.staffPointsOwner
+        const rollback = error?.commitDisposition === 'not_committed' && error.statusCode === 409
+        if (!submitMeasured && rollback && (replaced || (recovering && error.code === 'NATIVE_BUSINESS_NOT_COMMITTED'))) {
+          const ownsAttempt = () => this.checkoutOperation === operation && this.isCurrentTableRequest(tableRequest)
+            && (!attempt.staffPointsOwner || attempt.staffPointsOwner === currentStaffPointsOwner())
+          if (!ownsAttempt() || wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)?.idempotencyKey !== attempt.idempotencyKey) return
+          wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
+          if (replaced) {
+            const saved = currentVisitRecord(ASSISTED_CONFIRM_KEY)
+            this.hideReviewedStaffQuote(attempt.couponQuoteId)
+            if (saved?.quoteId === attempt.couponQuoteId) this.expireStaffPoints(saved.id, ASSISTED_REPLACED)
+          }
+          this.setData({checkoutLocked:false, checkoutConfirmVisible:false, lookupMissing:false, lookupText:'', helpRequested:false})
+          await this.recoverSharedCart(replaced ? ASSISTED_REPLACED : '原请求未提交，请核对刷新后的购物车。', ownsAttempt)
           return
         }
-        if (error?.code==='ASSISTED_POINTS_REPLACED' && attempt.staffPointsOwner && error.commitDisposition==='not_committed') {
-          wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
-          const saved=currentVisitRecord(ASSISTED_CONFIRM_KEY)
-          this.hideReviewedStaffQuote(attempt.couponQuoteId)
-          if(saved?.quoteId===attempt.couponQuoteId)this.expireStaffPoints(saved.id,ASSISTED_REPLACED)
-          this.setData({checkoutLocked:false,checkoutConfirmVisible:false,error:ASSISTED_REPLACED})
+        if (recovering) {
+          this.setData({checkoutLocked:true, checkoutConfirmVisible:false, error:'提交结果待核对'})
+          await this.checkOriginalCheckout(tableRequest)
           return
         }
         if (error && error.code === 'SHARED_CART_VERSION_CONFLICT') {

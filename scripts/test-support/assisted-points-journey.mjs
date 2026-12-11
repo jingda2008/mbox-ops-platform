@@ -3,18 +3,21 @@ import {resolve} from 'node:path'
 import {createOrderPage,deferred,sleep} from './order-performance-harness.mjs'
 import {liveMiniHarness} from '../miniprogram-live-contract-harness.mjs'
 
-export async function checkAssistedPointsJourney({product,send,propose,expire,legacy,clickOrder='original'}) {
+export async function checkAssistedPointsJourney({product,send,propose,expire,legacy,clickOrder='original',loseDenial=false}) {
   const platform=resolve(process.env.MBOX_RESCAN_TEST_PACKAGE || 'miniprogram')
   const scan={path:'pages/order/index',query:{scene:'abcdefgh01234567abcdefgh01234567'}}
   const connection={status:'active',cartProtocolVersion:2,cartScope:'isolated_table_visit_001',table:{code:'BAR3'}}
   const calls=[]
   const offline=[false,false]
   let lostReceipt=null
+  let bCanLookUp=false
+  let droppedDenials=0
+  const rejectedKeys=[]
   const simultaneousArrivals=new Set()
   const bothSubmitted=deferred()
   function device(actor){
     const net=liveMiniHarness(platform,async input=>{
-      if(offline[actor])return {networkError:true}
+      if(offline[actor] || (loseDenial && actor===1 && lostReceipt && !bCanLookUp && input.path.endsWith('/checkout-status')))return {networkError:true}
       if(clickOrder==='simultaneous' && input.path.endsWith('/points-settlement')){
         simultaneousArrivals.add(actor)
         if(simultaneousArrivals.size===2)bothSubmitted.resolve()
@@ -23,6 +26,15 @@ export async function checkAssistedPointsJourney({product,send,propose,expire,le
       const response=await send(actor,input.path+input.query,input.method,input.data,input.headers['idempotency-key'])
       calls.push({actor,path:input.path,method:input.method,status:response.statusCode})
       const data=response.json()
+      if(loseDenial && actor===0 && input.path.endsWith('/points-settlement')){
+        assert.equal(data.error?.code,'ASSISTED_POINTS_REPLACED')
+        assert.equal(data.error?.commitDisposition,'not_committed')
+        rejectedKeys.push(input.headers['idempotency-key'])
+        if(droppedDenials<2){
+          droppedDenials++
+          return {networkError:true}
+        }
+      }
       if(actor===1 && clickOrder!=='original' && input.path.endsWith('/points-settlement') && data.data?.order && !lostReceipt){
         lostReceipt=data.data.order.publicId
         return {networkError:true}
@@ -73,7 +85,29 @@ export async function checkAssistedPointsJourney({product,send,propose,expire,le
       await a.h.page.adoptStaffPoints()
       assert.equal(a.h.page.data.checkoutConfirmVisible,true)
       await propose(1)
-      const clickA=()=>a.h.page.confirmCheckout()
+      const clickA=async()=>{
+        await a.h.page.confirmCheckout()
+        if(!loseDenial)return
+        const page=a.h.page,storage=a.h.state.storage,key='mbox.pending.guest.checkout.v1'
+        assert.equal(page.data.checkoutLocked,true)
+        assert.equal(page.data.lookupMissing,true)
+        await page.retryOriginalSubmission()
+        // The second lost reply still has an unknown result on this phone.
+        assert.equal(page.data.checkoutLocked,true)
+        assert.equal(page.data.lookupMissing,true)
+        assert.equal(storage.get(key)?.idempotencyKey,rejectedKeys[0])
+        a.h.app.onShow(scan)
+        await page.scanReload.reload
+        await page.checkOriginalCheckout()
+        const since=calls.length
+        await page.retryOriginalSubmission()
+        assert.equal(page.data.checkoutLocked,false)
+        assert.equal(page.data.orderReady,true)
+        assert.equal(storage.has(key),false)
+        assert.equal(page.data.lookupMissing,false)
+        assert.deepEqual(rejectedKeys,[rejectedKeys[0],rejectedKeys[0],rejectedKeys[0]])
+        assert.ok(calls.slice(since).some(c=>c.actor===0 && c.method==='GET' && c.path.endsWith('/shared-cart')))
+      }
       if(clickOrder==='A first'){
         // A clicks before B even reads the replacement.
         await clickA()
@@ -97,14 +131,27 @@ export async function checkAssistedPointsJourney({product,send,propose,expire,le
       assert.equal(a.h.page.data.checkoutConfirmVisible,false,a.h.page.data.error)
       assert.equal(a.h.page.data.checkoutLocked,false,a.h.page.data.error)
       const aResponses=calls.filter(c=>c.actor===0 && c.path.endsWith('/points-settlement')).map(c=>c.status)
-      assert.deepEqual(aResponses,clickOrder==='refresh'?[]:[409])
+      assert.deepEqual(aResponses,clickOrder==='refresh'?[]:loseDenial?[409,409,409]:[409])
       assert.ok(lostReceipt,'B settlement must commit before its response is lost')
+      if(loseDenial){
+        assert.equal(b.h.page.data.checkoutLocked,true)
+        assert.ok(!b.h.page.data.lookupOrder)
+        bCanLookUp=true
+      }
       b.h.app.onShow(scan)
       await b.h.page.scanReload.reload
       await b.h.page.checkOriginalCheckout()
       assert.equal(b.h.page.data.lookupOrder?.id,lostReceipt)
       assert.equal(calls.filter(c=>c.actor===1 && c.path.endsWith('/points-settlement')).length,1)
-      return {orderId:lostReceipt,originalOrderRecovered:true,aResponses,bSubmits:1}
+      if(loseDenial){
+        await edit(1,1)
+        await edit(-1,0)
+        assert.ok(await a.h.page.adjustSharedCart(product,1))
+        const deadline=Date.now()+8000
+        while(b.h.page.data.cartCount!==1 && Date.now()<deadline)await sleep(50)
+        assert.equal(b.h.page.data.cartCount,1)
+      }
+      return {orderId:lostReceipt,originalOrderRecovered:true,aResponses,bSubmits:1,...(loseDenial?{droppedDenials,synchronizedQuantities:[1,0,1]}:{})}
     }
     const stale=await propose()
     await read()

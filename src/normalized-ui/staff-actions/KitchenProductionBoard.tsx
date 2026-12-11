@@ -95,7 +95,9 @@ export function KitchenProductionBoard({api,employeeId,blocked,onChanged,onLegac
 
   const tableCodes=[...(data?.pending??[]).map(item=>item.tableCode),...(data?.batches??[]).flatMap(item=>item.units.map(unit=>unit.tableCode))]
   const matchesSearch=tableSearchMatcher(query,tableCodes)
-  const groups=kitchenGroups(data?.pending??[])
+  // Filter destinations before grouping or allocating. A paper ticket for W2 must
+  // never select W1 just because both tables ordered the same drink.
+  const groups=kitchenGroups((data?.pending??[]).filter(row=>matchesSearch(row.tableCode,row.orderPublicId,row.productName)))
   const group=groups.find(item=>item.key===start?.key)
   const batch=data?.batches.find(item=>item.id===selectedBatch)
   // Freeze only the first selection of this immutable batch. Subsequent polls
@@ -114,7 +116,7 @@ export function KitchenProductionBoard({api,employeeId,blocked,onChanged,onLegac
   const readyValid=pageSelected.every(item=>kitchenSelectionCurrent(item,batch?.units??[]))
   const unresolved=journal.pending()
   const locked=blocked||busy||stale||!data?.canPrepare||!!unresolved
-  const startValid=!!start&&!!group&&start.items.length>0&&start.items.every(item=>data?.pending.some(current=>current.taskId===item.taskId&&current.canPrepare&&current.unmade>=item.quantity&&current.unmade===item.expectedUnmade&&current.tableId===item.tableId&&current.tableSessionId===item.tableSessionId&&current.locationVersion===item.locationVersion))
+  const startValid=!!start&&!!group&&start.items.length>0&&start.items.every(item=>group.items.some(current=>current.taskId===item.taskId&&current.canPrepare&&current.unmade>=item.quantity&&current.unmade===item.expectedUnmade&&current.tableId===item.tableId&&current.tableSessionId===item.tableSessionId&&current.locationVersion===item.locationVersion))
   const seconds=start?.minutes.trim()?Math.round(Number(start.minutes)*60):null
   const equipmentBusy=!!start?.equipment.trim()&&data?.batches.some(item=>item.equipment?.replace(/\s/g,'').toLowerCase()===start.equipment.replace(/\s/g,'').toLowerCase()&&!item.releasedAt)===true
   const timeValid=seconds===null||Number.isSafeInteger(seconds)&&seconds>0&&seconds<=36000
@@ -186,9 +188,9 @@ export function KitchenProductionBoard({api,employeeId,blocked,onChanged,onLegac
     catch(error){setMessage(error instanceof Error?error.message:'接班范围读取失败，请重试')}
     finally{flight.current=false;setBusy(false)}
   }
-  function button(command:KitchenCommand,label:string,disabled:boolean){
+  function button(command:KitchenCommand,label:string,disabled:boolean,accessibleName?:string){
     const signature=JSON.stringify(command)
-    return <button type="button" disabled={disabled} onPointerDown={()=>{pointer.current=signature}}
+    return <button type="button" disabled={disabled} aria-label={accessibleName} onPointerDown={()=>{pointer.current=signature}}
       onClick={()=>{const down=pointer.current;pointer.current=null;if(down!==null&&down!==signature){setMessage('刚才选择的批次已改变，请重新核对后点击');return}void submit(command)}}>{label}</button>
   }
   if(!expanded)return <button type="button" className="kitchen-open" onClick={()=>setExpanded(true)}>打开{stationLabel}制作屏{unresolved?' · 有待恢复操作':''}</button>
@@ -211,9 +213,24 @@ export function KitchenProductionBoard({api,employeeId,blocked,onChanged,onLegac
     {api.loadActivityBoard&&api.runActivityProduction&&<ActivityProductionPanel api={api} station={stationCode} scope={employeeId} active={activePane==='activity'} blocked={blocked||busy||!!unresolved} query={query} onCount={setActivityCount}/>}
     <div className="kitchen-columns" data-active-pane={activePane} style={activePane==='activity'?{display:'none'}:undefined}>
       <section className={`kitchen-pane ${start&&group?'has-selection':'is-browsing'}`} aria-label="待制作"><h2>待制作 <span>{data?.pending.reduce((sum,item)=>sum+item.unmade,0)??0} 份</span></h2>
-        <div className="kitchen-cards">{groups.filter(item=>item.items.some(row=>matchesSearch(row.tableCode,row.orderPublicId,item.name))).map(item=><button type="button" className="kitchen-group" key={item.key} aria-pressed={start?.key===item.key} disabled={locked} onClick={()=>choose(item.key)}>
-          <strong>{item.name} <b>{item.total} 份</b></strong><small className="kitchen-card-tables">{tableSummary(item.items)}</small><ProductionNote text={item.notes}/><small>{!item.notes&&'无特殊备注 · '}最早 {clock(item.anchor)}</small>
-        </button>)}{data&&groups.length===0&&<p>当前没有待制作的出品</p>}</div>
+        <div className="kitchen-cards">{groups.map(group=>{
+          const selectGroup=<button type="button" className="kitchen-group" key={group.key} aria-pressed={start?.key===group.key} disabled={locked} onClick={()=>choose(group.key)}>
+            <strong>{group.name} <b>{group.total} 份</b></strong><small className="kitchen-card-tables">{tableSummary(group.items)}</small><ProductionNote text={group.notes}/><small>{!group.notes&&'无特殊备注 · '}最早 {clock(group.anchor)}</small>
+          </button>
+          if(stationCode!=='bar')return selectGroup
+          const receipts=group.items.map(row=>{
+            const items=kitchenAllocation([row],row.unmade)
+            return <div className="bar-ticket-ready" key={row.taskId}>
+              <span>{row.tableCode}<small>票号 {shortOrder(row.orderPublicId)}</small></span>
+              {button({action:'quick-ready',compatibilityKey:group.key,items,equipment:null,expectedSeconds:null},
+                `已备好 ${row.unmade} 份`,locked||!data?.canStart||items.length===0||row.unmade>999,
+                `${row.tableCode} ${group.name} 已备好 ${row.unmade} 份，票号 ${shortOrder(row.orderPublicId)}`)}
+            </div>
+          })
+          return <div className={receipts.length===1 ? 'bar-ticket-group bar-ticket-single' : 'bar-ticket-group'} key={group.key}>{selectGroup}
+            {receipts.length===1?receipts:<details><summary>按原单确认备好 · {receipts.length} 单</summary>{receipts}</details>}
+          </div>
+        })}{data&&groups.length===0&&<p>{query.trim()?'没有匹配的待制作出品':'当前没有待制作的出品'}</p>}</div>
         <div className="kitchen-detail">{start&&group?<><h3>{group.name}</h3><ProductionNote text={group.notes}/>
           <div className="kitchen-start-fields">
             <div className="kitchen-quantity-field"><label htmlFor={`${stationCode}-batch-quantity`}>本批份数</label><div className="kitchen-quantity-stepper">

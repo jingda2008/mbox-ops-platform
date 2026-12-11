@@ -1580,7 +1580,7 @@ export function StaffActionsPanel({
         <div hidden={fulfillmentHistory==='prepared'||fulfillmentHistory==='delivered'}>
         {legacyKdsTaskIds.length > 0 && <p role="alert">此设备有旧版待确认操作，但未记录操作员工。相关任务已暂停确认，请由值班经理核对原订单；原记录已保留。</p>}
         {fulfillmentStale && <p role="status" data-action-reveal="off" className="staff-actions-stale">出品更新失败，保留上次列表；恢复后才能继续确认。<button type="button" onClick={() => void load(true)}>重新读取出品</button></p>}
-        <label className="staff-fulfillment-field">查找待办<input aria-label="按桌号或品名查找出品" value={fulfillmentSearch} placeholder="桌号或品名" onChange={event=>{setFulfillmentSearch(event.target.value);setFulfillmentLimit(24)}} /></label>
+        <label className="staff-fulfillment-field">查找待办<input aria-label="按桌号或品名查找出品" value={fulfillmentSearch} placeholder="桌号、原票号或品名" onChange={event=>{setFulfillmentSearch(event.target.value);setFulfillmentLimit(24)}} /></label>
         {!threeScreenEnabled&&!fulfillmentStale&&pendingFulfillment.size===0&&pendingKds.length===0&&legacyKdsTaskIds.length===0&&fulfillment?.actor.actionSessionValid!==false&&permissions.includes('kds.deliver')&&api.createDeliveryBatch&&<DeliveryBatchComposer items={fulfillmentVisibleItems} onSubmit={items=>api.createDeliveryBatch!(items)} onChanged={()=>load(true)}/>}
         {fulfillmentVisibleItems.some((item)=>item.carryover)
           && permissions.includes('kds.exception.manage')
@@ -1617,6 +1617,7 @@ export function StaffActionsPanel({
                 <div className="staff-action-card-main">
                   <strong className="staff-fulfillment-card-title"><span>{item.table.code}</span>{item.item.productName}<b>{queueQuantity || item.quantities?.held || item.item.quantity} 份</b></strong>
                   <p className="staff-fulfillment-card-state"><b>{taskState}</b> · {item.stationCode === 'bar' ? '吧台' : item.stationCode === 'kitchen' ? '后厨' : '收银'}{Number.isFinite(waitingMinutes) && ` · 已排队 ${waitingMinutes} 分钟`}</p>
+                  {item.stationCode==='bar'&&item.order.publicId&&<small>原票号 {item.order.publicId}</small>}
                   {item.kdsStatus === 'failed' && <small className="staff-action-overdue">{item.failureReason||'请向当班制作人员核对失败原因'}</small>}
                   {pendingFulfillment.get(item.taskId) === 'syncing' && <small role="status">操作已确认，正在同步最新数量，请勿重复制作或送达。</small>}
                   {item.carryover && <small className="staff-action-carryover">前营业日遗留 · 原营业日 {item.businessDate}，处理结果仍归原订单</small>}
@@ -1649,7 +1650,7 @@ export function StaffActionsPanel({
                   {fulfillmentCommand !== null && !productionScreen && !(threeScreenEnabled&&fulfillmentCommand==='deliver') && (
                     <button type="button" onClick={() => void runFulfillmentAction(item)} disabled={fulfillmentBlocked(item.taskId)} aria-busy={pendingFulfillment.has(item.taskId)}>
                       {fulfillmentCommand === 'deliver' ? <Send size={18} /> : <ChefHat size={18} />}
-                      {pendingFulfillment.get(item.taskId) === 'syncing' ? '已确认，等待同步' : pendingFulfillment.get(item.taskId) === 'submitting' ? '正在确认…' : pendingKds.some(pending => pending.taskId === item.taskId) ? '结果待确认' : fulfillmentCommand === 'deliver' ? ((item.quantities||quantitySelections[`${item.taskId}:${fulfillmentCommand}`]!==undefined)?'本次已送达':'全部已送达') : fulfillmentCommand === 'remake' ? '重新制作' : '制作完成'}
+                      {pendingFulfillment.get(item.taskId) === 'syncing' ? '已确认，等待同步' : pendingFulfillment.get(item.taskId) === 'submitting' ? '正在确认…' : pendingKds.some(pending => pending.taskId === item.taskId) ? '结果待确认' : fulfillmentCommand === 'deliver' ? ((item.quantities||quantitySelections[`${item.taskId}:${fulfillmentCommand}`]!==undefined)?'本次已送达':'全部已送达') : fulfillmentCommand === 'remake' ? '重新制作' : item.stationCode==='bar' ? '确认酒水已备好' : '制作完成'}
                     </button>
                   )}
                   {threeScreenEnabled&&fulfillmentCommand==='deliver'&&<span>吧台待取 · 取走后自动同步</span>}
@@ -1926,7 +1927,7 @@ function dailySnackTaskStatus(item:StaffDailySnackClaim):string {
 export function filterFulfillmentQueue(items: readonly StaffFulfillmentItem[], queue: 'production' | 'delivery', query: string): StaffFulfillmentItem[] {
   const matches=tableSearchMatcher(query,items.map(item=>item.table.code))
   return items.filter(item => (queue === 'delivery' ? item.readyForDelivery : item.quantities?item.quantities.unmade+item.quantities.started+item.quantities.held>0:!item.readyForDelivery)
-    && matches(item.table.code,item.item.productName))
+    && matches(item.table.code,item.item.productName,item.order?.publicId))
 }
 
 export { prioritizeActionFact } from './staff-actions-model'

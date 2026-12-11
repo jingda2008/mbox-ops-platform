@@ -1051,7 +1051,11 @@ function orderStatusCopy(order: GuestTableOrder): string {
   if (order.paymentAccess === 'status_review') return '等待收银核对'
   if (order.paymentAccess === 'available' && order.payableAmountMinor > 0) return '等待付款'
   if (order.paymentStatus === 'unpaid' || order.paymentStatus === 'pending' || order.paymentStatus === 'partially_paid') return '等待付款'
+  if (order.paymentStatus === 'refunded') return '已退款'
+  if (order.tableServiceEnded) return '已收台'
   if (order.status === 'completed') return '已完成'
+  if (!order.items.length) return '出品状态待确认'
+  if (order.items.every(item=>item.status==='cancelled')) return '已取消'
   return order.items.every((item) => item.status === 'delivered' || item.status === 'cancelled') ? '已送齐' : '准备中'
 }
 

@@ -1,5 +1,5 @@
 const { currentTransfer, observeTransfers } = require('../../utils/table-transfer')
-const { commandIdentityScope } = require('../../utils/recoverable-command')
+const { commandIdentityScope, pendingGuestCommandKey } = require('../../utils/recoverable-command')
 const {
   getGuestSession, getMiniLoyaltyPolicy, getMembershipTerms, enrollMembership,
   getMenu,
@@ -77,6 +77,20 @@ async function readSharedCartWithRetry(canRetry) {
 }
 
 const PENDING_PAYMENT_KEY = 'mbox.pending.guest.payment.v1'
+const FOUND_ORDER_KEY = 'mbox.guest.found-order.v1'
+const ASSISTED_CONFIRM_KEY = 'mbox.guest.assisted-confirm.v1'
+
+function currentVisitRecord(key) {
+  const value = wx.getStorageSync(key)
+  return value && getTableSession().cartScope && value.cartScope === getTableSession().cartScope
+    && value.tableScope === tableSessionCacheScope() && value.owner === commandIdentityScope() ? value : null
+}
+function saveVisitRecord(key, id, extra) {
+  const value = { ...extra, id, owner: commandIdentityScope(), tableScope: tableSessionCacheScope(), cartScope: getTableSession().cartScope, createdAt: Date.now() }
+  wx.setStorageSync(key, value)
+  const saved = currentVisitRecord(key)
+  if (!saved || saved.id !== id || saved.requestKey !== value.requestKey) throw new Error('原请求记录暂未保存，请重试')
+}
 const CHECKOUT_ATTEMPT_KEY = 'mbox.pending.guest.checkout.v1'
 
 // These failures are returned before the checkout transaction can create an
@@ -911,30 +925,64 @@ Page({
     if (event) void this.readTabPoints(event)
     if (this.data.connectionState!=='active')return
     const guard=this.currentTableRequest()
+    const read=this.staffPointsRead={}
+    const current=()=>this.staffPointsRead===read && this.isCurrentTableRequest(guard)
+    if(this.staffAdoption && this.staffAdoption.guard===guard)return
+    let saved=currentVisitRecord(ASSISTED_CONFIRM_KEY)
+    if(saved?.quoteId && this.data.orderReady && (saved.generation!==this.data.cartGeneration || saved.version!==this.data.cartVersion)){
+      wx.removeStorageSync(ASSISTED_CONFIRM_KEY)
+      saved=null
+    }
+    const recovery=saved && {id:saved.id,recovery:true}
+    if(recovery && !this.data.checkoutConfirmVisible)this.setData({assistedPointsProposal:recovery})
     try{
       const proposal=await getAssistedPointsProposal()
-      if(!this.isCurrentTableRequest(guard))return
-      this.setData({assistedPointsProposal:proposal})
-      if(event && !proposal)(this.dialogs || wx).showToast({title:'本桌暂无待确认代点单',icon:'none'})
-    }catch(e){if(event && this.isCurrentTableRequest(guard))this.setData({error:customerErrorMessage(e,'暂时无法查看这笔代点单，请联系服务员')})}
+      if(!current())return
+      const reviewingSavedQuote=saved?.quoteId && this.data.checkoutConfirmVisible && this.data.couponQuote?.id===saved.quoteId
+      this.setData({assistedPointsProposal:proposal || (reviewingSavedQuote ? null : recovery) || null})
+      if(event && !proposal && !recovery)(this.dialogs || wx).showToast({title:'本桌暂无待确认代点单',icon:'none'})
+    }catch(e){if(event && current())this.setData({error:customerErrorMessage(e,'暂时无法查看这笔代点单，请联系服务员')})}
   },
   async adoptStaffPoints(){
     const proposal=this.data.assistedPointsProposal,guard=this.currentTableRequest()
     if(!proposal||this.data.busy||this.data.checkoutLocked)return
     if(!this.isCurrentTableRequest(guard))return this.refreshRescannedCart(guard)
+    if(!this.data.orderReady)return
+    const operation=this.staffAdoption={guard}
+    this.staffPointsRead=null
     this.setData({busy:true,error:''})
     try{
-      const result=await adoptAssistedPointsProposal(proposal.id)
-      if(!this.isCurrentTableRequest(guard))return
+      const saved=currentVisitRecord(ASSISTED_CONFIRM_KEY)
+      if(proposal.recovery && (!saved || saved.id!==proposal.id || Date.now()-saved.createdAt>23*3600000)){
+        if(saved?.id===proposal.id)wx.removeStorageSync(ASSISTED_CONFIRM_KEY)
+        this.setData({assistedPointsProposal:null,error:'原积分申请已过期，请服务员重新发起。'})
+        return
+      }
+      const key=(saved?.id===proposal.id && saved.requestKey) ||
+        pendingGuestCommandKey('adopt-assisted-points',{id:proposal.id}) || 'assisted-points-'+proposal.id
+      if(saved?.requestKey!==key)saveVisitRecord(ASSISTED_CONFIRM_KEY,proposal.id,{requestKey:key})
+      const result=await adoptAssistedPointsProposal(proposal.id,key)
+      if(!this.isCurrentTableRequest(guard) || currentVisitRecord(ASSISTED_CONFIRM_KEY)?.id!==proposal.id)return
       if(this.updateCart(sharedCartView(result.cart,this.data.products),result.cart)===false){
+        wx.removeStorageSync(ASSISTED_CONFIRM_KEY)
         this.setData({assistedPointsProposal:null,error:'本桌购物车已变化，请服务员重新核对后发起用分。'})
         return
       }
+      if(!result.quote.current || !(parseInstant(result.quote.expiresAt)>Date.now())){
+        wx.removeStorageSync(ASSISTED_CONFIRM_KEY)
+        this.setData({assistedPointsProposal:null,error:'原积分报价已过期，请服务员重新核对后发起用分。'})
+        return
+      }
+      wx.setStorageSync(ASSISTED_CONFIRM_KEY,{...currentVisitRecord(ASSISTED_CONFIRM_KEY),quoteId:result.quote.id,
+        generation:result.quote.generation,version:result.quote.version})
       this.checkoutLineNotes={...this.checkoutLineNotes,...result.notes}
       this.setData({assistedPointsProposal:null,checkoutConfirmVisible:true,pointsPickerOpen:true,pointsInput:String(result.quote.pointsUsed),
         couponSelections:[],couponQuote:result.quote,couponQuoteTotal:money(result.quote.payableMinor),couponNeedsReview:false})
     }catch(e){if(this.isCurrentTableRequest(guard))this.setData({error:customerErrorMessage(e,'请和服务员核对这笔代点单')})}
-    finally{if(this.isCurrentTableRequest(guard))this.setData({busy:false})}
+    finally{
+      if(this.staffAdoption===operation)this.staffAdoption=null
+      if(this.isCurrentTableRequest(guard))this.setData({busy:false})
+    }
   },
   async loadTableTicketOffers() {
     const generation = this.ticketReadGeneration = (this.ticketReadGeneration || 0) + 1
@@ -1175,10 +1223,11 @@ Page({
   scheduleSharedCartPoll(delay, request) {
     const expected = request || this.currentTableRequest()
     if (!expected || !this.isCurrentTableRequest(expected)
-      || this.data.connectionState !== 'active' || this.data.checkoutLocked) return
+      || this.data.connectionState !== 'active') return
     this.sharedCartTimer = setTimeout(async () => {
       this.sharedCartTimer = null
       if (!this.isCurrentTableRequest(expected)) return
+      if (this.data.checkoutLocked) return this.scheduleSharedCartPoll(5000, expected)
       const synchronized = await this.refreshSharedCart(true, expected)
       if (!this.isCurrentTableRequest(expected)) return
       this.sharedCartPollFailures = synchronized ? 0 : (this.sharedCartPollFailures || 0) + 1
@@ -1437,6 +1486,8 @@ Page({
         const stored = wx.getStorageSync(key)
         if (stored && stored.tableScope !== confirmedScope) wx.removeStorageSync(key)
       })
+      const found = currentVisitRecord(FOUND_ORDER_KEY)
+      if (found) this.setData({lookupOrder:{id:found.id,state:'已找到'}})
       this.applyOrderPaymentState(null)
       await this.loadActiveData(request, connected.recommendationEnabled)
     } catch (error) {
@@ -3077,6 +3128,7 @@ Page({
       const order = result.order
       const status = {paid:'已付款',unpaid:'待付款',pending:'付款确认中',partially_paid:'部分付款',refunded:'已退款',partially_refunded:'部分退款'}[order.paymentStatus] || '请查看桌账'
       const label = '已找到原单 ' + order.publicId + ' · ' + (order.status === 'cancelled' ? '已取消' : status)
+      saveVisitRecord(FOUND_ORDER_KEY,order.publicId)
       wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
       this.setData({checkoutLocked:false,checkoutConfirmVisible:false,lookupOrder:{id:order.publicId,state:order.status === 'cancelled' ? '已取消' : status},lookupText:label,success:label,error:''})
       // This lookup can finish before the initial bill. Read a bill newer than the found order.
@@ -3089,7 +3141,10 @@ Page({
       if (this.lookupInFlight === read) {this.lookupInFlight = null; if (this.isCurrentTableRequest(table)) this.setData({lookupChecking:false})}
     }
   },
-  dismissLookupResult() { this.setData({lookupOrder:null,success:''}) },
+  dismissLookupResult() {
+    if(this.data.lookupOrder && currentVisitRecord(FOUND_ORDER_KEY)?.id===this.data.lookupOrder.id)wx.removeStorageSync(FOUND_ORDER_KEY)
+    this.setData({lookupOrder:null,success:''})
+  },
   retryOriginalSubmission() {
     if (this.data.orderReady && this.data.lookupMissing && !this.data.lookupChecking && !this.data.busy) return this.retryCheckout(this.currentTableRequest())
   },
@@ -3152,6 +3207,7 @@ Page({
       // payment recovery record, including when retrying a persisted checkout.
       this.orderPaymentRead = null
       wx.setStorageSync(CHECKOUT_ATTEMPT_KEY, attempt)
+      if(this.data.lookupOrder)this.dismissLookupResult()
       this.setData({
         busy: true,
         checkoutLocked: true, checkoutIdentityHelp: false, lookupOrder:null, lookupMissing:false,

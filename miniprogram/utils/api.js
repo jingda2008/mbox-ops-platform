@@ -1,6 +1,6 @@
 const { request, deviceKey } = require('./request')
 const { randomId } = require('./id')
-const { recoverableGuestCommand } = require('./recoverable-command')
+const { recoverableGuestCommand, pendingGuestCommandMatches } = require('./recoverable-command')
 const { getTableSession, rememberTableConnection, clearTableConnection } = require('./session')
 const { tableRequestScope } = require('./table-request-scope')
 const { getCustomerIdentityGeneration, ensureCustomerSession, ensureWechatIdentity, isCustomerSessionInvalid, isWechatIdentityUnavailable, clearMembershipLoggedOut, obtainWechatIdentityForMembership, obtainWechatCheckoutToken } = require('./auth')
@@ -782,9 +782,13 @@ async function checkout(items, checkoutUpgradeOfferPublicId, idempotencyKey, rec
   })
 }
 async function getAssistedPointsProposal(){return (await request('/api/guest/shared-cart/assisted-points')).data}
-async function adoptAssistedPointsProposal(id){return (await recoverableGuestCommand('adopt-assisted-points',{id},key=>request('/api/guest/shared-cart/assisted-points',{
-  method:'POST',headers:{'idempotency-key':key},data:{id}
-}))).data}
+async function adoptAssistedPointsProposal(id,requestKey){
+  const body={id}, legacy='adopt-assisted-points'
+  const operation=pendingGuestCommandMatches(legacy,body)?legacy:legacy+':'+id
+  return (await recoverableGuestCommand(operation,body,key=>request('/api/guest/shared-cart/assisted-points',{
+    method:'POST',headers:{'idempotency-key':key},data:body
+  }),{legacyOperation:legacy,initialKey:requestKey || 'assisted-points-'+id})).data
+}
 async function getSharedCart() { return (await request('/api/guest/shared-cart')).data }
 async function addIssuedCouponProduct(productId, issuedCouponBenefitId, expectedGeneration, expectedVersion, bundleSelections) {
   const intent = { productId, issuedCouponBenefitId, bundleSelections: Array.isArray(bundleSelections) ? bundleSelections : [] }

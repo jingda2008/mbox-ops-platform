@@ -7,9 +7,10 @@
     <language-picker compact="{{true}}" />
   </view>
   <view wx:if="{{connectionState === 'active' && assistedPointsProposal}}">
+    <text wx:if="{{assistedPointsProposal.recovery}}">{{i.label(uiLabels['上次积分确认结果待核对'], '上次积分确认结果待核对')}}</text>
     <text wx:for="{{assistedPointsProposal.lines}}" wx:key="productId">{{i.menuName(item.name, item.productId || item.id, uiProducts[item.productId || item.id], uiNames[item.name], uiLabels[item.name])}} × {{item.quantity}} {{item.note}}</text>
-    <text>{{i.label(uiLabels['菜款 ¥'], '菜款 ¥')}}{{assistedPointsProposal.subtotal_minor / 100}}{{i.label(uiLabels['，使用'], '，使用')}} {{assistedPointsProposal.points}} {{i.label(uiLabels['积分'], '积分')}}</text>
-    <button bindtap="adoptStaffPoints" disabled="{{busy}}">{{i.label(uiLabels['本人核对，进入结账'], '本人核对，进入结账')}}</button>
+    <text wx:if="{{!assistedPointsProposal.recovery}}">{{i.label(uiLabels['菜款 ¥'], '菜款 ¥')}}{{assistedPointsProposal.subtotal_minor / 100}}{{i.label(uiLabels['，使用'], '，使用')}} {{assistedPointsProposal.points}} {{i.label(uiLabels['积分'], '积分')}}</text>
+    <button bindtap="adoptStaffPoints" disabled="{{busy || checkoutLocked || !orderReady}}">{{i.label(uiLabels['本人核对，进入结账'], '本人核对，进入结账')}}</button>
   </view>
   <view wx:for="{{tabPoints}}" wx:key="id"><view>{{i.label(uiLabels['原挂桌单'], '原挂桌单')}} {{item.orderNo}}</view>
     <view wx:for="{{item.lines}}" wx:for-item="line" wx:key="id">{{i.menuName(line.name, line.productId || line.id, uiProducts[line.productId || line.id], uiNames[line.name], uiLabels[line.name])}} × {{line.quantity}} · ¥{{line.amount / 100}}</view>

@@ -14,8 +14,8 @@ function cart(quantity, version) {
     {productId:'p-0',name:'商品0',quantity,unitPriceMinor:800,subtotalAmountMinor:800*quantity,available:true,portionIds:Array.from({length:quantity},(_,i)=>'PORTION-'+i)},
   ] : []}
 }
-function guest(overrides={}, pollCart=false) {
-  const h=createOrderPage({platform,realScan:true,pollCart,menuCount:2,overrides:{
+function guest(overrides={}, pollCart=false, adoptionTransport) {
+  const h=createOrderPage({platform,realScan:true,pollCart,adoptionTransport,menuCount:2,overrides:{
     getGuestSession:async()=>{h.session.rememberTableConnection(connection);return {data:connection}},
     getSharedCart:async()=>cart(1,1),getCheckoutPoints:async()=>({ticketCheckout:false}),
     getCustomerBenefitWallet:async()=>({items:[],nextCursor:null}),checkCheckoutCouponAvailability:async()=>({available:false}),
@@ -172,4 +172,121 @@ test('a member confirms the staff points proposal and double-tapping checkout us
     assert.equal(submitted[0].input.pointsOnly,true)
     assert.equal(submitted[0].input.couponQuoteId,'QUOTE-1')
   } finally {h.dispose()}
+})
+
+test('lost checkout receipt followed by a successful original-key lookup survives repeated scans while bill is offline',async()=>{
+  let submits=0,found=false
+  const keys=[]
+  const h=guest({getSharedCart:async()=>cart(submits?0:1,submits?2:1),
+    getTableOrders:async()=>{if(submits)throw Error('bill offline');return []},
+    getCheckoutStatus:async key=>{keys.push(key);return {order:found?{publicId:'ORIGINAL',paymentStatus:'unpaid',status:'submitted'}:null}},
+    checkoutSharedCart:async(_input,key)=>{submits++;keys.push(key);throw Error('lost receipt')}})
+  try{
+    await start(h);await review(h);await h.page.confirmCheckout()
+    assert.equal(h.page.data.checkoutLocked,true)
+    found=true;await h.page.checkOriginalCheckout()
+    for(let i=0;i<2;i++){
+      h.app.onShow(scan);await h.page.scanReload.reload
+      assert.equal(h.page.data.paymentStateReady,false)
+      assert.equal(h.page.data.lookupOrder.id,'ORIGINAL')
+      await h.page.confirmCheckout()
+    }
+    assert.equal(submits,1);assert.equal(new Set(keys).size,1)
+    h.state.storage.set('mbox.wechat.identity.principal.v1',{principalId:'OTHER'})
+    h.app.onShow(scan);await h.page.scanReload.reload
+    assert.equal(h.page.data.lookupOrder,null)
+  }finally{h.dispose()}
+})
+
+test('an older assisted-points read cannot erase the newer proposal',async()=>{
+  const first=deferred(),second=deferred()
+  let count=0,active=false
+  const h=guest({getAssistedPointsProposal:()=>active?(++count===1?first.promise:second.promise):null})
+  try{
+    await start(h);active=true
+    const a=h.page.readStaffPoints(),b=h.page.readStaffPoints()
+    second.resolve({id:'NEW'});await b
+    first.resolve(null);await a
+    assert.equal(h.page.data.assistedPointsProposal.id,'NEW')
+  }finally{h.dispose()}
+})
+
+for(const mode of ['recover','legacy-key','expired','other-member']){
+  test('lost assisted-points receipt on rescan: '+mode,async()=>{
+    const id='16000000-0000-4000-8000-000000000011',proposal={id,points:8}
+    const keys=[],orders=[]
+    let commits=0,receipt
+    const transport=async(path,options)=>{
+      assert.equal(path,'/api/guest/shared-cart/assisted-points');assert.equal(options.data.id,id)
+      keys.push(options.headers['idempotency-key'])
+      if(!receipt){
+        commits++
+        receipt={data:{cart:cart(1,1),notes:{},quote:{id:'QUOTE',generation:1,version:1,current:true,pointsUsed:8,
+          subtotalMinor:800,payableMinor:0,discountMinor:800,expiresAt:new Date(Date.now()+(mode==='expired'?-60000:60000)).toISOString()}}}
+        throw Error('original committed but receipt lost')
+      }
+      assert.equal(keys.at(-1),keys[0]);return receipt
+    }
+    const h=guest({getAssistedPointsProposal:async()=>commits?null:proposal,
+      checkoutSharedCart:async(input,key)=>{orders.push(key);assert.equal(input.couponQuoteId,'QUOTE');assert.equal(input.pointsOnly,true)
+        return {data:{order:{publicId:'O'},payment:null,pointsSettlement:true,pointsUsed:8,settlement:{payableAmountMinor:0},sharedCart:cart(0,2)}}}},false,transport)
+    try{
+      await start(h);await h.page.readStaffPoints()
+      let legacyKey
+      if(mode==='legacy-key'){
+        await assert.rejects(h.commands.recoverableGuestCommand('adopt-assisted-points',{id},async key=>{
+          legacyKey=key;throw Error('offline before delivery')
+        }),/offline/)
+      }
+      await h.page.adoptStaffPoints()
+      if(legacyKey)assert.equal(keys[0],legacyKey)
+      if(mode==='other-member')h.state.storage.set('mbox.wechat.identity.principal.v1',{principalId:'OTHER'})
+      h.app.onShow(scan);await h.page.scanReload.reload;await h.page.readStaffPoints()
+      if(mode==='other-member'){
+        assert.equal(h.page.data.assistedPointsProposal,null);assert.equal(keys.length,1);return
+      }
+      assert.equal(h.page.data.assistedPointsProposal.recovery,true)
+      await Promise.all([h.page.adoptStaffPoints(),h.page.adoptStaffPoints()])
+      assert.equal(commits,1);assert.equal(keys.length,2);assert.equal(orders.length,0);assert.equal(h.page.data.cartCount,1)
+      if(mode==='expired'){
+        assert.equal(h.page.data.checkoutConfirmVisible,false);assert.match(h.page.data.error,/报价已过期/);return
+      }
+      assert.equal(h.page.data.couponQuoteTotal,'¥0.00')
+      h.app.onShow(scan);await h.page.scanReload.reload;await h.page.readStaffPoints()
+      assert.equal(h.page.data.assistedPointsProposal.recovery,true)
+      await h.page.adoptStaffPoints()
+      assert.equal(keys.length,3);assert.equal(new Set(keys).size,1)
+      assert.equal(orders.length,0)
+      await Promise.all([h.page.confirmCheckout(),h.page.confirmCheckout()])
+      assert.equal(orders.length,1)
+    }finally{h.dispose()}
+  })
+}
+
+test('peer add and decrease both sync after a slow checkout crosses the polling interval',{timeout:30000},async()=>{
+  const sent=deferred(),release=deferred()
+  let count=1,version=1,generation=1,submits=0
+  const snapshot=()=>({...cart(count,version),generation})
+  const api={getSharedCart:async()=>snapshot(),adjustSharedCart:async(_id,delta,g,v)=>{
+    assert.equal(g,generation);assert.equal(v,version);count+=delta;version++;return snapshot()
+  }}
+  const a=guest({...api,checkoutSharedCart:async()=>{
+    submits++;sent.resolve();await release.promise;count=0;version=0;generation=2
+    return {data:{order:{publicId:'ORIGINAL'},payment:{publicId:'PAY'},settlement:{payableAmountMinor:800},sharedCart:snapshot()}}
+  }},true),b=guest(api,true)
+  async function sees(quantity){
+    const end=Date.now()+8500
+    while(a.page.data.cartCount!==quantity && Date.now()<end)await sleep(40)
+    assert.equal(a.page.data.cartCount,quantity);assert.equal(a.page.data.cartVersion,version)
+  }
+  try{
+    await Promise.all([start(a),start(b)]);await review(a)
+    const write=a.page.confirmCheckout();await sent.promise;await sleep(5500)
+    assert.equal(a.page.data.checkoutLocked,true)
+    release.resolve();await write
+    assert.equal(a.page.data.checkoutLocked,false)
+    await b.page.refreshSharedCart();await b.page.addProduct(tap);await sees(1)
+    await b.page.changeQuantity({currentTarget:{dataset:{id:'p-0',delta:-1}}});await sees(0)
+    assert.equal(submits,1)
+  }finally{release.resolve();a.dispose();b.dispose()}
 })

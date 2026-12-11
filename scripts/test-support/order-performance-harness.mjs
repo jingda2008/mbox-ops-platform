@@ -4,7 +4,7 @@ import vm from 'node:vm'
 
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 export function deferred() { let resolve,reject; const promise = new Promise((a,b) => {resolve=a;reject=b});return {promise,resolve,reject} }
-export function createOrderPage({ platform='miniprogram', baseline=false, delays={}, overrides={}, menuCount=180, alipayPaymentEnabled=true, realScan=false, pollCart=false }={}) {
+export function createOrderPage({ platform='miniprogram', baseline=false, delays={}, overrides={}, menuCount=180, alipayPaymentEnabled=true, realScan=false, pollCart=false, adoptionTransport }={}) {
   const root=resolve(platform), baselineRoot=resolve('artifacts/order-performance-20260914/baseline',platform)
   const state={ session:{tableCode:'A01',tableToken:'test-qr-a',scanNonce:'scan-a',cartScope:'test-cart-scope-a'}, storage:new Map(), cart:{generation:1,version:0,totalAmountMinor:0,lines:[]}, calls:[], timings:{}, timers:new Set() }
   const menu=Array.from({length:menuCount},(_,i)=>({productId:`p-${i}`,name:i===menuCount-1?'最后一款可搜索商品':`商品${i}`,productKind:'single',amountMinor:800,currency:'CNY',available:true,categoryCode:i%2?'beer':'snack',categoryName:i%2?'啤酒':'小食',imageUrl:`/menu/test-${i}.jpg`}))
@@ -36,6 +36,7 @@ export function createOrderPage({ platform='miniprogram', baseline=false, delays
       setTimeout:timer,clearTimeout:id=>{state.timers.delete(id);clearTimeout(id)},getApp:()=>app,getCurrentPages:()=>page?[page]:[],
       require(spec){
         const target=resolve(dirname(file),spec)+(spec.endsWith('.js')?'':'.js')
+        if(adoptionTransport && spec==='./request' && file===resolve(root,'utils/api.js'))return {request:adoptionTransport}
         if(spec.endsWith('/api')||spec==='./api')return api
         if(spec.endsWith('/platform'))return runtime
         if(spec.endsWith('/config/index')||spec==='../config/index')return {getRuntimeConfig:()=>{
@@ -56,6 +57,7 @@ export function createOrderPage({ platform='miniprogram', baseline=false, delays
     vm.runInNewContext(source,context,{filename:file})
     return module.exports
   }
+  if (adoptionTransport) api.adoptAssistedPointsProposal=readModule(resolve(root,'utils/api.js')).adoptAssistedPointsProposal
   if (realScan) readModule(resolve(root,'app.js'))
   readModule(resolve(root,'pages/order/index.js'))
   page=Object.assign({},definition,{data:JSON.parse(JSON.stringify(definition.data))})
@@ -73,5 +75,5 @@ export function createOrderPage({ platform='miniprogram', baseline=false, delays
   if (!pollCart) page.startSharedCartPolling=()=>{}
   page.startServicePolling=()=>{};page.ensureInitialRecommendations=()=>{}
   page.handlePaymentAction=async()=>{}
-  return {page,state,api,menu,app,session:realScan?readModule(resolve(root,'utils/session.js')):null,dispose:()=>{for(const id of state.timers)clearTimeout(id);page.invalidateTableRequests()}}
+  return {page,state,api,menu,app,commands:adoptionTransport?readModule(resolve(root,'utils/recoverable-command.js')):null,session:realScan?readModule(resolve(root,'utils/session.js')):null,dispose:()=>{for(const id of state.timers)clearTimeout(id);page.invalidateTableRequests()}}
 }

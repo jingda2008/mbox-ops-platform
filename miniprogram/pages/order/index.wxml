@@ -10,9 +10,10 @@
     <language-picker compact="{{true}}" />
   </view>
   <view wx:if="{{connectionState === 'active' && assistedPointsProposal}}">
+    <text wx:if="{{assistedPointsProposal.recovery}}">上次积分确认结果待核对</text>
     <text wx:for="{{assistedPointsProposal.lines}}" wx:key="productId">{{item.name}} × {{item.quantity}} {{item.note}}</text>
-    <text>菜款 ¥{{assistedPointsProposal.subtotal_minor / 100}}，使用 {{assistedPointsProposal.points}} 积分</text>
-    <button bindtap="adoptStaffPoints" disabled="{{busy}}">本人核对，进入结账</button>
+    <text wx:if="{{!assistedPointsProposal.recovery}}">菜款 ¥{{assistedPointsProposal.subtotal_minor / 100}}，使用 {{assistedPointsProposal.points}} 积分</text>
+    <button bindtap="adoptStaffPoints" disabled="{{busy || checkoutLocked || !orderReady}}">本人核对，进入结账</button>
   </view>
   <view wx:for="{{tabPoints}}" wx:key="id"><view>原挂桌单 {{item.orderNo}}</view>
     <view wx:for="{{item.lines}}" wx:for-item="line" wx:key="id">{{line.name}} × {{line.quantity}} · ¥{{line.amount / 100}}</view>

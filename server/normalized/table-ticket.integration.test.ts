@@ -33,6 +33,8 @@ import {ActivityOperationsService} from './activity-operations-service.js'
 import {AssistedOrderContextRepository} from './assisted-order-context.js'
 import {offerTabPoints,confirmTabPoints} from './existing-tab-points.js'
 import {proposeMove,decideMove} from './table-ticket-reschedule.js'
+import {guestCommerceServiceApiPlugin} from './guest-commerce-service-api.js'
+import {OnlinePaymentService} from './online-payment-service.js'
 import Fastify from 'fastify'
 import {PromotionalLoyaltyWorker} from './promotional-loyalty-worker.js'
 import {reservationReceptionApiPlugin} from './reservation-reception-api.js'
@@ -867,8 +869,35 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     expect(latest).toMatchObject({maximumPoints:260,subtotalMinor:26000,lines:[{productId:product,quantity:1,amountMinor:26000}]})
     const proposal=await suggest(200,latest.reviewId)
     await expect(accept(proposal.id!,randomUUID())).rejects.toThrow()
-    const adopted=await accept(proposal.id!)
-    expect(adopted.cart).toMatchObject({id:original.id,generation:original.generation,version:original.version,lines:original.lines})
+    const app=Fastify(),commands=new NormalizedCommandExecutor(runner)
+    const secret='local-only-assisted-recovery-test-payment-secret'
+    const recover=async()=>{
+      const response=await app.inject({method:'POST',url:'/api/guest/shared-cart/assisted-points',
+        headers:{'idempotency-key':'assisted-points-'+proposal.id},payload:{id:proposal.id}})
+      expect(response.statusCode,response.body).toBe(200)
+      return response.json()
+    }
+    const adopted=await (async()=>{
+      try{
+        await app.register(guestCommerceServiceApiPlugin,{prefix:'/api',transactions:runner,commandExecutor:commands,
+          commerce:new CommerceCommandService(commands),payments:new PaymentCommandService(commands,new NormalizedPaymentCapabilityAuthorization()),
+          onlinePayments:new OnlinePaymentService(runner,secret,null),paymentMode:'simulation',paymentActionSecret:secret,
+          resolveGuestContext:()=>({scope,sessionKind:'table',customerId:customer,tableSessionId:session,reservationId:null,
+            tableCode:'DIN',tableDisplayName:'餐桌',businessDate,expiresAt:new Date(Date.now()+3600000).toISOString(),
+            capabilities:['guest.order.create','guest.session.read'],actorRef:ref}),
+          resolvePublicContext:()=>({scope}),resolveDeviceFingerprint:()=>customer})
+        const first=await recover()
+        expect(first.meta.replayed).toBe(false)
+        const retries=await Promise.all([recover(),recover()])
+        for(const replay of retries){
+          expect(replay.meta.replayed).toBe(true)
+          expect(replay.data).toEqual(first.data)
+        }
+        return retries[0].data
+      }finally{await app.close()}
+    })()
+    expect(adopted.cart).toMatchObject({cartPublicId:original.publicId,generation:original.generation,version:original.version,
+      lines:[{productId:product,quantity:1,portionIds:original.lines[0]!.portionIds}]})
     expect(adopted.quote).toMatchObject({subtotalMinor:26000,payableMinor:6000,pointsUsed:200})
     await expect(accept(proposal.id!)).rejects.toThrow()
     const order=await placeDining(session,customer,ref,adopted)

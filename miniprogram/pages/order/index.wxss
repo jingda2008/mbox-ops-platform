@@ -2141,3 +2141,12 @@
 .checkout-lookup{padding:8rpx 20rpx;font-size:24rpx;overflow-wrap:anywhere;color:#204b38}.checkout-lookup view{display:flex;gap:16rpx}.checkout-lookup button{margin:0;padding:4rpx 12rpx;font-size:24rpx}
 
 .checkout-found{display:flex;align-items:center;justify-content:space-between;gap:16rpx;padding:8rpx 16rpx}.checkout-found navigator{min-width:0;color:#24563f}.checkout-found text{display:block;overflow-wrap:anywhere}.checkout-found text+text{font-size:22rpx}.checkout-found button{flex:none;margin:0;min-width:72rpx}
+
+.page.page .menu-filter-line { flex-wrap: wrap; }
+.page.page .available-filter { flex: none; margin: 0; padding: 0 16rpx; min-height: 44px; border: 1rpx solid #bccabe; border-radius: 28rpx; background: #fff; color: #344c3d; font-size: 22rpx; line-height: 54rpx; }
+.page.page .available-filter.is-active { color: #fff; background: #315d46; border-color: #315d46; }
+.list-spec, .product-table-quantity { display: block; line-height: 1.35; overflow-wrap: anywhere; }
+.list-spec { color: #645c53; font-size: 21rpx; }
+.product-table-quantity { color: #315d46; font-size: 22rpx; font-weight: 600; }
+
+.page.page .menu-filter-line .search-box { flex: 1 1 120px; }

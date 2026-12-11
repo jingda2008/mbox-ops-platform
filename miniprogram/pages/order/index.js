@@ -108,8 +108,8 @@ const CHECKOUT_REJECTED_BEFORE_ORDER = new Set([
   'GUEST_ORDER_RATE_LIMITED',
 ])
 
-function showPendingCheckoutNotice() {
-  wx.showToast({ title: '上一笔提交待确认，请点购物车「继续确认」', icon: 'none' })
+function showPendingCheckoutNotice(dialogs = wx) {
+  dialogs.showToast({ title: '上一笔结果待确认，请点「查看原订单」', icon: 'none' })
   return false
 }
 
@@ -324,12 +324,12 @@ function salesTimeText(item) {
 }
 
 function menuAvailability(item) {
-  if (item.available) return { text: '可下单', detail: '当前桌可直接加入购物车' }
+  if (item.available) return { text: '可点', detail: '当前桌可直接加入购物车' }
   if (item.availabilityStatus === 'configuration_incomplete') {
     return { text: '暂不可点', detail: '这款暂未开放' }
   }
   if (item.availabilityStatus === 'inventory_unavailable') {
-    return { text: '暂不可点', detail: '这款暂时售罄' }
+    return { text: '已售罄', detail: '这款暂时售罄' }
   }
   if (item.availabilityStatus === 'scheduled') {
     if (item.availabilityDetail) return { text: '暂不可点', detail: item.availabilityDetail }
@@ -357,6 +357,7 @@ function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
     if (firstPage && firstPage.has(item.productId)) return firstPage.get(item.productId)
     const availability = menuAvailability(item)
     const salesTime = salesTimeText(item)
+    const dailyWindow = /^(\d{2}:\d{2})[–-](?:次日)?\d{2}:\d{2}$/.exec(salesTime)
     const categoryName = customerCategoryName(item)
     return Object.assign({}, item, bundleValuePresentation(item), {
       categoryName,
@@ -373,6 +374,7 @@ function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
       imageUrl: publicImageUrl(item.imageUrl, undefined, apiBaseUrl),
       listImageUrl: publicImageUrl(item.imageUrl, 'menu', apiBaseUrl),
       salesTimeText: salesTime,
+      dailySaleStart: dailyWindow ? dailyWindow[1] : '',
       saleRank: serverOrdered ? item.menuTier : legacyMenuTier(item, salesTime),
       scheduledDisplay: !item.available && item.availabilityStatus === 'scheduled' && !!salesTime,
       availabilityText: availability.text,
@@ -844,6 +846,7 @@ Page({
     menuUpdateBusy: false,
     menuUpdatedAt: '',
     visibleProducts: [],
+    onlyAvailable: false,
     ticketReadError: false, ticketReading: false, visibleTickets: [], ticketDays: [], ticketDay: '', ticketCategoryCode: '@tickets',
     detailProduct: null,
     detailInformationExpanded: false,
@@ -884,6 +887,7 @@ Page({
     cartTotal: '¥0.00',
     cartTotalCompact: '¥0',
     cartCount: 0,
+    cartQuantityByProduct: {},
     couponReviewRequired: false,
     cartExpanded: false,
     checkoutIdentityHelp: false,
@@ -1344,7 +1348,7 @@ Page({
         busy: false, recommendationBusy: false, checkoutUpgradeNeedsRefresh: false,
         cartSyncing: false, cartUpdatingProductId: '', clearingCart: false, quickServiceBusy: '',
         checkoutLocked: false, pendingPayment: null, paymentResult: null, cart: [], cartVersion: 0, cartGeneration: 0,
-        cartTotal: '¥0.00', cartTotalCompact: '¥0', cartCount: 0, cartExpanded: false, checkoutConfirmVisible: false, couponEntryOpen: false, issuedCouponPending: null, cartWritesFrozen: false,
+        cartTotal: '¥0.00', cartTotalCompact: '¥0', cartCount: 0, cartQuantityByProduct: {}, cartExpanded: false, checkoutConfirmVisible: false, couponEntryOpen: false, issuedCouponPending: null, cartWritesFrozen: false,
         detailProduct: null,
         detailEditUnitIndex: -1,
         recommendations: [], recommendationPublicId: '', recommendationAttribution: null, recommendationEmpty: false, recommendationError: '', performance: null, performanceError: '', tableToolsExpanded: false, lineupExpanded: false,
@@ -1821,6 +1825,9 @@ Page({
       this.setData({menuScrollTarget:this.data.browseOnly?'browse-menu-anchor':'connected-menu-anchor'})
     })
   },
+  toggleOnlyAvailable() {
+    this.setData({ onlyAvailable: !this.data.onlyAvailable }, () => this.applyFilters())
+  },
   clearMenuSearch() { this.setData({searchText:''}, () => this.applyFilters()) },
   selectSubcategory(event) {
     const code = event.currentTarget.dataset.code
@@ -1918,8 +1925,10 @@ Page({
       descriptionPatch = {uiMenuDescriptions: require('../../utils/language').menuDescriptions(this.data.products)}
     }
     const menuDescriptions = descriptionPatch.uiMenuDescriptions || this.data.uiMenuDescriptions || {}
+    const selectedTicketDate = this.data.selectedCategory === this.data.ticketCategoryCode && this.data.ticketDay
     const elsewhere = []
     const visibleProducts = this.data.products.filter((item) => {
+      if (this.data.onlyAvailable && !item.available) return false
       const category = menuCategoryIdentity(item)
       const topCategoryMatches = this.data.selectedCategory === 'all'
         || category.topCode === this.data.selectedCategory
@@ -1940,10 +1949,11 @@ Page({
     const elsewhereTickets = []
     const visibleTickets = (this.ticketMenuRows || []).filter(ticket => {
       const inTicketCategory = this.data.selectedCategory === this.data.ticketCategoryCode
+      if (selectedTicketDate && ticket.day !== selectedTicketDate) return false
+      if (this.data.onlyAvailable && ticket.saleText) return false
       const category = ticket.categoryCode ? menuCategoryIdentity(ticket) : null
       const inCategory = (this.data.selectedCategory === 'all' || inTicketCategory || this.data.selectedCategory === category?.topCode)
         && (this.data.selectedSubcategory === 'all' || this.data.selectedSubcategory === category?.childCode)
-        && (!inTicketCategory || !this.data.ticketDay || ticket.day === this.data.ticketDay)
       if (!search) return inCategory
       const localChild = menuCategoryDisplayName(category?.childName, ticket.categoryButtonLabels, this.data)
       const localRoot = menuCategoryDisplayName(category?.topName || '门票', category?.childCode ? ticket.categoryParentButtonLabels : ticket.categoryButtonLabels, this.data)
@@ -2146,7 +2156,7 @@ Page({
   },
 
   async addProduct(event) {
-    if (this.data.checkoutLocked) return showPendingCheckoutNotice()
+    if (this.data.checkoutLocked) return showPendingCheckoutNotice(this.dialogs)
     if (this.data.orderReady === false && !this.data.firstPageAddReady) return false
     const productId = event.currentTarget.dataset.id
     const product = this.data.products.find((item) => item.productId === productId)
@@ -2197,7 +2207,7 @@ Page({
   },
 
   async confirmBundleProduct(){
-    if (this.data.checkoutLocked) return showPendingCheckoutNotice()
+    if (this.data.checkoutLocked) return showPendingCheckoutNotice(this.dialogs)
     const product=this.data.detailProduct
     if(!product||product.productKind!=='bundle'||!this.data.detailSelectionsComplete)return
     const groups=(product.bundleChoiceGroups||[]).map((group)=>({
@@ -2357,7 +2367,7 @@ Page({
   },
 
   async changeQuantity(event) {
-    if (this.data.checkoutLocked) return showPendingCheckoutNotice()
+    if (this.data.checkoutLocked) return showPendingCheckoutNotice(this.dialogs)
     const productId = event.currentTarget.dataset.id
     const delta = Number(event.currentTarget.dataset.delta)
     const product = this.data.products.find((item) => item.productId === productId)
@@ -2450,7 +2460,12 @@ Page({
       : cart.reduce((sum, item) => sum + item.subtotalAmountMinor, 0)
     this.inviteEligibleMinor = sharedCart && sharedCart.eligibleMenuAmountMinor
     const attribution = this.data.recommendationAttribution
+    const cartQuantityByProduct = {}
+    for (const line of cart) {
+      cartQuantityByProduct[line.productId] = (cartQuantityByProduct[line.productId] || 0) + line.quantity
+    }
     this.setData({
+      cartQuantityByProduct,
       invitePoints: this.data.checkoutMemberInviteVisible ? invitePoints(this.invitePolicy,this.inviteEligibleMinor) : 0,
       cart,
       prepayment: sharedCart && sharedCart.prepayment || null,

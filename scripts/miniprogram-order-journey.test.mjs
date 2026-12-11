@@ -476,3 +476,65 @@ test('recovering network retries failed photos without disturbing the cart, filt
     assert.equal(page.data.selectedCategory,category)
   } finally {h.dispose()}
 })
+
+test('ticket date remains binding during cross-category search and can be cleared without losing the query', () => {
+  const {page} = pageFixture('order')
+  page.ticketMenuRows = [
+    {id:'one', day:'2026-12-11', name:'冬季演出'},
+    {id:'two', day:'2026-12-12', name:'冬季演出特别场'},
+  ]
+  page.setData({selectedCategory:page.data.ticketCategoryCode, selectedSubcategory:'all',
+    products:[{productId:'drink', name:'演出特饮', categoryCode:'drink', available:true}]})
+  page.chooseTicketDay({currentTarget:{dataset:{day:'2026-12-11'}}})
+  page.onSearchInput({detail:{value:'演出'}})
+  assert.deepEqual(Array.from(page.data.visibleTickets, t => t.id), ['one'])
+  assert.equal(page.data.visibleProducts[0].productId, 'drink')
+  page.onSearchInput({detail:{value:'特别场'}})
+  assert.equal(page.data.visibleTickets.length, 0)
+  page.chooseTicketDay({currentTarget:{dataset:{day:''}}})
+  assert.equal(page.data.searchText, '特别场')
+  assert.deepEqual(Array.from(page.data.visibleTickets, t => t.id), ['two'])
+})
+
+for (const mode of ['browse', 'table']) {
+  test(mode + ' filters availability without changing menu order, category or specifications', async () => {
+    const h = createOrderPage({menuCount:4})
+    try {
+      Object.assign(h.menu[0], {available:false, availabilityStatus:'scheduled', availableFrom:'18:00', availableUntil:'02:00'})
+      Object.assign(h.menu[1], {available:false, availabilityStatus:'inventory_unavailable'})
+      h.menu[2].specification = '330 ml'
+      if (mode === 'browse') await h.page.loadBrowseData()
+      else await h.page.preparePage()
+      h.page.ticketMenuRows = [{id:'sold',saleText:'已停售'}, {id:'open',saleText:''}]
+      h.page.selectCategory({currentTarget:{dataset:{code:'all'}}})
+      const before = Array.from(h.page.data.visibleProducts)
+      assert.equal(before.find(p => p.productId === 'p-0').dailySaleStart, '18:00')
+      assert.equal(before.find(p => p.productId === 'p-1').availabilityText, '已售罄')
+      h.page.toggleOnlyAvailable()
+      assert.deepEqual(Array.from(h.page.data.visibleProducts, p => p.productId), before.filter(p => p.available).map(p => p.productId))
+      assert.equal(h.page.data.visibleProducts.find(p => p.productId === 'p-2').specification, '330 ml')
+      assert.deepEqual(Array.from(h.page.data.visibleTickets, t => t.id), ['open'])
+      h.page.toggleOnlyAvailable()
+      assert.deepEqual(Array.from(h.page.data.visibleProducts, p => p.productId), before.map(p => p.productId))
+    } finally { h.dispose() }
+  })
+}
+
+test('a table cart updates the product quantity and subtotal together and ignores an older reply', async () => {
+  const h = createOrderPage()
+  try {
+    await h.page.preparePage()
+    await h.page.addProduct(tap('p-0'))
+    const {cart,cartVersion,cartGeneration} = h.page.data
+    assert.equal(h.page.data.cartQuantityByProduct['p-0'], 1)
+    const cartState = {generation:cartGeneration, version:cartVersion+1, totalAmountMinor:2400}
+    h.page.updateCart([cart[0], {...cart[0],quantity:2,subtotalAmountMinor:1600}], cartState)
+    assert.equal(h.page.data.cartQuantityByProduct['p-0'], 3)
+    assert.equal(h.page.data.cartTotalCompact, '¥24')
+    assert.equal(h.page.updateCart([], {...cartState,version:cartVersion}), false)
+    assert.equal(h.page.data.cartQuantityByProduct['p-0'], 3)
+    h.page.updateCart([], {...cartState,version:cartVersion+2,totalAmountMinor:0})
+    assert.equal(h.page.data.cartQuantityByProduct['p-0'], undefined)
+    assert.equal(h.page.data.cartTotalCompact, '¥0')
+  } finally { h.dispose() }
+})

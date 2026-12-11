@@ -36,7 +36,7 @@ export function createOrderPage({ platform='miniprogram', baseline=false, delays
       setTimeout:timer,clearTimeout:id=>{state.timers.delete(id);clearTimeout(id)},getApp:()=>app,getCurrentPages:()=>page?[page]:[],
       require(spec){
         const target=resolve(dirname(file),spec)+(spec.endsWith('.js')?'':'.js')
-        if(adoptionTransport && spec==='./request' && file===resolve(root,'utils/api.js'))return {request:adoptionTransport}
+        if(adoptionTransport && spec==='./request' && file===resolve(root,'utils/api.js'))return {request:adoptionTransport,confirmedGuestMember:()=>true}
         if(spec.endsWith('/api')||spec==='./api')return api
         if(spec.endsWith('/platform'))return runtime
         if(spec.endsWith('/config/index')||spec==='../config/index')return {getRuntimeConfig:()=>{
@@ -75,5 +75,5 @@ export function createOrderPage({ platform='miniprogram', baseline=false, delays
   if (!pollCart) page.startSharedCartPolling=()=>{}
   page.startServicePolling=()=>{};page.ensureInitialRecommendations=()=>{}
   page.handlePaymentAction=async()=>{}
-  return {page,state,api,menu,app,commands:adoptionTransport?readModule(resolve(root,'utils/recoverable-command.js')):null,session:realScan?readModule(resolve(root,'utils/session.js')):null,dispose:()=>{for(const id of state.timers)clearTimeout(id);page.invalidateTableRequests()}}
+  return {page,state,api,menu,app,auth:realScan?readModule(resolve(root,'utils/auth.js')):null,commands:adoptionTransport?readModule(resolve(root,'utils/recoverable-command.js')):null,session:realScan?readModule(resolve(root,'utils/session.js')):null,dispose:()=>{for(const id of state.timers)clearTimeout(id);page.invalidateTableRequests()}}
 }

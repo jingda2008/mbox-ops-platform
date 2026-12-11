@@ -868,6 +868,15 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     const latest=await suggest(null)
     expect(latest).toMatchObject({maximumPoints:260,subtotalMinor:26000,lines:[{productId:product,quantity:1,amountMinor:26000}]})
     const proposal=await suggest(200,latest.reviewId)
+    const neighbor=randomUUID()
+    await admin.query("INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($3::uuid,$1,$2,$3::text)",[...args,neighbor])
+    const neighborMember=(await admin.query("INSERT INTO mbox.customer_memberships(tenant_id,store_id,customer_id,member_no) VALUES($1,$2,$3,'MBX-SAME-DESK') RETURNING id",[...args,neighbor])).rows[0].id
+    await admin.query("INSERT INTO mbox.loyalty_accounts(tenant_id,store_id,membership_id,customer_id,available_points) VALUES($1,$2,$3,$4,550)",[...args,neighborMember,neighbor])
+    await admin.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','same-desk-fixture',550,550,now()-interval '1 day',now()+interval '1 year')",[...args,neighborMember,neighbor])
+    await admin.query("INSERT INTO mbox.table_session_customers(tenant_id,store_id,table_session_id,customer_id,relationship) VALUES($1,$2,$3,$4,'guest')",[...args,session,neighbor])
+    const neighborRef=await seedActiveGuestTableAuthority(admin,{...scope,tableSessionId:session,customerId:neighbor})
+    const neighborBalance=async()=>(await admin.query('SELECT available_points FROM mbox.loyalty_accounts WHERE customer_id=$1',[neighbor])).rows[0].available_points
+    expect(await neighborBalance()).toBe(550)
     await expect(accept(proposal.id!,randomUUID())).rejects.toThrow()
     const app=Fastify(),commands=new NormalizedCommandExecutor(runner)
     const secret='local-only-assisted-recovery-test-payment-secret'
@@ -882,11 +891,18 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
         await app.register(guestCommerceServiceApiPlugin,{prefix:'/api',transactions:runner,commandExecutor:commands,
           commerce:new CommerceCommandService(commands),payments:new PaymentCommandService(commands,new NormalizedPaymentCapabilityAuthorization()),
           onlinePayments:new OnlinePaymentService(runner,secret,null),paymentMode:'simulation',paymentActionSecret:secret,
-          resolveGuestContext:()=>({scope,sessionKind:'table',customerId:customer,tableSessionId:session,reservationId:null,
+          resolveGuestContext:req=>({scope,sessionKind:'table',customerId:req.headers['x-test-member']==='neighbor'?neighbor:customer,tableSessionId:session,reservationId:null,
             tableCode:'DIN',tableDisplayName:'餐桌',businessDate,expiresAt:new Date(Date.now()+3600000).toISOString(),
-            capabilities:['guest.order.create','guest.session.read'],actorRef:ref}),
+            capabilities:['guest.order.create','guest.session.read'],actorRef:req.headers['x-test-member']==='neighbor'?neighborRef:ref}),
           resolvePublicContext:()=>({scope}),resolveDeviceFingerprint:()=>customer})
+        const neighborRead=await app.inject({method:'GET',url:'/api/guest/shared-cart/assisted-points',headers:{'x-test-member':'neighbor'}})
+        expect(neighborRead.statusCode).toBe(200)
+        expect(neighborRead.json().data).toBeNull()
+        const neighborConfirm=()=>app.inject({method:'POST',url:'/api/guest/shared-cart/assisted-points',
+          headers:{'x-test-member':'neighbor','idempotency-key':'assisted-points-'+proposal.id},payload:{id:proposal.id}})
+        expect((await neighborConfirm()).statusCode).toBe(409)
         const first=await recover()
+        expect((await neighborConfirm()).statusCode).toBe(409)
         expect(first.meta.replayed).toBe(false)
         const retries=await Promise.all([recover(),recover()])
         for(const replay of retries){
@@ -931,6 +947,9 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     await run(tx=>new CheckoutPointsRepository(tx).consume(order.id))
     const holds=await admin.query("SELECT points,status FROM mbox.checkout_point_holds WHERE quote_id=$1",[adopted.quote.id])
     expect(holds.rows).toEqual([{points:200,status:'consumed'}])
+    expect(await neighborBalance()).toBe(550)
+    expect((await admin.query("SELECT customer_id FROM mbox.checkout_point_holds WHERE quote_id=$1",[adopted.quote.id])).rows).toEqual([{customer_id:customer}])
+    expect((await admin.query("SELECT count(*)::int n FROM mbox.orders WHERE table_session_id=$1",[session])).rows[0].n).toBe(1)
     expect(initialReceipt.amountMinor).toBe(6000)
     const k=pendingTicket
     const missing=await admin.query(`DELETE FROM mbox.checkout_portion_order_items map USING mbox.order_items item

@@ -290,3 +290,82 @@ test('peer add and decrease both sync after a slow checkout crosses the polling 
     assert.equal(submits,1)
   }finally{release.resolve();a.dispose();b.dispose()}
 })
+
+for(const timing of ['reply while hidden','reply after return','tap before reply']){
+  test('member resumes assisted confirmation without scanning: '+timing,async()=>{
+    const entered=deferred(),release=deferred(),keys=[],orders=[]
+    const proposal={id:'a0000000-0000-4000-8000-000000000001',points:8}
+    let accepted=false,connections=0
+    const transport=async(path,options)=>{
+      assert.equal(path,'/api/guest/shared-cart/assisted-points')
+      keys.push(options.headers['idempotency-key'])
+      accepted=true;entered.resolve();await release.promise
+      return {data:{cart:cart(1,1),notes:{},quote:{id:'ORIGINAL-QUOTE',generation:1,version:1,current:true,
+        pointsUsed:8,subtotalMinor:800,payableMinor:0,expiresAt:new Date(Date.now()+60000).toISOString()}}}
+    }
+    const h=guest({getGuestSession:async()=>{connections++;h.session.rememberTableConnection(connection);return {data:connection}},
+      getAssistedPointsProposal:async()=>accepted?null:proposal,checkoutSharedCart:async(input,key)=>{
+        assert.equal(input.couponQuoteId,'ORIGINAL-QUOTE');orders.push(key)
+        return {data:{order:{publicId:'ORIGINAL-ORDER'},payment:null,pointsSettlement:true,pointsUsed:8,settlement:{payableAmountMinor:0},sharedCart:cart(0,2)}}}},false,transport)
+    try{
+      await start(h);await h.page.readStaffPoints();const nonce=h.session.getTableSession().scanNonce
+      const first=h.page.adoptStaffPoints();await entered.promise
+      h.page.onHide()
+      if(timing==='reply while hidden'){release.resolve();await first}
+      await h.page.onShow();await h.page.readStaffPoints()
+      assert.equal(h.page.data.busy,false);assert.equal(h.page.data.assistedPointsProposal.recovery,true)
+      if(timing==='reply after return'){release.resolve();await first}
+      const resumed=h.page.adoptStaffPoints()
+      await h.page.adoptStaffPoints()
+      if(timing==='tap before reply'){assert.equal(h.page.data.busy,true);release.resolve()}
+      await Promise.all([resumed,first])
+      assert.equal(h.session.getTableSession().scanNonce,nonce);assert.equal(connections,2)
+      assert.equal(new Set(keys).size,1);assert.equal(h.page.data.busy,false)
+      assert.equal(orders.length,0);assert.equal(h.page.data.couponQuote?.id,'ORIGINAL-QUOTE')
+      await Promise.all([h.page.confirmCheckout(),h.page.confirmCheckout()])
+      assert.equal(orders.length,1)
+    }finally{release.resolve();h.dispose()}
+  })
+}
+
+for(const phase of ['displayed','reading','adopting','quoted']){
+  test('member change while disconnected clears previous member '+phase+' and prevents submission',async()=>{
+    const late=deferred(),pending=deferred()
+    const proposal={id:'ONLY-A',points:8,subtotal_minor:800,lines:[{name:'A的菜品',quantity:1}]}
+    const principal='mbox.wechat.identity.principal.v1'
+    let offline=false,delayRead=false,adopts=0,orders=0
+    const quote={id:'QUOTE-A',generation:1,version:1,current:true,pointsUsed:8,payableMinor:0,expiresAt:new Date(Date.now()+60000).toISOString()}
+    const h=guest({getAssistedPointsProposal:async()=>{if(offline)throw Error('offline');return delayRead?late.promise:proposal},
+      adoptAssistedPointsProposal:async()=>{adopts++;if(phase==='adopting')await pending.promise;return {cart:cart(1,1),notes:{},quote}},
+      checkoutSharedCart:async()=>{orders++;throw Error('unexpected order')}})
+    try{
+      h.state.storage.set(principal,{principalId:'A'});await start(h);await h.page.readStaffPoints()
+      assert.equal(h.page.data.assistedPointsProposal.id,'ONLY-A')
+      let inFlight
+      if(phase==='reading'){delayRead=true;inFlight=h.page.readStaffPoints()}
+      if(phase==='adopting')inFlight=h.page.adoptStaffPoints()
+      if(phase==='quoted'){await h.page.adoptStaffPoints();assert.equal(h.page.data.couponQuote.id,'QUOTE-A')}
+      const before=adopts
+      h.page.onHide();h.state.storage.set(principal,{principalId:'B'});offline=true
+      const returnToPage=h.page.onShow()
+      assert.equal(h.page.data.assistedPointsProposal,null)
+      assert.equal(h.page.data.couponQuote,null)
+      late.resolve(proposal);pending.resolve();await Promise.all([returnToPage,inFlight]);await h.page.readStaffPoints()
+      await h.page.adoptStaffPoints();await h.page.confirmCheckout()
+      assert.equal(h.page.data.assistedPointsProposal,null);assert.equal(h.page.data.couponQuote,null)
+      assert.equal(h.page.data.busy,false);assert.equal(adopts,before);assert.equal(orders,0)
+    }finally{late.resolve(proposal);pending.resolve();h.dispose()}
+  })
+}
+
+test('logging out while the order page is visible immediately clears the displayed member request',async()=>{
+  const h=guest({getAssistedPointsProposal:async()=>({id:'MEMBER-A'}),adoptAssistedPointsProposal:()=>assert.fail('stale member confirmation')})
+  try{
+    h.state.storage.set('mbox.wechat.identity.principal.v1',{principalId:'A'})
+    await start(h);await h.page.readStaffPoints();assert.equal(h.page.data.assistedPointsProposal.id,'MEMBER-A')
+    h.auth.markMembershipLoggedOut()
+    assert.equal(h.page.data.assistedPointsProposal,null)
+    await h.page.adoptStaffPoints()
+    assert.equal(h.page.data.checkoutConfirmVisible,false)
+  }finally{h.dispose()}
+})

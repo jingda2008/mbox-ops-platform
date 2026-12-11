@@ -4,7 +4,7 @@ const test = (name, fn) => nodeTest(name, { timeout: 2000 }, fn)
 import { liveMiniHarness } from './miniprogram-live-contract-harness.mjs'
 const principal='mbox.wechat.identity.principal.v1'
 function fixture(respond=async()=>({data:{data:{saved:true}}}),options={}) {
- const h=liveMiniHarness('miniprogram',respond,options);h.storage.set(principal,{principalId:'audit-a'})
+ const h=liveMiniHarness(process.env.MBOX_RESCAN_TEST_PACKAGE || 'miniprogram',respond,options);h.storage.set(principal,{principalId:'audit-a'})
  return {...h,command:h.load(h.root+'/utils/recoverable-command.js').recoverableGuestCommand}
 }
 const fail=status=>Object.assign(Error('unknown'),{statusCode:status,code:status?'HTTP_ERROR':'NETWORK_ERROR'})
@@ -364,4 +364,32 @@ test('successful activity confirmation opens that registration even when the sam
  const {page,state}=pageFixture('community-detail')
  await page.showRegistrationOutcome({status:'confirmed',publicId:'registration-9'})
  assert.equal(state.calls.find(([action])=>action==='navigate')[1].url,'/pages/profile-activities/index?id=registration-9')
+})
+
+for(const status of ['active','already_active'])test('assisted points verifies the table member and rereads the proposal on '+status,async()=>{
+ let verified=false,offline=false
+ const f=fixture(async call=>{
+   if(offline)return {networkError:true}
+   if(call.path==='/api/guest/session/scan'){
+     assert.equal(call.headers.authorization,'Bearer '+token)
+     const scoped=call.data.expectedCartScope==='cart-a'
+     if(scoped)verified=true
+     return {data:{data:{status:scoped?status:'active',cartScope:'cart-a',table:{code:'A1'}}},
+       headers:scoped && status==='already_active'?{}:{'set-cookie':'__Host-mbox_guest_session=bound-member; Path=/; Secure; HttpOnly'}}
+   }
+   assert.equal(call.path,'/api/guest/shared-cart/assisted-points')
+   return {data:{data:{id:verified?'verified-member-proposal':'provisional'}}}
+ },{realAuth:true})
+ const token='member-with-verified-token-longer-than-32'
+ f.config.wechatIdentityEnabled=true
+ f.storage.set('mbox.wechat.identity.expiresAt.v1',new Date(Date.now()+3600000).toISOString())
+ f.storage.set('mbox.wechat.identity.accessToken.v1',token)
+ await f.api.getGuestSession()
+ assert.equal((await f.api.getAssistedPointsProposal()).id,'verified-member-proposal')
+ assert.equal(f.calls.filter(c=>c.path.endsWith('/assisted-points')).length,2)
+ const first=f.calls.length
+ f.storage.set(principal,{principalId:'member-b'});offline=true
+ await assert.rejects(f.api.getAssistedPointsProposal())
+ await assert.rejects(f.api.adoptAssistedPointsProposal('verified-member-proposal'))
+ assert.equal(f.calls.slice(first).filter(c=>c.path.endsWith('/assisted-points')).length,0)
 })

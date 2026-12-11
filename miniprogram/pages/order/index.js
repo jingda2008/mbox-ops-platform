@@ -1,3 +1,4 @@
+const { observeMemberIdentity } = require('../../utils/auth')
 const { currentTransfer, observeTransfers } = require('../../utils/table-transfer')
 const { commandIdentityScope, pendingGuestCommandKey } = require('../../utils/recoverable-command')
 const {
@@ -80,6 +81,10 @@ const PENDING_PAYMENT_KEY = 'mbox.pending.guest.payment.v1'
 const FOUND_ORDER_KEY = 'mbox.guest.found-order.v1'
 const ASSISTED_CONFIRM_KEY = 'mbox.guest.assisted-confirm.v1'
 
+function currentStaffPointsOwner() {
+  const principal = wx.getStorageSync('mbox.wechat.identity.principal.v1') || {}
+  return JSON.stringify([principal.principalId || principal.memberId || null, !!wx.getStorageSync('mbox.membership.loggedOut.v1')])
+}
 function currentVisitRecord(key) {
   const value = wx.getStorageSync(key)
   return value && getTableSession().cartScope && value.cartScope === getTableSession().cartScope
@@ -921,12 +926,35 @@ Page({
   },
 
   onLoad() { this.ensureTableRequestGuard() },
+  releaseStaffAdoption() {
+    if (!this.staffAdoption) return
+    this.staffAdoption=null
+    this.setData({busy:false})
+  },
+  clearStaffPointsView() {
+    this.staffPointsRead=null
+    this.releaseStaffAdoption()
+    if(this.data.assistedPointsProposal)this.setData({assistedPointsProposal:null})
+  },
+  syncStaffPointsOwner() {
+    const owner=currentStaffPointsOwner()
+    if (this.staffPointsOwner && owner!==this.staffPointsOwner) {
+      this.clearStaffPointsView()
+      this.assistedQuoteId=null
+      this.invalidateCheckoutCoupons(true,false)
+      this.setData({checkoutConfirmVisible:false,tabPoints:[],tabPointsError:''})
+      this.tabPointsRead=null
+    }
+    this.staffPointsOwner=owner
+    return owner
+  },
   async readStaffPoints(event){
+    const owner=this.syncStaffPointsOwner()
     if (event) void this.readTabPoints(event)
     if (this.data.connectionState!=='active')return
     const guard=this.currentTableRequest()
     const read=this.staffPointsRead={}
-    const current=()=>this.staffPointsRead===read && this.isCurrentTableRequest(guard)
+    const current=()=>this.staffPointsRead===read && this.isCurrentTableRequest(guard) && owner===currentStaffPointsOwner()
     if(this.staffAdoption && this.staffAdoption.guard===guard)return
     let saved=currentVisitRecord(ASSISTED_CONFIRM_KEY)
     if(saved?.quoteId && this.data.orderReady && (saved.generation!==this.data.cartGeneration || saved.version!==this.data.cartVersion)){
@@ -944,6 +972,7 @@ Page({
     }catch(e){if(event && current())this.setData({error:customerErrorMessage(e,'暂时无法查看这笔代点单，请联系服务员')})}
   },
   async adoptStaffPoints(){
+    const owner=this.syncStaffPointsOwner()
     const proposal=this.data.assistedPointsProposal,guard=this.currentTableRequest()
     if(!proposal||this.data.busy||this.data.checkoutLocked)return
     if(!this.isCurrentTableRequest(guard))return this.refreshRescannedCart(guard)
@@ -962,7 +991,7 @@ Page({
         pendingGuestCommandKey('adopt-assisted-points',{id:proposal.id}) || 'assisted-points-'+proposal.id
       if(saved?.requestKey!==key)saveVisitRecord(ASSISTED_CONFIRM_KEY,proposal.id,{requestKey:key})
       const result=await adoptAssistedPointsProposal(proposal.id,key)
-      if(!this.isCurrentTableRequest(guard) || currentVisitRecord(ASSISTED_CONFIRM_KEY)?.id!==proposal.id)return
+      if(this.staffAdoption!==operation || owner!==currentStaffPointsOwner() || !this.isCurrentTableRequest(guard) || currentVisitRecord(ASSISTED_CONFIRM_KEY)?.id!==proposal.id)return
       if(this.updateCart(sharedCartView(result.cart,this.data.products),result.cart)===false){
         wx.removeStorageSync(ASSISTED_CONFIRM_KEY)
         this.setData({assistedPointsProposal:null,error:'本桌购物车已变化，请服务员重新核对后发起用分。'})
@@ -975,13 +1004,13 @@ Page({
       }
       wx.setStorageSync(ASSISTED_CONFIRM_KEY,{...currentVisitRecord(ASSISTED_CONFIRM_KEY),quoteId:result.quote.id,
         generation:result.quote.generation,version:result.quote.version})
+      this.assistedQuoteId=result.quote.id
       this.checkoutLineNotes={...this.checkoutLineNotes,...result.notes}
       this.setData({assistedPointsProposal:null,checkoutConfirmVisible:true,pointsPickerOpen:true,pointsInput:String(result.quote.pointsUsed),
         couponSelections:[],couponQuote:result.quote,couponQuoteTotal:money(result.quote.payableMinor),couponNeedsReview:false})
-    }catch(e){if(this.isCurrentTableRequest(guard))this.setData({error:customerErrorMessage(e,'请和服务员核对这笔代点单')})}
+    }catch(e){if(this.staffAdoption===operation && owner===currentStaffPointsOwner() && this.isCurrentTableRequest(guard))this.setData({error:customerErrorMessage(e,'请和服务员核对这笔代点单')})}
     finally{
-      if(this.staffAdoption===operation)this.staffAdoption=null
-      if(this.isCurrentTableRequest(guard))this.setData({busy:false})
+      if(this.staffAdoption===operation)this.releaseStaffAdoption()
     }
   },
   async loadTableTicketOffers() {
@@ -1021,22 +1050,24 @@ Page({
     this.applyFilters()
   },
   async readTabPoints(event){
+    const owner=this.syncStaffPointsOwner()
     const read = this.tabPointsRead = {}
     try {
       const rows = await getTabPoints()
-      if (this.tabPointsRead === read) this.setData({ tabPoints: Array.isArray(rows) ? rows : [], tabPointsError: '' })
+      if (this.tabPointsRead === read && owner===currentStaffPointsOwner()) this.setData({ tabPoints: Array.isArray(rows) ? rows : [], tabPointsError: '' })
     } catch {
-      if (this.tabPointsRead === read) this.setData({ tabPoints: [], tabPointsError: event ? '暂时无法读取，请重试' : '' })
+      if (this.tabPointsRead === read && owner===currentStaffPointsOwner()) this.setData({ tabPoints: [], tabPointsError: event ? '暂时无法读取，请重试' : '' })
     }
   },
   async confirmOldTab(event){
+    const owner=this.syncStaffPointsOwner()
     if(this.data.busy)return
     const id=event.currentTarget.dataset.id,row=(this.data.tabPoints||[]).find(r=>r.id===id)
     if(!row)return
     this.setData({busy:true})
     const answer=await new Promise(resolve=>(this.dialogs || wx).showModal({title:'确认原挂桌单用分',content:'使用 '+row.points+' 分结算原单，抵分后菜款 ¥'+((row.dueMinor-row.points*100)/100).toFixed(2)+'。已授权共享的本桌预收余额会优先结算剩余菜款。',success:resolve,fail:()=>resolve({confirm:false})}))
-    if(!answer.confirm){this.setData({busy:false});return}
-    try{await confirmTabPoints(id);await this.readTabPoints();(this.dialogs || wx).showToast({title:'已记入原单'})}catch(e){this.setData({error:customerErrorMessage(e,'请联系服务员核对这笔餐单的积分抵扣结果')})}finally{this.setData({busy:false})}
+    if(!answer.confirm || owner!==currentStaffPointsOwner() || !(this.data.tabPoints||[]).some(item=>item.id===id)){this.setData({busy:false});return}
+    try{await confirmTabPoints(id);if(owner!==currentStaffPointsOwner())return;await this.readTabPoints();if(owner!==currentStaffPointsOwner())return;(this.dialogs || wx).showToast({title:'已记入原单'})}catch(e){this.setData({error:customerErrorMessage(e,'请联系服务员核对这笔餐单的积分抵扣结果')})}finally{this.setData({busy:false})}
   },
   showTableTransfer(message) {
     this.invalidateTableRequests()
@@ -1060,6 +1091,8 @@ Page({
     })
   },
   async onShow() {
+    if (!this.stopMemberObserver) this.stopMemberObserver=observeMemberIdentity(()=>this.syncStaffPointsOwner())
+    this.syncStaffPointsOwner()
     this.observeMenuImageNetwork()
     if (typeof getApp === 'function') getApp()?.language?.show(this)
     if (this.stopTransferObserver) this.stopTransferObserver()
@@ -1114,6 +1147,9 @@ Page({
     })
   },
   onHide() {
+    if(this.assistedQuoteId && this.data.couponQuote?.id===this.assistedQuoteId)this.setData({checkoutConfirmVisible:false})
+    if(this.stopMemberObserver){this.stopMemberObserver();this.stopMemberObserver=null}
+    this.clearStaffPointsView()
     this.stopMenuImageNetwork()
     this.tabPointsRead = null
     this.setData({ firstPageAddReady: false, tabPoints: [], tabPointsError: '' })
@@ -1126,6 +1162,8 @@ Page({
     this.stopMenuWindowRefresh(); this.stopWaitingPoll(); this.stopSharedCartPolling(); this.stopServicePolling(); this.stopShakeRecommendation()
   },
   onUnload() {
+    if(this.stopMemberObserver){this.stopMemberObserver();this.stopMemberObserver=null}
+    this.clearStaffPointsView()
     this.stopMenuImageNetwork()
     this.tabPointsRead = null
     if (this.stopTransferObserver) this.stopTransferObserver()
@@ -1143,6 +1181,8 @@ Page({
   },
 
   beginTableRequest(session) {
+    this.clearStaffPointsView()
+    this.syncStaffPointsOwner()
     this.finishQuantityReview(false)
     const current = session || getTableSession()
     const scope = tableRequestScope(current)
@@ -2991,6 +3031,7 @@ Page({
       ...(this.data.couponQuote && this.data.couponQuote.pointsUsed > 0 && this.data.couponQuote.payableMinor === 0 ? { pointsOnly: true } : {}),
       ...(this.data.couponQuote && this.data.couponQuote.sourceType === 'channel_quote' && this.data.couponQuote.payableMinor === 0 ? { channelOnly: true } : {}),
       couponQuoteId: this.data.couponQuote && this.data.couponQuote.id || null,
+      ...(this.assistedQuoteId && this.data.couponQuote?.id===this.assistedQuoteId ? {staffPointsOwner:this.staffPointsOwner} : {}),
       recommendationPublicId: attribution ? attribution.recommendationPublicId : null,
       selectedRecommendationProductId: attribution ? attribution.selectedProductId : null,
       tableScope: tableSessionCacheScope(),
@@ -2998,6 +3039,7 @@ Page({
   },
 
   checkoutDraftMatches(attempt) {
+    if(attempt.staffPointsOwner && attempt.staffPointsOwner!==currentStaffPointsOwner())return false
     const current = this.checkoutDraft(attempt.offerPublicId)
     return Object.keys(current).every(key => JSON.stringify(current[key]) === JSON.stringify(attempt[key]))
   },
@@ -3022,6 +3064,7 @@ Page({
   },
 
   async confirmCheckout() {
+    if(this.staffPointsOwner && this.staffPointsOwner!==currentStaffPointsOwner()){ this.syncStaffPointsOwner(); return }
     if (!this.data.checkoutConfirmVisible || !this.data.cart.length || this.data.busy) return
     const current = this.currentTableRequest()
     if (!this.isCurrentTableRequest(current)) return this.refreshRescannedCart(current)
@@ -3186,7 +3229,7 @@ Page({
       idempotencyKey: randomId('guest-order'), createdAt: new Date().toISOString(),
     })
     delete attempt.freshlyConfirmed
-    if (attempt.tableScope !== tableSessionCacheScope()) return
+    if (attempt.tableScope !== tableSessionCacheScope() || (attempt.staffPointsOwner && attempt.staffPointsOwner!==currentStaffPointsOwner())) return
     const operation = this.checkoutOperation = {}
     this.setData({ busy: true })
     try {

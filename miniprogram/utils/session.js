@@ -173,6 +173,7 @@ function getTableConnection() {
 }
 
 function clearTableConnection() {
+  wx.removeStorageSync('mbox.guest.member-binding.v1')
   wx.removeStorageSync('mbox.connected.table.token')
   wx.removeStorageSync('mbox.table.connection.state')
   wx.removeStorageSync('mbox.http.cookie.guest.v2')

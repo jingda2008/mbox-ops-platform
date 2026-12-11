@@ -251,6 +251,7 @@ async function restartAnonymousCustomerSession() {
 }
 
 module.exports = {
+  getCustomerIdentityGeneration: () => identityGeneration,
   ensureCustomerSession,
   ensureWechatIdentity,
   obtainWechatIdentityForMembership,

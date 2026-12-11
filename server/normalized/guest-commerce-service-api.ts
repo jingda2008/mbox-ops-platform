@@ -546,11 +546,18 @@ export const guestCommerceServiceApiPlugin: FastifyPluginAsync<GuestCommerceServ
   }))
   app.get('/guest/shared-cart/assisted-points',async(request,reply)=>handleRoute(reply,async()=>{
     const ctx=await requireTableContext(options,request,'guest.order.create')
-    const data=await options.transactions.run(ctx.scope,async tx=>{
+    const previous=(request.query as {previousId?:string}).previousId
+    const previousId=previous===undefined ? null : readUuid(previous,'previousId')
+    const result=await options.transactions.run(ctx.scope,async tx=>{
       if(!await lockBoundGuestTablePosition(tx,ctx))throw new GuestAuthenticationRequiredError()
-      return readAssistedPoints(tx,ctx.tableSessionId,ctx.customerId)
+      const data=await readAssistedPoints(tx,ctx.tableSessionId,ctx.customerId)
+      if(data || !previousId)return {data}
+      const adopted=await tx.query(`SELECT 1 FROM mbox.assisted_points_proposals
+        WHERE tenant_id=$1 AND store_id=$2 AND table_session_id=$3 AND customer_id=mbox.canonical_customer_id($1,$2,$4)
+          AND id=$5 AND status='adopted'`,[ctx.scope.tenantId,ctx.scope.storeId,ctx.tableSessionId,ctx.customerId,previousId])
+      return {data,previousAdopted:adopted.rows.length>0}
     })
-    return reply.header('cache-control','no-store').send({data})
+    return reply.header('cache-control','no-store').send(result)
   }))
   app.post('/guest/shared-cart/assisted-points',async(request,reply)=>handleRoute(reply,async()=>{
     const ctx=await requireTableContext(options,request,'guest.order.create')

@@ -58,6 +58,7 @@ export const guestSessionApiPlugin: FastifyPluginAsync<GuestSessionApiOptions> =
     if (expectedCartScope && !customerId) return reply.code(409).send({ error: { code: 'WECHAT_IDENTITY_REQUIRED', message: '请重新验证微信支付身份' } })
     const result = await options.sessions.scanTable({
       ...(expectedCartScope ? { expectedCartScope } : {}),
+      ...(body.needsGuestCredential === true ? { needsGuestCredential: true } : {}),
       scope,
       ...(availabilityOnly ? { availabilityOnly: true } : {}),
       tableQrToken: readString(body.tableQrToken, '桌面二维码', 256, 32),

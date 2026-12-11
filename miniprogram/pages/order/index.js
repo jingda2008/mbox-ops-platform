@@ -80,6 +80,7 @@ async function readSharedCartWithRetry(canRetry) {
 const PENDING_PAYMENT_KEY = 'mbox.pending.guest.payment.v1'
 const FOUND_ORDER_KEY = 'mbox.guest.found-order.v1'
 const ASSISTED_CONFIRM_KEY = 'mbox.guest.assisted-confirm.v1'
+const ASSISTED_EXPIRED = '原积分申请已失效，请联系服务员重新发起。'
 
 function currentStaffPointsOwner() {
   const principal = wx.getStorageSync('mbox.wechat.identity.principal.v1') || {}
@@ -931,7 +932,13 @@ Page({
     this.staffAdoption=null
     this.setData({busy:false})
   },
+  expireStaffPoints(id) {
+    if(currentVisitRecord(ASSISTED_CONFIRM_KEY)?.id===id)wx.removeStorageSync(ASSISTED_CONFIRM_KEY)
+    this.lastStaffProposal=null
+    this.setData({assistedPointsProposal:null,error:ASSISTED_EXPIRED})
+  },
   clearStaffPointsView() {
+    clearTimeout(this.staffPointsTimer)
     this.staffPointsRead=null
     this.releaseStaffAdoption()
     if(this.data.assistedPointsProposal)this.setData({assistedPointsProposal:null})
@@ -953,9 +960,10 @@ Page({
     if (event) void this.readTabPoints(event)
     if (this.data.connectionState!=='active')return
     const guard=this.currentTableRequest()
+    if(this.staffAdoption && this.staffAdoption.guard===guard)return
+    clearTimeout(this.staffPointsTimer)
     const read=this.staffPointsRead={}
     const current=()=>this.staffPointsRead===read && this.isCurrentTableRequest(guard) && owner===currentStaffPointsOwner()
-    if(this.staffAdoption && this.staffAdoption.guard===guard)return
     let saved=currentVisitRecord(ASSISTED_CONFIRM_KEY)
     if(saved?.quoteId && this.data.orderReady && (saved.generation!==this.data.cartGeneration || saved.version!==this.data.cartVersion)){
       wx.removeStorageSync(ASSISTED_CONFIRM_KEY)
@@ -963,13 +971,30 @@ Page({
     }
     const recovery=saved && {id:saved.id,recovery:true}
     if(recovery && !this.data.checkoutConfirmVisible)this.setData({assistedPointsProposal:recovery})
+    const visit=tableSessionCacheScope()
+    const last=this.lastStaffProposal
+    const known=last && last.visit===visit && last.owner===owner ? last : null
+    const schedule=(delay)=>{this.staffPointsTimer=setTimeout(()=>{if(current())void this.readStaffPoints()},delay)}
     try{
-      const proposal=await getAssistedPointsProposal()
+      const proposal=await getAssistedPointsProposal(saved,current)
       if(!current())return
+      if(!proposal && !recovery && known){this.expireStaffPoints(known.id);return}
+      if(proposal){
+        this.lastStaffProposal={id:proposal.id,visit,owner,expiresAt:parseInstant(proposal.expires_at)}
+        const remaining=this.lastStaffProposal.expiresAt-Date.now()
+        schedule(Number.isFinite(remaining) ? Math.max(1000,Math.min(600000,remaining+50)) : 15000)
+      }
       const reviewingSavedQuote=saved?.quoteId && this.data.checkoutConfirmVisible && this.data.couponQuote?.id===saved.quoteId
-      this.setData({assistedPointsProposal:proposal || (reviewingSavedQuote ? null : recovery) || null})
+      this.setData({assistedPointsProposal:proposal || (reviewingSavedQuote ? null : recovery) || null,
+        ...(proposal && this.data.error===ASSISTED_EXPIRED ? {error:''} : {})})
       if(event && !proposal && !recovery)(this.dialogs || wx).showToast({title:'本桌暂无待确认代点单',icon:'none'})
-    }catch(e){if(event && current())this.setData({error:customerErrorMessage(e,'暂时无法查看这笔代点单，请联系服务员')})}
+    }catch(e){
+      if(!current())return
+      if(e.code==='ASSISTED_PROPOSAL_UNAVAILABLE'){this.expireStaffPoints(saved?.id);return}
+      if(known && !saved && known.expiresAt<=Date.now()){this.expireStaffPoints(known.id);return}
+      if(known || saved)schedule(15000)
+      if(event)this.setData({error:customerErrorMessage(e,'暂时无法查看这笔代点单，请联系服务员')})
+    }
   },
   async adoptStaffPoints(){
     const owner=this.syncStaffPointsOwner()
@@ -977,6 +1002,7 @@ Page({
     if(!proposal||this.data.busy||this.data.checkoutLocked)return
     if(!this.isCurrentTableRequest(guard))return this.refreshRescannedCart(guard)
     if(!this.data.orderReady)return
+    clearTimeout(this.staffPointsTimer)
     const operation=this.staffAdoption={guard}
     this.staffPointsRead=null
     this.setData({busy:true,error:''})
@@ -1004,11 +1030,19 @@ Page({
       }
       wx.setStorageSync(ASSISTED_CONFIRM_KEY,{...currentVisitRecord(ASSISTED_CONFIRM_KEY),quoteId:result.quote.id,
         generation:result.quote.generation,version:result.quote.version})
+      this.lastStaffProposal=null
       this.assistedQuoteId=result.quote.id
       this.checkoutLineNotes={...this.checkoutLineNotes,...result.notes}
       this.setData({assistedPointsProposal:null,checkoutConfirmVisible:true,pointsPickerOpen:true,pointsInput:String(result.quote.pointsUsed),
         couponSelections:[],couponQuote:result.quote,couponQuoteTotal:money(result.quote.payableMinor),couponNeedsReview:false})
-    }catch(e){if(this.staffAdoption===operation && owner===currentStaffPointsOwner() && this.isCurrentTableRequest(guard))this.setData({error:customerErrorMessage(e,'请和服务员核对这笔代点单')})}
+    }catch(e){
+      if(this.staffAdoption!==operation || owner!==currentStaffPointsOwner() || !this.isCurrentTableRequest(guard))return
+      if(e.code==='ASSISTED_PROPOSAL_UNAVAILABLE')this.expireStaffPoints(proposal.id)
+      else {
+        this.setData({error:customerErrorMessage(e,'请和服务员核对这笔代点单')})
+        this.staffPointsTimer=setTimeout(()=>{if(owner===currentStaffPointsOwner() && this.isCurrentTableRequest(guard))void this.readStaffPoints()},15000)
+      }
+    }
     finally{
       if(this.staffAdoption===operation)this.releaseStaffAdoption()
     }

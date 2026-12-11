@@ -867,7 +867,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     const original=await readCart()
     const latest=await suggest(null)
     expect(latest).toMatchObject({maximumPoints:260,subtotalMinor:26000,lines:[{productId:product,quantity:1,amountMinor:26000}]})
-    const proposal=await suggest(200,latest.reviewId)
+    let proposal=await suggest(200,latest.reviewId)
     const neighbor=randomUUID()
     await admin.query("INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($3::uuid,$1,$2,$3::text)",[...args,neighbor])
     const neighborMember=(await admin.query("INSERT INTO mbox.customer_memberships(tenant_id,store_id,customer_id,member_no) VALUES($1,$2,$3,'MBX-SAME-DESK') RETURNING id",[...args,neighbor])).rows[0].id
@@ -895,6 +895,17 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
             tableCode:'DIN',tableDisplayName:'餐桌',businessDate,expiresAt:new Date(Date.now()+3600000).toISOString(),
             capabilities:['guest.order.create','guest.session.read'],actorRef:req.headers['x-test-member']==='neighbor'?neighborRef:ref}),
           resolvePublicContext:()=>({scope}),resolveDeviceFingerprint:()=>customer})
+        const expiredId=proposal.id!
+        await admin.query("UPDATE mbox.assisted_points_proposals SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[expiredId])
+        const history=(id:string,other=false)=>app.inject({method:'GET',url:'/api/guest/shared-cart/assisted-points?previousId='+id,
+          headers:other?{'x-test-member':'neighbor'}:{}})
+        expect((await history(expiredId)).json()).toEqual({data:null,previousAdopted:false})
+        const rejected=await app.inject({method:'POST',url:'/api/guest/shared-cart/assisted-points',
+          headers:{'idempotency-key':'assisted-points-'+expiredId},payload:{id:expiredId}})
+        expect(rejected.statusCode).toBe(409)
+        expect(rejected.json().error.commitDisposition).toBe('not_committed')
+        expect((await admin.query('SELECT count(*)::int n FROM mbox.orders WHERE table_session_id=$1',[session])).rows[0].n).toBe(0)
+        proposal=await suggest(200,latest.reviewId)
         const neighborRead=await app.inject({method:'GET',url:'/api/guest/shared-cart/assisted-points',headers:{'x-test-member':'neighbor'}})
         expect(neighborRead.statusCode).toBe(200)
         expect(neighborRead.json().data).toBeNull()
@@ -902,6 +913,8 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
           headers:{'x-test-member':'neighbor','idempotency-key':'assisted-points-'+proposal.id},payload:{id:proposal.id}})
         expect((await neighborConfirm()).statusCode).toBe(409)
         const first=await recover()
+        expect((await history(proposal.id!)).json()).toEqual({data:null,previousAdopted:true})
+        expect((await history(proposal.id!,true)).json()).toEqual({data:null,previousAdopted:false})
         expect((await neighborConfirm()).statusCode).toBe(409)
         expect(first.meta.replayed).toBe(false)
         const retries=await Promise.all([recover(),recover()])

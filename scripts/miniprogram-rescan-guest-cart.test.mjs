@@ -369,3 +369,25 @@ test('logging out while the order page is visible immediately clears the display
     assert.equal(h.page.data.checkoutConfirmVisible,false)
   }finally{h.dispose()}
 })
+
+test('expiry after offline confirmation removes recovery on return and permits a new staff proposal',async()=>{
+  let expired=false,next=false,adoptions=0
+  const h=guest({
+    getAssistedPointsProposal:async saved=>{
+      if(next)return {id:'new'}
+      if(!expired)return {id:'original'}
+      if(saved?.id==='original')throw Object.assign(Error('申请已失效'),{code:'ASSISTED_PROPOSAL_UNAVAILABLE'})
+      return null
+    },
+    adoptAssistedPointsProposal:async()=>{adoptions++;throw Error('offline')},
+    checkoutSharedCart:()=>assert.fail('unexpected checkout'),
+  })
+  try{
+    await start(h);await h.page.readStaffPoints();await h.page.adoptStaffPoints()
+    expired=true;h.page.onHide();await h.page.onShow();await h.page.readStaffPoints()
+    assert.equal(h.page.data.assistedPointsProposal,null);assert.match(h.page.data.error,/联系服务员重新发起/)
+    await h.page.adoptStaffPoints();await h.page.readStaffPoints()
+    assert.equal(adoptions,1);assert.equal(h.page.data.assistedPointsProposal,null)
+    next=true;await h.page.readStaffPoints();assert.equal(h.page.data.assistedPointsProposal.id,'new')
+  }finally{h.dispose()}
+})

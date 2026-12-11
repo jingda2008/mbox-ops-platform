@@ -58,7 +58,7 @@ for(const platform of ['miniprogram','alipay-miniprogram']){
     wx:runtime,runtime,getTableSession:()=>session,tableRequestScope:s=>s.tableToken+':'+s.scanNonce,
     ensureWechatIdentity:async()=>{},ensureCustomerSession:async()=>{},deviceKey:()=> 'device',
     request:async()=>{requests++;throw Object.assign(new Error('invalid'),{code:'TABLE_QR_INVALID'})},
-    restoreRejectedTableScan:()=>{restores++;return true},rememberTableConnection:()=>{connections++},clearTableConnection:()=>{},
+    publicIdentityScope:()=> 'member-a',restoreRejectedTableScan:()=>{restores++;return true},rememberTableConnection:()=>{connections++},clearTableConnection:()=>{},
   })
   await assert.rejects(fn(),error=>error.code==='TABLE_QR_INVALID'&&error.message.includes('同步未成功'))
   assert.equal(requests,1);assert.equal(restores,0);assert.equal(connections,0)

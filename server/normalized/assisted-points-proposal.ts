@@ -58,8 +58,8 @@ export async function staffPointsProposal(tx:ScopedTransaction,employee:string,s
 }
 
 export async function readAssistedPoints(tx:ScopedTransaction,session:string,customer:string,lock=false){
-  return (await tx.query<{id:string;points:number;lines:ProposalLine[];subtotal_minor:string;cart_version:string;cart_generation:string}>(`
-    SELECT p.id,p.points,p.lines,p.subtotal_minor,p.cart_version,p.cart_generation FROM mbox.assisted_points_proposals p JOIN mbox.table_sessions s
+  return (await tx.query<{id:string;points:number;lines:ProposalLine[];subtotal_minor:string;cart_version:string;cart_generation:string;expires_at:string}>(`
+    SELECT p.id,p.points,p.lines,p.subtotal_minor,p.cart_version,p.cart_generation,p.expires_at::text FROM mbox.assisted_points_proposals p JOIN mbox.table_sessions s
       ON (s.tenant_id,s.store_id,s.id)=(p.tenant_id,p.store_id,p.table_session_id)
     WHERE p.tenant_id=$1 AND p.store_id=$2 AND p.table_session_id=$3 AND p.customer_id=mbox.canonical_customer_id($1,$2,$4)
       AND p.status='pending' AND p.expires_at>clock_timestamp() AND s.status='open' AND s.location_version=p.location_version

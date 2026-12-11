@@ -393,3 +393,22 @@ for(const status of ['active','already_active'])test('assisted points verifies t
  await assert.rejects(f.api.adoptAssistedPointsProposal('verified-member-proposal'))
  assert.equal(f.calls.slice(first).filter(c=>c.path.endsWith('/assisted-points')).length,0)
 })
+
+for(const backend of ['explicit expiry','old server','adopted','read failure'])test('missing staff proposal recovery: '+backend,async()=>{
+ const saved={id:'16000000-0000-4000-8000-000000000011',requestKey:'original-request-key',createdAt:Date.now()}
+ const f=fixture(async c=>{
+   if(c.method==='GET'){
+     assert.equal(c.query,'?previousId='+saved.id)
+     if(backend==='read failure')return {networkError:true}
+     return {data:{data:null,...(backend==='old server'?{}:{previousAdopted:backend==='adopted'})}}
+   }
+   assert.equal(c.data.id,saved.id);assert.equal(c.headers['idempotency-key'],saved.requestKey)
+   return {status:409,data:{error:{code:'NATIVE_BUSINESS_NOT_COMMITTED',message:'当前会员、桌次或代点单已变化，请核对原单',commitDisposition:'not_committed'}}}
+ })
+ f.storage.set('mbox.http.cookie.guest.v2','__Host-mbox_guest_session=verified-member')
+ f.storage.set('mbox.guest.member-binding.v1',{member:'audit-a',verified:true,confirmed:true})
+ const read=f.api.getAssistedPointsProposal(saved,()=>true)
+ if(backend==='adopted')assert.equal(await read,null)
+ else await assert.rejects(read,{code:backend==='read failure'?'NETWORK_ERROR':'ASSISTED_PROPOSAL_UNAVAILABLE'})
+ assert.equal(f.calls.filter(c=>c.method==='POST').length,backend==='old server'?1:0)
+})

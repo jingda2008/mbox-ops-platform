@@ -1,5 +1,5 @@
 import {recognizeDiningTicket} from './ticket-dining-session.js'
-import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import type {
   ScopedPostgresTransactionRunner,
   ScopedTransaction,
@@ -57,6 +57,7 @@ export function cartScope(tableSessionId: string | null): string | null {
 }
 
 export interface TableScanInput {
+  needsGuestCredential?: boolean
   expectedCartScope?: string
   scope: Readonly<StoreScope>
   tableQrToken: string
@@ -292,6 +293,8 @@ export class GuestSessionRepository {
   }
 
   async issueTableSession(input: Readonly<{
+    sessionId: string
+    recoverToken?: (sessionId:string)=>string
     credential: ActiveTableCredential
     customerId: string
     tokenHash: string
@@ -334,8 +337,8 @@ export class GuestSessionRepository {
     `, [input.credential.credentialHash, input.credential.tableSessionId, input.customerId])
     if (position.rows[0]?.participation_id === null) throw new GuestTableSessionEndedError()
 
-    const existing = await this.transaction.query<GuestSessionRow>(`
-      SELECT guest.id, guest.session_kind, guest.customer_id,
+    const existing = await this.transaction.query<GuestSessionRow & {token_hash:string}>(`
+      SELECT guest.id, guest.token_hash, guest.session_kind, guest.customer_id,
         guest.table_session_id, guest.reservation_id,
         $5::text AS table_code, $6::text AS table_display_name,
         $7::text AS business_date, guest.scopes,
@@ -361,9 +364,12 @@ export class GuestSessionRepository {
       input.credential.businessDate,
     ])
     const current = existing.rows[0]
+    // Reissue only a token matching this still-active session. An older random token
+    // cannot be reconstructed and is rotated once after the usual scope checks.
     if (current
       && current.customer_id === input.customerId
       && new Date(input.issuedAt).getTime() - new Date(current.issued_at).getTime() < 5_000
+      && (!input.recoverToken || hashGuestSessionToken(input.recoverToken(current.id)) === current.token_hash)
       && new Date(current.expires_at).getTime() > new Date(input.issuedAt).getTime()) {
       await this.recordEvent({
         guestSessionId: current.id,
@@ -405,10 +411,10 @@ export class GuestSessionRepository {
 
     const inserted = await this.transaction.query<GuestSessionRow>(`
       INSERT INTO mbox.guest_sessions (
-        tenant_id, store_id, session_kind, customer_id, table_session_id,
+        id, tenant_id, store_id, session_kind, customer_id, table_session_id,
         token_hash, device_hash, scopes, issued_at, expires_at, last_seen_at
       ) VALUES (
-        $1::uuid, $2::uuid, 'table', $3::uuid, $4::uuid,
+        $13::uuid, $1::uuid, $2::uuid, 'table', $3::uuid, $4::uuid,
         $5, $6, $7::text[], $8::timestamptz, $9::timestamptz, $8::timestamptz
       )
       RETURNING id, session_kind, customer_id, table_session_id, reservation_id,
@@ -430,6 +436,7 @@ export class GuestSessionRepository {
       input.credential.tableCode,
       input.credential.tableDisplayName,
       input.credential.businessDate,
+      input.sessionId,
     ])
     const row = requiredRow(inserted.rows[0], 'guest session')
     await this.recordEvent({
@@ -717,7 +724,10 @@ export class GuestSessionService {
       input.availabilityOnly ? 'guest-table-wait-rate-v1' : 'guest-table-scan-rate-v1',
       credentialHash,
     )
-    const rawToken = this.randomToken()
+    const sessionId = randomUUID()
+    const recoverToken = input.needsGuestCredential ? (id:string) =>
+      hmacSensitiveValue(this.hashSecret,input.scope,'guest-scan-credential-v1',id+':'+deviceHash) : undefined
+    const rawToken = recoverToken ? recoverToken(sessionId) : this.randomToken()
     validateGuestToken(rawToken)
     const tokenHash = hashGuestSessionToken(rawToken)
     const issuedAt = this.now()
@@ -792,6 +802,7 @@ export class GuestSessionService {
       let issuance: Awaited<ReturnType<GuestSessionRepository['issueTableSession']>>
       try {
         issuance = await repository.issueTableSession({
+          sessionId, recoverToken,
           credential,
           customerId: canonical,
           tokenHash,
@@ -805,6 +816,7 @@ export class GuestSessionService {
       }
       if (input.customerId) await recognizeDiningTicket(transaction,credential.tableSessionId,canonical)
       if (issuance.status === 'already_active') {
+        if (recoverToken) return {status:'active',sessionToken:recoverToken(issuance.session.id),session:issuance.session}
         return { status: 'already_active', session: issuance.session }
       }
       return { status: 'active', sessionToken: rawToken, session: issuance.session }

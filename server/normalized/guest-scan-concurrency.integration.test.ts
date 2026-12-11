@@ -75,6 +75,20 @@ integration('guest scans preserve identity and location under contention', () =>
     await admin.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','fixture',1600,1600,now()-interval '1 day',now()+interval '1 year')",[tenantId,storeId,membership,customer])
     return membership
   }
+  it.each([false,true])('recovers the original order and cart after the first rescan response is lost (legacy %s)',async legacy=>{
+    const f=await fixture(1),table=f.tables[0]!
+    await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])
+    const {product,application}=await orderingApplication(f.scope)
+    try{
+      const harnessPath='../../scripts/test-support/rapid-rescan-recovery.mjs'
+      const {checkRapidScan}=await import(harnessPath)
+      await checkRapidScan(process.env.MBOX_RESCAN_TEST_PACKAGE || 'miniprogram',
+        (url:string,method:'POST'|'GET',headers:Record<string,string>,payload?:Record<string,unknown>)=>
+          application.app.inject({method,url,headers,...(payload?{payload}:{})}),table.token,product,legacy)
+      expect((await admin.query('SELECT count(*)::int n FROM mbox.orders WHERE table_session_id=$1',[table.sessionId])).rows[0].n).toBe(1)
+      if(!legacy)expect((await admin.query('SELECT count(*)::int n FROM mbox.guest_sessions WHERE table_session_id=$1',[table.sessionId])).rows[0].n).toBe(1)
+    }finally{await application.app.close()}
+  },25000)
   it('saves a consenting guest phone for one paid order and allows restricted after-sales contact until withdrawal',async () => {
     const f = await fixture(1,2), table = f.tables[0]!, owner = f.customers[0]!
     const { tenantId,storeId } = f.scope

@@ -264,7 +264,7 @@ function request(path, options) {
   return new Promise((resolve, reject) => {
     const header = buildHeaders(path, settings.headers, settings)
     const scan = isWechatGuestScanRequest(path,settings)
-    const assistedPoints = path === '/api/guest/shared-cart/assisted-points'
+    const assistedPoints = path.split('?',1)[0] === '/api/guest/shared-cart/assisted-points'
     const member = scan || assistedPoints ? guestMember() : ''
     const guestAtScan = scan && wx.getStorageSync(GUEST_COOKIE_KEY)
     if (assistedPoints) {

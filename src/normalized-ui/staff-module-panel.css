@@ -135,6 +135,7 @@
 .inventory-receipt-confirm button { min-height: 46px; padding: 0 13px; border: 1px solid #176b4c; border-radius: 6px; background: #176b4c; color: #fff; font: inherit; font-size: 12px; font-weight: 800; }
 .inventory-receipt-confirm > button { grid-column: 1 / -1; }
 .inventory-draft-receipts { padding: 12px; border: 1px solid #d7c58d; border-radius: 7px; background: #fffaf0; display: grid; gap: 8px; }
+.inventory-draft-receipts > summary { min-height: 44px; box-sizing: border-box; padding-block: 11px; cursor: pointer; }
 .inventory-draft-receipts > header { display: grid; gap: 3px; }
 .inventory-draft-receipts > header strong { font-size: 14px; }
 .inventory-draft-receipts > header small { color: #696558; font-size: 10px; line-height: 1.45; }

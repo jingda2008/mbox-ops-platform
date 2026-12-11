@@ -391,3 +391,49 @@ test('expiry after offline confirmation removes recovery on return and permits a
     next=true;await h.page.readStaffPoints();assert.equal(h.page.data.assistedPointsProposal.id,'new')
   }finally{h.dispose()}
 })
+
+test('peer edits invalidate the old proposal even when its late read arrives after cart synchronization',async()=>{
+  const late=deferred()
+  let quantity=1,version=1,delay=false,adopts=0
+  const old={id:'old',cart_generation:'1',cart_version:'1'}
+  const h=guest({getSharedCart:async()=>cart(quantity,version),getAssistedPointsProposal:async()=>delay?late.promise:old,
+    adoptAssistedPointsProposal:async()=>{adopts++}})
+  try{
+    await start(h);await h.page.readStaffPoints()
+    delay=true;const pending=h.page.readStaffPoints()
+    quantity++;version++;await h.page.refreshSharedCart()
+    assert.equal(h.page.data.assistedPointsProposal,null);assert.match(h.page.data.error,/联系服务员重新发起/)
+    late.resolve(old);await pending;await h.page.adoptStaffPoints()
+    assert.equal(h.page.data.assistedPointsProposal,null);assert.equal(adopts,0)
+  }finally{late.resolve(old);h.dispose()}
+})
+
+test('a delivery failure with no network notification cannot submit an unverified legacy proposal',async()=>{
+  let online=true,issued=true,adopts=0
+  const h=guest({getAssistedPointsProposal:async()=>{
+    if(!online)throw Object.assign(Error('offline'),{code:'NETWORK_ERROR'})
+    return issued?{id:'legacy',cart_version:'1',cart_generation:'1'}:null
+  },adoptAssistedPointsProposal:async()=>{adopts++}})
+  try{
+    await start(h);await h.page.readStaffPoints()
+    online=false;await h.page.adoptStaffPoints()
+    assert.equal(h.page.data.assistedPointsProposal,null);assert.equal(adopts,0)
+    assert.equal(h.state.storage.has('mbox.guest.assisted-confirm.v1'),false)
+    online=true;issued=false;await h.page.readStaffPoints()
+    assert.equal(h.page.data.assistedPointsProposal,null);assert.match(h.page.data.error,/联系服务员重新发起/)
+  }finally{h.dispose()}
+})
+
+test('changing the cart after reviewing a staff quote closes its old checkout sheet',async()=>{
+  let version=1
+  const h=guest({getSharedCart:async()=>cart(version,version),getAssistedPointsProposal:async()=>({id:'staff',cart_version:1,cart_generation:1}),
+    adoptAssistedPointsProposal:async()=>({cart:cart(1,1),notes:{},quote:{id:'confirmed',current:true,version:1,generation:1,
+      expiresAt:new Date(Date.now()+60000).toISOString(),pointsUsed:8,payableMinor:0}}),checkoutSharedCart:()=>assert.fail('stale checkout')})
+  try{
+    await start(h);await h.page.readStaffPoints();await h.page.adoptStaffPoints()
+    assert.equal(h.page.data.checkoutConfirmVisible,true)
+    version++;await h.page.refreshSharedCart();await h.page.confirmCheckout()
+    assert.equal(h.page.data.checkoutConfirmVisible,false);assert.equal(h.page.data.couponQuote,null)
+    assert.match(h.page.data.error,/联系服务员重新发起/)
+  }finally{h.dispose()}
+})

@@ -63,7 +63,9 @@ export async function readAssistedPoints(tx:ScopedTransaction,session:string,cus
       ON (s.tenant_id,s.store_id,s.id)=(p.tenant_id,p.store_id,p.table_session_id)
     WHERE p.tenant_id=$1 AND p.store_id=$2 AND p.table_session_id=$3 AND p.customer_id=mbox.canonical_customer_id($1,$2,$4)
       AND p.status='pending' AND p.expires_at>clock_timestamp() AND s.status='open' AND s.location_version=p.location_version
-      ${lock?'FOR UPDATE OF p':''}`,[tx.scope.tenantId,tx.scope.storeId,session,customer])).rows[0]??null
+      ${lock?'FOR UPDATE OF p':`AND EXISTS (SELECT 1 FROM mbox.guest_shared_carts c
+        WHERE (c.tenant_id,c.store_id,c.table_session_id)=(p.tenant_id,p.store_id,p.table_session_id)
+          AND c.status='open' AND c.generation=p.cart_generation AND c.version=p.cart_version)`}`,[tx.scope.tenantId,tx.scope.storeId,session,customer])).rows[0]??null
 }
 
 export async function adoptAssistedPoints(tx:ScopedTransaction,ctx:{customerId:string;tableSessionId:string;actorRef:string},id:string){

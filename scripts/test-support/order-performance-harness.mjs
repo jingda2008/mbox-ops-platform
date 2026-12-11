@@ -27,6 +27,10 @@ export function createOrderPage({ platform='miniprogram', baseline=false, delays
   const runtime={getStorageSync:k=>state.storage.get(k),setStorageSync:(k,v)=>state.storage.set(k,v),removeStorageSync:k=>state.storage.delete(k),
     showToast:()=>{},showModal:()=>{},getSystemInfoSync:()=>({windowWidth:390}),getWindowInfo:()=>({windowWidth:390}),
     requestSubscribeMessage:({success})=>success?.({}),hideLoading:()=>{},showLoading:()=>{},navigateTo:()=>{}}
+  const networkListeners=new Set()
+  runtime.onNetworkStatusChange=listener=>networkListeners.add(listener)
+  runtime.offNetworkStatusChange=listener=>networkListeners.delete(listener)
+  state.setConnected=isConnected=>{for(const listener of networkListeners)listener({isConnected})}
   const cache=new Map();let definition, page, app={globalData:{}}
   const timer=(fn,ms)=>{const id=setTimeout(()=>{state.timers.delete(id);fn()},ms);state.timers.add(id);return id}
   const readModule=file=>{

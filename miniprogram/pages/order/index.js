@@ -81,6 +81,13 @@ const PENDING_PAYMENT_KEY = 'mbox.pending.guest.payment.v1'
 const FOUND_ORDER_KEY = 'mbox.guest.found-order.v1'
 const ASSISTED_CONFIRM_KEY = 'mbox.guest.assisted-confirm.v1'
 const ASSISTED_EXPIRED = '原积分申请已失效，请联系服务员重新发起。'
+const ASSISTED_CART_CHANGED = '本桌菜品已变化，请联系服务员重新发起积分申请。'
+const ASSISTED_VERIFY = '暂时无法核对积分申请，请联网后重新查看。'
+
+function staffCartRevision(proposal,generation,version) {
+  if(proposal?.cart_generation == null || proposal.cart_version == null)return 0
+  return Number(proposal.cart_generation)-generation || Number(proposal.cart_version)-version
+}
 
 function currentStaffPointsOwner() {
   const principal = wx.getStorageSync('mbox.wechat.identity.principal.v1') || {}
@@ -932,10 +939,10 @@ Page({
     this.staffAdoption=null
     this.setData({busy:false})
   },
-  expireStaffPoints(id) {
+  expireStaffPoints(id,message=ASSISTED_EXPIRED) {
     if(currentVisitRecord(ASSISTED_CONFIRM_KEY)?.id===id)wx.removeStorageSync(ASSISTED_CONFIRM_KEY)
     this.lastStaffProposal=null
-    this.setData({assistedPointsProposal:null,error:ASSISTED_EXPIRED})
+    this.setData({assistedPointsProposal:null,error:message})
   },
   clearStaffPointsView() {
     clearTimeout(this.staffPointsTimer)
@@ -958,7 +965,7 @@ Page({
   async readStaffPoints(event){
     const owner=this.syncStaffPointsOwner()
     if (event) void this.readTabPoints(event)
-    if (this.data.connectionState!=='active')return
+    if (this.data.connectionState!=='active' || this.staffPointsOffline)return
     const guard=this.currentTableRequest()
     if(this.staffAdoption && this.staffAdoption.guard===guard)return
     clearTimeout(this.staffPointsTimer)
@@ -970,7 +977,6 @@ Page({
       saved=null
     }
     const recovery=saved && {id:saved.id,recovery:true}
-    if(recovery && !this.data.checkoutConfirmVisible)this.setData({assistedPointsProposal:recovery})
     const visit=tableSessionCacheScope()
     const last=this.lastStaffProposal
     const known=last && last.visit===visit && last.owner===owner ? last : null
@@ -980,26 +986,42 @@ Page({
       if(!current())return
       if(!proposal && !recovery && known){this.expireStaffPoints(known.id);return}
       if(proposal){
+        if(staffCartRevision(proposal,this.data.cartGeneration,this.data.cartVersion)>0){
+          const refreshed=await this.refreshSharedCart(true,guard)
+          if(!current())return
+          if(!refreshed || staffCartRevision(proposal,this.data.cartGeneration,this.data.cartVersion)>0){
+            this.setData({assistedPointsProposal:null,error:ASSISTED_VERIFY})
+            schedule(5000)
+            return
+          }
+        }
+        if(staffCartRevision(proposal,this.data.cartGeneration,this.data.cartVersion)<0){
+          this.expireStaffPoints(proposal.id,ASSISTED_CART_CHANGED)
+          return
+        }
         this.lastStaffProposal={id:proposal.id,visit,owner,expiresAt:parseInstant(proposal.expires_at)}
         const remaining=this.lastStaffProposal.expiresAt-Date.now()
         schedule(Number.isFinite(remaining) ? Math.max(1000,Math.min(600000,remaining+50)) : 15000)
       }
       const reviewingSavedQuote=saved?.quoteId && this.data.checkoutConfirmVisible && this.data.couponQuote?.id===saved.quoteId
       this.setData({assistedPointsProposal:proposal || (reviewingSavedQuote ? null : recovery) || null,
-        ...(proposal && this.data.error===ASSISTED_EXPIRED ? {error:''} : {})})
+        ...(proposal && [ASSISTED_EXPIRED,ASSISTED_CART_CHANGED,ASSISTED_VERIFY].includes(this.data.error) ? {error:''} : {})})
       if(event && !proposal && !recovery)(this.dialogs || wx).showToast({title:'本桌暂无待确认代点单',icon:'none'})
     }catch(e){
       if(!current())return
       if(e.code==='ASSISTED_PROPOSAL_UNAVAILABLE'){this.expireStaffPoints(saved?.id);return}
       if(known && !saved && known.expiresAt<=Date.now()){this.expireStaffPoints(known.id);return}
-      if(known || saved)schedule(15000)
+      if(known || saved){
+        this.setData({assistedPointsProposal:null,error:ASSISTED_VERIFY})
+        schedule(15000)
+      }
       if(event)this.setData({error:customerErrorMessage(e,'暂时无法查看这笔代点单，请联系服务员')})
     }
   },
   async adoptStaffPoints(){
     const owner=this.syncStaffPointsOwner()
     const proposal=this.data.assistedPointsProposal,guard=this.currentTableRequest()
-    if(!proposal||this.data.busy||this.data.checkoutLocked)return
+    if(!proposal||this.staffPointsOffline||this.data.busy||this.data.checkoutLocked)return
     if(!this.isCurrentTableRequest(guard))return this.refreshRescannedCart(guard)
     if(!this.data.orderReady)return
     clearTimeout(this.staffPointsTimer)
@@ -1012,6 +1034,17 @@ Page({
         if(saved?.id===proposal.id)wx.removeStorageSync(ASSISTED_CONFIRM_KEY)
         this.setData({assistedPointsProposal:null,error:'原积分申请已过期，请服务员重新发起。'})
         return
+      }
+      if(!proposal.recovery && !Number.isFinite(parseInstant(proposal.expires_at))){
+        // Legacy responses omit expiry. Read the current proposal before creating any confirmation intent.
+        const fresh=await getAssistedPointsProposal()
+        if(this.staffAdoption!==operation || this.staffPointsOffline || owner!==currentStaffPointsOwner() || !this.isCurrentTableRequest(guard))return
+        if(fresh?.id!==proposal.id){this.expireStaffPoints(proposal.id);return}
+        if(staffCartRevision(fresh,this.data.cartGeneration,this.data.cartVersion)!==0){
+          this.expireStaffPoints(proposal.id,ASSISTED_CART_CHANGED);return
+        }
+      }else if(!proposal.recovery && parseInstant(proposal.expires_at)<=Date.now()){
+        this.expireStaffPoints(proposal.id);return
       }
       const key=(saved?.id===proposal.id && saved.requestKey) ||
         pendingGuestCommandKey('adopt-assisted-points',{id:proposal.id}) || 'assisted-points-'+proposal.id
@@ -1038,8 +1071,9 @@ Page({
     }catch(e){
       if(this.staffAdoption!==operation || owner!==currentStaffPointsOwner() || !this.isCurrentTableRequest(guard))return
       if(e.code==='ASSISTED_PROPOSAL_UNAVAILABLE')this.expireStaffPoints(proposal.id)
+      else if(e.code==='ASSISTED_CART_CHANGED')this.expireStaffPoints(proposal.id,ASSISTED_CART_CHANGED)
       else {
-        this.setData({error:customerErrorMessage(e,'请和服务员核对这笔代点单')})
+        this.setData({assistedPointsProposal:null,error:customerErrorMessage(e,'请联网后重新核对这笔代点单')})
         this.staffPointsTimer=setTimeout(()=>{if(owner===currentStaffPointsOwner() && this.isCurrentTableRequest(guard))void this.readStaffPoints()},15000)
       }
     }
@@ -1995,12 +2029,21 @@ Page({
     if (this.imageNetworkListener || !wx.onNetworkStatusChange || !wx.offNetworkStatusChange) return
     let connected
     this.imageNetworkListener = state => {
+      this.staffPointsOffline = !state.isConnected
+      if(this.staffPointsOffline){
+        this.staffPointsRead=null
+        clearTimeout(this.staffPointsTimer)
+        if(this.data.assistedPointsProposal)this.setData({assistedPointsProposal:null,error:ASSISTED_VERIFY})
+      }else if(connected===false){
+        void this.readStaffPoints()
+      }
       if (connected !== true && state.isConnected) this.retryFailedMenuImages()
       connected = state.isConnected
     }
     wx.onNetworkStatusChange(this.imageNetworkListener)
   },
   stopMenuImageNetwork() {
+    this.staffPointsOffline=false
     if (this.imageNetworkListener) wx.offNetworkStatusChange(this.imageNetworkListener)
     this.imageNetworkListener = null
   },
@@ -2594,6 +2637,14 @@ Page({
     this.checkoutLineNotes = retainedNotes
     const checkoutCartChanged = this.checkoutCouponScope !== couponScope || (sharedCart && (Number(sharedCart.version) !== this.data.cartVersion || Number(sharedCart.generation) !== this.data.cartGeneration))
     if (checkoutCartChanged) {
+      const quote=this.data.couponQuote
+      if(sharedCart && quote && this.assistedQuoteId && quote.id===this.assistedQuoteId && this.data.checkoutConfirmVisible && !this.data.busy && !this.data.checkoutLocked
+        && (quote.generation!==sharedCart.generation || quote.version!==sharedCart.version)){
+        const saved=currentVisitRecord(ASSISTED_CONFIRM_KEY)
+        if(saved && saved.quoteId===quote.id)this.expireStaffPoints(saved.id,ASSISTED_CART_CHANGED)
+        this.assistedQuoteId=null
+        this.closeCheckoutConfirm()
+      }
       this.ticketPreviewRequest = null
       this.setData({ ticketPreview: null, ticketPreviewLoading: false, ticketPreviewError: false })
       this.invalidateCheckoutCoupons(this.checkoutCouponScope !== couponScope, this.data.couponSelections.length > 0 || !!this.data.pointsInput || this.data.couponNeedsReview || this.data.couponQuote && this.data.couponQuote.sourceType === 'channel_quote')
@@ -2643,6 +2694,10 @@ Page({
         ? attribution
         : null,
     })
+    const displayed=this.data.assistedPointsProposal
+    if(sharedCart && displayed && !this.staffAdoption && staffCartRevision(displayed,this.data.cartGeneration,this.data.cartVersion)<0){
+      this.expireStaffPoints(displayed.id,ASSISTED_CART_CHANGED)
+    }
     if (checkoutCartChanged && this.data.checkoutConfirmVisible && cart.length) {
       void this.readCheckoutCouponAvailability()
       void this.readTicketCheckout()
@@ -2663,7 +2718,7 @@ Page({
       // Only a read started after the conflict can restore checkout readiness.
       if (recovery && this.cartRecovery === recovery) {
         this.cartRecovery = null
-        this.setData({ orderReady: recovery.orderReady, error: '本桌购物车已刷新，请核对后再操作。' })
+        this.setData({ orderReady: recovery.orderReady, error: this.data.error===ASSISTED_CART_CHANGED ? ASSISTED_CART_CHANGED : '本桌购物车已刷新，请核对后再操作。' })
       }
       return true
     } catch (error) {
@@ -2680,7 +2735,7 @@ Page({
     this.setData({ firstPageAddReady: false, orderReady: false, checkoutConfirmVisible: false })
     const refreshed = await this.refreshSharedCart(true, request)
     if (!this.isCurrentTableRequest(request) || !ownsOperation()) return false
-    this.setData({ error: refreshed ? message : '购物车暂未刷新，请点此重试，核对最新商品和桌账后再提交。' })
+    if(!refreshed || this.data.error!==ASSISTED_CART_CHANGED)this.setData({ error: refreshed ? message : '购物车暂未刷新，请点此重试，核对最新商品和桌账后再提交。' })
     this.startMenuWindowRefresh(request)
     this.startSharedCartPolling(request)
     return refreshed

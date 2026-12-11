@@ -845,6 +845,8 @@ async function adoptAssistedPointsProposal(id,requestKey){
   } catch(error) {
     if(error.code==='NATIVE_BUSINESS_NOT_COMMITTED' && error.commitDisposition==='not_committed'
       && error.message==='当前会员、桌次或代点单已变化，请核对原单')throw unavailableAssistedProposal()
+    if(error.code==='NATIVE_BUSINESS_NOT_COMMITTED' && error.commitDisposition==='not_committed'
+      && error.message==='本桌购物车已变化，请重新核对')throw Object.assign(new Error(error.message),{code:'ASSISTED_CART_CHANGED'})
     throw error
   }
 }

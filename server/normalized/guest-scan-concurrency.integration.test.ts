@@ -1,3 +1,4 @@
+import {grantFixtureStaffPermissions} from './staff-permission.test-helper.js'
 import {hashOpaqueToken} from './staff-session-repository.js'
 import {createNormalizedApp} from './normalized-app.js'
 import {loadNormalizedRuntimeConfig} from './normalized-runtime-config.js'
@@ -75,6 +76,49 @@ integration('guest scans preserve identity and location under contention', () =>
     await admin.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','fixture',1600,1600,now()-interval '1 day',now()+interval '1 year')",[tenantId,storeId,membership,customer])
     return membership
   }
+  it('settles a reissued staff points proposal for the same member after peer edits and an offline expiry',async()=>{
+    const legacy=process.env.MBOX_TEST_LEGACY_STAFF_POINTS==='1'
+    const f=await fixture(1,2),table=f.tables[0]!,{tenantId,storeId}=f.scope
+    await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])
+    const {product,application}=await orderingApplication(f.scope)
+    try{
+      const memberships=await Promise.all(f.customers.map(customer=>fundMember(f.scope,customer)))
+      const guestHeaders=await Promise.all(f.customers.map(async customerId=>{
+        const device='device-'+customerId
+        const scan=await service.scanTable({scope:f.scope,businessDate:f.businessDate,tableQrToken:table.token,customerId,deviceFingerprint:device})
+        if(scan.status!=='active')throw Error('expected active guest')
+        return {'x-mbox-guest-session':scan.sessionToken,'x-mbox-guest-device':device}
+      }))
+      const employee=(await admin.query('SELECT id FROM mbox.employees WHERE store_id=$1 LIMIT 1',[storeId])).rows[0].id
+      await grantFixtureStaffPermissions(admin,f.scope,[employee],['order.create','payment.collect.all_tables','table.view_all'])
+      const credential=randomUUID(),lease=randomUUID(),token=randomUUID()
+      await admin.query("INSERT INTO mbox.store_daily_credentials(id,tenant_id,store_id,business_date,credential_hash,valid_from,valid_until,configured_by_employee_id) VALUES($1,$2,$3,$4,'scrypt$fixture',now()-interval '1 hour',now()+interval '8 hours',$5)",[credential,tenantId,storeId,f.businessDate,employee])
+      await admin.query("INSERT INTO mbox.store_device_access_leases(id,tenant_id,store_id,daily_credential_id,business_date,device_key_hash,lease_token_hash,issued_at,expires_at) VALUES($1,$2,$3,$4,$5,repeat('a',64),repeat('b',64),now()-interval '1 hour',now()+interval '8 hours')",[lease,tenantId,storeId,credential,f.businessDate])
+      await admin.query("INSERT INTO mbox.staff_sessions(tenant_id,store_id,employee_id,device_access_lease_id,session_token_hash,issued_at,expires_at,online_lease_until) VALUES($1,$2,$3,$4,$5,now(),now()+interval '6 hours',now()+interval '30 minutes')",[tenantId,storeId,employee,lease,hashOpaqueToken(token)])
+
+      const memberNo=(await admin.query('SELECT member_no FROM mbox.customer_memberships WHERE id=$1',[memberships[0]])).rows[0].member_no
+      const staff=(points:number|null,reviewId?:string)=>application.app.inject({method:'POST',
+        url:legacy?'/api/commerce/assisted-points':'/api/commerce/shared-cart-points',headers:{authorization:'Bearer '+token},
+        payload:{tableSessionId:table.sessionId,memberNo,points,...(legacy?{items:[{productId:product,quantity:1}]}:{reviewId})}})
+      const harnessPath='../../scripts/test-support/assisted-points-journey.mjs'
+      const {checkAssistedPointsJourney}=await import(harnessPath)
+      const result=await checkAssistedPointsJourney({legacy,product,
+        send:(actor:number,url:string,method:'GET'|'POST',payload:Record<string,unknown>|undefined,key?:string)=>application.app.inject({
+          method,url,headers:{...guestHeaders[actor],...(key?{'idempotency-key':key}:{})},...(payload?{payload}:{})}),
+        expire:(id:string)=>admin.query("UPDATE mbox.assisted_points_proposals SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[id]),
+        propose:async()=>{
+          const preview=await staff(null);expect(preview.statusCode,preview.body).toBe(200)
+          const sent=await staff(390,preview.json().data.reviewId);expect(sent.statusCode,sent.body).toBe(200)
+          return sent.json().data.id
+        }})
+      const orders=(await admin.query('SELECT payment_status FROM mbox.orders WHERE table_session_id=$1',[table.sessionId])).rows
+      const balances=await Promise.all(memberships.map(async id=>(await admin.query('SELECT available_points FROM mbox.loyalty_accounts WHERE membership_id=$1',[id])).rows[0].available_points))
+      const debits=(await admin.query("SELECT membership_id,points_delta FROM mbox.loyalty_point_ledger WHERE store_id=$1 AND entry_type='redeem'",[storeId])).rows
+      expect(orders).toEqual([{payment_status:'paid'}]);expect(balances).toEqual([1210,1600])
+      expect(debits).toEqual([{membership_id:memberships[0],points_delta:-390}])
+      console.log('staff_points_journey',JSON.stringify({legacy,...result,orders:orders.length,debits:debits.length,balances}))
+    }finally{await application.app.close()}
+  },45000)
   it.each([false,true])('recovers the original order and cart after the first rescan response is lost (legacy %s)',async legacy=>{
     const f=await fixture(1),table=f.tables[0]!
     await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])

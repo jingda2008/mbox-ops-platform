@@ -924,19 +924,22 @@ integration('quantity after-sales PostgreSQL candidate',()=>{
     await pool.query('INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($1,$2,$3,$4)',
       [guestId,tenantId,storeId,`close-guest-${guestId}`])
     const expected = new Map<string,string>()
-    for (const state of ['pending','ready','cancelled','delivered'] as const) {
+    for (const state of ['pending','ready','cancelled','delivered','portioned'] as const) {
       const row = await item('pending',0,visit.id)
       await pool.query("UPDATE mbox.orders SET created_by_employee_id=NULL,created_by_customer_id=$2,channel='guest_qr' WHERE id=$1",[row.orderId,guestId])
       await payment(row.orderId)
       await runner.run(scope,tx=>new PaymentRepository(tx).syncOrderPaymentStatus(row.orderId))
-      if(state!=='pending'){
+      if(state==='portioned'){
+        await runner.run(scope,tx=>new ItemQuantityFulfillmentRepository(tx).complete({itemId:row.itemId,taskId:row.taskId,employeeId,quantity:2,eventKey:`close-ready-${randomUUID()}`}))
+        await runner.run(scope,tx=>new ItemQuantityFulfillmentRepository(tx).deliver({itemId:row.itemId,taskId:row.taskId,employeeId,quantity:1,eventKey:`close-delivered-${randomUUID()}`}))
+      }else if(state!=='pending'){
         await pool.query("UPDATE mbox.order_items SET status=$2 WHERE id=$1",[row.itemId,state])
         const taskState = state==='delivered' ? 'ready' : state
         await pool.query("UPDATE mbox.kds_tasks SET status=$2 WHERE id=$1",[row.taskId,taskState])
         await pool.query(`INSERT INTO mbox.kds_task_events(tenant_id,store_id,kds_task_id,event_type,to_status,actor_employee_id)
           VALUES($1,$2,$3,$4,$5,$6)`,[tenantId,storeId,row.taskId,`task.${taskState}`,taskState,employeeId])
       }
-      expected.set(row.itemId,({pending:'已收台 · 未确认出品',ready:'已出品',cancelled:'已取消',delivered:'delivered'})[state])
+      expected.set(row.itemId,({pending:'已收台 · 未确认出品',ready:'已出品',cancelled:'已取消',delivered:'delivered',portioned:'已出品 1 份 · 已收台 3 份 · 已送达记录 1 份'})[state])
     }
     const key=randomUUID()
     if(kind==='automatic_cutoff'){

@@ -55,6 +55,27 @@ async function historyHeadingUncovered(page:Page){
     return r.top>=(header?.bottom??0)&&hit!==null&&(hit===element||element.contains(hit))
   }),'History heading must be visible to the user, not merely behind the sticky header').toBe(true)
 }
+async function confirmBarTicket(page:Page) {
+  const {pending}=await kitchenData(page,'bar')
+  const first=pending.find(row=>row.tableCode==='TS01')!
+  const other=pending.find(row=>row.tableCode==='TS02' && row.productName===first.productName)!
+  const search=page.getByPlaceholder('桌号、品名或订单')
+  const queue=page.getByRole('region',{name:'待制作',exact:true})
+  await search.fill(other.orderPublicId)
+  await queue.locator('.kitchen-group').click()
+  await expect(page.getByLabel('本批份数',{exact:true})).toHaveValue(String(other.unmade))
+  await search.fill(first.orderPublicId)
+  await expect(page.getByRole('button',{name:`开始制作 ${other.unmade} 份`,exact:true})).toBeDisabled()
+  const receipt=queue.locator('.bar-ticket-ready')
+  await expect(receipt).toHaveCount(1)
+  await expect(receipt).toContainText(first.tableCode)
+  await receipt.getByRole('button').click()
+  await expect.poll(async()=>(await kitchenData(page,'bar')).pending.some(row=>row.taskId===first.taskId)).toBe(false)
+  const after=(await kitchenData(page,'bar')).pending.map(row=>[row.taskId,row.unmade]).sort()
+  expect(after).toEqual(pending.filter(row=>row.taskId!==first.taskId).map(row=>[row.taskId,row.unmade]).sort())
+  await search.fill('')
+}
+
 async function makeNext(page:Page,station:'bar'|'kitchen',name:string){
   const pending=page.getByRole('region',{name:'待制作',exact:true})
   await pending.getByRole('button').filter({hasText:name}).first().click()
@@ -94,7 +115,7 @@ test('正式三屏20桌80份：制作、共同取走、撤回、手机自动同�
     await pickup.getByLabel('员工账号').fill('tom');await pickup.getByLabel('四位 PIN').fill(f.employeePin)
     await pickup.getByRole('button',{name:/进入工作台/}).click()
     await expect(pickup.getByText('当前没有待取餐的出品')).toBeVisible()
-    await Promise.all([makeNext(bar,'bar',f.threeScreenFixture.products.bar.name),makeNext(kitchen,'kitchen',f.threeScreenFixture.products.kitchen.name)])
+    await Promise.all([confirmBarTicket(bar),makeNext(kitchen,'kitchen',f.threeScreenFixture.products.kitchen.name)])
     const first=pickup.locator('[data-table-code="TS01"]');await expect(first).toBeVisible()
     await expect(first.getByRole('button',{name:'本次 4份已取走',exact:true})).toBeEnabled()
     const phoneFirst=phone.locator('[data-action-fact-id]').filter({hasText:'TS01'})

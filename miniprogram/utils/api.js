@@ -3,7 +3,7 @@ const { randomId } = require('./id')
 const { recoverableGuestCommand } = require('./recoverable-command')
 const { getTableSession, rememberTableConnection, clearTableConnection } = require('./session')
 const { tableRequestScope } = require('./table-request-scope')
-const { ensureCustomerSession, ensureWechatIdentity, isCustomerSessionInvalid, isWechatIdentityUnavailable, clearMembershipLoggedOut, obtainWechatIdentityForMembership, obtainWechatCheckoutToken } = require('./auth')
+const { getCustomerIdentityGeneration, ensureCustomerSession, ensureWechatIdentity, isCustomerSessionInvalid, isWechatIdentityUnavailable, clearMembershipLoggedOut, obtainWechatIdentityForMembership, obtainWechatCheckoutToken } = require('./auth')
 const { checkoutRecommendationAttribution } = require('./recommendation-attribution')
 
 async function loadGuestSession() {
@@ -105,15 +105,18 @@ async function ensureBoundCustomerSession() {
 }
 async function publicRequest(path, options) {
   const expectedTable = options?.expectedTableScope
-  const assertTable = () => {
+  const assertScope = () => {
+    if (options?.isCurrentIdentity && !options.isCurrentIdentity()) {
+      throw Object.assign(new Error('顾客身份已变化'), { code: 'COMMAND_RECOVERY_SCOPE_CHANGED' })
+    }
     if (expectedTable) assertMenuTableScope(expectedTable)
   }
-  assertTable()
+  assertScope()
   const session = await ensureBoundCustomerSession()
-  assertTable()
+  assertScope()
   const identity = publicIdentityScope()
   const assertIdentity = () => {
-    assertTable()
+    assertScope()
     if (identity !== publicIdentityScope()) throw Object.assign(new Error('会员身份已变化，请重新读取当前状态；原请求结果仍需核对。'), { code: 'COMMAND_RECOVERY_SCOPE_CHANGED' })
   }
   try {
@@ -140,6 +143,16 @@ async function publicRequest(path, options) {
       throw retryError
     }
   }
+}
+
+function orderSampleIdentity() {
+  return JSON.stringify([getCustomerIdentityGeneration(), publicIdentityScope()])
+}
+
+function sendOrderSamples(data, owner) {
+  return publicRequest('/api/public/mini/order-samples', {
+    method: 'POST', data, isCurrentIdentity: () => orderSampleIdentity() === owner,
+  })
 }
 
 async function recoverableMemberWrite(operation, path, method, data, legacyKeys, extra) {
@@ -1064,6 +1077,7 @@ async function logoutWechatIdentity() {
 }
 
 module.exports = {
+  orderSampleIdentity, sendOrderSamples,
   getAssistedPointsProposal, adoptAssistedPointsProposal, getTableTicketOffers, getMyTableTickets, getTicketConsumption, getTicketReservations, getTicketProposals, buyTableTickets, refundTableTicket, withdrawTicketRefund, confirmTicketDining, getTabPoints, confirmTabPoints, confirmTicketUse, decideTicketMove,
   getCustomerBottles, getCustomerBottle, getCustomerBottlePhoto,
   getCustomerOrderHistory,

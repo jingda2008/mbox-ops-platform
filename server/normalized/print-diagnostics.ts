@@ -45,6 +45,42 @@ export class PrintDiagnosticsRepository {
   return {acceptedEventIds}
  }
  async reconcileHealth(){
+  // Only untouched tickets can be retired. Once a device has attempted a job,
+  // keep its result and any uncertain-paper incident available for verification.
+  await this.tx.query(`WITH obsolete AS (
+    SELECT job.id FROM mbox.print_jobs job
+    JOIN mbox.outbox_messages source ON (source.tenant_id,source.store_id,source.id)=
+      (job.tenant_id,job.store_id,job.source_outbox_message_id)
+    JOIN mbox.orders ord ON (ord.tenant_id,ord.store_id,ord.id)=
+      (source.tenant_id,source.store_id,source.aggregate_id)
+    WHERE job.tenant_id=$1 AND job.store_id=$2 AND job.status='pending' AND job.attempts=0
+      AND job.print_snapshot->>'kind' IN ('kitchen_production','bar_production')
+      AND job.print_snapshot->'test' IS DISTINCT FROM 'true'::jsonb
+      AND source.aggregate_type='order' AND ord.public_id=job.print_snapshot->>'ticketReference'
+      AND ord.status='cancelled' AND NOT mbox.order_production_allowed(ord.tenant_id,ord.store_id,ord.id)
+    ORDER BY job.created_at,job.id LIMIT 50 FOR UPDATE OF job SKIP LOCKED
+  ), retired AS (
+    UPDATE mbox.print_jobs job SET status='cancelled',cancelled_at=clock_timestamp(),
+      last_error_code='source_order_cancelled'
+    FROM obsolete WHERE job.id=obsolete.id RETURNING job.tenant_id,job.store_id,job.id
+  ) INSERT INTO mbox.print_job_events(tenant_id,store_id,print_job_id,event_type,from_status,to_status,actor_type,reason)
+    SELECT tenant_id,store_id,id,'cancelled','pending','cancelled','system','source_order_cancelled' FROM retired`,this.scope())
+
+  const restored=await this.tx.query<{id:string;business_date:string;heartbeat:Date}>(`
+    UPDATE mbox.print_incidents incident SET status='resolved',resolution='device_restored',resolved_at=clock_timestamp()
+    FROM mbox.print_bridges bridge
+    WHERE (incident.tenant_id,incident.store_id)=($1,$2)
+      AND (bridge.tenant_id,bridge.store_id,bridge.id)=(incident.tenant_id,incident.store_id,incident.bridge_id)
+      AND incident.kind='bridge_offline' AND incident.job_id IS NULL AND incident.status IN ('open','claimed')
+      AND bridge.status='active' AND bridge.last_seen_at>incident.last_seen_at
+      AND bridge.last_seen_at>=clock_timestamp()-interval '120 seconds'
+    RETURNING incident.id,bridge.last_seen_at AS heartbeat,
+      mbox.current_operating_business_date(incident.tenant_id,incident.store_id)::text AS business_date`,this.scope())
+  for(const row of restored.rows) {
+    await appendAuditEvent(this.tx,{actor:{type:'system',ref:'print-diagnostics'},action:'print.incident.resolve',
+      objectType:'print_incident',objectId:row.id,businessDate:row.business_date,reason:'device_restored',
+      afterData:{status:'resolved',resolution:'device_restored',heartbeat:new Date(row.heartbeat).toISOString()}})
+  }
   // Worker reconciliation persists a stable offline incident even when the bridge cannot report.
   // Only active paired bridges with outstanding work alert; no assumption of opening hours.
   await this.tx.query(`INSERT INTO mbox.print_incidents(tenant_id,store_id,bridge_id,incident_key,kind,first_seen_at,last_seen_at)

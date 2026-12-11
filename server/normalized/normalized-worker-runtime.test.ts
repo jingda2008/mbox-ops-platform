@@ -143,10 +143,18 @@ describe('NormalizedWorkerRuntime', () => {
         [expect.stringMatching(/^FOR UPDATE OF (?:order_row|s,o) SKIP LOCKED$/)])
     }
     expect(sql.some((statement) => statement.includes('FROM mbox.notifications'))).toBe(false)
-    // Database-only diagnostics may observe pending jobs, but cannot claim or mutate them.
+    // Maintenance can retire untouched cancelled-order tickets. Device claims require a delivery adapter.
     const printReads=sql.filter(statement=>statement.includes('FROM mbox.print_jobs'))
     expect(printReads.length).toBeGreaterThan(0)
     for(const statement of printReads){
+      if (statement.includes('source_order_cancelled')) {
+        expect(statement).toContain("job.status='pending' AND job.attempts=0")
+        expect(statement).toContain("ord.status='cancelled' AND NOT mbox.order_production_allowed")
+        expect(statement).toContain("SET status='cancelled'")
+        expect(statement).toContain('INSERT INTO mbox.print_job_events')
+        expect(statement).not.toMatch(/SET status='printing'|DELETE FROM mbox\.print_jobs/)
+        continue
+      }
       if (statement.includes('productionItemIds')) {
         expect(statement).toContain('FOR UPDATE OF s,o SKIP LOCKED')
       } else {

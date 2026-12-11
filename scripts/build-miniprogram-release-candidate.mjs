@@ -1,3 +1,4 @@
+import { isWechatPackageVersion } from '../src/shared/wechat-package-version.ts'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
@@ -76,7 +77,7 @@ function releaseRuntime(value, releaseVersion) {
     throw new Error('requestTimeoutMs无效')
   }
   const miniProgramVersion = text(releaseVersion)
-  if (miniProgramVersion && !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?(?:\+[a-z0-9.-]+)?$/i.test(miniProgramVersion)) {
+  if (miniProgramVersion && !isWechatPackageVersion(miniProgramVersion)) {
     throw new Error('小程序版本号格式无效')
   }
   return Object.freeze({

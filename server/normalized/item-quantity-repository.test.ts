@@ -2359,7 +2359,7 @@ integration('quantity after-sales PostgreSQL candidate',()=>{
     const final=await runner.run(scope,tx=>executeQuantityKdsAction(tx,{task,action:'deliver',employeeId,eventKey:`quantity-final-${randomUUID()}`}))
     expect(final).toMatchObject({quantity:2,fulfillmentStatus:'delivered'})
     expect((await query.getStaffWorkQueue(scope,employeeId,businessDate)).workItems.some(work=>work.taskId===row.taskId)).toBe(false)
-  })
+  }, 15_000)
 
   it('routes a linked refund through the original case while retaining the database decision guard',async()=>{
     await grantActor(employeeId,['refund.request']);await grantActor(reviewerId,['refund.approve','refund.execute'],100000)

@@ -1,3 +1,4 @@
+import {SharedCartPointsPanel} from './SharedCartPointsPanel'
 import { staffPaymentResult, watchStaffPaymentStatus } from './staff-payment-status'
 import {AssistedCashTicketForm} from './AssistedCashTicketForm'
 import { STAFF_SESSION_BINDING_HEADER } from '../../shared/staff-session-binding'
@@ -444,6 +445,9 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
             onClick={() => setSettlementMode('immediate_payment')}
           >立即结算</button>
         </div>
+        {phase==='ready' && access?.canCreateOrder && settlementMode==='immediate_payment' && !replacementCaseId && !paymentOrder &&
+          <SharedCartPointsPanel key={`${access.employeeId}:${table.activeSession.id}`} sessionId={table.activeSession.id} staffSessionId={staffSessionId}
+            onSent={()=>{onSubmitted('本桌购物车和积分已发至购餐会员的微信点单页，待本人确认结账');onClose()}}/>}
         <details className="staff-order-rules">
           <summary>{settlementMode === 'table_tab' ? '挂桌账 · 下单即送制作，未收齐须跟进' : '立即结算 · 本单收齐后送制作'}</summary>
           <p>跨日时，已确认消费的欠款保留，未确认消费的挂账须由授权员工核对金额后再收款。</p>

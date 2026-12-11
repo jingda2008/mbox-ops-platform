@@ -121,6 +121,7 @@
 
   <block wx:else>
     <button wx:if="{{connectionState === 'active' && pendingPayment.networkRejected && !paymentResult}}" class="compact-text-action" bindtap="showRejectedOrder">{{i.label(uiLabels[pendingPayment.handoffRequested ? '查看收款协助' : '查看未付款原单'], pendingPayment.handoffRequested ? '查看收款协助' : '查看未付款原单')}}</button>
+    <view wx:if="{{connectionState === 'active' && pendingPayment.orderPublicId && !paymentStateReady && !checkoutLocked && !paymentResult}}" class="checkout-found"><navigator url="/pages/account/index?order={{pendingPayment.orderPublicId}}"><text>{{i.label(uiLabels['查看原订单'], '查看原订单')}}</text><text>{{pendingPayment.orderPublicId}}</text></navigator></view>
     <view wx:if="{{error && !checkoutLocked}}" class="error-banner"><text>{{i.label(uiLabels[error], error)}}</text><block wx:if="{{checkoutIdentityHelp}}"><button class="secondary-button" bindtap="scanTable">{{i.label(uiLabels['重新扫码'], '重新扫码')}}</button><button class="secondary-button" data-code="call" bindtap="requestQuickService" disabled="{{quickServiceBusy}}">{{i.label(uiLabels['呼叫服务员'], '呼叫服务员')}}</button></block><button wx:elif="{{!orderReady}}" class="secondary-button" bindtap="retryOrderLoad" disabled="{{loading}}">{{i.label(uiLabels['重新读取点单信息'], '重新读取点单信息')}}</button></view>
     <view wx:if="{{success}}" class="success-banner">{{success}}</view>
     <view wx:if="{{cartWritesFrozen}}" class="status-banner status-banner--waiting">{{i.label(uiLabels['本桌点单正在确认，当前选择已保留，稍后即可继续调整。'], '本桌点单正在确认，当前选择已保留，稍后即可继续调整。')}}</view>

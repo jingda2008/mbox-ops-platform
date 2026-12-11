@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 test('320px employee explicitly tabs an order and recovers the original after losing its receipt', async ({page}) => {
   const fixture = JSON.parse(await readFile(process.env.NORMALIZED_E2E_FIXTURE_FILE ?? 'artifacts/normalized-browser/fixture.json','utf8'))
@@ -72,4 +72,78 @@ test('收银台从原挂桌入口核对原单，未知单号不能发起扣分',
   await panel.getByRole('button',{name:'填入本单最多可用的积分'}).click()
   expect((await response).status()).toBe(409)
   await expect(panel.getByRole('status')).toContainText('请核对原挂桌订单号')
+})
+
+async function openImmediateSheet(page:Page,fixture:{staffUrl:string;dailyCredential:string;employeeCode:string;employeePin:string}){
+  await page.goto(fixture.staffUrl)
+  await page.getByLabel('门店口令').fill(fixture.dailyCredential)
+  await page.getByRole('button',{name:/验证设备/}).click()
+  await page.getByLabel('员工账号').fill(fixture.employeeCode)
+  await page.getByLabel('四位 PIN').fill(fixture.employeePin)
+  const signIn=page.getByRole('button',{name:/进入工作台/})
+  await signIn.click()
+  await expect(signIn).toBeHidden()
+  await page.goto('/staff/live')
+  await page.getByRole('button',{name:/^W0?1\s/}).click()
+  await page.getByRole('dialog',{name:/桌台操作/}).getByRole('button',{name:'协助点单',exact:true}).click()
+  const sheet=page.getByRole('dialog',{name:/W0?1.*协助点单/})
+  await expect(sheet.getByRole('button',{name:'立即结算',exact:true})).toHaveAttribute('aria-pressed','true')
+  return sheet
+}
+
+test('employee sends the selected member and points from immediate assisted checkout for customer confirmation',async({page})=>{
+  const fixture=JSON.parse(await readFile(process.env.NORMALIZED_E2E_FIXTURE_FILE ?? 'artifacts/normalized-browser/fixture.json','utf8'))
+  const requests: {memberNo:string;points:number|null;tableSessionId:string;items:{productId:string;quantity:number}[]}[]=[]
+  const directOrders:string[]=[]
+  await page.route('**/api/commerce/assisted-points',async route=>{
+    const input=route.request().postDataJSON()
+    requests.push(input)
+    await route.fulfill({json:{data:{maximumPoints:8,id:input.points===null?null:'proposal-test'}}})
+  })
+  page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/commerce/orders')directOrders.push(r.url())})
+  const sheet=await openImmediateSheet(page,fixture)
+  await sheet.getByLabel('搜索菜单商品').fill(fixture.orderableProductName)
+  await sheet.getByRole('button',{name:'加入'+fixture.orderableProductName,exact:true}).click()
+  await sheet.getByRole('button',{name:'查看已选',exact:true}).click()
+  const cart=sheet.getByRole('dialog',{name:'购物车明细'})
+  await cart.getByLabel('服务员代填积分，由顾客本人确认').check()
+  await cart.getByLabel('本桌会员号').fill('MBX-TEST')
+  await cart.getByRole('button',{name:'填入本单最多可用的积分'}).click()
+  await expect(cart.getByLabel('抵扣积分')).toHaveValue('8')
+  await cart.getByRole('button',{name:'核对无误，确认下单'}).click()
+  await sheet.getByRole('dialog',{name:'确认上单'}).getByRole('button',{name:'确认上单',exact:true}).click()
+  await expect(page.locator('.staff-actions-notice')).toContainText('待本人确认结账')
+  expect(requests.map(r=>[r.memberNo,r.points])).toEqual([['MBX-TEST',null],['MBX-TEST',8]])
+  expect(requests[0].tableSessionId).toBeTruthy()
+  expect(requests[1].tableSessionId).toBe(requests[0].tableSessionId)
+  expect(requests[1].items).toEqual(requests[0].items)
+  expect(directOrders).toEqual([])
+})
+
+test('employee sends the reviewed shared cart for member confirmation',async({page})=>{
+  const fixture=JSON.parse(await readFile(process.env.NORMALIZED_E2E_FIXTURE_FILE ?? 'artifacts/normalized-browser/fixture.json','utf8'))
+  const sheet=await openImmediateSheet(page,fixture)
+  await sheet.getByText('按本桌购物车使用会员积分',{exact:true}).click()
+  const member=sheet.getByLabel('购餐会员号')
+  await member.fill('LOCAL-MISSING-MEMBER')
+  const failure=page.waitForResponse(r=>r.url().endsWith('/commerce/shared-cart-points'))
+  await sheet.getByRole('button',{name:'读取本桌购物车'}).click()
+  expect((await failure).status()).toBe(409)
+  await expect(sheet.getByRole('alert')).toContainText('核对会员号')
+  const requests:Record<string,unknown>[]=[]
+  await page.route('**/api/commerce/shared-cart-points',async route=>{
+    const input=route.request().postDataJSON()
+    requests.push(input)
+    await route.fulfill({json:{data:{reviewId:'review-1',maximumPoints:18,subtotalMinor:1800,
+      lines:[{productId:'P',name:'柠檬汽水',quantity:2,amountMinor:1800}],id:input.points===null?null:'proposal'}}})
+  })
+  await member.fill('MBX-TEST')
+  await sheet.getByRole('button',{name:'读取本桌购物车'}).click()
+  await expect(sheet.getByText(/柠檬汽水 × 2/)).toBeVisible()
+  await sheet.getByLabel('本次使用积分').fill('15')
+  await sheet.getByRole('button',{name:'发送给会员确认'}).click()
+  await expect(page.locator('.staff-actions-notice')).toContainText('待本人确认结账')
+  expect(requests[0].tableSessionId).toBeTruthy()
+  expect(requests).toEqual([{tableSessionId:requests[0].tableSessionId,memberNo:'MBX-TEST',points:null},
+    {tableSessionId:requests[0].tableSessionId,memberNo:'MBX-TEST',points:15,reviewId:'review-1'}])
 })

@@ -837,10 +837,40 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     expect(await run(tx => new CheckoutPointsRepository(tx).available(customer))).toMatchObject({earnMinorPerPoint: 2000, minorPerPoint: 100})
     const quote=await run(tx=>staffPointsProposal(tx,employee,session,'MBX-SERVICE-TEST',[{productId:product,quantity:1}],null))
     expect(quote.maximumPoints).toBe(260)
-    const proposal=await run(tx=>staffPointsProposal(tx,employee,session,'MBX-SERVICE-TEST',[{productId:product,quantity:1}],200))
-    await expect(run(tx=>adoptAssistedPoints(tx,{customerId:randomUUID(),tableSessionId:session,actorRef:ref},proposal.id!))).rejects.toThrow()
-    const adopted=await run(tx=>adoptAssistedPoints(tx,{customerId:customer,tableSessionId:session,actorRef:ref},proposal.id!))
+    // Preserve the empty-cart employee draft flow, then exercise the same bill using guest-selected portions.
+    await run(async tx=>{
+      await tx.query('SAVEPOINT manual_draft')
+      const draft=await staffPointsProposal(tx,employee,session,'MBX-SERVICE-TEST',[{productId:product,quantity:1}],200)
+      const result=await adoptAssistedPoints(tx,{customerId:customer,tableSessionId:session,actorRef:ref},draft.id!)
+      expect(result.cart.lines[0]?.quantity).toBe(1)
+      expect(result.quote.payableMinor).toBe(6000)
+      await tx.query('ROLLBACK TO SAVEPOINT manual_draft')
+    })
+    const readCart=()=>run(tx=>new GuestSharedCartRepository(tx,customer).getOrCreateOpen(session,'GSC'+randomUUID().replaceAll('-','').toUpperCase()))
+    const adjust=async(delta:number)=>{
+      const cart=await readCart()
+      return run(tx=>new GuestSharedCartRepository(tx,customer).adjust(session,cart.publicId,{productId:product,delta,
+        expectedGeneration:cart.generation,expectedVersion:cart.version,operationId:randomUUID(),actorSessionRef:ref}))
+    }
+    const suggest=(points:number|null,reviewId?:string)=>run(tx=>staffPointsProposal(tx,employee,session,'MBX-SERVICE-TEST',[],points,{reviewId}))
+    await adjust(1)
+    const first=await suggest(null)
+    await adjust(1)
+    await expect(suggest(200,first.reviewId)).rejects.toThrow('重新读取')
+    const second=await suggest(null)
+    const outdated=await suggest(200,second.reviewId)
+    await adjust(-1)
+    const accept=(id:string,customerId=customer)=>run(tx=>adoptAssistedPoints(tx,{customerId,tableSessionId:session,actorRef:ref},id))
+    await expect(accept(outdated.id!)).rejects.toThrow('购物车已变化')
+    const original=await readCart()
+    const latest=await suggest(null)
+    expect(latest).toMatchObject({maximumPoints:260,subtotalMinor:26000,lines:[{productId:product,quantity:1,amountMinor:26000}]})
+    const proposal=await suggest(200,latest.reviewId)
+    await expect(accept(proposal.id!,randomUUID())).rejects.toThrow()
+    const adopted=await accept(proposal.id!)
+    expect(adopted.cart).toMatchObject({id:original.id,generation:original.generation,version:original.version,lines:original.lines})
     expect(adopted.quote).toMatchObject({subtotalMinor:26000,payableMinor:6000,pointsUsed:200})
+    await expect(accept(proposal.id!)).rejects.toThrow()
     const order=await placeDining(session,customer,ref,adopted)
     const collect=()=>collectDining(order.id)
     const pendingTicket=(await admin.query(`SELECT k.* FROM mbox.table_tickets k JOIN mbox.checkout_point_lots l
@@ -869,6 +899,9 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       await tx.query('ROLLBACK TO SAVEPOINT pending_dining_capture')
     })
     const initialReceipt=await collect()
+    await run(tx=>new CheckoutPointsRepository(tx).consume(order.id))
+    const holds=await admin.query("SELECT points,status FROM mbox.checkout_point_holds WHERE quote_id=$1",[adopted.quote.id])
+    expect(holds.rows).toEqual([{points:200,status:'consumed'}])
     expect(initialReceipt.amountMinor).toBe(6000)
     const k=pendingTicket
     const missing=await admin.query(`DELETE FROM mbox.checkout_portion_order_items map USING mbox.order_items item

@@ -1209,7 +1209,7 @@ test('subscription messages are requested from customer actions, not a settings-
   assert.doesNotMatch(activityLogic, /offerActivityPaymentNotifications/)
   assert.match(orderLogic, /extractPromptPresentation\(await getWechatNotificationPrompt\(\x27order_checkout\x27\)\)/)
   assert.match(orderLogic, /extractPromptPresentation\(await getWechatNotificationPrompt\(\x27order_selection\x27\)\)/)
-  assert.match(orderLogic, /async addProduct\(event\)[\s\S]{0,900}?commitProductAdd\(productId/)
+  assert.match(orderLogic.slice(orderLogic.indexOf('async addProduct(event)'), orderLogic.indexOf('selectBundleChoice(event)')), /return this\.commitProductAdd\(productId/)
   assert.match(orderLogic, /async commitProductAdd\(productId,[\s\S]{0,900}?offerOrderNotifications\('order_selection', tableRequest\)/)
   assert.match(orderLogic, /async confirmBundleProduct\(\)[\s\S]{0,900}?commitProductAdd\(product\.productId/)
   const checkoutOpenStart = orderLogic.indexOf('async openCheckout()')

@@ -733,6 +733,15 @@ export const commerceKdsApiPlugin: FastifyPluginAsync<CommerceKdsApiOptions> = a
       readRequiredString(body.memberNo,'会员号',80),body.points===null?null:readInteger(body.points,'积分',1,2147483647),readRequiredString(body.requestKey,'请求号',100)))
     return reply.header('cache-control','no-store').send({data})
   }))
+  app.post('/commerce/shared-cart-points',async(request,reply)=>handleCommerceRoute(reply,async()=>{
+    const ctx=await resolveContext(options,request),body=readObject(request.body,'本桌购物车用分')
+    assertActorBinding(body,ctx.employeeId)
+    const points=body.points===null?null:readInteger(body.points,'积分',1,2147483647)
+    const shared=points===null?{}:{reviewId:readRequiredString(body.reviewId,'购物车核对号',64)}
+    const result=await options.staffAccessTransactions.run(ctx.scope,tx=>staffPointsProposal(tx,ctx.employeeId,
+      readUuid(readRequiredString(body.tableSessionId,'桌次',64),'桌次'),readRequiredString(body.memberNo,'会员号',80),[],points,shared))
+    return reply.header('cache-control','no-store').send({data:result})
+  }))
   app.post('/commerce/assisted-points',async(request,reply)=>handleCommerceRoute(reply,async()=>{
     const ctx=await resolveContext(options,request),body=readObject(request.body,'代客用分')
     assertActorBinding(body,ctx.employeeId)

@@ -56,8 +56,11 @@ function applyLaunchSession(options, config) {
   // generation even when its credential text has not changed. It clears only
   // the guest-table domain; reservation and member credentials stay intact.
   if (startsNewTableScan) {
-    if(previous.cartScope&&connection.status==='active'||previous.cartScope&&connection.status==='already_active') {
+    if (previous.cartScope && ['active', 'already_active'].includes(connection.status)) {
+      const pending = wx.getStorageSync('mbox.pending.guest.payment.v1')
+      const sameVisitPayment = !tokenChanged && pending?.orderPublicId && pending.tableScope === tableSessionCacheScope(previous)
       wx.setStorageSync('mbox.table.scan.previous',{session:previous,connection,
+        ...(sameVisitPayment ? {pending, paymentOwner: require('./recoverable-command').commandIdentityScope()} : {}),
         connectedToken:wx.getStorageSync('mbox.connected.table.token'),cookie:wx.getStorageSync('mbox.http.cookie.guest.v2')})
     }
     clearTableConnection()
@@ -138,6 +141,15 @@ function rememberTableConnection(value) {
     const app = getApp()
     app.globalData.tableSession = session
     wx.setStorageSync('mbox.table.session', session)
+    const previous = wx.getStorageSync('mbox.table.scan.previous')
+    if (previous?.pending && ['active', 'already_active'].includes(state.status)
+      && session.cartScope && session.cartScope === previous.session.cartScope
+      && session.tableToken === previous.session.tableToken && previous.pending.tableScope === tableSessionCacheScope(session)
+      && previous.paymentOwner === require('./recoverable-command').commandIdentityScope()
+      && !wx.getStorageSync('mbox.pending.guest.payment.v1')) {
+      wx.setStorageSync('mbox.pending.guest.payment.v1', { ...previous.pending, canContinue: false })
+      wx.removeStorageSync('mbox.table.scan.previous')
+    }
   }
   return state
 }

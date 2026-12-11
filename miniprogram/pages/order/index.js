@@ -921,12 +921,16 @@ Page({
   async adoptStaffPoints(){
     const proposal=this.data.assistedPointsProposal,guard=this.currentTableRequest()
     if(!proposal||this.data.busy||this.data.checkoutLocked)return
+    if(!this.isCurrentTableRequest(guard))return this.refreshRescannedCart(guard)
     this.setData({busy:true,error:''})
     try{
       const result=await adoptAssistedPointsProposal(proposal.id)
       if(!this.isCurrentTableRequest(guard))return
-      this.updateCart(sharedCartView(result.cart,this.data.products),result.cart)
-      this.checkoutLineNotes=result.notes
+      if(this.updateCart(sharedCartView(result.cart,this.data.products),result.cart)===false){
+        this.setData({assistedPointsProposal:null,error:'本桌购物车已变化，请服务员重新核对后发起用分。'})
+        return
+      }
+      this.checkoutLineNotes={...this.checkoutLineNotes,...result.notes}
       this.setData({assistedPointsProposal:null,checkoutConfirmVisible:true,pointsPickerOpen:true,pointsInput:String(result.quote.pointsUsed),
         couponSelections:[],couponQuote:result.quote,couponQuoteTotal:money(result.quote.payableMinor),couponNeedsReview:false})
     }catch(e){if(this.isCurrentTableRequest(guard))this.setData({error:customerErrorMessage(e,'请和服务员核对这笔代点单')})}
@@ -998,12 +1002,22 @@ Page({
       firstPageAddReady: false, orderReady: false, paymentStateReady: false, checkoutIdentityHelp: false, cartExpanded: false, checkoutConfirmVisible: false,
       recommendationQuestionVisible: false, menuUpdatePending: false, detailProduct: null, checkoutMemberInviteVisible: false, error: '', success: '' })
   },
+  onTableRescan() {
+    const request = this.currentTableRequest()
+    if (!request || this.isCurrentTableRequest(request)) return
+    const reload = this.refreshRescannedCart(request)
+    this.scanReload = { request: this.currentTableRequest(), reload }
+    return reload.finally(() => {
+      if (this.scanReload?.reload === reload) this.scanReload = null
+    })
+  },
   async onShow() {
     this.observeMenuImageNetwork()
     if (typeof getApp === 'function') getApp()?.language?.show(this)
     if (this.stopTransferObserver) this.stopTransferObserver()
     this.stopTransferObserver = observeTransfers(message => this.showTableTransfer(message))
-    const preparing = this.preparePage()
+    const preparing = this.scanReload?.request && this.scanReload.request === this.currentTableRequest()
+      && this.scanReload.request.scanNonce === getTableSession().scanNonce ? this.scanReload.reload : this.preparePage()
     void this.readTabPoints()
     void this.loadTableTicketOffers()
     if (typeof this.getTabBar === 'function') { const bar = this.getTabBar(); if (bar && bar.refresh) bar.refresh('/pages/order/index') }
@@ -1346,6 +1360,7 @@ Page({
       if (this.data.products.length) this.setData({products: [], visibleProducts: [], detailProduct: null})
     }
     if (scopeChanged) {
+      this.invalidateCheckoutCoupons(true, this.data.couponNeedsReview || this.data.couponSelections.length > 0 || !!this.data.pointsInput || !!this.data.couponQuote)
       this.setData({ menuUpdatePending: false, menuUpdateBusy: false, menuUpdatedAt: '' })
       this.checkoutOperation = null
       this.recommendationOperation = null
@@ -1353,7 +1368,7 @@ Page({
       this.initialRecommendationRequested = false
       this.recommendationFeatureDisabled = false
       this.setData({
-        busy: false, recommendationBusy: false, checkoutUpgradeNeedsRefresh: false,
+        busy: false, assistedPointsProposal: null, recommendationBusy: false, checkoutUpgradeNeedsRefresh: false,
         cartSyncing: false, cartUpdatingProductId: '', clearingCart: false, quickServiceBusy: '',
         checkoutLocked: false, pendingPayment: null, paymentResult: null, cart: [], cartVersion: 0, cartGeneration: 0,
         cartTotal: '¥0.00', cartTotalCompact: '¥0', cartCount: 0, cartQuantityByProduct: {}, cartExpanded: false, checkoutConfirmVisible: false, couponEntryOpen: false, issuedCouponPending: null, cartWritesFrozen: false,
@@ -1450,6 +1465,11 @@ Page({
         const browseRequest = this.beginTableRequest(getTableSession())
         this.setData({ loading: true, menuLoadingMore: false, detailProduct: null })
         await this.loadBrowseData(connectionError, undefined, browseRequest)
+      }
+    } finally {
+      // If a second scan overtook this load without a foreground callback, read the latest visit.
+      if (this.currentTableRequest() === request && getTableSession().scanNonce !== request.scanNonce) {
+        await this.onTableRescan()
       }
     }
   },
@@ -2164,6 +2184,8 @@ Page({
   },
 
   async addProduct(event) {
+    const request = this.currentTableRequest()
+    if (request && !this.isCurrentTableRequest(request)) return this.refreshRescannedCart(request)
     if (this.data.checkoutLocked) return showPendingCheckoutNotice(this.dialogs)
     if (this.data.orderReady === false && !this.data.firstPageAddReady) return false
     const productId = event.currentTarget.dataset.id
@@ -2375,6 +2397,8 @@ Page({
   },
 
   async changeQuantity(event) {
+    const request = this.currentTableRequest()
+    if (request && !this.isCurrentTableRequest(request)) return this.refreshRescannedCart(request)
     if (this.data.checkoutLocked) return showPendingCheckoutNotice(this.dialogs)
     const productId = event.currentTarget.dataset.id
     const delta = Number(event.currentTarget.dataset.delta)
@@ -2858,12 +2882,11 @@ Page({
     const active = this.currentTableRequest()
     if (!previous || !active || previous.generation !== active.generation || this.isCurrentTableRequest(active)) return
     this.closeCheckoutConfirm()
-    const hadDiscount = this.data.couponNeedsReview || this.data.couponSelections.length > 0 || !!this.data.couponQuote || !!this.data.pointsInput
-    this.invalidateCheckoutCoupons(true, hadDiscount)
     const loading = this.preparePage()
     const request = this.currentTableRequest()
     await loading
     if (!this.isCurrentTableRequest(request) || !this.data.orderReady) return
+    void this.readStaffPoints()
     if (this.data.checkoutLocked) return this.checkOriginalCheckout(request)
     if (this.data.pendingPayment || this.data.error || this.data.success) return
     const message = this.data.cart.length ? '本桌购物车已刷新，请核对后再操作。' : '本桌共享购物车为空，请先加入商品'

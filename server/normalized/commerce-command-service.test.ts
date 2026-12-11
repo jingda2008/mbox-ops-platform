@@ -1,3 +1,4 @@
+import { PrintDiagnosticsRepository } from './print-diagnostics.js'
 import {PostgresCashierWorkbenchQuery} from './cashier-workbench-query.js'
 import {readTables} from './operations-query-service.js'
 import { seedProductionReceipt } from './production-receipt.test-helper.js'
@@ -696,6 +697,39 @@ integration('CommerceCommandService PostgreSQL concurrency', () => {
       [tab.value.kdsTasks[0]!.id,employeeId])).rejects.toMatchObject({code:'23514'})
     expect((await pool.query(`SELECT count(*) FROM mbox.print_jobs job WHERE tenant_id=$1 AND store_id=$2 AND
       print_snapshot->>'ticketReference'=$3 AND (${productionPrintClaimSql})`,[tenantId,storeId,tabInput.publicId])).rows[0].count).toBe('0')
+  })
+
+  it('retires untouched kitchen and bar tickets of a cancelled order once and preserves attempted tickets', async () => {
+    const scope={tenantId,storeId}
+    const runner=new ScopedPostgresTransactionRunner(asPool(pool))
+    const makeTickets=async (name:string) => {
+      const input=await staffTab(name,sessionOneId,productBId,1,name+'-submit')
+      input.lines.push({productId:productKitchenId,quantity:1})
+      const order=(await service.submitOrder(input)).value.order
+      await runner.run(scope,async tx=>{
+        const source=await tx.query<{id:string}>(`SELECT id FROM mbox.outbox_messages WHERE tenant_id=$1 AND store_id=$2
+          AND aggregate_id=$3 AND message_type='order.submitted.v1'`,[tenantId,storeId,order.id])
+        await new PrintTicketSourceRepository(tx).materializeOrderProduction(source.rows[0]!.id,order.id)
+      })
+      return order
+    }
+    const cancelled=await makeTickets('retired-ticket')
+    const active=await makeTickets('live-ticket')
+    const attempted=await makeTickets('attempted-ticket')
+    await pool.query("UPDATE mbox.print_jobs SET attempts=1 WHERE tenant_id=$1 AND store_id=$2 AND print_snapshot->>'ticketReference'=$3",
+      [tenantId,storeId,attempted.publicId])
+    await pool.query("UPDATE mbox.orders SET status='cancelled',cancelled_at=clock_timestamp() WHERE id=ANY($1::uuid[])",
+      [[cancelled.id,attempted.id]])
+    for(let pass=0;pass<2;pass++) await runner.run(scope,tx=>new PrintDiagnosticsRepository(tx).reconcileHealth())
+    const jobs=await pool.query(`SELECT j.print_snapshot->>'ticketReference' AS ref,j.station_code,j.status,
+      (SELECT count(*)::int FROM mbox.print_job_events e WHERE e.print_job_id=j.id AND e.reason='source_order_cancelled') AS events
+      FROM mbox.print_jobs j WHERE j.tenant_id=$1 AND j.store_id=$2 AND j.print_snapshot->>'ticketReference'=ANY($3::text[])
+      ORDER BY j.station_code`,[tenantId,storeId,[cancelled.publicId,active.publicId,attempted.publicId]])
+    for(const ref of [cancelled.publicId,active.publicId,attempted.publicId]) {
+      expect(jobs.rows.filter(j=>j.ref===ref)).toEqual(['bar','kitchen'].map(station_code=>({
+        ref,station_code,status:ref===cancelled.publicId?'cancelled':'pending',events:ref===cancelled.publicId?1:0,
+      })))
+    }
   })
 
   it('releases only the fully covered original in a split collection and never doubles station work', async () => {

@@ -1,3 +1,4 @@
+import { isWechatPackageVersion } from '../../src/shared/wechat-package-version.js'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import type { ScopedPostgresTransactionRunner, StoreScope } from './transaction-runner.js'
 
@@ -7,7 +8,7 @@ const environments = ['develop','trial','release']
 
 export async function saveWechatOrderBatch(request: FastifyRequest, reply: FastifyReply, scope: StoreScope, transactions: Pick<ScopedPostgresTransactionRunner,'run'>) {
   const body = request.body as Record<string,unknown> | null
-  if (!body || typeof body.version !== 'string' || !/^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[a-z0-9.]{1,36})?$/.test(body.version)
+  if (!body || !isWechatPackageVersion(body.version)
       || typeof body.batchId !== 'string' || !/^[a-z0-9-]{16,64}$/.test(body.batchId)
       || !environments.includes(String(body.environment)) || !Array.isArray(body.samples) || !body.samples.length || body.samples.length > 32) return reply.code(400).send({error:{code:'INVALID_SAMPLE_BATCH'}})
   const samples: {stage:string; network:string; ms:number; ok:boolean}[] = []

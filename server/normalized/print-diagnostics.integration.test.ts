@@ -45,6 +45,27 @@ suite('persisted print diagnostics lifecycle',()=>{
   await pool.query('UPDATE mbox.print_bridges SET last_seen_at=clock_timestamp() WHERE id=$1',[bridgeId])
   expect(await run(r=>r.act(offlineId,employeeId,'2026-11-14','resolve',episode,'device_restored'))).toMatchObject({status:'resolved'})
  })
+ it('records heartbeat recovery once and preserves incidents that need paper verification',async()=>{
+  const restricted=new Pool({connectionString:process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL??databaseUrl})
+  const worker=new ScopedPostgresTransactionRunner(restricted as unknown as PostgresPool)
+  const reconcile=()=>worker.run(scope,tx=>new PrintDiagnosticsRepository(tx).reconcileHealth())
+  try {
+    const offline=randomUUID(),uncertain=randomUUID()
+    await pool.query(`INSERT INTO mbox.print_incidents(id,tenant_id,store_id,bridge_id,incident_key,kind,first_seen_at,last_seen_at)
+      VALUES($1,$3,$4,$5,'offline-recovery-test','bridge_offline',now()-interval '5 minutes',now()-interval '5 minutes'),
+            ($2,$3,$4,$5,'uncertain-print-test','print_ambiguous',now()-interval '5 minutes',now()-interval '5 minutes')`,
+      [offline,uncertain,scope.tenantId,scope.storeId,bridgeId])
+    await pool.query("UPDATE mbox.print_bridges SET last_seen_at=now()-interval '3 minutes' WHERE id=$1",[bridgeId])
+    await reconcile()
+    expect((await run(r=>r.list())).some(i=>i.id===offline)).toBe(true)
+    await pool.query('UPDATE mbox.print_bridges SET last_seen_at=now() WHERE id=$1',[bridgeId])
+    await reconcile();await reconcile()
+    expect((await run(r=>r.list())).some(i=>i.id===offline)).toBe(false)
+    expect((await run(r=>r.list())).some(i=>i.id===uncertain)).toBe(true)
+    expect((await pool.query("SELECT status,resolution FROM mbox.print_incidents WHERE id=$1",[offline])).rows[0]).toEqual({status:'resolved',resolution:'device_restored'})
+    expect((await pool.query("SELECT count(*)::int n FROM mbox.audit_events WHERE object_id=$1 AND actor_type='system' AND action='print.incident.resolve'",[offline])).rows[0].n).toBe(1)
+  } finally {await restricted.end()}
+ })
  it('does not expose incidents across scopes',async()=>{expect(await transactions.run(otherScope,tx=>new PrintDiagnosticsRepository(tx).list())).toEqual([])})
  it('records skew and lost diagnostic counts without claiming physical paper',async()=>{
   const e={...event('diagnostic_gap','2099-01-01T00:00:00.000Z'),gapCount:5};await run(r=>r.ingest(bridgeId,[e]));const stored=(await pool.query('SELECT clock_skew,gap_count FROM mbox.print_diagnostic_events WHERE event_id=$1',[e.eventId])).rows[0];expect(stored).toEqual({clock_skew:true,gap_count:5})

@@ -64,3 +64,7 @@
 - 当前验证为本地候选与隔离数据库，微信开发版上传、正式发布、真机现场验收尚未进行。
 
 [BAR3 修复后回放](/Users/jingda/mbox/outputs/BAR3-BAR5提交排查-20261211/replay-fixed-page.jsonl) · [完整回归结果](/Users/jingda/mbox/outputs/BAR3-BAR5提交排查-20261211/rescan-full-regression.log) · [数据库集成结果](/Users/jingda/mbox/outputs/BAR3-BAR5提交排查-20261211/rescan-postgres.log)
+
+## 微信开发版上传
+
+2026-12-11 21:03 CST，微信开发者工具确认开发版 `1.0.0-rc.345-ui.3` 上传成功。来源提交 `76e9565f`，回执包体 2,890,726 字节。上传前后 244 个候选文件校验一致。包内六种 BAR3 购物车时序复测及 1399 项完整回归通过。尚未提审、正式发布或完成真机验收。[微信开发者工具上传日志](/Users/jingda/mbox/outputs/BAR3-BAR5提交排查-20261211/微信开发版-rc345-ui3/开发者工具上传.log) · [上传回执](/Users/jingda/mbox/outputs/BAR3-BAR5提交排查-20261211/微信开发版-rc345-ui3/微信开发版上传回执.json)

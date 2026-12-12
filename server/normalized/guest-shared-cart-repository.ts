@@ -7,7 +7,7 @@ import type { ScopedTransaction } from './transaction-runner.js'
 import {MAX_LINE_QUANTITY,MAX_CART_QUANTITY,MAX_CART_AMOUNT_MINOR} from './guest-shared-cart-limits.js'
 import {canReviewIssuedCouponProduct,verifyIssuedCouponProductLines} from './issued-coupon-product-promise.js'
 import {readTableMinimumSpend,type TableMinimumSpend} from './table-minimum-spend.js'
-import {CheckoutCouponQuoteRepository} from './checkout-coupon-quote-repository.js'
+import {readCheckoutQuote} from './checkout-quote-reader.js'
 
 export interface GuestSharedCartLine {
   productId: string
@@ -518,7 +518,7 @@ export class GuestSharedCartRepository {
     if (withLines.lines.length === 0) throw new GuestSharedCartEmptyError()
     let couponPortions=new Set<string>()
     if(input.couponQuoteId&&this.customerId){
-      const quote=await new CheckoutCouponQuoteRepository(this.transaction).find(input.couponQuoteId,this.customerId)
+      const quote=await readCheckoutQuote(this.transaction, input.couponQuoteId, this.customerId)
       if(!quote.current||quote.cartId!==cart.id||quote.generation!==cart.generation||quote.version!==cart.version)throw new GuestSharedCartLimitError('原券报价已变化，请重新核对')
       const promises=quote.lines.flatMap(line=>line.benefitId?[{requestIndex:line.requestIndex,benefitId:line.benefitId}]:[])
       await verifyIssuedCouponProductLines(this.transaction,this.customerId,quote.lines.map(line=>({productId:line.productId,quantity:1})),promises)

@@ -255,6 +255,12 @@ async function loadOrderPage(state) {
     module: { exports: {} }, exports: {}, Page: (value) => { definition = value },
     getApp: () => ({ refreshRuntime: () => state.session }),
     require(specifier) { if (specifier === './format') return actualMiniFormat;
+      if (specifier.startsWith('./') && !specifier.startsWith('../')) {
+        return loadMiniModule(new URL('../miniprogram/pages/order/' + specifier + '.js', import.meta.url), {
+          '../../config/index': context.require('../../config/index'),
+          '../../utils/media': context.require('../../utils/media'),
+        })
+      }
       if (specifier === '../../utils/table-transfer') return loadActualDateModule(new URL('../miniprogram/utils/table-transfer.js', import.meta.url))
       if (specifier === '../../utils/checkout-choice-report') return loadMiniModule(new URL('../miniprogram/utils/checkout-choice-report.js', import.meta.url))
       if (specifier === '../../utils/wechat-phone') return loadMiniModule(new URL('../miniprogram/utils/wechat-phone.js', import.meta.url))

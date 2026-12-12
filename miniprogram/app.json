@@ -85,6 +85,10 @@
   "__usePrivacyCheck__": true,
   "subPackages": [
     {
+      "root": "assets/trial-posters",
+      "pages": []
+    },
+    {
       "root": "languages/en",
       "pages": []
     },

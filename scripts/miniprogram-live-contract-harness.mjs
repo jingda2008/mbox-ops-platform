@@ -65,6 +65,7 @@ export function liveMiniHarness(platform, respond, options = {}) {
     const pageNode = tree.statements.find(n => ts.isExpressionStatement(n) && ts.isCallExpression(n.expression) && n.expression.expression.getText(tree) === 'Page').expression.arguments[0]
     const selected = pageNode.properties.filter(n => names.includes(n.name?.getText(tree)))
     const obj = vm.runInNewContext(`({${selected.map(n => n.getText(tree)).join(',')}})`, {
+      ...(name === 'order' && source.includes("require('./checkout-recovery')") ? load(root + '/pages/order/checkout-recovery.js') : {}),
       ...api, wx: runtime, runtime: platformRuntime, Date, setTimeout, clearTimeout,
       randomId: prefix => `${prefix}-page-${++sequence}-0123456789`, tableSessionCacheScope: () => 'table-one',
       customerErrorMessage: e => e.message, getRuntimeConfig: () => config, money: String, ...globals,

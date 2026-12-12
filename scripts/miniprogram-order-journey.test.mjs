@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {createOrderPage,deferred,sleep} from './test-support/order-performance-harness.mjs'
@@ -496,26 +497,41 @@ test('ticket date remains binding during cross-category search and can be cleare
   assert.deepEqual(Array.from(page.data.visibleTickets, t => t.id), ['two'])
 })
 
+test('both menu templates keep search and remove the availability switch in all languages', () => {
+  for (const view of ['index', 'localized']) {
+    const markup = readFileSync(new URL('../miniprogram/pages/order/' + view + '.wxml', import.meta.url), 'utf8')
+    assert.doesNotMatch(markup, /onlyAvailable|toggleOnlyAvailable|available-filter|只看现在可点|查看详情了解内容/)
+    assert.equal(markup.match(/bindinput="onSearchInput"/g)?.length, 2)
+    assert.equal(markup.match(/bindtap="clearMenuSearch"/g)?.length, 2)
+  }
+})
+
 for (const mode of ['browse', 'table']) {
-  test(mode + ' filters availability without changing menu order, category or specifications', async () => {
+  test(mode + ' keeps sold out items, schedules and ticket states visible through search and reset', async () => {
     const h = createOrderPage({menuCount:4})
     try {
       Object.assign(h.menu[0], {available:false, availabilityStatus:'scheduled', availableFrom:'18:00', availableUntil:'02:00'})
-      Object.assign(h.menu[1], {available:false, availabilityStatus:'inventory_unavailable'})
+      Object.assign(h.menu[1], {name:'售罄测试商品', available:false, availabilityStatus:'inventory_unavailable'})
       h.menu[2].specification = '330 ml'
       if (mode === 'browse') await h.page.loadBrowseData()
       else await h.page.preparePage()
       h.page.ticketMenuRows = [{id:'sold',saleText:'已停售'}, {id:'open',saleText:''}]
       h.page.selectCategory({currentTarget:{dataset:{code:'all'}}})
       const before = Array.from(h.page.data.visibleProducts)
-      assert.equal(before.find(p => p.productId === 'p-0').dailySaleStart, '18:00')
+      assert.equal(typeof h.page.toggleOnlyAvailable, 'undefined')
+      assert.equal('onlyAvailable' in h.page.data, false)
+      assert.equal(before.length, 4)
+      assert.equal(before.find(p => p.productId === 'p-0').salesTimeText, '18:00–次日02:00')
+      assert.equal(before.find(p => p.productId === 'p-0').scheduledDisplay, true)
       assert.equal(before.find(p => p.productId === 'p-1').availabilityText, '已售罄')
-      h.page.toggleOnlyAvailable()
-      assert.deepEqual(Array.from(h.page.data.visibleProducts, p => p.productId), before.filter(p => p.available).map(p => p.productId))
-      assert.equal(h.page.data.visibleProducts.find(p => p.productId === 'p-2').specification, '330 ml')
-      assert.deepEqual(Array.from(h.page.data.visibleTickets, t => t.id), ['open'])
-      h.page.toggleOnlyAvailable()
+      assert.equal(before.find(p => p.productId === 'p-2').specification, '330 ml')
+      assert.deepEqual(Array.from(h.page.data.visibleTickets, t => t.id), ['sold','open'])
+      h.page.onSearchInput({detail:{value:'售罄测试商品'}})
+      assert.deepEqual(Array.from(h.page.data.visibleProducts, p => p.productId), ['p-1'])
+      assert.equal(h.page.data.visibleProducts[0].available, false)
+      h.page.clearMenuSearch()
       assert.deepEqual(Array.from(h.page.data.visibleProducts, p => p.productId), before.map(p => p.productId))
+      assert.deepEqual(Array.from(h.page.data.visibleTickets, t => t.id), ['sold','open'])
     } finally { h.dispose() }
   })
 }

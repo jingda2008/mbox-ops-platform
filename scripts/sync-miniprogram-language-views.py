@@ -46,9 +46,8 @@ def binding(s, path):
         return "{{i.product(uiProducts, uiNames, uiLabels, {productId:item.productId, name:item.productName})}}"
     if e == "unit.label":
         return "{{i.choices(uiNames, unit.label)}}"
-    if "item.includedText || item.description" in e:
-        fallback = lookup("'查看详情了解内容'", fast)
-        return "{{(item.productKind === 'bundle' && item.includedText ? i.parts(uiProducts, uiNames, uiLabels, item.bundleComponents, item.includedText) : uiMenuDescriptions[item.productId] || item.description) || " + fallback + "}}"
+    if e == "item.productKind === 'bundle' ? (item.includedText || item.description) : item.description":
+        return "{{item.productKind === 'bundle' && item.includedText ? i.parts(uiProducts, uiNames, uiLabels, item.bundleComponents, item.includedText) : uiMenuDescriptions[item.productId] || item.description}}"
     if e == "detailProduct.description || '详情以当晚正式菜单为准'":
         return "{{uiMenuDescriptions[detailProduct.productId] || detailProduct.description || " + lookup("'详情以当晚正式菜单为准'", fast) + "}}"
     if e == "detailProduct.includedText":

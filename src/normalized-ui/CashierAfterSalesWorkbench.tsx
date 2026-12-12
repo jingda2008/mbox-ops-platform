@@ -1,3 +1,5 @@
+import { useCashierQuery } from './useCashierQuery'
+import type { CashierScope, CashierQuery } from './cashier-query'
 import { staffPaymentResult, watchStaffPaymentStatus } from './staff-actions/staff-payment-status'
 import {providerLabel} from '../shared/payment-provider-label'
 import {TicketReceiptButton} from './TicketReceiptButton'
@@ -133,7 +135,7 @@ const diningReviewLabels = {
 const cashierScopes = [
   ['workbench','收银待办'], ['unsettled','未结账款'], ['history','历史账单'],
 ] as const
-type CashierScope = typeof cashierScopes[number][0]
+
 
 export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavigate, refreshToken }: {
   api: NormalizedApiClient
@@ -143,26 +145,12 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   refreshToken: number
 }) {
   type Scope=CashierScope
-  type Filters={query:string;fromDate:string;toDate:string;areaId:string;paymentState:'all'|'unpaid'|'processing'|'completed'|'refunded'}
+  type Filters = Omit<CashierQuery, 'collectionScope' | 'page' | 'activityFilter'>
   const [collectionScope,setCollectionScope]=useState<Scope>(()=>{
     const scope=new URLSearchParams(staffLocationSearch()).get('collectionScope')
     return scope==='history'||scope==='unsettled'?scope:'workbench'
   })
   const [debtPage,setDebtPage]=useState(0)
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [message, setMessage] = useState<string | null>(null)
-  const [view, setView] = useState<CashierWorkbenchView | null>(null)
-  const [loadedScope,setLoadedScope] = useState<CashierScope|null>(null)
-  const pendingScopeScroll=useRef<CashierScope|null>(null)
-  useEffect(()=>{
-    if(loadedScope!==collectionScope||pendingScopeScroll.current!==collectionScope)return
-    const frame=requestAnimationFrame(()=>{
-      pendingScopeScroll.current=null
-      window.scrollTo({top:0,behavior:'instant'})
-    })
-    return()=>cancelAnimationFrame(frame)
-  },[collectionScope,loadedScope])
-  const [lastReadAt,setLastReadAt] = useState<Date | null>(null)
   const [activitySummary, setActivitySummary] = useState<ActivityTodoSummary | null>()
   const requestedActivityFilter = new URLSearchParams(staffLocationSearch()).get('activityFilter')
   const activityFilter = ['unpaid', 'requested', 'processing'].includes(requestedActivityFilter ?? '') ? requestedActivityFilter! : 'all'
@@ -180,13 +168,26 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
   const setPaymentState=(value:Filters['paymentState'])=>updateFilters({paymentState:value})
   const setFromDate=(value:string)=>updateFilters({fromDate:value})
   const setToDate=(value:string)=>updateFilters({toDate:value})
-  const [areaOptions, setAreaOptions] = useState<Array<{ id: string; name: string }>>([])
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [notice, setNotice] = useState<WorkbenchNotice | null>(null)
   const [businessDayClosure, setBusinessDayClosure] = useState<BusinessDayClosureResult | null>(null)
   const noticeRef = useRef<HTMLDivElement | null>(null)
   const mutationCoordinator = useRef(new CashierMutationCoordinator())
 
+  const { phase, setPhase, message, view, loadedScope, lastReadAt, areaOptions, refreshQueue, activeRefreshQueue, load } =
+    useCashierQuery({
+      api, collectionScope, page: debtPage, query, fromDate, toDate, areaId, paymentState,
+      activityFilter, busyKey, refreshToken, onLoginRequired, setDebtPage,
+    })
+  const pendingScopeScroll=useRef<CashierScope|null>(null)
+  useEffect(()=>{
+    if(loadedScope!==collectionScope||pendingScopeScroll.current!==collectionScope)return
+    const frame=requestAnimationFrame(()=>{
+      pendingScopeScroll.current=null
+      window.scrollTo({top:0,behavior:'instant'})
+    })
+    return()=>cancelAnimationFrame(frame)
+  },[collectionScope,loadedScope])
   const summaryQueue = useMemo(() => new RefreshQueue(async signal => {
     setActivitySummary(current => current === null ? undefined : current)
     try {
@@ -222,77 +223,6 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       summaryQueue.cancel()
     }
   }, [summaryQueue, refreshToken, collectionScope])
-  const read = useCallback(async (signal: AbortSignal) => {
-    const searchQuery = query
-    try {
-      // Details are capped at 100; activity totals use the separate complete-scope read.
-      const search = new URLSearchParams({ limit: '100',collectionScope,page:String(debtPage) })
-      if(fromDate)search.set('fromDate',fromDate)
-      if(toDate)search.set('toDate',toDate)
-      if(collectionScope==='history'&&!fromDate&&!toDate&&!searchQuery.trim())search.set('currentDayOnly','true')
-      if (searchQuery.trim()) search.set('query', searchQuery.trim())
-      if (areaId !== 'all') search.set('areaId', areaId)
-      if (paymentState !== 'all') search.set('paymentState', paymentState)
-      if (activityFilter !== 'all') search.set('activityFilter', activityFilter)
-      const response = await api.getEndpoint<{ data: CashierWorkbenchView }>(
-        `/api/payments/workbench?${search.toString()}`, {signal},
-      )
-      if(signal.aborted)return
-      const pagination = response.data.pagination
-      if (debtPage > 0 && pagination && debtPage * pagination.pageSize >= pagination.totalCount) {
-        setDebtPage(Math.max(0, Math.ceil(pagination.totalCount / pagination.pageSize) - 1))
-        return
-      }
-      setMessage(null)
-      setView(response.data)
-      setLoadedScope(collectionScope)
-      setLastReadAt(new Date())
-      setAreaOptions((current) => {
-        const next = new Map(current.map((area) => [area.id, area.name]))
-        for (const order of response.data.orders) {
-          if (order.areaId && order.areaName) next.set(order.areaId, order.areaName)
-        }
-        return [...next.entries()].map(([id, name]) => ({ id, name }))
-      })
-      setPhase('ready')
-    } catch (error) {
-      if(signal.aborted)return
-      if (error instanceof NormalizedApiError && error.recovery === 'login') {
-        onLoginRequired()
-        throw error
-      }
-      setMessage(error instanceof Error ? error.message : '收银订单暂时无法读取')
-      setPhase('error')
-      throw error
-    }
-  }, [api, areaId, onLoginRequired, paymentState, query, activityFilter,collectionScope,debtPage,fromDate,toDate])
-  const refreshQueue = useMemo(() => new RefreshQueue(read), [read])
-  const activeRefreshQueue=useRef<RefreshQueue|null>(refreshQueue)
-  activeRefreshQueue.current=refreshQueue
-  useEffect(() => () => {refreshQueue.cancel();if(activeRefreshQueue.current===refreshQueue)activeRefreshQueue.current=null}, [refreshQueue])
-  const load = useCallback(async (_searchQuery: string, quiet = false) => {
-    if (!quiet) { setPhase('loading'); setMessage(null) }
-    await refreshQueue.request(!quiet).catch(() => { /* read already displays the error */ })
-  }, [refreshQueue])
-
-  useEffect(() => { void load(query) }, [load, query, refreshToken])
-  useEffect(() => {
-    if (phase === 'loading' || collectionScope === 'history') return
-    const refresh = () => {
-      if (document.visibilityState === 'visible' && busyKey === null) void load(query, true)
-    }
-    const changed = () => {
-      if (document.visibilityState === 'visible' && busyKey === null) void refreshQueue.request(true).catch(() => { /* read already displays the error */ })
-    }
-    const timer = globalThis.setInterval(refresh, 15_000)
-    document.addEventListener('visibilitychange', refresh)
-    window.addEventListener('mbox:after-sales-changed',changed)
-    return () => {
-      globalThis.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-      window.removeEventListener('mbox:after-sales-changed',changed)
-    }
-  }, [busyKey, load, phase, query, refreshQueue, collectionScope])
   useEffect(() => {
     if (notice === null) return
     noticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
@@ -350,7 +280,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     } finally {
       setBusyKey(null)
     }
-  }, [api, auth.employee.id, onLoginRequired, refreshQueue, summaryQueue])
+  }, [api, auth.employee.id, onLoginRequired, refreshQueue, activeRefreshQueue, summaryQueue])
 
   const closePendingBusinessDays = useCallback(async () => {
     const key = 'business-day-close-pending'
@@ -526,7 +456,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     {collectionScope==='workbench' && auth.permissions.includes('refund.approve') && activeView && <TicketRefundReviewQueue key={'ticket-review-'+auth.employee.id} api={api} employeeId={auth.employee.id} actions={activeView.actions} busy={busyKey!==null} onOpenTicket={setTicketLookup} onMutation={mutate}/>}
     {!view && ticketLookupPanel}
 
-    {!view&&<CashierReadState phase={phase} message={message} onReload={()=>{void load(query);void summaryQueue.request(true)}}/>}
+    {!view&&<CashierReadState phase={phase} message={message} onReload={()=>{void load();void summaryQueue.request(true)}}/>}
 
     {view&&<CashierAfterSalesWorkbenchView
       appliedQuery={query}
@@ -566,7 +496,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
           fresh.confirmedTicketDiningMinor===order.confirmedTicketDiningMinor && !unresolvedOriginalPayment(fresh))return true
       }catch{ /* Require a fresh read before presenting a tender. */ }
       setNotice({kind:'attention',text:'补款状态需要重新核对，请暂停收款并查看原单。'})
-      await load(query,true)
+      await load(true)
       return false
     }}
     onSearch={value=>{
@@ -574,7 +504,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       // an explicit read, especially in history where polling is disabled.
       if (value === query && debtPage === 0) {
         if (phase === 'loading') return
-        void load(value)
+        void load()
       } else {
         setDebtPage(0)
         setQuery(value)
@@ -584,7 +514,7 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     }}
     onAreaId={value=>{setDebtPage(0);setAreaId(value)}}
     onPaymentState={value=>{setDebtPage(0);setPaymentState(value)}}
-    onReload={() => {void load(query);void summaryQueue.request(true)}}
+    onReload={() => {void load();void summaryQueue.request(true)}}
     onMutation={mutate}
     onCreateOnlinePayment={createOnlinePayment}
     onClosePendingBusinessDays={closePendingBusinessDays}

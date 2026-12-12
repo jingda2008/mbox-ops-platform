@@ -1,3 +1,4 @@
+import {loadMiniModule} from './load-miniprogram-test-module.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import vm from 'node:vm'
@@ -9,7 +10,7 @@ function harness(platform, mode = 'confirm') {
   const tree = ts.createSourceFile('index.js', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   const page = tree.statements.find(n => ts.isExpressionStatement(n) && ts.isCallExpression(n.expression) && n.expression.expression.getText(tree) === 'Page').expression.arguments[0]
   const methods = page.properties.filter(n => ['checkoutDraft', 'checkoutDraftMatches', 'submitOrder', 'confirmDuplicateCheckout', 'refreshRescannedCart'].includes(n.name?.getText(tree)))
-  const rejected = tree.statements.find(n => ts.isVariableStatement(n) && n.declarationList.declarations.some(d => d.name.getText(tree) === 'CHECKOUT_REJECTED_BEFORE_ORDER')).getText(tree)
+  const rejected = platform === 'miniprogram' ? '' : tree.statements.find(n => ts.isVariableStatement(n) && n.declarationList.declarations.some(d => d.name.getText(tree) === 'CHECKOUT_REJECTED_BEFORE_ORDER')).getText(tree)
   const storage = new Map(), calls = [], modals = []
   let seq = 0, scope = 'table-one', generation = 1, instance
   const request = { scope, generation }
@@ -23,6 +24,7 @@ function harness(platform, mode = 'confirm') {
     },
   }
   const actions = vm.runInNewContext(`${rejected}; ({${methods.map(n => n.getText(tree)).join(',')}})`, {
+    ...(platform === 'miniprogram' ? loadMiniModule(new URL('../miniprogram/pages/order/checkout-recovery.js', import.meta.url)) : {}),
     wx: runtime, runtime, alipayOnlinePaymentEnabled: () => true,
     checkoutRecommendationAttribution: () => null, tableSessionCacheScope: () => scope,
     CHECKOUT_ATTEMPT_KEY: 'pending-checkout', PENDING_PAYMENT_KEY: 'pending-payment',

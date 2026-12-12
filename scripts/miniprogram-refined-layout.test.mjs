@@ -132,12 +132,18 @@ test('category grid stays inside the screen and remains pinned while the menu sc
       await page.setViewportSize({width,height:740})
       const labels=['全部','门票','套餐组合','11月限定鸡尾酒','经典鸡尾酒','威士忌','其他烈酒','鲜果与冷食','啤酒','软饮']
       const benefits = browse ? '' : '<button class="product-benefits">12项权益可用 ›</button>'
-      await page.setContent(`<style>${reset}${scale(styles,width)} .order-scroll{overflow-y:auto}</style><page><view class="page order-page"><scroll-view class="order-scroll"><view class="order-scroll__content"><view style="height:180px">扫码提示或桌台信息</view><view class="menu-tools ${browse?'menu-tools--browse':''}"><view class="category-grid">${labels.map((x,i)=>'<button class="category-chip '+(!i?'is-active':'')+'">'+x+'</button>').join('')}</view><view class="menu-filter-line"><text class="menu-result-count">3 款</text><view class="search-box"><view class="menu-search-icon"></view><input placeholder="搜索菜品、门票或场次"><button class="menu-search-clear">清除</button></view>${benefits}</view></view><view class="category-options"><button class="subcategory-option is-active" aria-pressed="true"><text class="subcategory-option__label">全部</text></button><button class="subcategory-option" aria-pressed="false"><text class="subcategory-option__label">气泡类</text></button></view><view style="height:1800px">菜品列表</view></view></scroll-view></view></page>`)
+      await page.setContent(`<style>${reset}${scale(styles,width)} .order-scroll{overflow-y:auto}</style><page><view class="page order-page"><scroll-view class="order-scroll"><view class="order-scroll__content"><view style="height:180px">扫码提示或桌台信息</view><view class="menu-tools ${browse?'menu-tools--browse':''}"><view class="category-grid">${labels.map((x,i)=>'<button class="category-chip '+(!i?'is-active':'')+'">'+x+'</button>').join('')}</view><view class="menu-filter-line"><view class="search-box"><view class="menu-search-icon"></view><input placeholder="搜索菜品、门票或场次"><button class="menu-search-clear">清除</button></view><text class="menu-result-count">198 款</text>${benefits}</view></view><view class="category-options"><button class="subcategory-option is-active" aria-pressed="true"><text class="subcategory-option__label">全部</text></button><button class="subcategory-option" aria-pressed="false"><text class="subcategory-option__label">气泡类</text></button></view><view style="height:1800px">菜品列表</view></view></scroll-view></view></page>`)
       inside(await geometry(page,'button'),width,'category/'+width)
       const grid = await page.locator('.category-grid').boundingBox()
       const columns = await page.locator('.category-grid').evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(' ').length)
       assert.equal(columns, 4, 'match the uploaded four-column category layout')
       for(const chip of await geometry(page,'.category-chip')) assert.ok(chip.height >= 44, 'category touch targets remain accessible')
+      const caption = page.getByRole('button',{name:'鲜果与冷食'})
+      assert.equal(await caption.evaluate(el => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        return range.getClientRects().length
+      }), 1, 'five-character category fits on one line')
       const detailButton = await page.getByRole('button',{name:'气泡类'}).boundingBox()
       const searchBox = await page.locator('.search-box').boundingBox()
       assert.ok(detailButton.height >= 44 && detailButton.y >= searchBox.y + searchBox.height, 'subcategory choices are directly available below search')
@@ -151,10 +157,13 @@ test('category grid stays inside the screen and remains pinned while the menu sc
       assert.equal(searchBox.height, 34)
       assert.ok((await page.locator('.search-box input').boundingBox()).height >= 44)
       assert.ok(searchBox.width > width / 2)
+      const clear = await page.locator('.menu-search-clear').boundingBox()
+      assert.ok(clear.width >= 44 && clear.height >= 44)
+      assert.ok((await page.locator('.search-box input').boundingBox()).width >= 64)
+      assert.equal((await page.locator('.menu-filter-line').boundingBox()).height, searchBox.height)
       if (!browse) {
         const link = await page.locator('.product-benefits').boundingBox()
         assert.ok(link.height >= 44 && link.x >= searchBox.x + searchBox.width)
-        assert.equal((await page.locator('.menu-filter-line').boundingBox()).height, searchBox.height)
       }
       const lastCategory = await page.getByRole('button', {name:'软饮', exact:true}).boundingBox()
       assert.ok(lastCategory.y > grid.y && lastCategory.y + lastCategory.height <= grid.y + grid.height + 1, 'last row fits inside the expanded category grid')
@@ -421,4 +430,77 @@ test('promotion claim and wallet ordering actions remain prominent and reachable
       }
     }
   } finally {await browser.close()}
+})
+
+test('the cart keeps the subtotal, sync status and checkout action readable on narrow screens', async () => {
+  const styles = await css(resolve(root, 'miniprogram/app.wxss')) + await css(resolve(root, 'miniprogram/pages/order/index.wxss'))
+  const source = await readFile(resolve(root, 'miniprogram/pages/order/index.wxml'), 'utf8')
+  const dock = source.slice(source.indexOf('class="cart-summary"'), source.indexOf('<view wx:if="{{checkoutConfirmVisible}}"'))
+  const browser = await chromium.launch({headless:true})
+  try {
+    const page = await browser.newPage()
+    for (const width of [320, 360, 375, 390, 430]) {
+      await page.setViewportSize({width, height:568})
+      for (const [status, label] of [['订单核对中', '查看原订单'], ['正在同步同桌选择', '去结账'], ['连接待确认，点上方提示重试', '去结账']]) {
+        const markup = dock.replace(/<text wx:else>本桌 .*?<\/text>/, '').replace(/{{cartTotalCompact}}/g, '¥12,345.67')
+          .replace(/{{cartCount}}/g, '12').replace(/{{checkoutLocked \? '订单核对中'.*?}}/, status)
+          .replace(/{{checkoutLocked \? '查看原订单'.*?}}/, label)
+        await page.setContent('<style>'+reset+scale(styles,width)+'</style><page><view class="page order-page"><view class="cart-dock"><view '+markup+'</view></page>')
+        const copy = page.locator('.cart-overview__copy')
+        assert.equal(await copy.locator('text:last-child').innerText(), status)
+        assert.equal(await copy.locator('text:first-child').innerText(), '商品小计 ¥12,345.67')
+        const button = await page.locator('.checkout-button').boundingBox()
+        const badge = await page.locator('.cart-overview__badge').boundingBox()
+        assert.ok(badge.x + badge.width < (await copy.boundingBox()).x)
+        assert.equal(await page.locator('.checkout-button').innerText(), label)
+        assert.ok(button.height >= 44 && button.x + button.width <= width)
+        for (const element of await copy.locator('text').all()) {
+          const box = await element.boundingBox()
+          assert.ok(box && box.height >= 14 && box.x + box.width <= button.x)
+          assert.ok(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1))
+        }
+      }
+    }
+  } finally { await browser.close() }
+})
+
+test('menu, recommendation and detail cards lead with names while keeping prices and actions readable', async () => {
+  const styles = await css(resolve(root, 'miniprogram/app.wxss')) + await css(resolve(root, 'miniprogram/pages/order/index.wxss'))
+  const browser = await chromium.launch({headless:true})
+  try {
+    const page = await browser.newPage()
+    const markup = [
+      '<view class="product-list product-list--browse"><view class="product-row"><view class="product-media"></view>',
+      '<view class="product-main"><text class="product-name">双瓶格兰威特套餐</text>',
+      '<text class="product-copy">芙丝矿泉水×6 · 柿种米果×1 · 水果拼盘×1 · 格兰威特12×2</text></view>',
+      '<view class="product-action"><view class="product-action__meta"><text class="product-price">¥2388.00</text><text class="product-availability">可点</text></view></view></view></view>',
+      '<view class="recommend-card"><view class="recommend-body"><text class="recommend-name">龙舌兰日出</text>',
+      '<text class="recommend-reason">龙舌兰 橙汁 红石榴</text><view class="recommend-foot"><view><text class="recommend-price">¥98.00</text></view>',
+      '<view class="recommend-actions"><button class="recommend-reject">不合适</button><button class="recommend-select">加入购物车</button></view></view></view></view>',
+      '<text class="product-detail-name">威士忌酸</text><view class="product-detail-footer"><view><text>当前售价</text><text>¥98.00</text></view><button>加入购物车</button></view>'
+    ].join('')
+    for (const width of widths) {
+      await page.setViewportSize({width,height:1024})
+      await page.setContent('<style>'+reset+scale(styles,width)+'</style><page><view class="page order-page"><view class="order-scroll__content">'+markup+'</view></view></page>')
+      const metrics = selector => page.locator(selector).evaluate(el => {
+        const style = getComputedStyle(el)
+        const bounds = el.getBoundingClientRect()
+        return {size:parseFloat(style.fontSize),weight:Number(style.fontWeight),lines:bounds.height / parseFloat(style.lineHeight),x:bounds.x,y:bounds.y,right:bounds.right}
+      })
+      for (const [title,amount] of [['.product-name','.product-price'],['.recommend-name','.recommend-price'],['.product-detail-name','.product-detail-footer text:last-child']]) {
+        const name = await metrics(title)
+        const price = await metrics(amount)
+        assert.ok(name.size > price.size && name.weight > price.weight && price.size >= 14)
+        assert.ok(price.right <= width && price.x >= 0)
+      }
+      const description = await metrics('.product-copy')
+      assert.ok(description.lines > 1 && description.lines < 2.1, 'show up to two lines of bundle contents')
+      const price = await metrics('.product-price')
+      const status = await metrics('.product-availability')
+      assert.ok(price.right < status.x && Math.abs(price.y - status.y) < 5, 'short availability labels share a row with the price')
+      for (const button of await geometry(page,'button')) assert.ok(button.height >= 44)
+      inside(await geometry(page,'button'),width,'recommendation and details at '+width)
+      assert.ok(await page.locator('.recommend-card').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    }
+  } finally { await browser.close() }
 })

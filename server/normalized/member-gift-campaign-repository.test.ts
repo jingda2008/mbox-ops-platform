@@ -1,3 +1,4 @@
+import {readCheckoutQuote} from './checkout-quote-reader.js'
 import { tableManagementApiPlugin } from './table-management-api.js'
 import { TableManagementCommandService } from './table-management-repository.js'
 import { GuestSessionService, hashTableQrCredential } from './guest-session-repository.js'
@@ -254,6 +255,9 @@ const runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
       const prepareInput={customerId,tableSessionId:sessionId,expectedGeneration:currentCart.generation,expectedVersion:currentCart.version,selections:[{benefitId:row.id as string,portionId:currentCart.lines[0]!.portionIds![0]!}],requestKey:randomUUID()}
       const prepare=()=>runner.run(scope,tx=>new CheckoutCouponQuoteRepository(tx).prepare(prepareInput))
       const prepared=await prepare()
+      const readBack=await runner.run(scope,tx=>readCheckoutQuote(tx,prepared.id,customerId))
+      expect({...readBack,replayed:false}).toEqual(prepared)
+      await expect(runner.run(scope,tx=>readCheckoutQuote(tx,prepared.id,otherCustomer))).rejects.toThrow('不属于')
       expect(prepared).toMatchObject({current:true,payableMinor:990,couponsReserved:false,orderAuthorization:false,replayed:false})
       expect(await prepare()).toEqual({...prepared,replayed:true})
       await expect(pool.query(`INSERT INTO mbox.checkout_coupon_quote_lines SELECT tenant_id,store_id,quote_id,99,portion_id,product_id,standard_minor,discount_minor,line_fingerprint,benefit_id FROM mbox.checkout_coupon_quote_lines WHERE quote_id=$1 LIMIT 1`,[prepared.id])).rejects.toThrow('Sealed quote')

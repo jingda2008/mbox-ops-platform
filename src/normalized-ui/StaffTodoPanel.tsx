@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { RefreshCw } from 'lucide-react'
+import { CircleCheck, RefreshCw } from 'lucide-react'
 import {beijingDisplayTime} from './beijing-display-time'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { NormalizedApiClient, NormalizedApiError } from '../normalized-api'
@@ -25,7 +25,7 @@ export function StaffTodoPanel({ api, bootstrap, onNavigate, onLoginRequired, sh
   const [counts, setCounts] = useState<CountResult[]>([])
   const [loading, setLoading] = useState(true)
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
-  const [filter, setFilter] = useStaffViewState<'all' | StaffTodo['domain']>('home:todo-domain', 'all')
+  const [savedFilter, setFilter] = useStaffViewState<'all' | StaffTodo['domain']>('home:todo-domain', 'all')
   const [stateFilter, setStateFilter] = useStaffViewState<StaffTodo['state']>('home:todo-state', 'action')
   const [limit, setLimit] = useState(12)
   const request = useRef<AbortController | null>(null)
@@ -95,45 +95,80 @@ export function StaffTodoPanel({ api, bootstrap, onNavigate, onLoginRequired, sh
     return () => { request.current?.abort(); window.clearInterval(timer); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', refresh) }
   }, [load])
   if (sources.length === 0) return null
+  const domains = new Set(sources.map(source => source.domain))
+  const filter = savedFilter !== 'all' && domains.has(savedFilter) ? savedFilter : 'all'
   const visibleResults = results.filter(result => sources.some(source => source.id === result.id))
+  const visibleCounts = counts.filter(item => sources.some(source => source.id === item.id))
   const todos = uniqueStaffTodos(visibleResults.flatMap(result => result.items))
   const errors = visibleResults.filter(result => result.error)
   const staleIds = new Set(errors.flatMap(result => result.items.map(item => item.id)))
-  const matching = todos.filter(todo => (filter === 'all' || todo.domain === filter) && todo.state === stateFilter)
+  const scoped = filter === 'all' ? todos : todos.filter(todo => todo.domain === filter)
+  const matching = scoped.filter(todo => todo.state === stateFilter)
+  const completeRead = !loading && visibleResults.length === sources.length && !errors.length
+    && !visibleCounts.some(item => item.error)
+  const actionCount = scoped.filter(todo => todo.state === 'action').length
+  const waitingCount = scoped.length - actionCount
   const oldestAction = stateFilter === 'action' ? matching.filter(todo => !staleIds.has(todo.id) && todo.time)
     .sort((a, b) => a.time!.localeCompare(b.time!))[0] : undefined
   const ordered = oldestAction ? [oldestAction, ...matching.filter(todo => todo.id !== oldestAction.id)] : matching
   const currentActionCount = todos.filter(todo => !staleIds.has(todo.id) && todo.state === 'action').length
   const fullyEmpty = updatedAt && visibleResults.length === sources.length && !errors.length && !todos.length
-    && counts.every(({count}) => count && count.total === 0 && count.action === 0 && count.waiting === 0
+    && visibleCounts.every(({count}) => count && count.total === 0 && count.action === 0 && count.waiting === 0
       && Object.values(count.activities ?? {}).every(value => value === 0))
   if (fullyEmpty) return <section className="normalized-section staff-unified-todos staff-todos-clear" aria-labelledby="staff-todo-title">
-    <h2 id="staff-todo-title">待办事项</h2><small role="status">暂无待办 · {updatedAt} 更新</small>
+    <h2 id="staff-todo-title"><CircleCheck size={20} aria-hidden="true"/>待办事项</h2><small role="status">暂无待办 · {updatedAt} 更新</small>
     <button type="button" aria-label="刷新待办" disabled={loading} onClick={() => void load()}><RefreshCw size={17}/></button>
   </section>
   return <section className="normalized-section staff-unified-todos" aria-labelledby="staff-todo-title">
-    {shortcutHost && !loading && (currentActionCount > 0 || counts.some(row => !row.error && row.count && row.count.action > 0)) && createPortal(
+    {shortcutHost && !loading && (currentActionCount > 0 || visibleCounts.some(row => !row.error && row.count && row.count.action > 0)) && createPortal(
       <button type="button" onClick={() => { setFilter('all'); setStateFilter('action'); onShortcut?.() }}>
         <strong>{currentActionCount ? `当前待处理 · 已列出 ${currentActionCount} 项` : '当前有待处理事项'}</strong><span>去处理 ›</span>
       </button>, shortcutHost)}
-    <div className="normalized-section-heading"><div><h2 id="staff-todo-title">待办事项</h2><small>{updatedAt ? `最近全部核对成功 ${updatedAt} · 当前已读取 ${todos.length} 项` : loading ? '正在读取各业务待办' : `尚未完整读取各业务待办 · 当前已读取 ${todos.length} 项`}</small></div><button type="button" disabled={loading} onClick={() => void load()}>{loading ? '读取中…' : '刷新待办'}</button></div>
+    <div className="normalized-section-heading">
+      <div>
+        <h2 id="staff-todo-title">待办事项</h2>
+        <small>{loading ? '正在读取各业务待办' : completeRead && updatedAt
+          ? `已加载 ${todos.length} 项 · ${updatedAt} 更新`
+          : updatedAt ? `最近全部核对成功 ${updatedAt}` : '尚未完整读取各业务待办'}</small>
+      </div>
+      <button type="button" className="staff-todo-refresh" aria-label="刷新待办" disabled={loading} onClick={() => void load()}>
+        <RefreshCw size={17} aria-hidden="true" />刷新
+      </button>
+    </div>
     <div className="staff-todo-filters">
       <div role="group" aria-label="待办处理状态">
-        <button type="button" aria-pressed={stateFilter === 'action'} onClick={() => setStateFilter('action')}>现在可处理</button>
-        <button type="button" aria-pressed={stateFilter === 'waiting'} onClick={() => setStateFilter('waiting')}>等待处理</button>
+        <button type="button" aria-label="现在可处理" aria-description={completeRead ? `已加载的待办中有 ${actionCount} 项` : undefined} aria-pressed={stateFilter === 'action'} onClick={() => setStateFilter('action')}>
+          现在可处理{completeRead && <b>{actionCount}</b>}
+        </button>
+        <button type="button" aria-label="等待处理" aria-description={completeRead ? `已加载的待办中有 ${waitingCount} 项` : undefined} aria-pressed={stateFilter === 'waiting'} onClick={() => setStateFilter('waiting')}>
+          等待处理{completeRead && <b>{waitingCount}</b>}
+        </button>
       </div>
-      <label>业务<select aria-label="待办业务" value={filter} onChange={event => setFilter(event.target.value as typeof filter)}><option value="all">全部</option>{Object.entries(domainLabels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label>
+      <select aria-label="待办业务" value={filter} onChange={event => setFilter(event.target.value as typeof filter)}>
+        <option value="all">全部业务</option>
+        {[...domains].map(key => <option value={key} key={key}>{domainLabels[key]}</option>)}
+      </select>
     </div>
     {errors.length > 0 && <div role="alert"><strong>部分待办未能更新</strong>{errors.map(result => <p key={result.id}>{result.label}：{result.error}。<button type="button" onClick={() => onNavigate?.(result.route)}>进入原业务核对</button></p>)}</div>}
-    {matching.length === 0 ? <p role="status">{loading ? '正在读取待办，请稍候' : errors.length > 0 ? '已读取的范围内没有匹配事项，请先重试未读到的业务。' : '已读取的范围内没有匹配事项。'}</p> : <div className="staff-todo-list">{ordered.slice(0, limit).map(todo => <article key={todo.id} data-todo-id={todo.id}>
-      <div><small>{todo.id === oldestAction?.id ? '最早待处理 · ' : ''}{domainLabels[todo.domain]} · {todo.owner}</small><strong>{todo.title}</strong><p>{todo.detail}</p>{staleIds.has(todo.id) && <em>上次数据，处理前需重新核对</em>}</div>
+    {matching.length === 0 ? <div className="staff-todo-empty" role="status">
+      {loading ? '正在读取待办，请稍候' : !completeRead ? '部分数据未更新，请先重试。'
+        : scoped.length > 0 ? <>
+          {stateFilter === 'action' ? '当前筛选下只有等待中的事项。' : '当前筛选下只有可处理事项。'}
+          <button type="button" onClick={() => setStateFilter(stateFilter === 'action' ? 'waiting' : 'action')}>
+            {stateFilter === 'action' ? '查看等待事项' : '查看可处理事项'}
+          </button>
+        </> : filter !== 'all' && todos.length > 0 ? <>
+          {domainLabels[filter]}暂无匹配明细。
+          <button type="button" onClick={() => {setFilter('all'); setStateFilter(currentActionCount ? 'action' : 'waiting')}}>查看全部业务</button>
+        </> : '已加载的待办中没有符合条件的事项。'}
+    </div> : <div className="staff-todo-list">{ordered.slice(0, limit).map(todo => <article key={todo.id} data-todo-id={todo.id} className={todo.state === 'action' && !staleIds.has(todo.id) ? 'is-action' : undefined}>
+      <div><small>{todo.id === oldestAction?.id ? '最早一条 · ' : ''}{domainLabels[todo.domain]} · {todo.owner}</small><strong>{todo.title}</strong><p>{todo.detail}</p>{staleIds.has(todo.id) && <em>上次数据，处理前需重新核对</em>}</div>
       <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.(todo.route)}>{todo.next}</button>
     </article>)}</div>}
     {matching.length > limit && <button type="button" onClick={() => setLimit(value => value + 12)}>显示更多待办（还有 {matching.length - limit} 项）</button>}
-    {counts.filter(item => sources.some(source => source.id === item.id)
-      && (!item.count || item.count.total > 0 || item.count.action > 0 || item.count.waiting > 0 || Object.values(item.count.activities ?? {}).some(value => value > 0))).map(item => <div key={item.id} className="staff-todo-authoritative-summary">
-      {item.count ? <><p>{item.label}完整授权范围：共 {item.count.total} 项，当前可处理 {item.count.action} 项、等待处理 {item.count.waiting} 项；截至 {beijingDisplayTime(item.count.asOf)}（北京时间）。</p>{item.count.activities && <div>{([['unpaid', '活动待收款', item.count.activities.pendingPayment], ['requested', '活动待复核', item.count.activities.requestedRefund], ['processing', '活动待退款', item.count.activities.processingRefund]] as const).filter(([, , count]) => count > 0).map(([filter, label, count]) => <button type="button" key={filter} disabled={!onNavigate} onClick={() => onNavigate?.(`/staff/payments?activityFilter=${filter}`)}>{label} {count} 项</button>)}</div>}</> : <p role="alert">{item.label}完整范围汇总暂未读取，数量未知；上方仅保留已读明细。<button type="button" onClick={() => void load()}>重读待办汇总</button></p>}
+    {visibleCounts.filter(item => !item.count || item.count.total > 0 || item.count.action > 0 || item.count.waiting > 0 || Object.values(item.count.activities ?? {}).some(value => value > 0)).map(item => <div key={item.id} className="staff-todo-authoritative-summary">
+      {item.count ? <><p>{item.label}完整授权范围：共 {item.count.total} 项，当前可处理 {item.count.action} 项、等待处理 {item.count.waiting} 项；截至 {beijingDisplayTime(item.count.asOf)}（北京时间）。</p>{item.count.activities && <div>{([['unpaid', '活动待收款', item.count.activities.pendingPayment], ['requested', '活动待复核', item.count.activities.requestedRefund], ['processing', '活动待退款', item.count.activities.processingRefund]] as const).filter(([, , count]) => count > 0).map(([filter, label, count]) => <button type="button" key={filter} disabled={!onNavigate} onClick={() => onNavigate?.(`/staff/payments?activityFilter=${filter}`)}>{label} {count} 项</button>)}</div>}</> : <p role="alert">{item.label}完整范围汇总暂未读取，数量未知；上方仅显示已加载的待办。<button type="button" onClick={() => void load()}>重读待办汇总</button></p>}
     </div>)}
-    {results.some(result => result.limited) && <details><summary>查询范围与更多记录</summary><p>此处合并当前权限可读取的服务、会员、退款和打印记录，同一业务记录只计一次。退款按前 100 个订单及报名读取，打印按前 100 条失败记录读取；更早事项请进入对应业务继续查询。</p>{results.filter(result => result.limited).map(result => <button key={result.id} type="button" onClick={() => onNavigate?.(result.route)}>全部{result.label}记录</button>)}</details>}
+    {visibleResults.some(result => result.limited) && <details><summary>查询范围与更多记录</summary><p>此处合并当前权限可读取的服务、会员、退款和打印记录，同一业务记录只计一次。退款按前 100 个订单及报名读取，打印按前 100 条失败记录读取；更早事项请进入对应业务继续查询。</p>{visibleResults.filter(result => result.limited).map(result => <button key={result.id} type="button" onClick={() => onNavigate?.(result.route)}>全部{result.label}记录</button>)}</details>}
   </section>
 }

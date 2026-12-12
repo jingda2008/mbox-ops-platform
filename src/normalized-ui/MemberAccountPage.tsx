@@ -57,7 +57,7 @@ function MemberAccountLookupPanel({ api, auth }: { api: NormalizedApiClient; aut
 
   return <section className="staff-module-summary member-account-panel"><div>
     <form className="staff-module-form" onSubmit={(event) => void submit(event)}>
-      <label>会员号<input minLength={3} maxLength={64} value={memberNo} placeholder="请输入完整会员号" onChange={(event) => setMemberNo(event.target.value)} /></label>
+      <label><span className="staff-phone-label">会员号</span><input minLength={3} maxLength={64} value={memberNo} placeholder="请输入完整会员号" onChange={(event) => setMemberNo(event.target.value)} /></label>
       <button type="submit" disabled={busy || memberNo.trim().length < 1}>{busy ? '正在查询' : '查询账户'}</button>
     </form>
     {notice && <p className="staff-module-notice" role="status">{notice}</p>}

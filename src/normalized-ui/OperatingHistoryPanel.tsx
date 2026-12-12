@@ -1,6 +1,7 @@
+import {Search} from 'lucide-react'
 import {readOrderCenterFilters,rememberOrderCenterFilters} from './order-center-filters'
 import {OrderStockReturnPending} from './OrderStockReturnPending'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {OrderCallContact} from './OrderCallContact'
 import type {NormalizedApiClient} from '../normalized-api'
 import type {OperatingHistory} from '../shared/operating-history'
@@ -20,6 +21,16 @@ export function OperatingHistoryPanel({api,businessDate,standalone=false,initial
   const [data,setData]=useState<OperatingHistory|null>(initialData),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const [search,setSearch]=useState(saved?.search||''),[area,setArea]=useState(saved?.area||''),[paymentStatus,setPaymentStatus]=useState(saved?.paymentStatus||'')
   const generation=useRef(0)
+  const resultsHeading = useRef<HTMLHeadingElement>(null)
+  const readError = useRef<HTMLParagraphElement>(null)
+  const revealPage = useRef(false)
+  useLayoutEffect(() => {
+    if (!revealPage.current) return
+    revealPage.current = false
+    const target = error ? readError.current : resultsHeading.current
+    target?.focus({preventScroll: true})
+    target?.scrollIntoView({block:'start', behavior:'instant'})
+  }, [data, error])
   const positionKey=`${filterKey}:position`
   const rememberedPosition=useRef<number|null>(null)
   const positionRestored=useRef(false)
@@ -35,7 +46,7 @@ export function OperatingHistoryPanel({api,businessDate,standalone=false,initial
     const saveBeforeLeaving=()=>{remember();save()}
     window.addEventListener('scroll',remember,{passive:true});window.addEventListener('pagehide',saveBeforeLeaving)
     return()=>{save();window.removeEventListener('scroll',remember);window.removeEventListener('pagehide',saveBeforeLeaving)}
-  },[standalone,printEmployeeId,inventoryEmployeeId,positionKey])
+  },[standalone,employeeId,positionKey])
   useEffect(()=>{
     if(!standalone||!data||busy||positionRestored.current)return
     const frame=requestAnimationFrame(()=>{
@@ -44,25 +55,48 @@ export function OperatingHistoryPanel({api,businessDate,standalone=false,initial
     })
     return()=>cancelAnimationFrame(frame)
   },[standalone,data,busy])
-  function selectDay(day:string){reset();setDate(day);setEndDate(day);void read(0,{date:day,endDate:day})}
+  function selectDay(day:string){reset();setDate(day);setEndDate(day);void read(0, {range: {date:day,endDate:day}})}
 
   useEffect(()=>{if(standalone&&initialData===null)void read(Number(saved?.page)||0);return()=>{generation.current++}},[api,businessDate,standalone])
-  async function read(page=0,range={date,endDate},requireFresh=false) {
+  function selectPaymentStatus(value: string) {
+    reset()
+    setPaymentStatus(value)
+    if (standalone && date && endDate && date <= endDate) {
+      void read(0, { criteria: { ...filters, paymentStatus: value } })
+    }
+  }
+  const filters = { table, employee, search, area, paymentStatus }
+  const advancedFilters = [area && `区域 ${area}`, table && `桌号 ${table}`, employee && `员工 ${employee}`].filter(Boolean)
+  const hasFilters = Object.values(filters).some(Boolean)
+  function clearFilters() {
+    reset()
+    setTable(''); setEmployee(''); setSearch(''); setArea(''); setPaymentStatus('')
+    // Keep the selected business dates and do not read the previous render's filters.
+    if (date && endDate && date <= endDate) void read(0, {criteria: {table:'', employee:'', search:'', area:'', paymentStatus:''}})
+  }
+  async function read(page=0, {range={date,endDate}, criteria=filters, requireFresh=false, paging=false} = {}) {
     const version=++generation.current
     setBusy(true);setError('')
     try {
-      const params=new URLSearchParams({businessDate:range.date,endDate:range.endDate,table,employee,search,area,paymentStatus,page:String(page)})
+      const params=new URLSearchParams({businessDate:range.date,endDate:range.endDate,...criteria,page:String(page)})
       if(standalone)params.set('view','orders')
       const response=await api.getEndpoint<{data:OperatingHistory}>(`/api/operations/history?${params}`)
       if(requireFresh&&(!response?.data||!Array.isArray(response.data.orders)))throw new Error('原商品剩余数量未能读取完整')
       if(version===generation.current){
+        revealPage.current = paging
         setData(response.data)
         if(standalone&&employeeId)rememberOrderCenterFilters(employeeId,{
-          rememberedOn:businessDate,businessDate:range.date,endDate:range.endDate,table,employee,search,area,paymentStatus,page:String(response.data.page),
+          rememberedOn:businessDate,businessDate:range.date,endDate:range.endDate,...criteria,page:String(response.data.page),
         })
       }
       else if(requireFresh)throw new Error('筛选范围已变化，请重新核对原商品剩余数量')
-    } catch(reason) {if(version===generation.current)setError(reason instanceof Error?reason.message:'账务历史暂未读取成功');if(requireFresh)throw reason}
+    } catch(reason) {
+      if (version === generation.current) {
+        revealPage.current = paging
+        setError(reason instanceof Error ? reason.message : '账务历史暂未读取成功')
+      }
+      if (requireFresh) throw reason
+    }
     finally{if(version===generation.current)setBusy(false)}
   }
   function reset() {rememberedPosition.current=null;positionRestored.current=true;latestPosition.current=0;generation.current++;setData(null);setBusy(false);setError('')}
@@ -89,13 +123,16 @@ export function OperatingHistoryPanel({api,businessDate,standalone=false,initial
     setTimeout(()=>URL.revokeObjectURL(url),1000)
   }
   const Container = standalone ? 'section' : 'details'
+  const clearAction = <button type="button" onClick={clearFilters} disabled={busy} title="保留营业日，清除其他筛选">清除筛选</button>
   const dateNavigation = <nav className={standalone ? 'history-date-presets' : undefined} aria-label="常用营业日">
     <button type="button" disabled={busy} aria-pressed={standalone ? date === businessDate && endDate === date : undefined} onClick={()=>selectDay(businessDate)}>当前营业日</button>
     <button type="button" disabled={busy} aria-pressed={standalone ? date === previousBusinessDate(businessDate) && endDate === date : undefined} onClick={()=>selectDay(previousBusinessDate(businessDate))}>上一营业日</button>
-    <span>{standalone && date === endDate ? date : `${date} 至 ${endDate}`}</span>
+    <span className={standalone && date === businessDate && date === endDate ? 'staff-phone-label' : undefined}>
+      {standalone && date === endDate ? date : `${date} 至 ${endDate}`}
+    </span>
   </nav>
-  const paymentFilter = <label className={standalone ? 'history-payment-filter' : undefined}>支付状态<select value={paymentStatus} onChange={event=>{reset();setPaymentStatus(event.target.value)}}>
-    <option value="">全部状态</option><option value="unpaid">待支付</option><option value="pending">支付中</option><option value="partially_paid">部分付款</option><option value="paid">已支付</option><option value="partially_refunded">部分退款</option><option value="refunded">已退款</option>
+  const paymentFilter = <label className={standalone ? 'history-payment-filter' : undefined}><span className={standalone ? 'staff-phone-label' : undefined}>支付状态</span><select value={paymentStatus} onChange={event => selectPaymentStatus(event.target.value)}>
+    <option value="">全部支付状态</option><option value="unpaid">待支付</option><option value="pending">支付中</option><option value="partially_paid">部分付款</option><option value="paid">已支付</option><option value="partially_refunded">部分退款</option><option value="refunded">已退款</option>
   </select></label>
   const earlierOrders = data?.orders.filter(order => order.businessDate && order.businessDate < data.businessDate) ?? []
   return <Container className={`operating-history-panel${standalone ? ' is-order-center' : ''}`} aria-label="营业日账务与历史订单">
@@ -103,31 +140,42 @@ export function OperatingHistoryPanel({api,businessDate,standalone=false,initial
     {!standalone && <p>按营业日查询；超期未结和退款待办保留可见。查看历史记录不会增加退款或打印权限。</p>}
     {!standalone && dateNavigation}
     <form className="history-order-filters" onSubmit={event=>{event.preventDefault();void read()}}>
-      <label className={standalone ? 'history-search-field' : undefined}>{standalone?'搜索订单':'搜索'}<input value={search} maxLength={80} placeholder={standalone?'桌号、订单号或金额':'完整桌号优先匹配，也可查订单号或金额'} onChange={event=>{reset();setSearch(event.target.value)}} /></label>
+      <label className={standalone ? 'history-search-field' : undefined}>{standalone ? <><span>搜索订单</span><Search size={18} aria-hidden="true" /></> : '搜索'}<input enterKeyHint="search" value={search} maxLength={80} placeholder={standalone?'桌号、订单号或金额':'完整桌号优先匹配，也可查订单号或金额'} onChange={event=>{reset();setSearch(event.target.value)}} /></label>
       <button type="submit" disabled={busy}>{busy?'读取中':'查找订单'}</button>
       {standalone && paymentFilter}
       <details className="history-more-filters"><summary>日期与更多筛选</summary><div className={standalone ? 'history-extra-fields' : undefined}>
-      <label>区域<input value={area} maxLength={80} placeholder="全部区域" onChange={event=>{reset();setArea(event.target.value)}} /></label>
       {!standalone && paymentFilter}
       <label>开始营业日<input type="date" required value={date} max={endDate} onChange={event=>{reset();setDate(event.target.value)}} /></label>
       <label>结束营业日<input type="date" required value={endDate} min={date} onChange={event=>{reset();setEndDate(event.target.value)}} /></label>
+      <label>区域<input value={area} maxLength={80} placeholder="全部区域" onChange={event=>{reset();setArea(event.target.value)}} /></label>
       <label>桌号<input value={table} maxLength={80} onChange={event=>{reset();setTable(event.target.value)}} /></label>
-      <label>下单员工<input value={employee} maxLength={80} placeholder="留空含顾客自助" onChange={event=>{reset();setEmployee(event.target.value)}} /></label>
+      <label className="history-employee-field">下单员工<input value={employee} maxLength={80} placeholder="留空含顾客自助" onChange={event=>{reset();setEmployee(event.target.value)}} /></label>
       </div></details>
     </form>
-    {standalone && dateNavigation}
-    {standalone && !data && !busy && !error && <p className="history-search-feedback" role="status">筛选已修改，点击「查找订单」查看结果。</p>}
-    {error&&<p role="alert">{error}；可重新查询，原账务不会被修改。</p>}
-    {standalone&&inventoryEmployeeId&&<OrderStockReturnPending api={api} employeeId={inventoryEmployeeId} visibleItemIds={data?.orders.filter(order=>['refunded','partially_refunded'].includes(order.paymentStatus)||order.items.some(item=>item.stockReturn?.canReturnUnmade||item.stockReturn?.canReturnUnopened)).flatMap(order=>order.items.filter(item=>!item.quantities).map(item=>item.id))??[]} onChanged={()=>read(data?.page??0,{date,endDate},true)}/>}
+    {hasFilters && (!standalone || advancedFilters.length > 0) && <div className="history-active-filters">
+      <span>{advancedFilters.join(' · ')}</span>{clearAction}
+    </div>}
+    {standalone && <div className="history-result-tools">
+      {dateNavigation}
+      {hasFilters && !advancedFilters.length && <div className="history-clear-only">{clearAction}</div>}
+      {data && <header className="history-results-heading">
+        <h3 ref={resultsHeading} tabIndex={-1} className="staff-phone-label">订单列表</h3>
+        {data.orders.length > 0 && <span aria-live="polite">本页 {data.orders.length} 单</span>}
+        {earlierOrders.length > 0 && <button type="button" onClick={()=>document.getElementById('history-carryover-orders')?.scrollIntoView({block:'start'})}>本页跨日待办 {earlierOrders.length} 单</button>}
+      </header>}
+    </div>}
+    {standalone && !data && !busy && !error && <p className="history-search-feedback" role="status">
+      {!date || !endDate || date > endDate ? '请展开日期筛选，检查起止营业日。' : '点「查找订单」查看结果。'}
+    </p>}
+    {error&&<p ref={readError} tabIndex={-1} role="alert">{error}；可重新查询，原账务不会被修改。</p>}
+    {standalone&&inventoryEmployeeId&&<OrderStockReturnPending api={api} employeeId={inventoryEmployeeId} visibleItemIds={data?.orders.filter(order=>['refunded','partially_refunded'].includes(order.paymentStatus)||order.items.some(item=>item.stockReturn?.canReturnUnmade||item.stockReturn?.canReturnUnopened)).flatMap(order=>order.items.filter(item=>!item.quantities).map(item=>item.id))??[]} onChanged={()=>read(data?.page??0,{requireFresh:true})}/>}
     {data&&<>
       {!standalone && data.financialSummaryVisible!==false && <StoreHistoryTotals key={`${printEmployeeId}:${data.businessDate}:${data.endDate}`} api={api} data={data} standalone={standalone} printEmployeeId={printEmployeeId}/>}
-      {standalone ? <header className="history-results-heading"><h3>订单列表</h3><span aria-live="polite">本页 {data.orders.length} 单</span>
-        {earlierOrders.length > 0 && <button type="button" onClick={()=>document.getElementById('history-carryover-orders')?.scrollIntoView({block:'start'})}>本页跨日待办 {earlierOrders.length} 单</button>}
-      </header> : <h4>历史订单与送达状态</h4>}
+      {!standalone && <h4 ref={resultsHeading} tabIndex={-1}>历史订单与送达状态</h4>}
       {!standalone && earlierOrders.length > 0 && <p className="history-carryover-note">所选日期外的待收和退款等未结事项会单列。导出全部筛选结果包含这些跨日待办。</p>}
       {(data.page>0||data.hasMore)&&<nav className="history-result-pages" aria-label="顶部订单翻页">
-        <button type="button" disabled={busy||data.page===0} onClick={()=>void read(data.page-1)}>上一页</button>
-        <span>第{data.page+1}页</span><button type="button" disabled={busy||!data.hasMore} onClick={()=>void read(data.page+1)}>下一页</button>
+        <button type="button" disabled={busy||data.page===0} onClick={()=>void read(data.page - 1, {paging:true})}>上一页</button>
+        <span>第{data.page+1}页</span><button type="button" disabled={busy||!data.hasMore} onClick={()=>void read(data.page + 1, {paging:true})}>下一页</button>
       </nav>}
       {!standalone && <p>每页50单；送达员工与时间取自正式送达操作记录，缺失凭据不推测。当前为查询结果，营业日是否已结账请查看日结状态</p>}
       {data.orders.length===0&&<p className={standalone ? 'history-search-feedback' : undefined}>没有符合筛选条件的订单。</p>}
@@ -137,7 +185,7 @@ export function OperatingHistoryPanel({api,businessDate,standalone=false,initial
         {bucket.id === 'carryover' && <header className="history-carryover-heading"><h4>跨日待办</h4>{standalone&&<small>按原单完成收款、退款或退库后，待办会自动移除。</small>}</header>}
         {groupOrdersBySession(bucket.orders).map(group=><section className={standalone ? 'history-session-card' : undefined} key={group.key}>
         <header className="history-session-heading">
-          <h4><span className="history-session-table">{group.orders[0].tableCode}</span>{standalone && group.orders[0].areaName && <small>{group.orders[0].areaName}</small>}<small>本页 {group.orders.length} 单</small></h4>
+          <h4><span className="history-session-table">{group.orders[0].tableCode}</span>{standalone && group.orders[0].areaName && <small>{group.orders[0].areaName}</small>}{(!standalone || group.orders.length > 1) && <small>本页 {group.orders.length} 单</small>}</h4>
           {standalone&&printEmployeeId&&group.orders[0].tableSessionId&&<OrderBillPrintButton api={api} orderId={group.orders[0].id} tableSessionId={group.orders[0].tableSessionId} employeeId={printEmployeeId}/>}
         </header>
         {(!standalone || group.orders[0].sessionPublicId || group.orders[0].tableSessionId) && <p className="history-session-meta">
@@ -155,7 +203,7 @@ export function OperatingHistoryPanel({api,businessDate,standalone=false,initial
           end={() => api.postEndpoint(`/api/commerce/orders/${encodeURIComponent(order.publicId)}/after-sales-call-contact`,{action:'end'})} />}
         {standalone&&printEmployeeId&&<OrderBillPrintButton api={api} orderId={order.id} employeeId={printEmployeeId}/>}
         {standalone&&inventoryEmployeeId&&(['refunded','partially_refunded'].includes(order.paymentStatus)||order.items.some(item=>item.stockReturn?.canReturnUnmade||item.stockReturn?.canReturnUnopened))&&<div id={`history-stock-return-${order.id}`} tabIndex={-1}>
-          {order.items.map(item=><section key={`return-${item.id}`}><strong>{item.name} ×{item.quantity} · 库存已恢复 {item.returnedQuantity??0} 份</strong>{!item.quantities&&<OrderStockReturnForm api={api} itemId={item.id} quantity={item.stockReturn?.remainingQuantity??item.quantity-(item.returnedQuantity??0)} capability={item.stockReturn} label={`${order.tableCode} · ${item.name}`} employeeId={inventoryEmployeeId} onChanged={()=>read(data.page,{date,endDate},true)}/>}<p>{item.stockReturn?.reason}</p></section>)}
+          {order.items.map(item=><section key={`return-${item.id}`}><strong>{item.name} ×{item.quantity} · 库存已恢复 {item.returnedQuantity??0} 份</strong>{!item.quantities&&<OrderStockReturnForm api={api} itemId={item.id} quantity={item.stockReturn?.remainingQuantity??item.quantity-(item.returnedQuantity??0)} capability={item.stockReturn} label={`${order.tableCode} · ${item.name}`} employeeId={inventoryEmployeeId} onChanged={()=>read(data.page,{requireFresh:true})}/>}<p>{item.stockReturn?.reason}</p></section>)}
         </div>}
         {order.items.map(item=><article key={item.id}><strong>{item.name} ×{item.quantity}</strong><span>{historyItemPriceLabel(item)} · {(item.fulfillmentClosureNote??status(item.status))}</span>{item.quantities&&<p>暂停 {item.quantities.held} · 停止 {item.quantities.stopped} · 已备齐 {item.quantities.ready} · 已送达 {item.quantities.delivered} · 库存恢复 {item.returnedQuantity??0} · 已消耗不回库 {item.quantities.usedLoss} 份</p>}{item.note&&<p>商品备注：{item.note}</p>}{item.preparedAt&&<p>制作完成：{item.preparedBy??'员工信息未留存'} · {time(item.preparedAt)}</p>}{item.status==='delivered'&&<p>{item.deliveredAt?`送达：${item.deliveredBy??'员工信息未留存'} · ${time(item.deliveredAt)}`:'已送达，历史送达凭据未留存'}</p>}</article>)}
         </div>
@@ -166,9 +214,9 @@ export function OperatingHistoryPanel({api,businessDate,standalone=false,initial
       </section>)}
       </section>)}
       {(data.page > 0 || data.hasMore) && <nav className="history-result-pages" aria-label="订单结果翻页">
-        <button type="button" disabled={busy || data.page === 0} onClick={() => void read(data.page - 1)}>上一页</button>
+        <button type="button" disabled={busy || data.page === 0} onClick={() => void read(data.page - 1, {paging:true})}>上一页</button>
         <span>第{data.page + 1}页</span>
-        <button type="button" disabled={busy || !data.hasMore} onClick={() => void read(data.page + 1)}>下一页</button>
+        <button type="button" disabled={busy || !data.hasMore} onClick={() => void read(data.page + 1, {paging:true})}>下一页</button>
       </nav>}
       {standalone && data.financialSummaryVisible!==false && <StoreHistoryTotals key={`${printEmployeeId}:${data.businessDate}:${data.endDate}`} api={api} data={data} standalone={standalone} printEmployeeId={printEmployeeId}/>}
       {data.orders.length > 0 && <div className="history-export-tools">

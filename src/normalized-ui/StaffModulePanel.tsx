@@ -95,6 +95,12 @@ export type StaffModule = 'orders' | 'payments' | 'performance' | 'inventory' | 
   | 'member-report' | 'member-rule-approvals' | 'member-rule-publish' | 'member-accounts' | 'member-management'
   | 'channel-partners' | 'devices' | 'settings'
 
+// These panels read their own data. A frame refresh would only reset the empty shell.
+const selfLoadingModules = new Set<StaffModule>([
+  'member-exceptions', 'member-overview', 'member-rule-drafts', 'member-rule-approvals',
+  'member-rule-publish', 'member-report', 'member-management', 'channel-partners',
+])
+
 interface ScheduleEntry extends Record<string, unknown> {
   id: string
   performerStageName: string
@@ -459,14 +465,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
         } else {
           setData(emptyData)
         }
-      } else if (module === 'member-fulfillment'
-        || module === 'member-exceptions'
-        || module === 'member-overview'
-        || module === 'member-rule-drafts'
-        || module === 'member-rule-approvals'
-        || module === 'member-rule-publish'
-        || module === 'member-report'
-        || module === 'member-management' || module === 'channel-partners') {
+      } else if (module === 'member-fulfillment' || selfLoadingModules.has(module)) {
         setData(emptyData)
       } else if (module === 'devices') {
         const canManagePrinters = auth.permissions.includes('printer.manage') || auth.permissions.includes('hardware.manage')
@@ -566,7 +565,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
   } satisfies Record<Exclude<StaffModule, 'operations' | 'member-accounts'>, { title: string; icon: typeof Settings2 }>
   const { title, icon: Icon } = modulePresentation[module]
 
-  return <StaffModuleFrame toolbar={toolbar} title={ticketReception ? '门票接待' : title} icon={Icon} initialBlockerFact={initialBlockerFact} loading={phase === 'loading'} onRefresh={ticketReception ? undefined : () => {
+  return <StaffModuleFrame toolbar={toolbar} title={ticketReception ? '门票接待' : title} icon={Icon} initialBlockerFact={initialBlockerFact} loading={phase === 'loading'} onRefresh={ticketReception || selfLoadingModules.has(module) ? undefined : () => {
     if (module === 'payments') setPaymentRefreshToken(value => value + 1)
     else if (module === 'orders') setOrderRefreshToken(value => value + 1)
     else if (module === 'member-fulfillment') setBenefitRefreshToken(value => value + 1)
@@ -846,7 +845,7 @@ function PerformanceModule({ api, auth, view, performers, performerState, reques
   }
 
   return <div className="staff-module-body">
-    <div className="staff-module-summary"><span><CalendarClock size={18} /></span><div><strong>{performancePhase(view?.phase)}</strong><small>{schedules.length} 个演出时段 · {requests.length} 条点歌需求</small></div></div>
+    <div className="staff-module-summary performance-overview"><span><CalendarClock size={18} /></span><div><strong>{performancePhase(view?.phase)}</strong><small>{schedules.length} 个演出时段 · {requests.length} 条点歌需求</small></div></div>
     {notice !== '' && <p className="staff-module-notice" role="status">{notice}</p>}
     {stalePhases.map((phase) => <div key={phase.publicId} className="staff-performance-phase staff-performance-phase-alert"><div><strong>发现未关闭的阶段记录</strong><small>{phase.performerStageName} · {performancePhaseCodeLabel(phase.phaseCode)}；对应场次已不在演出中，受限商品已停止推荐。</small></div>{canManagePhase && <div><button type="button" className="is-danger" disabled={busyKey !== null} onClick={() => transitionPhase(phase, 'cancel')}>取消过期记录</button></div>}</div>)}
     {schedules.length === 0 ? <EmptyState text="今日暂无演出排班" /> : <div className="staff-module-list">
@@ -1406,8 +1405,8 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
     }}><ScanLine size={18} /> 扫码收货</button>}
     </div>
     <div className="inventory-task-grid" aria-label="常用库存操作">
-      {canReceive && <button type="button" aria-pressed={mode === 'receive'} onClick={() => chooseMode('receive')}><ScanLine size={20}/><strong>收货登记</strong><small>已有物料到货</small></button>}
-      {canManage && <button type="button" aria-pressed={mode === 'create'} onClick={() => chooseMode('create')}><PackageSearch size={20}/><strong>新建原料</strong><small>首次建立物料档案</small></button>}
+      {canReceive && <button type="button" aria-pressed={mode === 'receive'} onClick={() => chooseMode('receive')}><ScanLine size={20}/><strong>收货登记</strong><small className="staff-phone-label">已有物料到货</small></button>}
+      {canManage && <button type="button" aria-pressed={mode === 'create'} onClick={() => chooseMode('create')}><PackageSearch size={20}/><strong>新建原料</strong><small className="staff-phone-label">首次建立物料档案</small></button>}
     </div>
     {notice !== '' && <p className="staff-module-notice" role="status">{notice}</p>}
     {mode === 'create' && <form className="staff-module-form inventory-create-form" onSubmit={(event) => void createInventoryItem(event)}>
@@ -1471,7 +1470,7 @@ function InventoryModule({ api, auth, view, onChanged }: { api: NormalizedApiCli
     <label className="inventory-lookup"><Search size={17} aria-hidden="true" />
       <input type="search" aria-label="查找库存物料" placeholder="输入物料名称或 SKU" value={stockQuery}
         onChange={event => setStockQuery(event.target.value)} /></label>
-    <label className="inventory-category-filter">查看库存<select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="all">全部库存（{view.items.length}）</option>{[...new Set(view.items.map((item) => item.categoryCode))].sort().map((code) => <option value={code} key={code}>{inventoryCategoryLabel(code)}（{view.items.filter((item) => item.categoryCode === code).length}）</option>)}</select></label>
+    <label className="inventory-category-filter"><span className="staff-phone-label">查看库存</span><select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="all">全部库存（{view.items.length}）</option>{[...new Set(view.items.map((item) => item.categoryCode))].sort().map((code) => <option value={code} key={code}>{inventoryCategoryLabel(code)}（{view.items.filter((item) => item.categoryCode === code).length}）</option>)}</select></label>
     {(canCount || auth.permissions.includes('inventory.count.approve')) && <InventoryStockCountPanel key={`stock-count:${auth.employee.id}`} api={api} auth={auth} refreshToken={view} onChanged={onChanged}
       onRecount={canCount ? (id) => {
         const item = operationalItems.find(candidate => candidate.id === id)
@@ -1813,7 +1812,7 @@ function DevicesModule({ api, auth, devices, jobs, bridges, routes, onChanged }:
   }
 
   return <div className="staff-module-body">
-    <div className={`staff-module-summary${attention > 0 ? ' has-attention' : ''}`}><span><Printer size={18} /></span><div><strong>{devices.length} 台设备 · {jobs.filter(job => ['pending','printing','failed','dead'].includes(job.status)).length} 项打印待办</strong>{attention > 0 && <small>{attention} 项需要管理员检查</small>}</div></div>
+    <div className={`staff-module-summary device-overview${attention > 0 ? ' has-attention' : ''}`}><span><Printer size={18} /></span><div><strong>{devices.length} 台设备 · {jobs.filter(job => ['pending','printing','failed','dead'].includes(job.status)).length} 项打印待办</strong>{attention > 0 && <small>{attention} 项需要管理员检查</small>}</div></div>
     {notice !== '' && <p className="staff-module-notice" role="status">{notice}</p>}
     {failedJobs.length > 0 && <section className="staff-song-requests staff-print-failed-list" aria-label="打印失败待办"><h2>打印失败待办 <small>{failedJobs.length} 项</small></h2>{failedJobs.map((job) => <article key={job.id} data-staff-todo-id={`print:${job.id}`}><div><strong>{job.printerName} · {job.status === 'dead' ? '自动重试已停止' : '发送失败，待核对'}</strong><span>{hardwareStationLabel(job.stationCode)} · 已尝试{job.attempts}/{job.maxAttempts}次</span><span>{job.sourceReference} · {formatDateTime(job.createdAt)}</span><p>{printFailureReason(job.failureCode)}</p></div><div className="staff-inline-actions">{canRetry && job.status === 'failed' && <button type="button" disabled={busyKey !== null} onClick={() => retry(job)}>重试原任务</button>}{canReprint && !(isBarProductionJob(job) && (job.status === 'failed' || job.reprintOfJobId)) && <button type="button" disabled={busyKey !== null} onClick={() => reprint(job)}>核对后补打</button>}{!canRetry && !canReprint && <span>需打印处理权限</span>}</div></article>)}</section>}
     <PrintIncidentPanel api={api} auth={auth} />
@@ -1937,9 +1936,9 @@ function SettingsModule({ api, auth, policy, onChanged }: { api: NormalizedApiCl
   }
 
   return <div className="staff-module-body">
-    <div className="staff-module-summary"><span><ShieldCheck size={18} /></span><div><strong>{auth.employee.roleCodes.join(' · ')}</strong><small>{auth.permissions.length} 项允许权限 · {auth.deniedPermissions.length} 项明确拒绝</small></div></div>
     <details className="staff-settings-scope">
       <summary><span><strong>查看当前可配置范围</strong><small>员工、设备、演出、支付和门店数据</small></span><ChevronRight size={17} /></summary>
+      <div className="staff-module-summary"><span><ShieldCheck size={18} /></span><div><strong>岗位代码 {auth.employee.roleCodes.join(' · ')}</strong><small>{auth.permissions.length} 项允许权限 · {auth.deniedPermissions.length} 项明确拒绝</small></div></div>
       <div className="staff-settings-grid">
         <article><strong>员工与岗位</strong><span>{auth.permissions.includes('staff.access.configure') ? '可配置并留痕' : '只读'}</span></article>
         <article><strong>设备与打印</strong><span>{auth.permissions.includes('hardware.manage') || auth.permissions.includes('printer.manage') ? '可配置' : '只读'}</span></article>

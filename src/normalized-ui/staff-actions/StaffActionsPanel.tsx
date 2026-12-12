@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { staffModuleForRoute } from '../../shared/staff-module-access'
 import {DiningDayRules} from './DiningDayRules'
 import {SessionMoneySummary} from '../SessionMoneySummary'
@@ -100,6 +101,7 @@ import type {
 import './staff-actions-panel.css'
 
 export interface StaffActionsPanelProps {
+  actionBar?: HTMLElement | null
   staffSessionId?: string
   api?: StaffActionsApiPort
   initialTab?: StaffActionsTab
@@ -180,6 +182,7 @@ function ReservationTicketInbox({api}: {api: StaffActionsApiPort}) {
 }
 
 export function StaffActionsPanel({
+  actionBar,
   api: suppliedApi,
   staffSessionId,
   initialTab = 'tasks',
@@ -191,6 +194,16 @@ export function StaffActionsPanel({
   onLoginRequired,
   onNavigate,
 }: StaffActionsPanelProps) {
+  const [phone, setPhone] = useState(false)
+  useEffect(() => {
+    if (!actionBar) return
+    const viewport = window.matchMedia('(max-width: 759px)')
+    const update = () => setPhone(viewport.matches)
+    update()
+    viewport.addEventListener('change', update)
+    return () => viewport.removeEventListener('change', update)
+  }, [actionBar])
+  const compactBar = phone && actionBar
   const floorToolsRef = useRef<HTMLElement>(null)
   const api = useMemo(() => suppliedApi ?? new StaffActionsApi({ staffSessionId }), [suppliedApi, staffSessionId])
   const { confirmAction, promptAction } = useConfirmationDialog()
@@ -1244,18 +1257,27 @@ export function StaffActionsPanel({
     return <div className="staff-actions-gate"><LoaderCircle className="is-spinning" /> 正在读取现场</div>
   }
 
+  const Header = compactBar ? 'div' : 'header'
+  const panelTitle = tab === 'tables' ? '现场桌台' : tab === 'tasks' ? '服务任务'
+    : tab === 'fulfillment' ? '出品与送达' : reservationInbox ? '待确认预约' : '预约与到店'
+  const refreshActionPanel = () => {
+    if (!reservationInbox) void load()
+    if (tab === 'reservations') void loadReservations()
+  }
+  const actionHeader = (
+    <Header className="staff-actions-header">
+      <h1>{panelTitle}</h1>
+      <button type="button" className="staff-actions-icon"
+        aria-label={reservationInbox ? '刷新待确认预约' : tab === 'reservations' ? '刷新预约' : '刷新现场'}
+        onClick={refreshActionPanel}>
+        <RefreshCw size={18} className={phase === 'loading' ? 'is-spinning' : ''} />
+      </button>
+    </Header>
+  )
   return (
     <section className="staff-actions-panel" aria-label="现场高频操作">
       {redeliveryItemId&&operations&&<ItemAfterSalesPanel itemId={redeliveryItemId} employeeId={operations.actor.id} onClose={()=>setRedeliveryItemId(null)} onChanged={()=>void load(true)}/>}
-      <header className="staff-actions-header">
-        <div>
-          <p>{tab === 'tables' ? '现场调度' : tab === 'tasks' ? '服务执行' : tab === 'fulfillment' ? '制作与送达' : '预约接待'}</p>
-          <h1>{tab === 'tables' ? '找到桌台，直接处理' : tab === 'tasks' ? '只看需要服务的事' : tab === 'fulfillment' ? '只做当前下一步' : reservationInbox ? '待确认预约' : '确认预约与到店'}</h1>
-        </div>
-        <button type="button" className="staff-actions-icon" aria-label={reservationInbox ? '刷新待确认预约' : '刷新现场'} onClick={() => reservationInbox ? void loadReservations() : void load()}>
-          <RefreshCw size={18} className={phase === 'loading' ? 'is-spinning' : ''} />
-        </button>
-      </header>
+      {compactBar ? createPortal(actionHeader, compactBar) : actionHeader}
       {(tab === 'tables' || tab === 'tasks') && ((permissions.includes('reconciliation.view')||((permissions.includes('refund.request')||permissions.includes('table.minimum_spend.adjust'))&&permissions.includes('table.view_all')))&&<TablePrepaymentDirectory staffSessionId={staffSessionId} permissions={permissions}/>)}
 
       <div ref={noticeRef} className={`staff-actions-notice ${notice === null || tablePaymentOpen ? 'is-hidden' : `is-${notice.kind}`}`} role="status" aria-label="操作结果" data-action-reveal={tab === 'fulfillment' ? 'off' : undefined}>
@@ -1580,7 +1602,7 @@ export function StaffActionsPanel({
         <div hidden={fulfillmentHistory==='prepared'||fulfillmentHistory==='delivered'}>
         {legacyKdsTaskIds.length > 0 && <p role="alert">此设备有旧版待确认操作，但未记录操作员工。相关任务已暂停确认，请由值班经理核对原订单；原记录已保留。</p>}
         {fulfillmentStale && <p role="status" data-action-reveal="off" className="staff-actions-stale">出品更新失败，保留上次列表；恢复后才能继续确认。<button type="button" onClick={() => void load(true)}>重新读取出品</button></p>}
-        <label className="staff-fulfillment-field">查找待办<input aria-label="按桌号或品名查找出品" value={fulfillmentSearch} placeholder="桌号、原票号或品名" onChange={event=>{setFulfillmentSearch(event.target.value);setFulfillmentLimit(24)}} /></label>
+        <label className="staff-fulfillment-field"><span className="staff-phone-label">查找待办</span><input aria-label="按桌号或品名查找出品" value={fulfillmentSearch} placeholder="桌号、原票号或品名" onChange={event=>{setFulfillmentSearch(event.target.value);setFulfillmentLimit(24)}} /></label>
         {!threeScreenEnabled&&!fulfillmentStale&&pendingFulfillment.size===0&&pendingKds.length===0&&legacyKdsTaskIds.length===0&&fulfillment?.actor.actionSessionValid!==false&&permissions.includes('kds.deliver')&&api.createDeliveryBatch&&<DeliveryBatchComposer items={fulfillmentVisibleItems} onSubmit={items=>api.createDeliveryBatch!(items)} onChanged={()=>load(true)}/>}
         {fulfillmentVisibleItems.some((item)=>item.carryover)
           && permissions.includes('kds.exception.manage')
@@ -1734,7 +1756,7 @@ export function StaffActionsPanel({
             ? <ReservationWindowSettings key={operations.actor.id} api={api.reservationReception}/> : undefined}
           onReception={api.reservationReception && permissions.includes('reservation.manage') ? setReceptionSelected : undefined}
           onAction={(reservation, action) => void actOnReservation(reservation, action)}
-          onRefresh={() => void loadReservations()}
+          onCancelled={() => void loadReservations()}
         />
         {(reservationInbox || reservationRange === 'history') && (reservationPage > 0 || hasMoreReservations) && <nav className="history-result-pages" aria-label={reservationInbox ? "待确认预约分页" : "历史预约分页"}>
           <button type="button" disabled={reservations === null || reservationPage === 0} onClick={() => { setReservations(null); setReservationPage(page => page - 1) }}>上一页</button>
@@ -1943,7 +1965,7 @@ function PriorityQueue({ entries, canManage, pendingAction, onOverride }: {
 
 function ReservationList({
   reservations, message, pendingAction, canManage, range, historyFrom, historyTo, contactApi, canViewContact, canOverrideCancel, appliedSearch,
-  onRangeChange, onHistoryFromChange, onHistoryToChange, onAction, onRefresh, onReception, onSearch, windowSettings, inbox, onExitInbox,
+  onRangeChange, onHistoryFromChange, onHistoryToChange, onAction, onCancelled, onReception, onSearch, windowSettings, inbox, onExitInbox,
 }: {
   reservations: StaffReservation[] | null
   contactApi: StaffActionsApiPort
@@ -1965,7 +1987,7 @@ function ReservationList({
   windowSettings?: React.ReactNode
   onReception?(reservation: StaffReservation): void
   onAction(reservation: StaffReservation, action: 'confirm' | 'arrive' | 'complete'): void
-  onRefresh(): void
+  onCancelled(): void
 }) {
   const [query, setQuery] = useState(appliedSearch)
   useEffect(() => setQuery(appliedSearch), [appliedSearch])
@@ -1984,14 +2006,10 @@ function ReservationList({
     { title: '已排桌', status: 'seated' },
   ].map(queue => ({ title: queue.title, rows: matches.filter(row => row.status === queue.status) }))
   return <section className={`staff-reservations staff-reservations--list${inbox ? ' is-inbox' : ''}`} aria-label="预约工作台">
-    {!inbox && <header>
-      <div><CalendarDays size={20} /><strong>预约与到店</strong></div>
-      <button type="button" onClick={onRefresh}><RefreshCw size={17} /> 刷新</button>
-    </header>}
     {windowSettings}
     <div className="staff-reservation-ranges" aria-label="预约范围">
       <button type="button" disabled={isUpdating} className={range === 'current' ? 'is-active' : ''} aria-pressed={range === 'current'} onClick={() => onRangeChange('current')}>{inbox ? '当前及以后' : '当前营业日'}</button>
-      <button type="button" disabled={isUpdating} className={range === 'carryover' ? 'is-active' : ''} aria-pressed={range === 'carryover'} onClick={() => onRangeChange('carryover')}>{inbox ? '跨日待确认' : '跨日未闭环'}</button>
+      <button type="button" disabled={isUpdating} className={range === 'carryover' ? 'is-active' : ''} aria-pressed={range === 'carryover'} onClick={() => onRangeChange('carryover')}>{inbox ? '跨日待确认' : '跨日待处理'}</button>
       {inbox ? <button type="button" className="reservation-inbox-exit" disabled={isUpdating} onClick={onExitInbox}>查看全部状态</button>
         : <button type="button" disabled={isUpdating} className={range === 'history' ? 'is-active' : ''} aria-pressed={range === 'history'} onClick={() => onRangeChange('history')}>历史查询</button>}
     </div>
@@ -2039,7 +2057,7 @@ function ReservationList({
             {pending ? '登记中…' : '客人到店'}
           </button>
         )}
-        {canManage && ['pending','confirmed'].includes(reservation.status) && <details className="staff-reservation-secondary"><summary>更多操作</summary><ReservationCancel key={reservation.id} id={reservation.id} canOverride={canOverrideCancel} api={contactApi} onChanged={onRefresh}/></details>}
+        {canManage && ['pending','confirmed'].includes(reservation.status) && <details className="staff-reservation-secondary"><summary>更多操作</summary><ReservationCancel key={reservation.id} id={reservation.id} canOverride={canOverrideCancel} api={contactApi} onChanged={onCancelled}/></details>}
         {onReception && (reservation.status === 'arrived' || reservation.status === 'seated') && <button type="button" disabled={pending} onClick={()=>onReception(reservation)}>实际接待与桌次</button>}
         {canManage && canCompleteReservation(reservation) && (
           <button type="button" disabled={pending} onClick={() => onAction(reservation, 'complete')}>

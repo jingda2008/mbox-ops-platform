@@ -367,13 +367,13 @@ test('mobile guest, reservation and staff work surfaces have no serious accessib
   expect(staffHome.violations.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')).toEqual([])
 
   await page.getByRole('button', { name: '预约到店', exact: true }).first().click()
-  await expect(page.getByRole('heading', { name: '确认预约与到店' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '预约与到店' })).toBeVisible()
   const staffReservations = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
   expect(staffReservations.violations.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')).toEqual([])
 
   await page.getByRole('button', { name: '工作台', exact: true }).click()
   await page.getByRole('button', { name: '现场', exact: true }).first().click()
-  await expect(page.getByRole('heading', { name: '找到桌台，直接处理' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '现场桌台' })).toBeVisible()
   const staffActions = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
   expect(staffActions.violations.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')).toEqual([])
 })
@@ -692,7 +692,7 @@ test('mobile manager completes device verification and reaches role-scoped works
   await expect(liveSummary).toContainText(/[1-9]\d* 项进行中/)
 
   await liveSummary.click()
-  await expect(page.getByRole('heading', { name: '找到桌台，直接处理' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '现场桌台' })).toBeVisible()
   await expect(page.getByText('按需加载')).toHaveCount(0)
   await expect(page.getByText('available', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: /工作台/ }).click()
@@ -970,7 +970,7 @@ test('mobile manager payment choices stay synchronized with two guests at the sa
   await page.getByRole('button', { name: /进入工作台/ }).click()
 
   await page.getByRole('button', { name: '现场', exact: true }).first().click()
-  await expect(page.getByRole('heading', { name: '找到桌台，直接处理' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '现场桌台' })).toBeVisible()
   await page.getByRole('button', { name: /^W1 \d+人 · / }).click()
   const tableActions = page.getByRole('dialog', { name: 'W1桌台操作' })
   await expect(tableActions).toBeVisible()

@@ -22,6 +22,8 @@ import {
   RefreshCw,
   RotateCcw,
   ScanLine,
+  Search,
+  ReceiptText,
   Settings,
   ShieldCheck,
   UtensilsCrossed,
@@ -44,6 +46,7 @@ import {
 } from './workspace-model'
 import staffLogo from './assets/mbox-logo-badge.png'
 import './normalized-staff-workspace.css'
+import './staff-mobile.css'
 
 export interface NormalizedStaffWorkspaceProps {
   api?: NormalizedApiClient
@@ -77,6 +80,7 @@ const domainRoute: Record<StaffDomainKey, string> = {
 
 const navigationIcon: Record<string, LucideIcon> = {
   scan: ScanLine,
+  orders: ReceiptText,
   live: LayoutDashboard,
   service: ClipboardList,
   tasks: ClipboardList,
@@ -220,6 +224,7 @@ export function NormalizedStaffWorkspaceView({
   }
 
   const bootstrap = state.bootstrap
+  const orderCenter = bootstrap.navigation.find(entry => entry.code === 'orders')
   const attentionSummaries = bootstrap.domainSummaries.filter((summary) => (
     summary.activeCount > 0 || summary.attentionCount > 0 || summary.readyCount > 0
       || (summary.carryoverCount ?? 0) > 0
@@ -264,24 +269,29 @@ export function NormalizedStaffWorkspaceView({
             <InlineNotice message={state.message ?? '刷新失败，当前显示上次数据，请核对上方更新时间'} onRetry={onRefresh} />
           )}
 
-          <section className="normalized-section" aria-labelledby="quick-title">
+          <section className="normalized-section staff-shortcuts" aria-labelledby="quick-title">
             <div className="normalized-section-heading">
-              <div>
-                <h2 id="quick-title">现在要做什么</h2>
-              </div>
+              <h2 id="quick-title" className="staff-phone-label">现在要做什么</h2>
+              {orderCenter && !bootstrap.highFrequencyEntries.some(entry => entry.route === orderCenter.route) &&
+                <button className="normalized-quick-lookup" type="button" disabled={!onNavigate}
+                  onClick={() => onNavigate?.(orderCenter.route)}>
+                  <Search size={16} aria-hidden="true" />查单
+                </button>}
             </div>
             {bootstrap.highFrequencyEntries.length > 0 ? (
               <div className="normalized-quick-grid">
                 {bootstrap.highFrequencyEntries.map((entry) => (
                   <button
                     className="normalized-quick-action"
+                    data-code={entry.code}
                     type="button"
                     key={entry.code}
                     onClick={() => onNavigate?.(entry.route)}
                     disabled={onNavigate === undefined}
                   >
+                    <StaffNavigationIcon code={entry.code} size={18} />
                     <span>{entry.label}</span>
-                    <ChevronRight size={18} aria-hidden="true" />
+                    <ChevronRight size={16} aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -366,7 +376,34 @@ export function StaffBottomNavigation({
   const [workMode, setWorkMode] = useState<StaffWorkMode>(()=>defaultStaffWorkMode(roleCodes))
   const defaultMode=defaultStaffWorkMode(roleCodes)
   useEffect(()=>setWorkMode(defaultMode),[defaultMode])
-  useEffect(()=>{if(!mobileMenuOpen)return;const previous=document.activeElement as HTMLElement|null;const menu=document.querySelector<HTMLElement>('.normalized-mobile-menu');menu?.querySelector<HTMLElement>('button')?.focus();const key=(event:KeyboardEvent)=>{if(event.key==='Escape')setMobileMenuOpen(false);if(event.key==='Tab'&&menu){const items=[...menu.querySelectorAll<HTMLElement>('button,summary')].filter(item=>item.getClientRects().length>0);const first=items[0],last=items[items.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}};document.addEventListener('keydown',key);return()=>{document.removeEventListener('keydown',key);previous?.focus()}},[mobileMenuOpen])
+  const trigger = useRef<HTMLButtonElement>(null)
+  const sheet = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = sheet.current
+    const opener = trigger.current
+    if (!mobileMenuOpen || !dialog) return
+    const desktop = window.matchMedia('(min-width: 760px)')
+    const dismiss = () => setMobileMenuOpen(false)
+    if (desktop.matches) return dismiss()
+    dialog.showModal()
+    desktop.addEventListener('change', dismiss)
+    window.addEventListener('popstate', dismiss)
+    return () => {
+      desktop.removeEventListener('change', dismiss)
+      window.removeEventListener('popstate', dismiss)
+      dialog.close()
+      opener?.focus({ preventScroll: true })
+    }
+  }, [mobileMenuOpen])
+  const selectEntry = (route: string) => {
+    setMobileMenuOpen(false)
+    // A task link or scoped filter must still be able to return to the plain route.
+    if (route === activeRoute && !window.location.search && !window.location.hash) {
+      window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+      return
+    }
+    onNavigate?.(route)
+  }
   return <>
     <nav className="normalized-mobile-nav" aria-label="岗位快捷功能">
       {quickStaffEntries(entries, workMode).map((entry) => {
@@ -376,24 +413,37 @@ export function StaffBottomNavigation({
           key={entry.code}
           className={active ? 'is-active' : undefined}
           aria-current={active ? 'page' : undefined}
-          onClick={() => onNavigate?.(entry.route)}
+          onClick={() => selectEntry(entry.route)}
           disabled={onNavigate === undefined}
         >
           <span className="normalized-nav-icon"><StaffNavigationIcon code={entry.code} /></span>
           {entry.label}
         </button>
       })}
-      <button type="button" aria-label="全部岗位入口" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(true)}><Menu size={18} aria-hidden="true" />全部</button>
+      <button type="button" ref={trigger} aria-label="全部岗位入口" aria-haspopup="dialog" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(true)}><span className="normalized-nav-icon"><Menu size={18} aria-hidden="true" /></span>全部</button>
     </nav>
-    {mobileMenuOpen && <>
-      <button className="normalized-mobile-menu-backdrop" type="button" aria-label="关闭全部岗位入口" onClick={() => setMobileMenuOpen(false)} />
-      <aside className="normalized-mobile-menu" role="dialog" aria-modal="true" aria-labelledby="mobile-menu-title">
-        <header><div><small>当前岗位</small><h2 id="mobile-menu-title">全部工作入口</h2></div><button type="button" aria-label="关闭" onClick={() => setMobileMenuOpen(false)}><X size={20} /></button></header>
-        <div className="staff-work-mode" aria-label="兼岗快捷入口">{staffWorkModes.map(mode=><button key={mode.id} type="button" aria-pressed={mode.id===workMode} onClick={()=>setWorkMode(mode.id)}>{mode.label}</button>)}</div>
-        <NavigationGroups entries={entries} onNavigate={route=>{setMobileMenuOpen(false);onNavigate?.(route)}}/>
-
-      </aside>
-    </>}
+    {mobileMenuOpen && <dialog
+      ref={sheet}
+      className="normalized-mobile-menu"
+      aria-labelledby="mobile-menu-title"
+      onCancel={() => setMobileMenuOpen(false)}
+      onClick={event => {
+        if (event.target === event.currentTarget && event.clientY < event.currentTarget.getBoundingClientRect().top) {
+          setMobileMenuOpen(false)
+        }
+      }}
+    >
+      <header>
+        <h2 id="mobile-menu-title">全部工作入口</h2>
+        <button type="button" aria-label="关闭" onClick={() => setMobileMenuOpen(false)}><X size={20} /></button>
+      </header>
+      <p id="staff-mode-label">选择底栏常用功能</p>
+      <div className="staff-work-mode" role="group" aria-labelledby="staff-mode-label">
+        {staffWorkModes.map(mode => <button key={mode.id} type="button" aria-pressed={mode.id === workMode}
+          onClick={() => setWorkMode(mode.id)}>{mode.label}</button>)}
+      </div>
+      <NavigationGroups entries={entries} onNavigate={onNavigate && selectEntry} />
+    </dialog>}
   </>
 }
 

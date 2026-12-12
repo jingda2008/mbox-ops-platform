@@ -37,7 +37,8 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
   const canEdit=(mode==='all'||mode==='drafts')&&auth.permissions.includes('loyalty.configuration.edit')
   const canPreview=auth.permissions.includes('loyalty.configuration.preview')
   const canApprove=(mode==='all'||mode==='approvals')&&auth.permissions.includes('loyalty.configuration.approve')
-  const [expanded,setExpanded]=useState(mode!=='all'||new URLSearchParams(window.location.search).has('configuration'))
+  const [showConfiguration,setShowConfiguration]=useState(() => new URLSearchParams(window.location.search).has('configuration'))
+  const expanded = mode !== 'all' || showConfiguration
   const selectionGeneration=useRef(0),listGeneration=useRef(0),linkedTarget=useRef('')
   const [readError,setReadError]=useState(''),[loading,setLoading]=useState(false)
   useEffect(()=>()=>{selectionGeneration.current++;listGeneration.current++},[api,auth.employee.id])
@@ -73,7 +74,7 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
     const query=new URLSearchParams(window.location.search),id=query.get('configuration'),domain=query.get('domain')
     const match=summaries.find(item=>item.configurationId===id&&item.domain===domain)
     const identity=`${domain}:${id}`
-    if(match&&linkedTarget.current!==identity){linkedTarget.current=identity;setExpanded(true);void open(match)}
+    if(match&&linkedTarget.current!==identity){linkedTarget.current=identity;setShowConfiguration(true);void open(match)}
   },[summaries])
   const selectedSummary=useMemo(()=>summaries.find((item)=>item.configurationId===selected?.publicId)??null,[selected,summaries])
   const reviewing = mode === 'approvals' || mode === 'publish'
@@ -139,9 +140,9 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
   }
 
   return <section id="membership-configuration-center" className="membership-configuration-center" aria-label="会员经营配置中心">
-    <button className="membership-configuration-summary" type="button" aria-expanded={expanded} onClick={()=>setExpanded((value)=>!value)}>
-      <span><ShieldCheck size={18}/></span><div><strong>会员经营配置中心</strong>{!reviewing && <small>保存草稿、计算影响、独立审批；修改内容会在审核通过并发布后生效。</small>}</div><em>{readError ? '待核对' : loading ? '读取中' : mode === 'publish' ? `${versions.filter(item=>item.status==='approved').length} 个待发布` : `${summaries.filter(item=>item.status==='draft').length} 个待处理`}</em><ChevronDown size={17}/>
-    </button>
+    {mode === 'all' && <button className="membership-configuration-summary" type="button" aria-expanded={expanded} onClick={()=>setShowConfiguration((value)=>!value)}>
+      <span><ShieldCheck size={18}/></span><div><strong>会员经营配置中心</strong><small>草稿需独立审批并发布后才生效。</small></div><em>{readError ? '待核对' : loading ? '读取中' : `${summaries.filter(item=>item.status==='draft').length} 个待处理`}</em><ChevronDown size={17}/>
+    </button>}
     {expanded&&<div className="membership-configuration-body">
       {mode==='all'&&canPreview && <StackingPricePreviewPanel key={auth.employee.id} api={api} auth={auth} />}
       {mode==='all'&&canPreview && <CouponCalendarPreviewPanel key={`calendar:${auth.employee.id}`} api={api} auth={auth} />}
@@ -153,7 +154,7 @@ export function MembershipConfigurationCenterPanel({api,auth,mode='all'}:{api:No
           {versions.length === 0 ? <span role="status">{loading ? '正在读取版本…' : readError ? '待办状态待核对' : mode === 'publish' ? '暂无待发布版本' : '暂无待审批草稿'}</span> : <select aria-label="选择配置版本" disabled={loading || ['save','approve','preview','publish'].includes(busy)}
             value={versions.some(item => item.configurationId === (openingTarget?.configurationId ?? selected?.publicId)) ? openingTarget?.configurationId ?? selected?.publicId : ''}
             onChange={chooseVersion}>
-            <option value="" disabled>选择待{mode === 'publish' ? '发布' : '审批'}版本</option>
+            <option value="" disabled>选择待{mode === 'publish' ? '发布' : '审批'}版本（{versions.length}）</option>
             {versions.map(item => <option key={item.configurationId} value={item.configurationId}>{domainLabels[item.domain]} · {item.title} · 第{item.version}版 · 修订 {item.revision} · {statusLabels[item.status]}</option>)}
           </select>}
           <button type="button" aria-label="刷新配置" disabled={loading || busy !== ''} onClick={()=>void load()}><RefreshCw size={16}/></button>

@@ -73,7 +73,6 @@
   border-radius: 10px;
 }
 
-.staff-actions-panel .staff-table-tools > div button.is-active,
 .staff-actions-panel .staff-count-picks .is-active,
 .staff-actions-panel .staff-transfer-targets .is-active,
 .staff-actions-panel .staff-primary-action,
@@ -82,9 +81,9 @@
 .staff-actions-panel .staff-reservation-card > button,
 .staff-actions-panel .staff-assignment-submit {
   border-color: var(--staff-green-deep) !important;
-  background: linear-gradient(135deg, #3d7055, var(--staff-green) 56%, var(--staff-green-deep)) !important;
+  background: var(--phone-green, linear-gradient(135deg, #3d7055, var(--staff-green) 56%, var(--staff-green-deep))) !important;
   color: #fff !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%), 0 6px 16px rgb(33 70 53 / 17%);
+  box-shadow: var(--phone-lift, inset 0 1px 0 rgb(255 255 255 / 13%), 0 6px 16px rgb(33 70 53 / 17%));
 }
 
 .staff-actions-panel .staff-table-tile {
@@ -276,6 +275,14 @@
 .staff-table-tools > div { display: flex; gap: 5px; }
 .staff-table-tools > div button { min-height: 44px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 700; }
 .staff-table-tools > div button.is-active { color: #fff; background: var(--staff-green); border-color: var(--staff-green); }
+@media (min-width: 760px) {
+  .staff-actions-panel .staff-table-tools > div button.is-active {
+    color: #fff;
+    background: linear-gradient(135deg, #3d7055, var(--staff-green) 56%, var(--staff-green-deep));
+    border-color: var(--staff-green-deep);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%), 0 6px 16px rgb(33 70 53 / 17%);
+  }
+}
 .staff-table-empty { min-height: 150px; display: grid; place-items: center; align-content: center; gap: 6px; margin-top: 10px; padding: 16px; border: 1px dashed var(--staff-line); border-radius: 6px; color: var(--staff-muted); background: #fff; text-align: center; }
 .staff-table-empty strong { color: var(--staff-ink); }
 .staff-table-empty span { font-size: 12px; }

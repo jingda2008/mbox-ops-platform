@@ -204,9 +204,9 @@ test('manager mobile pages prioritize current actions and keep low-frequency det
 
   const managerNavigation = new Set(data.employees.find((employee) => employee.code === data.employeeCode)?.navigationRoutes ?? [])
   const operationalRoutes = [
-    ['/staff/tasks', '只看需要服务的事'],
-    ['/staff/fulfillment', '只做当前下一步'],
-    ['/staff/reservations', '确认预约与到店'],
+    ['/staff/tasks', '服务任务'],
+    ['/staff/fulfillment', '出品与送达'],
+    ['/staff/reservations', '预约与到店'],
     ['/staff/payments', '收银与退款'],
     ['/staff/performance', '演出与点歌'],
     ['/staff/inventory', '库存与酒水上架'],
@@ -247,10 +247,10 @@ test('manager operational routes remain usable in phone landscape', async ({ pag
   await loginManager(page, data)
   const managerNavigation = new Set(data.employees.find((employee) => employee.code === data.employeeCode)?.navigationRoutes ?? [])
   const routes = [
-    ['/staff/live', '找到桌台，直接处理'],
-    ['/staff/tasks', '只看需要服务的事'],
-    ['/staff/fulfillment', '只做当前下一步'],
-    ['/staff/reservations', '确认预约与到店'],
+    ['/staff/live', '现场桌台'],
+    ['/staff/tasks', '服务任务'],
+    ['/staff/fulfillment', '出品与送达'],
+    ['/staff/reservations', '预约与到店'],
     ['/staff/payments', '收银与退款'],
     ['/staff/performance', '演出与点歌'],
     ['/staff/inventory', '库存与酒水上架'],

@@ -1,7 +1,9 @@
+import { createRequire } from 'node:module'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
+const { allPages } = createRequire(import.meta.url)('../../scripts/miniprogram-routes.cjs') as { allPages(config: unknown): string[] }
 const projectRoot = new URL('../../', import.meta.url)
 const read = (path: string) => readFileSync(new URL(path, projectRoot), 'utf8')
 
@@ -136,13 +138,13 @@ describe('mini-program mobile business flow contract', () => {
   })
 
   it('provides a compact points and growth ledger with distinct business event names', () => {
-    const app = read('miniprogram/app.json')
+    const routes = allPages(JSON.parse(read('miniprogram/app.json')))
     const profile = read('miniprogram/pages/profile/index.js')
     const profileView = read('miniprogram/pages/profile/index.wxml')
     const points = read('miniprogram/pages/points/index.js')
     const pointsView = read('miniprogram/pages/points/index.wxml')
     const pointsCss = read('miniprogram/pages/points/index.wxss')
-    expect(app).toContain('pages/points/index')
+    expect(routes).toContain('pages/points/index')
     expect(profile).toContain("wx.navigateTo({ url: event?.currentTarget?.dataset?.tab === 'growth' ? '/pages/points/index?tab=growth' : '/pages/points/index' })")
     expect(profileView).toContain('最近积分')
     expect(profileView).toContain('service-chip')
@@ -170,12 +172,12 @@ describe('mini-program mobile business flow contract', () => {
   })
 
   it('opens a separate member center instead of treating the points ledger as the member center', () => {
-    const app = read('miniprogram/app.json')
+    const routes = allPages(JSON.parse(read('miniprogram/app.json')))
     const profile = read('miniprogram/pages/profile/index.js')
     const profileView = read('miniprogram/pages/profile/index.wxml')
     const center = read('miniprogram/pages/member-center/index.js')
     const centerView = read('miniprogram/pages/member-center/index.wxml')
-    expect(app).toContain('pages/member-center/index')
+    expect(routes).toContain('pages/member-center/index')
     expect(profile).toContain("wx.navigateTo({ url: '/pages/member-center/index' })")
     expect(center).toContain('getMiniBootstrap')
     expect(center).toContain('availableCouponCount(')

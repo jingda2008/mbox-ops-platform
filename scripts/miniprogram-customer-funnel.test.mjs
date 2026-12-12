@@ -1,3 +1,4 @@
+import {allPages} from './miniprogram-routes.cjs'
 import { loadMiniModule as loadActualDateModule } from './load-miniprogram-test-module.mjs'
 const actualMiniFormat = loadActualDateModule(new URL('../miniprogram/utils/format.js', import.meta.url))
 import assert from 'node:assert/strict'
@@ -226,7 +227,7 @@ test('both direct entry pages have a language control identifiable before transl
   const picker = await read('miniprogram/components/language-picker/index.wxml')
   assert.match(picker, /<text>Language\{\{busy/)
   assert.match(picker, /range-key="name"/)
-  for (const route of app.pages) {
+  for (const route of allPages(app)) {
     const view = await read('miniprogram/' + route + '.wxml')
     if (route === 'pages/order/index') {
       const translated = await read('miniprogram/pages/order/localized.wxml')
@@ -914,7 +915,7 @@ test('customer pages use Chinese release copy and the table cart is server-autho
     read('server/normalized/guest-shared-cart-repository.ts'),
   ])
   const appConfig = JSON.parse(await read('miniprogram/app.json'))
-  const views = await Promise.all(appConfig.pages.map((page) => read(`miniprogram/${page}.wxml`)))
+  const views = await Promise.all(allPages(appConfig).map((page) => read(`miniprogram/${page}.wxml`)))
 
   for (const view of [orderView, ...views]) {
     assert.doesNotMatch(view, /开发模式|上架候选版|正式发布提示|STEP\s*0[1-3]|LIVE ORDER|TONIGHT MENU|M-BOX MEMBERSHIP|MEMBER · PERSONAL|SERVICE STATUS|TONIGHT AT M-BOX|ARTIST PROFILE|>STATUS<|>SERVICES</)

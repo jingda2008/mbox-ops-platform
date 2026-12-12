@@ -1,3 +1,4 @@
+import {allPages} from './miniprogram-routes.cjs'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {setImmediate} from 'node:timers/promises'
@@ -8,7 +9,7 @@ const root = new URL('../miniprogram/',import.meta.url)
 const source = path => readFileSync(new URL(path,root),'utf8')
 
 test('every registered page keeps a local title and participates in published display updates',()=>{
-  const pages = JSON.parse(source('app.json')).pages
+  const pages = allPages(JSON.parse(source('app.json')))
   const module={exports:{}}
   vm.runInNewContext(source('utils/language-titles.js'),{module})
   assert.deepEqual(Object.keys(module.exports).sort(),pages.slice().sort())

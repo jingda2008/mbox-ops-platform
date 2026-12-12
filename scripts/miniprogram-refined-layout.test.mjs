@@ -1,3 +1,4 @@
+import {allPages} from './miniprogram-routes.cjs'
 import assert from 'node:assert/strict'
 import { readFile, mkdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
@@ -279,7 +280,7 @@ test('all configured page style cascades preserve compact wrapping actions in no
   const browser = await chromium.launch({headless:true})
   try {
     const page = await browser.newPage()
-    const routes = JSON.parse(await readFile(resolve(root, 'miniprogram/app.json'), 'utf8')).pages
+    const routes = allPages(JSON.parse(await readFile(resolve(root, 'miniprogram/app.json'), 'utf8')))
     assert.equal(routes.length, 28)
     assert.ok(routes.includes('pages/profile-activities/index'))
     assert.ok(routes.includes('pages/table-tickets/index'))

@@ -1,3 +1,4 @@
+import {allPages} from './miniprogram-routes.cjs'
 import { loadMiniModule as loadActualDateModule } from './load-miniprogram-test-module.mjs'
 const actualMiniFormat = loadActualDateModule(new URL('../miniprogram/utils/format.js', import.meta.url))
 import assert from 'node:assert/strict'
@@ -14,8 +15,9 @@ async function harness(platform,read=async()=>data(),write=async()=>({})){
 for(const platform of ['miniprogram','alipay-miniprogram']){
   test(platform+': contact support stays independent and page routes are unique',async()=>{
     const app=JSON.parse(await readFile(new URL('../'+platform+'/app.json',import.meta.url),'utf8'))
-    assert.equal(new Set(app.pages).size,app.pages.length)
-    assert.ok(app.pages.includes('pages/profile-contact/index'));assert.ok(app.pages.includes('pages/profile-marketing/index'))
+    const routes=allPages(app)
+    assert.equal(new Set(routes).size,routes.length)
+    assert.ok(routes.includes('pages/profile-contact/index'));assert.ok(routes.includes('pages/profile-marketing/index'))
     const support=await readFile(new URL('../'+platform+'/pages/profile-contact/index.js',import.meta.url),'utf8')
     assert.match(support,/callStore\(\)/);assert.match(support,/openCustomerService\(\)/);assert.doesNotMatch(support,/updateMarketingPreferences/)
     const profile=await readFile(new URL('../'+platform+'/pages/profile/index.js',import.meta.url),'utf8')

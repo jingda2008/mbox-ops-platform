@@ -1,3 +1,4 @@
+import {allPages} from './miniprogram-routes.cjs'
 import { createHash } from 'node:crypto'
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { extname, join, relative } from 'node:path'
@@ -111,11 +112,15 @@ assert(project.compileOptions && project.compileOptions.component2 === true, 'mi
 // Alipay pages checked; only these exact new routes are outside parity scope.
 const wechatOnlyPages = new Set(['pages/profile-activities/index', 'pages/profile-bottles/index', 'pages/profile-bottle-detail/index', 'pages/channel-coupons/index', 'pages/table-tickets/index'])
 for (const page of wechatOnlyPages) {
-  assert(wechatApp.pages.includes(page) && !alipayApp.pages.includes(page), `微信独有页面范围变化: ${page}`)
+  assert(allPages(wechatApp).includes(page) && !alipayApp.pages.includes(page), `微信独有页面范围变化: ${page}`)
   for (const extension of ['.js', '.json', '.wxml', '.wxss']) await stat(join(wechatRoot, page + extension))
 }
-const sharedPages = wechatApp.pages.filter(page => !wechatOnlyPages.has(page))
-assert(JSON.stringify(alipayApp.pages) === JSON.stringify(sharedPages), '支付宝 pages 顺序与共享微信页面不一致')
+const sharedPages = allPages(wechatApp).filter(page => !wechatOnlyPages.has(page))
+// The main package and deferred pages each retain their original relative order.
+for (const inMain of [true, false]) {
+  const group = page => wechatApp.pages.includes(page) === inMain
+  assert(JSON.stringify(alipayApp.pages.filter(group)) === JSON.stringify(sharedPages.filter(group)), '支付宝 pages 顺序与共享微信页面不一致')
+}
 
 const wechatTabs = wechatApp.tabBar.list.map(({ pagePath, text }) => ({ pagePath, name: text }))
 const alipayTabs = alipayApp.tabBar.items.map(({ pagePath, name }) => ({ pagePath, name }))

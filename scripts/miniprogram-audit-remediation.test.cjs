@@ -1,3 +1,4 @@
+const {allPages} = require('./miniprogram-routes.cjs')
 // Regression: real page methods with isolated API boundaries; not native UI evidence.
 const test = require('node:test')
 const fs = require('node:fs')
@@ -9,7 +10,7 @@ const root = process.cwd()
 const app = JSON.parse(fs.readFileSync('miniprogram/app.json', 'utf8'))
 function emit(name, evidence) { console.log(JSON.stringify({ name, evidence })) }
 const inventory = []
-for (const route of app.pages) {
+for (const route of allPages(app)) {
   const file = `miniprogram/${route}.js`
   const source = fs.readFileSync(file, 'utf8')
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)

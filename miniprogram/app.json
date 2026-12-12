@@ -6,21 +6,11 @@
     "pages/order/index",
     "pages/community/index",
     "pages/table-tickets/index",
-    "pages/community-detail/index",
     "pages/profile/index",
-    "pages/profile-activities/index",
-    "pages/profile-preferences/index",
     "pages/profile-contact/index",
-    "pages/profile-coupons/index",
     "pages/channel-coupons/index",
-    "pages/profile-cards/index",
-    "pages/profile-marketing/index",
-    "pages/profile-bottles/index",
-    "pages/profile-bottle-detail/index",
     "pages/profile-notifications/index",
     "pages/performances/index",
-    "pages/points/index",
-    "pages/member-center/index",
     "pages/membership-terms/index",
     "pages/account/index",
     "pages/service/index",
@@ -111,6 +101,66 @@
     {
       "root": "languages/ru",
       "pages": []
+    },
+    {
+      "root": "pages/community-detail",
+      "pages": [
+        "index"
+      ]
+    },
+    {
+      "root": "pages/profile-activities",
+      "pages": [
+        "index"
+      ]
+    },
+    {
+      "root": "pages/profile-preferences",
+      "pages": [
+        "index"
+      ]
+    },
+    {
+      "root": "pages/profile-coupons",
+      "pages": [
+        "index"
+      ]
+    },
+    {
+      "root": "pages/profile-cards",
+      "pages": [
+        "index"
+      ]
+    },
+    {
+      "root": "pages/profile-marketing",
+      "pages": [
+        "index"
+      ]
+    },
+    {
+      "root": "pages/profile-bottles",
+      "pages": [
+        "index"
+      ]
+    },
+    {
+      "root": "pages/profile-bottle-detail",
+      "pages": [
+        "index"
+      ]
+    },
+    {
+      "root": "pages/points",
+      "pages": [
+        "index"
+      ]
+    },
+    {
+      "root": "pages/member-center",
+      "pages": [
+        "index"
+      ]
     }
   ]
 }

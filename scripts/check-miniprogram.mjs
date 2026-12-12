@@ -1,3 +1,4 @@
+import {allPages} from './miniprogram-routes.cjs'
 import { readFile, readdir } from 'node:fs/promises'
 import { extname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,10 +18,14 @@ async function walk(directory) {
 await walk(root)
 
 const app = JSON.parse(await readFile(join(root, 'app.json'), 'utf8'))
-if (!Array.isArray(app.pages) || new Set(app.pages).size !== app.pages.length) {
+const routes = allPages(app)
+if (!Array.isArray(app.pages) || !app.pages.length || new Set(routes).size !== routes.length) {
   throw new Error('小程序页面路由不能为空或重复')
 }
-for (const page of app.pages) {
+for (const tab of app.tabBar.list) {
+  if (!app.pages.includes(tab.pagePath)) throw new Error('底部导航页必须保留在主包: ' + tab.pagePath)
+}
+for (const page of routes) {
   for (const extension of ['.js', '.wxml', '.wxss']) {
     if (!files.includes(join(root, page + extension))) throw new Error(`小程序页面缺失: ${page}${extension}`)
   }

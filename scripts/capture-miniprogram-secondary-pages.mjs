@@ -1,3 +1,4 @@
+import {allPages} from './miniprogram-routes.cjs'
 // Local native layout evidence only. No form submission or payment actions.
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -8,8 +9,9 @@ const [project, output, ...requested] = process.argv.slice(2)
 if (!project?.startsWith('/private/tmp/mbox-native-audit-') || !output) throw new Error('Only an isolated native audit project is permitted')
 await readFile(path.join(project, 'audit-guard.js'))
 const config = JSON.parse(await readFile(path.join(project, 'app.json'), 'utf8'))
-const pages = requested.length ? requested.map(name => 'pages/' + name + '/index') : config.pages
-if (pages.some(page => !config.pages.includes(page))) throw new Error('Unknown page')
+const routes = allPages(config)
+const pages = requested.length ? requested.map(name => 'pages/' + name + '/index') : routes
+if (pages.some(page => !routes.includes(page))) throw new Error('Unknown page')
 const cli = '/Applications/wechatwebdevtools.app/Contents/MacOS/wechatide'
 await mkdir(output, { recursive: true })
 async function call(tool, args) {

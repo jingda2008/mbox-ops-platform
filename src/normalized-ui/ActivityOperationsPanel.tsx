@@ -605,7 +605,7 @@ export function ActivityOperationsPanel({ api, auth, ticketCatalog=false }: {tic
     {!ticketCatalog && ticketInbox.length>0 && <aside className="activity-reception-inbox" aria-label="待跟进接待">{ticketInbox.map(t=>
       <a className="activity-reception-link" key={t.activityId} href={receptionLink(t.activityId)}>{t.title} · {t.waiting} 笔待跟进</a>)}</aside>}
     <header>
-      <div><strong>{ticketCatalog?'菜单门票上架':'活动报名运营'}</strong></div>
+      <div className={ticketCatalog ? undefined : 'activity-workspace-title'}><strong>{ticketCatalog?'菜单门票上架':'活动报名运营'}</strong></div>
       <nav className="activity-panel-actions">{!ticketCatalog && canReceiveTickets && <a className="activity-reception-link" href={receptionLink()}>门票接待</a>}
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => {if(value)setRevealedContacts({});return !value})}>{expanded ? '收起' : '打开工作台'}<ChevronDown size={17} /></button></nav>
     </header>

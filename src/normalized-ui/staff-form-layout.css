@@ -20,6 +20,13 @@
     line-height: 1.35;
   }
 
+  :where(.payment-finance-review, .staff-day-rules, .inventory-waste-review > details) > summary {
+    box-sizing: border-box;
+    min-height: 44px;
+    align-content: center;
+    cursor: pointer;
+  }
+
   :where(.normalized-workspace, .normalized-staff-action-shell:not(.three-screen-shell)) :where(button) {
     box-sizing: border-box;
     min-height: 44px;

@@ -10,7 +10,7 @@ import { StaffMemberNavigation } from './StaffMemberNavigation'
 import { reconcileStaffAuth } from './staff-auth-update'
 import { STAFF_SESSION_CHANGE_KEY } from '../shared/staff-session-binding'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, ChevronDown, House, KeyRound, LoaderCircle, LogOut, Repeat2, ShieldCheck, UserRound, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronDown, Ellipsis, House, KeyRound, LoaderCircle, LogOut, Repeat2, ShieldCheck, UserRound, X } from 'lucide-react'
 import { NormalizedApiClient, NormalizedApiError, type StaffAuthView } from '../normalized-api'
 import type { StaffBootstrapView } from '../shared/normalized-contracts'
 import type { BusinessDayNavigationContext } from '../shared/business-day-closure-contracts'
@@ -43,6 +43,7 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
   const api = useMemo(() => suppliedApi ?? new NormalizedApiClient(), [suppliedApi])
   const [auth, setAuth] = useState<StaffAuthView | null>(null)
   const [serviceHistorySessionId, setServiceHistorySessionId] = useState<string | null>(null)
+  const [actionBar, setActionBar] = useState<HTMLDivElement | null>(null)
   const [toolsOpen, setToolsOpen] = useState(false)
   const [printToolsHost, setPrintToolsHost] = useState<HTMLDivElement | null>(null)
   const [phase, setPhase] = useState<'checking' | 'credential' | 'login' | 'ready'>('checking')
@@ -237,12 +238,16 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
   const back = <nav className="staff-return-actions" aria-label="工作台导航">
     {window.history.state?.staffSession === auth.session.id && window.history.state?.staffReturnTo &&
       <button type="button" aria-label="返回上一页" title="返回上一页" onClick={() => window.history.back()}><ArrowLeft size={18} /></button>}
-    <button type="button" aria-label="工作台" title="工作台" onClick={() => navigate('/')}><House size={18} />{!moduleHeader && '工作台'}</button>
+    <button type="button" aria-label="工作台" title="工作台" onClick={() => navigate('/')}><House size={18} />{!moduleHeader && <span>工作台</span>}</button>
   </nav>
   const navigation = staffNavigation && locationUrl.pathname.startsWith('/staff/member-') &&
     <StaffMemberNavigation key={locationUrl.pathname} entries={staffNavigation} activeRoute={locationUrl.pathname} onNavigate={navigate} />
   const toolbar = { back, tools: sessionControls, navigation }
-  const shellHeader = <header className="staff-utility-bar">{back}{sessionControls}</header>
+  const shellHeader = <header className="staff-utility-bar">
+    {back}
+    {staffRoute && isStaffActionsTab(staffRoute) && <div ref={setActionBar} className="staff-action-bar-slot" />}
+    {sessionControls}
+  </header>
   const moduleFallback = <>{shellHeader}<StaffGateLoading /></>
   const content = staffRoute !== null ? (
     <main className={`normalized-staff-action-shell${dedicatedScreen?' three-screen-shell':''}`}>
@@ -264,6 +269,7 @@ export function NormalizedStaffApp({ api: suppliedApi, initialEntry }: {
         : isStaffActionsTab(staffRoute)
         ? <Suspense fallback={<StaffGateLoading />}><StaffActionsPanel key={`${staffWorkspaceIdentityKey(auth)}:${staffLocation}`}
             staffSessionId={auth.session.id}
+            actionBar={actionBar}
             initialTab={staffRoute}
             initialTableSessionId={new URLSearchParams(window.location.search).get('tableSessionId')}
             initialFactId={locationUrl.searchParams.get('factId') ?? serviceTodoId}
@@ -326,7 +332,10 @@ function StaffPageTools({ open, onOpenChange, children }: {
       menu.current.querySelector('summary')?.focus()
     }
   }}>
-    <summary aria-label="更多工作台操作" onClick={event => { event.preventDefault(); onOpenChange(!open) }}>更多<ChevronDown size={14} aria-hidden="true" /></summary>
+    <summary aria-label="更多工作台操作" onClick={event => { event.preventDefault(); onOpenChange(!open) }}>
+      <span>更多</span><ChevronDown size={14} aria-hidden="true" />
+      <Ellipsis className="staff-tools-icon" size={22} aria-hidden="true" />
+    </summary>
     <div className="staff-page-tools-list">{children}</div>
   </details>
 }

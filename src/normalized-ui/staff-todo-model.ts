@@ -16,7 +16,7 @@ export interface StaffTodo {
   time: string | null
 }
 export interface StaffTodoSource {
-  id: string; label: string; endpoint: string; route: string; limit?: number
+  id: string; domain: StaffTodo['domain']; label: string; endpoint: string; route: string; limit?: number
   map(data: unknown): StaffTodo[]
 }
 export function todoRoute(route: string, id: string, parameters: Record<string, string> = {}) {
@@ -42,7 +42,7 @@ export function staffTodoSources(bootstrap: StaffBootstrapView): StaffTodoSource
   const navigation = new Set(bootstrap.navigation.map(entry => entry.code))
   const sources: StaffTodoSource[] = []
   if (navigation.has('tasks')) sources.push({
-    id: 'service', label: '现场服务', endpoint: '/api/operations', route: '/staff/tasks',
+    id: 'service', domain: 'service', label: '现场服务', endpoint: '/api/operations', route: '/staff/tasks',
     map: data => rows<StaffOperationsData['tasks'][number]>((data as StaffOperationsData)?.tasks).map(task => {
       const mine = task.assignedToActor || task.assignedEmployeeId === bootstrap.staff.id || task.backupEmployeeId === bootstrap.staff.id
       const canAct = has('service.execute') && (mine || task.assignedEmployeeId === null)
@@ -57,12 +57,12 @@ export function staffTodoSources(bootstrap: StaffBootstrapView): StaffTodoSource
   })
   const memberRoute = navigation.has('member-fulfillment') ? '/staff/member-fulfillment' : '/staff/member-exceptions'
   if (navigation.has('member-fulfillment') && has('loyalty.redemption.fulfill')) {
-    sources.push({ id: 'annual', label: '生日与节日礼遇', endpoint: '/api/staff/annual-benefit-reservations', route: memberRoute,
+    sources.push({ id: 'annual', domain: 'member', label: '生日与节日礼遇', endpoint: '/api/staff/annual-benefit-reservations', route: memberRoute,
       map: data => rows<StaffAnnualGiftReservation>(data).map(item => ({ id: `benefit:${item.reservationId}`, domain: 'member', title: `${item.tableCode} · ${item.title}`,
         detail: `${item.quantity} 份 · 核对顾客后领取`, owner: '会员服务人员', next: '办理领取', state: 'action', priority: 1,
         time: item.expiresAt, route: todoRoute(memberRoute, `benefit:${item.reservationId}`) })),
     })
-    sources.push({ id: 'snacks', label: '每日点心', endpoint: '/api/staff/annual-daily-snack-claims', route: memberRoute,
+    sources.push({ id: 'snacks', domain: 'member', label: '每日点心', endpoint: '/api/staff/annual-daily-snack-claims', route: memberRoute,
       map: data => rows<StaffDailySnackClaim>(data).filter(item => ['reserved', 'redeemed'].includes(item.status)).map(item => ({
         id: `snack:${item.id}`, domain: 'member', title: `${item.tableCode || '会员'} · ${item.title}`, detail: `${item.quantity} 份 · ${item.status === 'reserved' ? '待核销' : '已核销，等待制作与送达'}`,
         owner: item.status === 'reserved' ? '会员服务人员' : '制作与传菜同事', next: item.status === 'reserved' ? '核对并领取' : '查看交付进度', state: item.status === 'reserved' ? 'action' : 'waiting',
@@ -70,14 +70,14 @@ export function staffTodoSources(bootstrap: StaffBootstrapView): StaffTodoSource
     })
   }
   if ((navigation.has('member-fulfillment') || navigation.has('member-exceptions')) && has('loyalty.redemption.fulfill', 'loyalty.redemption.exception')) sources.push({
-    id: 'redemptions', label: '积分兑换', endpoint: '/api/staff/loyalty/redemptions/pending', route: memberRoute,
+    id: 'redemptions', domain: 'member', label: '积分兑换', endpoint: '/api/staff/loyalty/redemptions/pending', route: memberRoute,
     map: data => rows<{ publicId: string; memberNo: string; itemName: string; pointsUsed: number; expiresAt: string }>(data).map(item => ({
       id: `redemption:${item.publicId}`, domain: 'member', title: `${item.memberNo} · ${item.itemName}`, detail: `${item.pointsUsed} 积分 · 核对实际交付结果`,
       owner: '会员服务人员', next: '查看兑换', state: 'action', priority: 1, time: item.expiresAt, route: todoRoute(memberRoute, `redemption:${item.publicId}`),
     })),
   })
   if (navigation.has('member-exceptions') && has('loyalty.redemption.exception')) sources.push({
-    id: 'member-exceptions', label: '礼遇出品异常', endpoint: '/api/staff/complimentary-fulfillment-exceptions', route: '/staff/member-exceptions',
+    id: 'member-exceptions', domain: 'member', label: '礼遇出品异常', endpoint: '/api/staff/complimentary-fulfillment-exceptions', route: '/staff/member-exceptions',
     map: data => rows<{ id: string; tableCode: string; title: string | null; status: string; updatedAt: string }>(data).map(item => ({
       id: `member-exception:${item.id}`, domain: 'member', title: `${item.tableCode} · ${item.title || '会员礼遇'}`,
       detail: item.status === 'failed' ? '自动重试已停止，请核对是否实际交付' : '正在重试制作通知', owner: '会员异常处理人员',
@@ -86,7 +86,7 @@ export function staffTodoSources(bootstrap: StaffBootstrapView): StaffTodoSource
     })),
   })
   if (navigation.has('payments')) sources.push({
-    id: 'refunds', label: '退款', endpoint: '/api/payments/workbench?limit=100', route: '/staff/payments', limit: 100,
+    id: 'refunds', domain: 'refund', label: '退款', endpoint: '/api/payments/workbench?limit=100', route: '/staff/payments', limit: 100,
     map: data => {
       const view = data as CashierWorkbenchView
       const result: StaffTodo[] = []
@@ -111,7 +111,7 @@ export function staffTodoSources(bootstrap: StaffBootstrapView): StaffTodoSource
     },
   })
   if (navigation.has('devices') && has('print.view', 'print.view_all', 'print.reprint', 'hardware.manage', 'printer.manage')) sources.push({
-    id: 'printing', label: '打印失败', endpoint: '/api/hardware/print-jobs?status=failed,dead&limit=100', route: '/staff/devices', limit: 100,
+    id: 'printing', domain: 'print', label: '打印失败', endpoint: '/api/hardware/print-jobs?status=failed,dead&limit=100', route: '/staff/devices', limit: 100,
     map: data => rows<{ id: string; printerName: string; sourceReference: string; status: string; createdAt: string }>(data).map(job => {
       const canAct = has('print.reprint', 'printer.manage') || (job.status === 'failed' && has('print.retry'))
       return { id: `print:${job.id}`, domain: 'print', title: `${job.printerName} · 票据未完成`, detail: job.sourceReference,

@@ -239,7 +239,7 @@ export function CustomerExperienceManagementPanel({ api, auth, dashboard, dashbo
   </div>
   if (mode === 'member-rule-drafts' || mode === 'member-rule-approvals' || mode === 'member-rule-publish') {
     return <div className="staff-module-body customer-experience-management">
-      {mode === 'member-rule-drafts' && <p className="member-page-context">建立规则草稿并查看修改影响，保存后仍需审批和发布。</p>}
+      {mode === 'member-rule-drafts' && <p className="member-page-context">草稿需审批、发布后才生效。</p>}
       {mode==='member-rule-drafts'&&auth.permissions.includes('loyalty.configuration.view')&&<p className="membership-rule-link"><a href="/staff/member-management#work=member-rules">优惠叠加、券日历与会员赠礼规则</a></p>}
       {mode === 'member-rule-drafts' ? <TaskSections label="选择规则类型" sections={[
         { id: 'configuration', label: '会员配置', visible: auth.permissions.includes('loyalty.configuration.view'), content: <MembershipConfigurationCenterPanel api={api} auth={auth} mode="drafts" /> },

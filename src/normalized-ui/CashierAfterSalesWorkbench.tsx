@@ -546,8 +546,9 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     selectedDates={fromDate||toDate?`${fromDate||'起始不限'} 至 ${toDate||'结束不限'}`:undefined}
     hasDateFilter={Boolean(fromDate || toDate)}
     onClearOrderFilters={() => {
-      setDebtPage(0); setAreaId('all'); setPaymentState('all'); setQuery(''); setTicketLookup('')
-      setFromDate(''); setToDate('')
+      setDebtPage(0)
+      updateFilters(empty)
+      setTicketLookup('')
     }}
     activityFilter={activityFilter}
     activitySummary={collectionScope === 'workbench' ? activitySummary : null}
@@ -568,7 +569,19 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       await load(query,true)
       return false
     }}
-    onSearch={value=>{setDebtPage(0);setQuery(value);setTicketSearchRevision(n=>n+1);setTicketLookup(/^(?:[a-z][0-9]{6}|(?:TT|AP)[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[0-9A-F]{12})$/i.test(value.trim())?value.trim():'')}}
+    onSearch={value=>{
+      // A new query or page triggers the read effect. An unchanged query needs
+      // an explicit read, especially in history where polling is disabled.
+      if (value === query && debtPage === 0) {
+        if (phase === 'loading') return
+        void load(value)
+      } else {
+        setDebtPage(0)
+        setQuery(value)
+      }
+      setTicketSearchRevision(n=>n+1)
+      setTicketLookup(/^(?:[a-z][0-9]{6}|(?:TT|AP)[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[0-9A-F]{12})$/i.test(value.trim())?value.trim():'')
+    }}
     onAreaId={value=>{setDebtPage(0);setAreaId(value)}}
     onPaymentState={value=>{setDebtPage(0);setPaymentState(value)}}
     onReload={() => {void load(query);void summaryQueue.request(true)}}
@@ -905,9 +918,9 @@ export function CashierAfterSalesWorkbenchView({
       {notice.kind === 'success' ? <Check size={18} /> : <CircleAlert size={18} />}
       <span>{notice.text}</span>
     </div>}
-    <header className="cashier-scope-overview">
+    <header className="cashier-scope-overview" data-scope={collectionScope}>
       <div>
-        <h2>{collectionScope==='workbench'?'本营业日待办':settledHistory?'历史账单查询':'未结账款'}</h2>
+        <h2 className="staff-phone-label">{collectionScope==='workbench'?'本营业日待办':settledHistory?'历史账单查询':'未结账款'}</h2>
         <small>{selectedDates??(settledHistory&&view.query?'按原账单查询':collectionScope==='unsettled'?'原单待收与挂账核对':view.businessDate)}</small>
       </div>
       {phase==='ready'&&collectionScope!=='workbench'&&<div className="cashier-scope-amount" role="status">
@@ -925,28 +938,40 @@ export function CashierAfterSalesWorkbenchView({
         type="search"
         value={searchDraft}
         onChange={(event) => setSearchDraft(event.target.value)}
-        placeholder="桌号、票号（如 A000001）、单号或金额"
+        placeholder="桌号、票号、单号或金额"
+        title="桌号、票号（如 A000001）、单号或金额"
+        enterKeyHint="search"
         aria-label="查找收银订单"
       />
       <button type="submit">查找</button>
     </form>
+    {searchDraft.trim() !== savedQuery.trim() && <p role="status" className="cashier-search-pending">
+      点击「查找」更新结果，当前仍显示{view.query ? `「${view.query}」的查询结果` : '上次查询结果'}。
+    </p>}
     {ticketLookupPanel}
     {showActivity && view.actions.canUseActivityCashier && !activityQueueEmpty && (activityTaskCount || view.activityRegistrations?.length) ? <button
       type="button" className="cashier-secondary-action cashier-activity-shortcut" onClick={()=>activitySectionRef.current?.scrollIntoView({block:'start'})}>
       活动收银{activityTaskCount ? ` · ${activityTaskCount} 项待办` : ''} ›
     </button> : null}
     <div className="cashier-workbench-filters" aria-label="订单筛选">
-      <label><span>区域</span><select value={areaId} onChange={(event) => onAreaId?.(event.target.value)}>
+      <label><span className="staff-phone-label">区域</span><select value={areaId} onChange={(event) => onAreaId?.(event.target.value)}>
         <option value="all">全部区域</option>
         {areaOptions.map((area) => <option key={area.id} value={area.id}>{area.name}</option>)}
       </select></label>
-      <label><span>支付状态</span><select value={paymentState} onChange={(event) => onPaymentState?.(event.target.value as typeof paymentState)}>
-        <option value="all">全部状态</option>
+      <label><span className="staff-phone-label">支付状态</span><select value={paymentState} onChange={(event) => onPaymentState?.(event.target.value as typeof paymentState)}>
+        <option value="all">全部支付状态</option>
         <option value="unpaid">待支付</option>
         <option value="processing">付款待核对</option>
         <option value="completed">已完成</option>
         <option value="refunded">已退款</option>
       </select></label>
+      {hasOrderFilter && onClearOrderFilters && <button type="button" className="cashier-reset-filters" data-clear-dates={hasDateFilter}
+        disabled={busyKey !== null}
+        onClick={() => {
+          setSearchDraft('')
+          if (collectionScope === 'workbench') setSummaryFilter('all')
+          onClearOrderFilters()
+        }}>{hasDateFilter ? '清除筛选及日期' : '清除筛选'}</button>}
     </div>
     {dateRange&&<details className="cashier-date-filter"><summary>{selectedDates?'修改营业日范围':'按营业日筛选'}</summary>{dateRange}</details>}
 
@@ -984,8 +1009,6 @@ export function CashierAfterSalesWorkbenchView({
         : <div className="staff-module-empty cashier-empty-result">
           {hasOrderFilter ? '没有符合条件的订单' : collectionScope === 'history' ? '暂无历史账单'
             : collectionScope === 'unsettled' ? '暂无未结账款' : '本营业日暂无可处理订单'}
-          {hasOrderFilter && onClearOrderFilters && <button type="button" className="cashier-quiet-action"
-            onClick={() => { setSearchDraft(''); setSummaryFilter('all'); onClearOrderFilters() }}>清除订单筛选</button>}
         </div>
       : orderedSections.map(section=>{
         const entries=orderSections.get(section)
@@ -1055,7 +1078,10 @@ export function CashierAfterSalesWorkbenchView({
                   <small>{amountLabel}</small><strong>¥{formatAmount(headlineAmount)}</strong>
                   {(showDue||needsBalanceCheck) && gross > 0 && <small>已收 ¥{formatAmount(gross)}</small>}
                   {cancelledWithoutCollection && <small>当前可收 ¥0.00</small>}
-                  <em>{order.settlementException?.reasonCode==='uncollectible' ? '无法收回 · 已结清'
+                  <em data-state={order.settlementException || cancelledWithoutCollection ? 'closed'
+                    : needsBalanceCheck || order.uncollectibleReview || (order.carryoverReview && !showDue) ? 'review'
+                    : order.totalAmountMinor === 0 ? 'none' : order.paymentStatus}>
+                    {order.settlementException?.reasonCode==='uncollectible' ? '无法收回 · 已结清'
                     : order.uncollectibleReview ? '已送达 · 未收款'
                     : order.carryoverReview ? (action?.label==='收款'?'未支付':'挂账待核对') : cancelledWithoutCollection ? '已取消 · 未收款' : order.totalAmountMinor === 0 && order.status !== 'cancelled' ? '无需收款' : paymentStatusLabel(order.paymentStatus)}</em>
                   {order.points&&!pointsRefundVisible&&order.points.state!=='released'&&<small>积分{order.points.state==='held'?'占用':'抵扣'} {formatPoints(order.points.used)} 分</small>}
@@ -1382,7 +1408,10 @@ export function CashierAfterSalesWorkbenchView({
         </div>
         return isReference ? <details key={section} className="cashier-order-section cashier-reference-orders" open={entries.some(([,orders])=>orders.some(order=>order.id===expandedOrderId))||undefined}><summary>{section} <small>{count} 单</small></summary>{list}</details>
           : <section key={section} className="cashier-order-section" id={section===nextSection?nextSectionId:undefined} aria-label={section}>
-            {section!=='查询结果'&&<h3>{section}<small>本页 {count} 单</small></h3>}
+            {section !== '查询结果' && <h3 className={section === '本营业日待处理' && !orderSections.has('跨日待处理')
+              && (view.pagination?.totalCount ?? view.orders.length) <= view.orders.length ? 'staff-phone-label' : undefined}>
+              {section}<small>本页 {count} 单</small>
+            </h3>}
             {list}
           </section>
       })}

@@ -49,7 +49,7 @@ test('targetless staff login uses actual role and finance permissions while expl
         await expect(page.getByTestId('normalized-workspace')).toBeVisible()
         await expect(page).toHaveURL(/\/$/)
       } else if (scenario.expected === '/staff/live') {
-        await expect(page.getByRole('heading', { name: '找到桌台，直接处理', exact: true })).toBeVisible()
+        await expect(page.getByRole('heading', { name: '现场桌台', exact: true })).toBeVisible()
         await expect(page.getByRole('region', { name: '老板经营仪表盘', exact: true })).toHaveCount(0)
       } else {
         await expect(page.getByTestId('normalized-workspace')).toBeVisible()

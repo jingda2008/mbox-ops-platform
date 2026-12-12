@@ -119,9 +119,9 @@ test('all real employees enter role-scoped mobile workspaces and every high-freq
         await expect(page.getByText('林小满', {exact:true}).first()).toBeVisible()
         await expect(page.getByText('后来')).toBeVisible()
       }
-      if (entry.route === '/staff/live') await expect(page.getByRole('heading', { name: '找到桌台，直接处理' })).toBeVisible()
-      if (entry.route === '/staff/tasks') await expect(page.getByRole('heading', { name: '只看需要服务的事' })).toBeVisible()
-      if (entry.route === '/staff/fulfillment') await expect(page.getByRole('heading', { name: '只做当前下一步' })).toBeVisible()
+      if (entry.route === '/staff/live') await expect(page.getByRole('heading', { name: '现场桌台' })).toBeVisible()
+      if (entry.route === '/staff/tasks') await expect(page.getByRole('heading', { name: '服务任务' })).toBeVisible()
+      if (entry.route === '/staff/fulfillment') await expect(page.getByRole('heading', { name: '出品与送达' })).toBeVisible()
       if (entry.route === '/staff/reservations') await expect(page.getByText('预约与到店', { exact: true })).toBeVisible()
       if (entry.route === '/staff/payments') await expect(page.getByRole('heading', { name: '收银与退款' })).toBeVisible()
       if (entry.route === '/staff/settings') await expect(page.getByRole('heading', { name: '系统配置状态' })).toBeVisible()
@@ -145,9 +145,9 @@ test('all real employees enter role-scoped mobile workspaces and every high-freq
 async function expectStaffRoute(page: Page, route: string) {
   const heading = ({
     '/staff/scan': '扫码与套餐餐饮',
-    '/staff/live': '找到桌台，直接处理',
-    '/staff/tasks': '只看需要服务的事',
-    '/staff/fulfillment': '只做当前下一步',
+    '/staff/live': '现场桌台',
+    '/staff/tasks': '服务任务',
+    '/staff/fulfillment': '出品与送达',
     '/staff/payments': '收银与退款',
     '/staff/orders': '订单中心',
     '/staff/performance': '演出与点歌',
@@ -306,7 +306,7 @@ test('one business-day order and guest requests flow through bartender, kitchen,
 
   const cashier = await staffPage(browser, data, 'sanmu')
   await cashier.page.goto('/staff/live')
-  await expect(cashier.page.getByRole('heading', { name: '找到桌台，直接处理' })).toBeVisible()
+  await expect(cashier.page.getByRole('heading', { name: '现场桌台' })).toBeVisible()
   await expect(cashier.page.getByRole('group', { name: '桌台显示范围' }).getByLabel('1桌待收或付款待核对')).toBeVisible()
   const cashierTable = cashier.page.getByRole('button', { name: /^W1 \d+人 · / })
   await expect(cashierTable).toContainText(/待支付|支付确认中|支付异常/)
@@ -410,7 +410,7 @@ test('manager completes a walk-in table lifecycle without leaving the mobile ope
   const data = await fixture()
   const manager = await staffPage(browser, data, 'liyan')
   await manager.page.getByRole('button', { name: '现场', exact: true }).first().click()
-  await expect(manager.page.getByRole('heading', { name: '找到桌台，直接处理' })).toBeVisible()
+  await expect(manager.page.getByRole('heading', { name: '现场桌台' })).toBeVisible()
   await manager.page.getByRole('group', { name: '桌台显示范围' }).getByRole('button', { name: /^全部/ }).click()
 
   const source = manager.page.locator('.staff-table-tile:not(.is-open)').first()
@@ -454,7 +454,7 @@ test('李艳可由授权管理页批量安排为主服务员并安全结束责�
   const allEntries = manager.page.getByRole('dialog', { name: '全部工作入口' })
   await expect(allEntries).toBeVisible()
   await allEntries.getByRole('button', { name: '现场', exact: true }).click()
-  await expect(manager.page.getByRole('heading', { name: '找到桌台，直接处理' })).toBeVisible()
+  await expect(manager.page.getByRole('heading', { name: '现场桌台' })).toBeVisible()
   await manager.page.getByRole('button', { name: /人员与责任桌/ }).click()
 
   await expect(manager.page.getByText(/所选桌台将一起安排/)).toBeVisible()

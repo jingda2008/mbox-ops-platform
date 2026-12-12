@@ -1,3 +1,4 @@
+const { decideRecovery } = require('./checkout-recovery')
 const { resolveCartSnapshot } = require('./cart-snapshot')
 const { compactMoney, bundleValuePresentation, menuProducts, menuCategoryState } = require('./menu-catalog')
 const { buildSearchIndex, selectMenuRows } = require('./menu-search')
@@ -109,35 +110,6 @@ function saveVisitRecord(key, id, extra) {
   if (!saved || saved.id !== id || saved.requestKey !== value.requestKey) throw new Error('原请求记录暂未保存，请重试')
 }
 const CHECKOUT_ATTEMPT_KEY = 'mbox.pending.guest.checkout.v1'
-
-// These failures are returned before the checkout transaction can create an
-// order or payment. They must release the local checkout guard so a customer
-// is not trapped by a deterministic validation or configuration rejection.
-const CHECKOUT_REJECTED_BEFORE_ORDER = new Set([
-  // These payload checks run before an order is created. Recovery of an
-  // earlier unknown submission is handled separately and keeps its key.
-  'INVALID_NUMBER', 'INVALID_UUID', 'INVALID_TEXT', 'UNTRUSTED_FIELD',
-  'CART_NOTE_INVALID', 'DUPLICATE_CONFIRMATION_INVALID', 'RECOMMENDATION_ATTRIBUTION_INVALID',
-  'CART_NOTE_STALE', 'PRODUCT_SALE_QUANTITY_UNAVAILABLE', 'NATIVE_BUSINESS_NOT_COMMITTED',
-  'GUEST_TABLE_TRANSFERRED', 'FULFILLMENT_CAPACITY_EXCEEDED', 'FULFILLMENT_CAPACITY_CONFIGURATION_INCOMPLETE',
-  'GUEST_CHECKOUT_CONFIGURATION_UNAVAILABLE',
-  'ONLINE_PAYMENT_UNAVAILABLE',
-  'WECHAT_IDENTITY_REQUIRED',
-  'GUEST_SESSION_INVALID',
-  'TABLE_SESSION_ENDED',
-  'STORE_ACCESS_FORBIDDEN',
-  'GUEST_CAPABILITY_DENIED',
-  'PRODUCT_UNAVAILABLE', 'TABLE_MINIMUM_SPEND_NOT_MET', 'DINING_TICKET_REQUIRED',
-  'TABLE_CREDIT_CHANGED','TABLE_PREPAYMENT_REQUIRED','TABLE_PREPAYMENT_INSUFFICIENT','TABLE_PREPAYMENT_NOT_ENABLED','TABLE_PREPAYMENT_SESSION_CLOSED',
-  'SHARED_CART_EMPTY',
-  'SHARED_CART_OPERATION_CONFLICT',
-  'SHARED_CART_LIMIT_EXCEEDED',
-  'SHARED_CART_RATE_LIMITED',
-  'SHARED_CART_WRITES_FROZEN',
-  'CART_PROTOCOL_UPGRADE_REQUIRED',
-  'GUEST_ORDER_DUPLICATE_CONFIRMATION_REQUIRED',
-  'GUEST_ORDER_RATE_LIMITED',
-])
 
 function showPendingCheckoutNotice(dialogs = wx) {
   dialogs.showToast({ title: '上一笔结果待确认，请点「查看原订单」', icon: 'none' })
@@ -2943,18 +2915,18 @@ Page({
     try {
       const result = await getCheckoutStatus(attempt.idempotencyKey)
       if (!current()) return
-      this.recordOrderTiming('find_order',lookupStarted,Boolean(result.order))
-      if (result.order === null) {
+      const decision = decideRecovery(attempt, { type:'lookup', order:result?.order })
+      if (decision.action === 'incomplete') throw new Error('订单查询结果不完整')
+      this.recordOrderTiming('find_order',lookupStarted,decision.action === 'found')
+      if (decision.action === 'missing') {
         this.setData({lookupMissing:true,lookupText:'暂未查到原单，可稍后再查或请服务员核对。'})
         return
       }
-      const order = result.order
-      if (typeof order?.publicId !== 'string' || !order.publicId) throw new Error('订单查询结果不完整')
-      const status = {paid:'已付款',unpaid:'待付款',pending:'付款确认中',partially_paid:'部分付款',refunded:'已退款',partially_refunded:'部分退款'}[order.paymentStatus] || '请查看桌账'
-      const label = '已找到原单 ' + order.publicId + ' · ' + (order.status === 'cancelled' ? '已取消' : status)
+      const {order, state} = decision
+      const label = '已找到原单 ' + order.publicId + ' · ' + state
       saveVisitRecord(FOUND_ORDER_KEY,order.publicId)
       wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
-      this.setData({checkoutLocked:false,checkoutConfirmVisible:false,lookupOrder:{id:order.publicId,state:order.status === 'cancelled' ? '已取消' : status},lookupText:label,success:label,error:''})
+      this.setData({checkoutLocked:false,checkoutConfirmVisible:false,lookupOrder:{id:order.publicId,state},lookupText:label,success:label,error:''})
       // This lookup can finish before the initial bill. Read a bill newer than the found order.
       this.orderPaymentRead = null
       await Promise.all([this.refreshOrderPaymentState(table),this.refreshSharedCart(true,table)])
@@ -2990,9 +2962,8 @@ Page({
     const tableRequest = request || this.currentTableRequest()
     if (!tableRequest || !this.isCurrentTableRequest(tableRequest)) return
     const attempt = wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
-    if (!attempt || !Number.isSafeInteger(attempt.expectedGeneration)
-      || !Number.isSafeInteger(attempt.expectedVersion)
-      || attempt.tableScope !== tableSessionCacheScope()) {
+    const decision = decideRecovery(attempt, {type:'retry'}, {tableScope:tableSessionCacheScope()})
+    if (decision.action !== 'reuse') {
       wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
       this.setData({ checkoutLocked: false })
       return
@@ -3102,9 +3073,8 @@ Page({
       } catch (error) {
         if (!submitMeasured) this.recordOrderTiming('submit', submitStartedAt, false)
         if (!this.isCurrentTableRequest(tableRequest)) return
-        const replaced = error?.code === 'ASSISTED_POINTS_REPLACED' && attempt.staffPointsOwner
-        const rollback = error?.commitDisposition === 'not_committed' && error.statusCode === 409
-        if (!submitMeasured && rollback && (replaced || (recovering && error.code === 'NATIVE_BUSINESS_NOT_COMMITTED'))) {
+        const {action, replaced} = decideRecovery(attempt, {type:'submissionError', error}, {recovering, submitMeasured})
+        if (action === 'reloadCart') {
           const ownsAttempt = () => this.checkoutOperation === operation && this.isCurrentTableRequest(tableRequest)
             && (!attempt.staffPointsOwner || attempt.staffPointsOwner === currentStaffPointsOwner())
           if (!ownsAttempt() || wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)?.idempotencyKey !== attempt.idempotencyKey) return
@@ -3118,12 +3088,7 @@ Page({
           await this.recoverSharedCart(replaced ? ASSISTED_REPLACED : '原请求未提交，请核对刷新后的购物车。', ownsAttempt)
           return
         }
-        if (recovering) {
-          this.setData({checkoutLocked:true, checkoutConfirmVisible:false, error:'提交结果待核对'})
-          await this.checkOriginalCheckout(tableRequest)
-          return
-        }
-        if (error && error.code === 'SHARED_CART_VERSION_CONFLICT') {
+        if (action === 'cartConflict') {
           wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
           // A definite conflict did not submit this attempt. Release its lock
           // before refreshing: refreshSharedCart skips locked checkouts.
@@ -3132,14 +3097,14 @@ Page({
             () => this.checkoutOperation === operation && this.isCurrentTableRequest(tableRequest))
           return
         }
-        if (error && (error.code === 'CHECKOUT_COUPON_RECONFIRM_REQUIRED' || error.code === 'COUPON_UPGRADE_REQUOTE_REQUIRED')) {
+        if (action === 'requote') {
           wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
           this.invalidateCheckoutCoupons(false, true)
           this.setData({ checkoutLocked: false, checkoutConfirmVisible: true, couponPickerOpen: false,
             error: '优惠条件已变化，本次没有创建订单。请重新核对积分或优惠券，也可取消优惠后继续。' })
           return
         }
-        if (String(error && error.code || '').startsWith('CHECKOUT_UPGRADE_')) {
+        if (action === 'reviewUpgrade') {
           wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
           this.setData({
             error: customerErrorMessage(error, '升级内容已经变化，请重新确认后再结账。'),
@@ -3147,13 +3112,13 @@ Page({
           })
           return
         }
-        if (error && error.code === 'GUEST_ORDER_DUPLICATE_CONFIRMATION_REQUIRED') {
+        if (action === 'confirmDuplicate') {
           wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
           this.setData({ checkoutLocked: false })
           await this.confirmDuplicateCheckout(error, attempt, tableRequest)
           return
         }
-        if (!submitMeasured && CHECKOUT_REJECTED_BEFORE_ORDER.has(String(error && error.code || ''))) {
+        if (action === 'rejected') {
           wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)
           this.setData({
             checkoutIdentityHelp: error.code === 'WECHAT_IDENTITY_REQUIRED',

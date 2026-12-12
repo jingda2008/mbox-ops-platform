@@ -7,6 +7,13 @@ import vm from 'node:vm'
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8')
 
+const menuSource = await read('miniprogram/pages/order/menu-catalog.js')
+const searchSource = await read('miniprogram/pages/order/menu-search.js')
+const catalog = loadActualDateModule(new URL('../miniprogram/pages/order/menu-catalog.js', import.meta.url), {
+  '../../config/index': {getRuntimeConfig:()=>({apiBaseUrl:'https://menu.example.test'})},
+})
+const search = loadActualDateModule(new URL('../miniprogram/pages/order/menu-search.js', import.meta.url))
+
 test('customer navigation promotes familiar choices without mutating custom or operational categories', async () => {
   for (const platform of ['miniprogram', 'alipay-miniprogram']) {
     const source = await read(`${platform}/pages/order/index.js`)
@@ -14,7 +21,9 @@ test('customer navigation promotes familiar choices without mutating custom or o
     const legacyEnd = source.indexOf('\nconst ', legacyStart + 1)
     const start = source.indexOf('function categoryText(')
     const end = source.indexOf('function publicServiceName(', start)
-    const { identity, state } = vm.runInNewContext(source.slice(legacyStart, legacyEnd) + '\n' + source.slice(start, end)
+    const { identity, state } = platform === 'miniprogram'
+      ? {identity: catalog.menuCategoryIdentity, state: catalog.menuCategoryState}
+      : vm.runInNewContext(source.slice(legacyStart, legacyEnd) + '\n' + source.slice(start, end)
       + ';({identity:menuCategoryIdentity,state:menuCategoryState})')
     const products = [
       { productId:'a', categoryCode:'cocktail', categoryName:'鸡尾酒', categoryParentCode:'drinks', categoryParentName:'酒水' },
@@ -40,7 +49,10 @@ test('customer navigation promotes familiar choices without mutating custom or o
     assert.equal(JSON.stringify(products),before, 'display grouping must not mutate product IDs, status, or backend category')
     const productStart = source.indexOf('function salesTimeText(')
     const productEnd = source.indexOf('function serviceSummaryView(', productStart)
-    const views = vm.runInNewContext(source.slice(productStart,productEnd) + ';({products:menuProducts,recommend:menuRecommendations})', {
+    const views = platform === 'miniprogram'
+      ? {products:catalog.menuProducts, recommend:vm.runInNewContext(
+        source.slice(source.indexOf('function menuRecommendations('),source.indexOf('function serviceSummaryView(')) + ';menuRecommendations', {money:String})}
+      : vm.runInNewContext(source.slice(productStart,productEnd) + ';({products:menuProducts,recommend:menuRecommendations})', {
       menuAvailability:()=>({text:'可下单',detail:''}), bundleValuePresentation:()=>({}), customerCategoryName:p=>p.categoryName,
       getRuntimeConfig:()=>({apiBaseUrl:'https://menu.example.test'}), publicImageUrl:x=>x, money:x=>String(x),
     })
@@ -74,14 +86,10 @@ test('Alipay bundle shortcut clears the previous search', async () => {
 
 test('WeChat configured food parent and snack child share one category and filter without losing products', async () => {
   const source = await read('miniprogram/pages/order/index.js')
-  const legacyStart = source.indexOf('const LEGACY_MENU_CATEGORY_HIERARCHY =')
-  const legacyEnd = source.indexOf('\nconst ', legacyStart + 1)
-  const start = source.indexOf('function categoryText(')
-  const end = source.indexOf('function publicServiceName(', start)
+  const {menuCategoryIdentity:identity, menuCategoryState:state} = catalog
   const filterStart = source.indexOf('  applyFilters(onVisible) {')
   const filterEnd = source.indexOf('  ensureInitialRecommendations(', filterStart)
-  const { identity, state, page } = vm.runInNewContext(source.slice(legacyStart, legacyEnd) + '\n' + source.slice(start, end)
-    + ';({identity:menuCategoryIdentity,state:menuCategoryState,page:{' + source.slice(filterStart, filterEnd) + '}})')
+  const page = vm.runInNewContext('({' + source.slice(filterStart, filterEnd) + '})', {...search})
   const products = [
     {productId:'fruit-platter',name:'果盘',categoryCode:'food',categoryName:'鲜果与冷食',categorySortOrder:4,topCategorySortOrder:4},
     {productId:'snack',name:'小食',categoryCode:'snack',categoryName:'小食',categoryParentCode:'food',categoryParentName:'鲜果与冷食',categorySortOrder:30,topCategorySortOrder:4},
@@ -111,7 +119,9 @@ test('bundle catalogue remains exhaustive and separate from scanned recommendati
     const source = await read(`${platform}/pages/order/index.js`)
     const start = source.indexOf('function categoryText(')
     const end = source.indexOf('function publicServiceName(', start)
-    const { identity, state } = vm.runInNewContext(source.slice(start, end) +
+    const { identity, state } = platform === 'miniprogram'
+      ? {identity: catalog.menuCategoryIdentity, state: catalog.menuCategoryState}
+      : vm.runInNewContext(source.slice(start, end) +
       ';({identity:menuCategoryIdentity,state:menuCategoryState})', { LEGACY_MENU_CATEGORY_HIERARCHY: {} })
     const products = Array.from({length: 8}, (_, i) => ({
       productId: 'bundle-' + i, productKind: 'bundle',
@@ -588,7 +598,7 @@ test('tonight ordering keeps live service separate from recommendation and deleg
   assert.match(orderView, /class="product-media__saving">\{\{item\.savingsText\}\}/)
   assert.match(orderView, /class="product-saving">单点合计 \{\{item\.separatePriceText\}\}/)
   assert.match(orderView, /class="product-detail-saving"[\s\S]*?单点合计[\s\S]*?\{\{detailProduct\.savingsText\}\}/)
-  assert.match(orderLogic, /function bundleValuePresentation\(item\)[\s\S]*?savingsAmountMinor === separateAmountMinor - amountMinor/)
+  assert.match(menuSource, /function bundleValuePresentation\(item\)[\s\S]*?savingsAmountMinor === separateAmountMinor - amountMinor/)
   assert.match(orderLogic, /previewProductImage\(\)[\s\S]*?wx\.previewImage\(\{ current: imageUrl, urls: \[imageUrl\] \}\)/)
   assert.match(guestMenuApi, /component_list\.separate_amount_minor/)
   const menuQuery = guestMenuApi.slice(guestMenuApi.indexOf('export async function searchGuestCatalog('), guestMenuApi.indexOf('export function publicCatalogProduct('))
@@ -838,7 +848,7 @@ test('customers can browse a read-only menu before scanning, but the browse view
   assert.doesNotMatch(browseView, /已到店，扫描桌码开始点单/)
   assert.doesNotMatch(browseView, /(?:bind|catch)tap="addProduct"/)
   assert.match(orderLogic, /const \{ publicImageUrl \} = require\('\.\.\/\.\.\/utils\/media'\)/)
-  assert.match(orderLogic, /imageUrl: publicImageUrl\(item\.imageUrl, undefined, apiBaseUrl\)/)
+  assert.match(menuSource, /imageUrl: publicImageUrl\(item\.imageUrl, undefined, apiBaseUrl\)/)
   assert.match(orderLogic, /if \(connected\.status === 'waiting_for_table'\)[\s\S]*?await this\.loadBrowseData\('', waitingView, request\)/)
   assert.match(orderLogic, /connectionMessage: '请联系服务人员开台。开台后可直接下单。'/)
   assert.doesNotMatch(orderLogic, /includeUnavailable/)
@@ -860,23 +870,23 @@ test('customer menu categories come from the editable backend hierarchy and reve
     read('src/normalized-ui/CatalogManagementPanel.tsx'),
   ])
 
-  assert.match(orderLogic, /function menuCategoryIdentity\(item\)/)
-  assert.match(orderLogic, /function customerCategoryName\(item\)/)
-  assert.match(orderLogic, /customerCategoryName\(item\)/)
-  assert.match(orderLogic, /LEGACY_MENU_CATEGORY_HIERARCHY/)
-  assert.match(orderLogic, /cocktail: \{ name: '鸡尾酒', parentCode: 'drinks', parentName: '酒水'/)
-  assert.match(orderLogic, /legacyUnparentedCategory/)
-  assert.match(orderLogic, /return legacyCategory \? legacyCategory\.name : '其他'/)
-  assert.match(orderLogic, /const legacyUnconfigured = parentCode === '' && categoryName === '其他'/)
-  assert.match(orderLogic, /categoryParentCode/)
-  assert.match(orderLogic, /categoryParentName/)
-  assert.match(orderLogic, /topCategorySortOrder/)
-  assert.match(orderLogic, /function menuCategoryState\(products, selectedTopCategory, selectedSubcategory, connected = false, tickets = \[\], ticketState = \{\}, readError = ticketState\.ticketReadError\)/)
-  assert.doesNotMatch(orderLogic, /code: 'recommendation', name: '今夜推荐'|includeRecommendations/)
-  assert.match(orderLogic, /const leadingCategories = \[\{ code: 'all', name: '全部'/)
+  assert.match(menuSource, /function menuCategoryIdentity\(item\)/)
+  assert.match(menuSource, /function customerCategoryName\(item\)/)
+  assert.match(menuSource, /customerCategoryName\(item\)/)
+  assert.match(menuSource, /LEGACY_MENU_CATEGORY_HIERARCHY/)
+  assert.match(menuSource, /cocktail: \{ name: '鸡尾酒', parentCode: 'drinks', parentName: '酒水'/)
+  assert.match(menuSource, /legacyUnparentedCategory/)
+  assert.match(menuSource, /return legacyCategory \? legacyCategory\.name : '其他'/)
+  assert.match(menuSource, /const legacyUnconfigured = parentCode === '' && categoryName === '其他'/)
+  assert.match(menuSource, /categoryParentCode/)
+  assert.match(menuSource, /categoryParentName/)
+  assert.match(menuSource, /topCategorySortOrder/)
+  assert.match(menuSource, /function menuCategoryState\(products, selectedTopCategory, selectedSubcategory, connected = false, tickets = \[\], ticketState = \{\}, readError = ticketState\.ticketReadError\)/)
+  assert.doesNotMatch(menuSource, /code: 'recommendation', name: '今夜推荐'|includeRecommendations/)
+  assert.match(menuSource, /const leadingCategories = \[\{ code: 'all', name: '全部'/)
   assert.match(orderLogic, /selectSubcategory\(event\)/)
-  assert.match(orderLogic, /category\.topCode === this\.data\.selectedCategory/)
-  assert.match(orderLogic, /category\.childCode === this\.data\.selectedSubcategory/)
+  assert.ok(searchSource.includes("category?.topCode === selectedCategory"))
+  assert.ok(searchSource.includes("category?.childCode === selectedSubcategory"))
   assert.doesNotMatch(orderLogic, /function menuCategories\(items\)/)
   assert.match(orderView, /wx:if="\{\{subcategories\.length\}\}"[\s\S]*?bindtap="selectSubcategory"/)
   assert.doesNotMatch(orderView, />cocktail</)
@@ -1308,9 +1318,7 @@ test('WeChat customer errors hide JavaScript reference failures while preserving
 })
 
 test('浏览与已开台菜单都能从门票读取失败恢复到原分类或确认无票', async () => {
-  const source = await read('miniprogram/pages/order/index.js')
-  const functions = source.slice(source.indexOf('function categoryText('), source.indexOf('function publicServiceName('))
-  const state = vm.runInNewContext(functions + ';menuCategoryState', { LEGACY_MENU_CATEGORY_HIERARCHY: {} })
+  const state = catalog.menuCategoryState
   const dishes = [{categoryCode:'drink', categoryName:'软饮'}]
   const tickets = [{categoryCode:'show', categoryName:'门票'}]
   for (const seated of [false, true]) {

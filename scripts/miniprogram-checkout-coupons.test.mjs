@@ -155,6 +155,7 @@ async function issuedEntryFixture(platform, storage = new Map()) {
   vm.runInNewContext(await readFile(new URL(`../${platform}/pages/order/index.js`, import.meta.url), 'utf8'), {
     wx: runtime, Page(value) { page = value }, setTimeout, clearTimeout,
     require(path) {
+      if (path.startsWith('./')) return loadMiniModule(new URL(`../${platform}/pages/order/${path}.js`,import.meta.url))
       if (path.endsWith('/platform')) return runtime
       if (path.endsWith('/checkout-coupons')) return loadMiniModule(new URL(`../${platform}/utils/checkout-coupons.js`, import.meta.url))
       if (path.endsWith('/checkout-upgrade')) return loadMiniModule(new URL(`../${platform}/utils/checkout-upgrade.js`, import.meta.url))

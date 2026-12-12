@@ -71,9 +71,9 @@ async function identityFixture(responses) {
 }
 const identity = { id: 'one', project_id: 'music', name: '五迷卡', status: 'active', expired: false, valid_from: '2020-01-01T00:00:00+08:00', valid_until: '2099-01-01T00:00:00+08:00' }
 test('menu taste indicators use supported backend tags, deduplicate and tolerate legacy data', async () => {
-  const source = await read('miniprogram/pages/order/index.js')
-  const fn = source.slice(source.indexOf('function salesTimeText('), source.indexOf('function menuRecommendations('))
-  const menu = vm.runInNewContext(fn + '; menuProducts', { menuAvailability: () => ({}), bundleValuePresentation: () => ({}), customerCategoryName: () => '', money: String, getRuntimeConfig: () => ({apiBaseUrl: 'https://menu.example.test'}), publicImageUrl: value => value })
+  const {menuProducts:menu} = loadActualDateModule(new URL('../miniprogram/pages/order/menu-catalog.js', import.meta.url), {
+    '../../config/index': {getRuntimeConfig: () => ({apiBaseUrl: 'https://menu.example.test'})},
+  })
   const rows = menu([{ recommendation: { tasteTags: ['refreshing', 'refreshing', 'any', 'layered', 'strong', 'unknown'] } }, {}, { recommendation: { tasteTags: 'legacy' } }])
   assert.deepEqual(Array.from(rows[0].tasteLabels), ['清爽', '层次丰富', '浓郁'])
   assert.equal(rows[1].tasteLabels.length, 0); assert.equal(rows[2].tasteLabels.length, 0)

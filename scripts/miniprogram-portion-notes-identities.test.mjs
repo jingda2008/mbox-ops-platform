@@ -13,7 +13,8 @@ test('portion notes survive polling, follow stable portions, and reset with the 
   const source = await read('miniprogram/pages/order/index.js')
   const methods = source.slice(source.indexOf('  onCheckoutNoteInput(event)'), source.indexOf('  async refreshSharedCart('))
   let scope = 'table-A'
-  const page = vm.runInNewContext('({' + methods + '})', { tableSessionCacheScope: () => scope, money: String, compactMoney: String })
+  const snapshot = platform === 'miniprogram' ? loadActualDateModule(new URL('../miniprogram/pages/order/cart-snapshot.js', import.meta.url)) : {}
+  const page = vm.runInNewContext('({' + methods + '})', { ...snapshot, tableSessionCacheScope: () => scope, money: String, compactMoney: String })
   page.data = { cart: [], cartGeneration: 1, cartVersion: 1, couponSelections: [] }
   page.setData = patch => Object.assign(page.data, patch)
   page.invalidateCheckoutCoupons = () => {}

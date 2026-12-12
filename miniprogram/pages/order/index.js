@@ -1,3 +1,4 @@
+const { resolveCartSnapshot } = require('./cart-snapshot')
 const { compactMoney, bundleValuePresentation, menuProducts, menuCategoryState } = require('./menu-catalog')
 const { buildSearchIndex, selectMenuRows } = require('./menu-search')
 const { observeMemberIdentity } = require('../../utils/auth')
@@ -2322,29 +2323,18 @@ Page({
       noteUnits: (line.noteUnits || []).map(unit => unit.portionId === portionId ? Object.assign({}, unit, { note: this.checkoutLineNotes[portionId] }) : unit),
     })) })
   },
-  updateCart(cart, sharedCart) {
+  updateCart(lines, sharedCart) {
     const couponScope = tableSessionCacheScope()
-    // A delayed poll/write response cannot undo an accepted revision. A new
-    // table session has its own independent generation/version sequence.
-    if (sharedCart && this.cartSnapshotScope === couponScope
-      && (Number(sharedCart.generation) < this.data.cartGeneration
-        || (Number(sharedCart.generation) === this.data.cartGeneration
-          && Number(sharedCart.version) < this.data.cartVersion))) return false
+    const snapshot = resolveCartSnapshot({
+      scope: this.cartSnapshotScope, generation: this.data.cartGeneration, version: this.data.cartVersion,
+      couponScope: this.checkoutCouponScope, noteScope: this.checkoutNoteScope, notes: this.checkoutLineNotes,
+    }, { lines, sharedCart }, { scope: couponScope })
+    if (!snapshot.accepted) return false
+    const { cart, cartQuantityByProduct, cartCount, total, checkoutCartChanged } = snapshot
     this.cartSnapshotScope = couponScope
-    const noteScope = couponScope + ':' + (sharedCart ? sharedCart.generation : this.data.cartGeneration)
-    if (noteScope !== this.checkoutNoteScope || !cart.length) {
-      this.checkoutNoteScope = noteScope
-      this.checkoutLineNotes = {}
-      this.setData({ checkoutNote: '', editingNoteProduct: '' })
-    }
-    const retainedNotes = {}
-    cart = cart.map(line => Object.assign({}, line, { noteUnits: (line.portionIds || []).map((portionId, index) => {
-      const note = (this.checkoutLineNotes || {})[portionId] || ''
-      if (note) retainedNotes[portionId] = note
-      return { portionId, label: line.quantity > 1 ? '第' + (index + 1) + '份备注' : '菜品备注', note }
-    }) }))
-    this.checkoutLineNotes = retainedNotes
-    const checkoutCartChanged = this.checkoutCouponScope !== couponScope || (sharedCart && (Number(sharedCart.version) !== this.data.cartVersion || Number(sharedCart.generation) !== this.data.cartGeneration))
+    this.checkoutNoteScope = snapshot.noteScope
+    this.checkoutLineNotes = snapshot.retainedNotes
+    if (snapshot.clearNotes) this.setData({ checkoutNote: '', editingNoteProduct: '' })
     if (checkoutCartChanged) {
       const quote=this.data.couponQuote
       if(sharedCart && quote && this.assistedQuoteId && quote.id===this.assistedQuoteId && this.data.checkoutConfirmVisible && !this.data.busy && !this.data.checkoutLocked
@@ -2371,16 +2361,8 @@ Page({
         ;(this.dialogs || wx).showModal({ title: '转台补款提醒', content: '当前桌位 ' + credit.tableCode + '，还需补足 ¥' + (credit.initialFundingRequiredMinor / 100).toFixed(2) + '。补款可继续抵扣商品。', confirmText: '核对补款', success: () => {} })
       }
     }
-    const serverTotal = sharedCart && Number(sharedCart.totalAmountMinor)
-    const total = Number.isSafeInteger(serverTotal) && serverTotal >= 0
-      ? serverTotal
-      : cart.reduce((sum, item) => sum + item.subtotalAmountMinor, 0)
     this.inviteEligibleMinor = sharedCart && sharedCart.eligibleMenuAmountMinor
     const attribution = this.data.recommendationAttribution
-    const cartQuantityByProduct = {}
-    for (const line of cart) {
-      cartQuantityByProduct[line.productId] = (cartQuantityByProduct[line.productId] || 0) + line.quantity
-    }
     this.setData({
       cartQuantityByProduct,
       invitePoints: this.data.checkoutMemberInviteVisible ? invitePoints(this.invitePolicy,this.inviteEligibleMinor) : 0,
@@ -2391,13 +2373,13 @@ Page({
         sharedCart && sharedCart.prepayment ? sharedCart.prepayment.message : sharedCart && sharedCart.minimumSpend ? sharedCart.minimumSpend.message : ''].filter(Boolean).join(' '),
       cartTotal: money(total),
       cartTotalCompact: compactMoney(total),
-      cartCount: cart.reduce((sum, item) => sum + item.quantity, 0),
+      cartCount,
       couponReviewRequired: cart.some(item => !item.available),
       cartExpanded: false,
       checkoutConfirmVisible: cart.length || this.data.couponEntryOpen ? this.data.checkoutConfirmVisible : false,
       checkoutMemberInviteVisible: this.data.checkoutMemberInviteVisible && (this.data.inviteSource !== 'checkout' || cart.length > 0),
-      cartVersion: sharedCart ? Number(sharedCart.version || 0) : this.data.cartVersion,
-      cartGeneration: sharedCart ? Number(sharedCart.generation || 0) : this.data.cartGeneration,
+      cartVersion: snapshot.version,
+      cartGeneration: snapshot.generation,
       cartWritesFrozen: Boolean(sharedCart && sharedCart.guestWritesFrozen),
       recommendationAttribution: attribution && cart.some((item) => item.productId === attribution.selectedProductId)
         ? attribution

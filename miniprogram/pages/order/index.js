@@ -385,7 +385,6 @@ function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
     if (firstPage && firstPage.has(item.productId)) return firstPage.get(item.productId)
     const availability = menuAvailability(item)
     const salesTime = salesTimeText(item)
-    const dailyWindow = /^(\d{2}:\d{2})[–-](?:次日)?\d{2}:\d{2}$/.exec(salesTime)
     const categoryName = customerCategoryName(item)
     return Object.assign({}, item, bundleValuePresentation(item), {
       categoryName,
@@ -402,7 +401,6 @@ function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
       imageUrl: publicImageUrl(item.imageUrl, undefined, apiBaseUrl),
       listImageUrl: publicImageUrl(item.imageUrl, 'menu', apiBaseUrl),
       salesTimeText: salesTime,
-      dailySaleStart: dailyWindow ? dailyWindow[1] : '',
       saleRank: serverOrdered ? item.menuTier : legacyMenuTier(item, salesTime),
       scheduledDisplay: !item.available && item.availabilityStatus === 'scheduled' && !!salesTime,
       availabilityText: availability.text,
@@ -874,7 +872,6 @@ Page({
     menuUpdateBusy: false,
     menuUpdatedAt: '',
     visibleProducts: [],
-    onlyAvailable: false,
     ticketReadError: false, ticketReading: false, visibleTickets: [], ticketDays: [], ticketDay: '', ticketCategoryCode: '@tickets',
     detailProduct: null,
     detailInformationExpanded: false,
@@ -2033,9 +2030,6 @@ Page({
       this.setData({menuScrollTarget:this.data.browseOnly?'browse-menu-anchor':'connected-menu-anchor'})
     })
   },
-  toggleOnlyAvailable() {
-    this.setData({ onlyAvailable: !this.data.onlyAvailable }, () => this.applyFilters())
-  },
   clearMenuSearch() { this.setData({searchText:''}, () => this.applyFilters()) },
   selectSubcategory(event) {
     const code = event.currentTarget.dataset.code
@@ -2148,7 +2142,6 @@ Page({
     const selectedTicketDate = this.data.selectedCategory === this.data.ticketCategoryCode && this.data.ticketDay
     const elsewhere = []
     const visibleProducts = this.data.products.filter((item) => {
-      if (this.data.onlyAvailable && !item.available) return false
       const category = menuCategoryIdentity(item)
       const topCategoryMatches = this.data.selectedCategory === 'all'
         || category.topCode === this.data.selectedCategory
@@ -2170,7 +2163,6 @@ Page({
     const visibleTickets = (this.ticketMenuRows || []).filter(ticket => {
       const inTicketCategory = this.data.selectedCategory === this.data.ticketCategoryCode
       if (selectedTicketDate && ticket.day !== selectedTicketDate) return false
-      if (this.data.onlyAvailable && ticket.saleText) return false
       const category = ticket.categoryCode ? menuCategoryIdentity(ticket) : null
       const inCategory = (this.data.selectedCategory === 'all' || inTicketCategory || this.data.selectedCategory === category?.topCode)
         && (this.data.selectedSubcategory === 'all' || this.data.selectedSubcategory === category?.childCode)

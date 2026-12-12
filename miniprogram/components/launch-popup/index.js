@@ -25,23 +25,34 @@ function readPopup(scope) {
 }
 
 const trialPosters = {
- 'https://mbox.shmbox.com/api/public/media-assets/MA7D639F89CBF64BB5A334FBE4428FF8BB': '/assets/trial-posters/poster-1.webp',
- 'https://mbox.shmbox.com/api/public/media-assets/MA6DE47AD30CF542C6AF784E013C9ED328': '/assets/trial-posters/poster-2.webp',
- 'https://mbox.shmbox.com/api/public/media-assets/MAE092F5F243AE4809972E39FA01938204': '/assets/trial-posters/poster-3.webp',
- 'https://mbox.shmbox.com/api/public/media-assets/MABDD855F1337344E7B2AF770E9D284754': '/assets/trial-posters/poster-4.webp',
- 'https://mbox.shmbox.com/api/public/media-assets/MA3AC52B5E5BA54FAC8EDF16674BFA787F': '/assets/trial-posters/poster-5.webp',
+ 'https://mbox.shmbox.com/api/public/media-assets/MA7D639F89CBF64BB5A334FBE4428FF8BB': 0,
+ 'https://mbox.shmbox.com/api/public/media-assets/MA6DE47AD30CF542C6AF784E013C9ED328': 1,
+ 'https://mbox.shmbox.com/api/public/media-assets/MAE092F5F243AE4809972E39FA01938204': 2,
+ 'https://mbox.shmbox.com/api/public/media-assets/MABDD855F1337344E7B2AF770E9D284754': 3,
+ 'https://mbox.shmbox.com/api/public/media-assets/MA3AC52B5E5BA54FAC8EDF16674BFA787F': 4,
 }
 
 function popupProducts(products) {
+ return (products || []).map(item => {
+  const imageUrl = publicImageUrl(item.imageUrl)
+  return Object.assign({}, item, { imageUrl, originalImageUrl: imageUrl, imageFailed: false, imageHeightRatio: 0 })
+ })
+}
+
+// Only trial and developer builds need these local copies. Release images
+// always come from the published campaign, with no extra package request.
+function needsTrialPosters(products) {
  const info = typeof wx.getAccountInfoSync === 'function' && wx.getAccountInfoSync()
  const version = info && info.miniProgram && info.miniProgram.envVersion
- const useTrialPosters = version === 'trial' || version === 'develop'
- return (products || []).map(item => {
-  const originalImageUrl = publicImageUrl(item.imageUrl)
-  const imageUrl = useTrialPosters && Object.prototype.hasOwnProperty.call(trialPosters, originalImageUrl)
-   ? trialPosters[originalImageUrl] : originalImageUrl
-  return Object.assign({}, item, { imageUrl, originalImageUrl, imageFailed: false, imageHeightRatio: 0 })
- })
+ return (version === 'trial' || version === 'develop')
+  && products.some(item => Object.prototype.hasOwnProperty.call(trialPosters, item.originalImageUrl))
+}
+
+function shouldDisplay(popup, app, day) {
+ const state = app.globalData.launchPopupSeen || {}
+ let stored = null
+ try { stored = wx.getStorageSync('mbox.launch-popup.daily.v1') } catch (_) {}
+ return popupShouldDisplay(popup, { day, storedDay: stored && stored.day, sessionSeen: Boolean(state.session), foregroundSeen: state.foreground === app.globalData.foregroundSequence })
 }
 
 Component({
@@ -77,14 +88,23 @@ Component({
     const app = getApp(), scope = popupScope(app)
     const result = await readPopup(scope)
     if (generation !== this.generation || scope !== popupScope(app)) return
-    const popup = result.data, now = Date.now()
-    const state = app.globalData.launchPopupSeen || {}, day = new Date(now + 8 * 3600000).toISOString().slice(0,10)
-    let stored = null
-    try { stored = wx.getStorageSync('mbox.launch-popup.daily.v1') } catch (_) {}
-    if (!popupShouldDisplay(popup, { day, storedDay: stored && stored.day, sessionSeen: Boolean(state.session), foregroundSeen: state.foreground === app.globalData.foregroundSequence })) return
+    const popup = result.data
+    const day = new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10)
+    if (!shouldDisplay(popup, app, day)) return
+    const products = popupProducts(popup.products)
+    if (needsTrialPosters(products)) {
+     try {
+      const paths = await require.async('../../assets/trial-posters/index.js')
+      for (const item of products) {
+       const index = trialPosters[item.originalImageUrl]
+       if (Number.isInteger(index) && paths[index]) item.imageUrl = paths[index]
+      }
+     } catch (_) { /* The original published images still work without this optional package. */ }
+     if (generation !== this.generation || scope !== popupScope(app) || !shouldDisplay(popup, app, day)) return
+    }
     app.globalData.launchPopupSeen = { session: true, foreground: app.globalData.foregroundSequence }
     try { wx.setStorageSync('mbox.launch-popup.daily.v1', { day }) } catch (_) {}
-    const displayPopup = Object.assign({}, popup, { products: popupProducts(popup.products) })
+    const displayPopup = Object.assign({}, popup, { products })
     const translations = app.language ? app.language.popupPatch(this.data.uiLanguage, displayPopup) : {}
     this.setData({ ...translations, visible: true, currentIndex: 0, posterHeight: (this.data.posterWidth || 310) * .75, popup: displayPopup })
    } catch (_) { /* Optional promotion must not block the customer's primary task. */ }

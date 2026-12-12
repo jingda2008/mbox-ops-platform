@@ -49,3 +49,49 @@ test('recommendation uses full API images, falls back to placeholder and keeps s
  assert.equal(reads,1);owner="different-session";await target.loadPopup();assert.equal(reads,2)
  target.close();assert.equal(target.data.visible,false)
 })
+
+test('local posters load only in trial builds for matching campaigns, never in release or after hide', async () => {
+ const read = path => readFileSync(new URL('../miniprogram/'+path, import.meta.url), 'utf8')
+ const config = JSON.parse(read('app.json'))
+ assert.ok(config.subPackages.some(pkg => pkg.root === 'assets/trial-posters'))
+ const local = {module:{exports:{}}}
+ vm.runInNewContext(read('assets/trial-posters/index.js'),local)
+ const paths = local.module.exports
+ assert.equal(paths.length,5)
+ for (const path of paths) assert.ok(readFileSync(new URL('../miniprogram'+path,import.meta.url)).length>0)
+ const original='https://mbox.shmbox.com/api/public/media-assets/MA7D639F89CBF64BB5A334FBE4428FF8BB'
+ for (const mode of ['release','develop','trial','failure','hidden','unmatched','disabled']) {
+  let component, packages = 0, requested, writes = 0
+  const app = {globalData:{foregroundSequence:1}}
+  const imageUrl = mode==='unmatched'?'https://example.com/other.jpg':original
+  const popup = {enabled:mode!=='disabled',frequency:'daily',title:'推荐',products:[{imageUrl}]}
+  const require = name => ({
+   '../../utils/auth':{ensureCustomerSession:async()=>{}},
+   '../../utils/request':{request:async()=>({data:popup})},
+   '../../utils/media':{publicImageUrl:v=>v},'../../utils/launch-popup-policy':{popupShouldDisplay},
+  })[name]
+  const wx = {getAccountInfoSync:()=>({miniProgram:{envVersion:['release','develop'].includes(mode)?mode:'trial'}}),
+   getStorageSync:()=>null,setStorageSync:()=>{writes++},getWindowInfo:()=>({windowWidth:390})}
+  vm.runInNewContext(read('components/launch-popup/index.js'),{Component:c=>{component=c},getApp:()=>app,require,wx})
+  const target={...component.methods,data:{},setData(patch){Object.assign(this.data,patch)}}
+  require.async=async path=>{
+   packages++; requested=path
+   if(mode==='failure')throw Error('offline')
+   if(mode==='hidden')component.pageLifetimes.hide.call(target)
+   return paths
+  }
+  await target.loadPopup()
+  assert.equal(packages,['release','unmatched','disabled'].includes(mode)?0:1,mode)
+  if (packages) assert.equal(requested,'../../assets/trial-posters/index.js')
+  if (mode==='hidden'||mode==='disabled') {
+   assert.ok(!target.data.visible)
+   assert.equal(writes,0)
+   assert.equal(app.globalData.launchPopupSeen,undefined)
+   continue
+  }
+  assert.equal(writes,1)
+  const first=target.data.popup.products[0]
+  assert.equal(first.originalImageUrl,imageUrl)
+  assert.equal(first.imageUrl,['develop','trial'].includes(mode)?paths[0]:imageUrl,mode)
+ }
+})

@@ -297,11 +297,11 @@ test('WeChat scans keep the rendered menu when the shared cart arrives', async (
     getTableTicketOffers: async () => [],
   }})
   const setData = h.page.setData
-  let catalogWrites = 0
+  let catalogWrites = 0, renderedLists = 0
   h.page.setData = (patch, callback) => {
     setData(patch, callback)
     if (patch.products) catalogWrites++
-    if (patch.visibleProducts?.length) visible.resolve()
+    if (patch.visibleProducts?.length) { renderedLists++; visible.resolve() }
   }
   try {
     const load = h.page.onShow()
@@ -315,10 +315,13 @@ test('WeChat scans keep the rendered menu when the shared cart arrives', async (
     h.page.productImageFailed({type: 'error', currentTarget: {dataset: {
       id: product.productId, imageIndex: 0, loadGeneration: h.page.data.menuImageGeneration,
     }}})
-    assert.equal(catalogWrites, 1)
+    assert.equal(catalogWrites, 0)
+    const beforeCart = renderedLists
+    assert.ok(beforeCart > 0)
     cart.resolve(h.state.cart)
     await load
-    assert.equal(catalogWrites, 1)
+    assert.equal(catalogWrites, 0)
+    assert.equal(renderedLists, beforeCart, 'cart settlement must not resend the displayed menu')
     assert.equal(h.page.data.visibleProducts.length, 1)
     assert.equal(h.page.data.visibleProducts[0].listImageUrl, product.imageUrl)
     assert.equal(h.page.data.orderReady, true)
@@ -626,4 +629,66 @@ test('WeChat restores only the last complete same-table menu for browsing during
     await h.page.preparePage()
     assert.equal(h.page.data.orderReady,true)
   } finally { h.dispose() }
+})
+
+test('WeChat starts the bill, menu and cart ahead of optional lineup, without serializing reads', async () => {
+  const cart = deferred(), menu = deferred(), lineup = deferred()
+  const calls = []
+  const h = createOrderPage({overrides: {
+    getTableOrders: async () => { calls.push('bill'); return [] },
+    getMenu: () => { calls.push('menu'); return menu.promise },
+    getSharedCart: () => { calls.push('cart'); return cart.promise },
+    getTodayPerformances: () => { calls.push('lineup'); return lineup.promise },
+  }})
+  try {
+    const load = h.page.preparePage()
+    for (let n=0; n<100 && calls.length<4; n++) await sleep(2)
+    assert.deepEqual(calls, ['bill','menu','cart','lineup'])
+    assert.equal(h.page.data.orderReady, false)
+    cart.resolve(h.state.cart)
+    menu.resolve(h.menu)
+    await load
+    assert.equal(h.page.data.orderReady, true)
+  } finally { lineup.resolve(null); h.dispose() }
+})
+
+test('WeChat transmits each menu once per page and revalidates only within the same visit', async () => {
+  for (const browse of [false, true]) {
+    const route = browse ? 'getPublicMenu' : 'getMenu'
+    const second = deferred(), previous = [], sent = []
+    const h = createOrderPage({menuCount:198, overrides:{[route]: async options => {
+      previous.push(options.previous)
+      if (previous.length === 2) await second.promise
+      if (!options.previous) options.onFirstPage(h.menu.slice(0,100))
+      const rows = h.menu.map((item,index) => index ? item : {...item, amountMinor:previous.length*800})
+      options.onSnapshot({rows,digests:['a'.repeat(24),'b'.repeat(24)]})
+      return rows
+    }}})
+    const write = h.page.setData
+    h.page.setData = (patch,callback) => {
+      if (patch.products?.length) sent.push('duplicate')
+      if (patch.visibleProducts?.length) sent.push(patch.visibleProducts.length)
+      write(patch,callback)
+    }
+    try {
+      if (browse) h.state.session = {}
+      await h.page.preparePage()
+      assert.deepEqual(sent,[100,198])
+      const next = h.page.preparePage()
+      for(let n=0;n<100&&previous.length<2;n++)await sleep(2)
+      assert.equal(previous[1].digests.length,2)
+      assert.equal(h.page.data.firstPageAddReady, false)
+      assert.equal(h.page.data.orderReady, false)
+      assert.equal(h.page.data.loading, true)
+      second.resolve()
+      await next
+      assert.equal(h.page.data.products[0].amountMinor,1600)
+      assert.equal(h.page.data.visibleProducts[0].amountMinor,1600)
+      assert.equal(h.page.data.orderReady,!browse)
+      if (browse) h.state.storage.set('mbox.wechat.identity.principal.v1',{principalId:'another-member'})
+      else h.state.session = {...h.state.session,scanNonce:'new-scan'}
+      await h.page.preparePage()
+      assert.equal(previous[2],null)
+    } finally { second.resolve(); h.dispose() }
+  }
 })

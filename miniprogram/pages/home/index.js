@@ -190,6 +190,7 @@ Page({
       isDevelopment: config.isDevelopment,
       // 仅有桌码、没有桌台令牌时不强制拉取会话，避免开发态出现 request:fail 红条。
       hasTableSession: Boolean(session.tableToken),
+      loading: Boolean(session.tableToken),
     })
     this.ensureTableRequestGuard()
   },
@@ -271,35 +272,42 @@ Page({
     const scopeChanged = this.visibleTableScope !== request.scope
     this.visibleTableScope = request.scope
     if (scopeChanged) this.resetTableScope(session)
-    setHomeData(this, { loading: true, error: '', tableCode: session.tableCode || '', hasTableSession: Boolean(session.tableToken) })
-    // Resolve a scanned table independently of optional homepage content.
-    const tableState = session.tableToken ? this.loadTableState(false, request) : null
-    const [bootstrap, reservations, performances] = await Promise.all([
-      settled(() => getMiniBootstrap('home'), { membership: null, activities: [] }),
-      settled(() => getReservations(true), { reservations: [] }),
-      settled(() => getReservationPerformances(shanghaiDate()), null),
-    ])
-    if (!this.isCurrentTableRequest(request)) return
-    const app = getApp()
-    const homepageCards = homepageContentCards(bootstrap.content)
+    // The public calendar and arrival links work without a customer session.
+    // Never carry a prior customer's reservation or invite across a fresh read.
     setHomeData(this, {
-      membership: bootstrap.membership || null,
-      membershipTerms: bootstrap.membershipTerms || null,
-      membershipInviteVisible: false,
-      upcomingActivity: activityFeatureView(currentActivities(bootstrap.activities)[0] || null),
-      brandStoryCard: homepageCards.find((item) => item.isMboxStory) || MBOX_STORY_CARD,
-      editorialCards: homepageCards.filter((item) => !item.isMboxStory),
-      monthlyPerformanceCard: contentCardView((bootstrap.content || []).find((item) => item && item.type === 'show') || {
-        code: 'published-performance-calendar', type: 'show', title: '本月演出安排', summary: '按日期查看演出与舞台阵容', ctaLabel: '查看安排', targetPath: '/pages/performances/index',
-      }),
-      upcomingReservation: reservationView(reservations.reservations),
-      performance: performanceView(performances),
+      loading: Boolean(session.tableToken), error: '', tableCode: session.tableCode || '',
+      hasTableSession: Boolean(session.tableToken), upcomingReservation: null,
+      membership: null, membershipTerms: null, membershipInviteVisible: false,
+      upcomingActivity: null, performance: null, monthlyPerformanceCard: null,
     })
-    if (!session.tableToken) {
-      setHomeData(this, { loading: false, visitState: 'prearrival', canEnter: false, table: null })
-      return
+    const tableState = session.tableToken ? this.loadTableState(false, request) : null
+    // A scan may switch from the fixed QR to the verified cart between two
+    // promise continuations. Only this same request may adopt the new scope.
+    const publish = async build => {
+      if (tableState && !this.isCurrentTableRequest(request)) await tableState
+      if (this.isCurrentTableRequest(request)) setHomeData(this, build())
     }
-    await tableState
+    const performances = settled(() => getReservationPerformances(shanghaiDate()), null)
+      .then(value => publish(() => ({ performance: performanceView(value) })))
+    const reservations = settled(() => getReservations(true), { reservations: [] })
+      .then(value => publish(() => ({ upcomingReservation: reservationView(value.reservations) })))
+    const content = settled(() => getMiniBootstrap('home'), { membership: null, activities: [] })
+      .then(bootstrap => publish(() => {
+        const homepageCards = homepageContentCards(bootstrap.content)
+        return {
+          membership: bootstrap.membership || null,
+          membershipTerms: bootstrap.membershipTerms || null,
+          membershipInviteVisible: false,
+          upcomingActivity: activityFeatureView(currentActivities(bootstrap.activities)[0] || null),
+          brandStoryCard: homepageCards.find((item) => item.isMboxStory) || MBOX_STORY_CARD,
+          editorialCards: homepageCards.filter((item) => !item.isMboxStory),
+          monthlyPerformanceCard: contentCardView((bootstrap.content || []).find((item) => item && item.type === 'show') || {
+            code: 'published-performance-calendar', type: 'show', title: '本月演出安排', summary: '按日期查看演出与舞台阵容', ctaLabel: '查看安排', targetPath: '/pages/performances/index',
+          }),
+        }
+      }))
+    // Pull-to-refresh still waits for all work. Painting never does.
+    await Promise.all([tableState, performances, reservations, content])
   },
 
   async loadTableState(silent, request) {

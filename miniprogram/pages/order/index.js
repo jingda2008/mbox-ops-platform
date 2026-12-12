@@ -1421,6 +1421,13 @@ Page({
     }
   },
 
+  // Neither template binds products. Keep the full catalogue in the logic
+  // layer for detail, translation and cart lookups. Only visibleProducts
+  // should cross the rendering bridge, including thumbnail repairs.
+  setMenuCatalog(products) {
+    this.data.products = products
+  },
+
   showMenuBeforeCart(menu, request, partial = false) {
     if (request && !this.isCurrentTableRequest(request)) return
     const firstDisplay = !this.data.menuLoadingMore
@@ -1428,7 +1435,8 @@ Page({
     if (firstDisplay) this.menuDisplayStartedAt = Date.now()
     const updatedAt = dateTime(new Date().toISOString())
     if (!partial) this.rememberTableMenu(products, request, updatedAt)
-    this.setData({ loading: false, browseOnly: false, products, menuLoadingMore: partial, menuUpdatePending: false, menuUpdatedAt: updatedAt,
+    this.setMenuCatalog(products)
+    this.setData({ loading: false, browseOnly: false, menuLoadingMore: partial, menuUpdatePending: false, menuUpdatedAt: updatedAt,
       menuImageGeneration: firstDisplay ? this.data.menuImageGeneration + 1 : this.data.menuImageGeneration,
       ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, true, this.ticketMenuRows, this.data) })
     this.applyFilters(() => {
@@ -1457,8 +1465,12 @@ Page({
 
   menuSnapshotOptions(request, browse, refresh = false) {
     const readVersion = this.menuWindowReadVersion
-    const owner = commandIdentityScope(), key = JSON.stringify([request?.scope, owner, browse])
-    return {previous:refresh && this.menuSnapshot?.key === key ? this.menuSnapshot.value : null,
+    const owner = commandIdentityScope(), key = JSON.stringify([request?.scope, request?.scanNonce, owner, browse])
+    // A same-visit return can validate completed pages in one round trip.
+    // Never display or enable cached products before server validation.
+    const saved = this.menuSnapshot?.key === key ? this.menuSnapshot.value : null
+    const previous = refresh || saved?.digests?.length > 1 ? saved : null
+    return {previous,
       onSnapshot:value => {
         if (this.isCurrentTableRequest(request) && owner === commandIdentityScope() && this.menuWindowReadVersion === readVersion) this.menuSnapshot = {key,value}
       }}
@@ -1490,7 +1502,8 @@ Page({
         ;(this.dialogs || wx).showToast({title:'菜品信息已更新，请重新查看', icon:'none'})
       }
       const recommendations = menuRecommendations(this.data.recommendations, products)
-      this.setData({ products, recommendations, menuUpdatePending: false, menuUpdatedAt: updatedAt, ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, !this.data.browseOnly, this.ticketMenuRows, this.data) })
+      this.setMenuCatalog(products)
+      this.setData({ recommendations, menuUpdatePending: false, menuUpdatedAt: updatedAt, ...menuCategoryState(products, this.data.selectedCategory, this.data.selectedSubcategory, !this.data.browseOnly, this.ticketMenuRows, this.data) })
       this.applyFilters()
       if (!this.data.browseOnly) await this.refreshSharedCart(true, request)
       return true
@@ -1532,7 +1545,10 @@ Page({
     this.cartRecovery = null
     if (scopeChanged || (this.lastCompleteTableMenu && this.lastCompleteTableMenu.owner !== commandIdentityScope())) {
       this.lastCompleteTableMenu = null
-      if (this.data.products.length) this.setData({products: [], visibleProducts: [], detailProduct: null})
+      if (this.data.products.length) {
+        this.setMenuCatalog([])
+        this.setData({visibleProducts: [], detailProduct: null})
+      }
     }
     if (scopeChanged) {
       this.invalidateCheckoutCoupons(true, this.data.couponNeedsReview || this.data.couponSelections.length > 0 || !!this.data.pointsInput || !!this.data.couponQuote)
@@ -1668,6 +1684,7 @@ Page({
         this.data.selectedCategory,
         this.data.selectedSubcategory, false, this.ticketMenuRows, this.data,
       )
+      this.setMenuCatalog(products)
       this.setData({
         loading: false,
         browseOnly: true,
@@ -1679,7 +1696,6 @@ Page({
         table: browseView.table,
         serviceStaffName: '',
         serviceSummary: { status: 'ready', label: '到店后可呼叫服务', detail: '扫码开台后显示本桌服务进度', live: false },
-        products,
         ...categoryState,
         orderReady: false,
         error: connectionError || '',
@@ -1700,6 +1716,7 @@ Page({
       return true
     } catch (error) {
       if (request && !this.isCurrentTableRequest(request)) return false
+      this.setMenuCatalog([])
       this.setData({
         loading: false,
         browseOnly: true,
@@ -1710,7 +1727,7 @@ Page({
         table: browseView.table,
         serviceStaffName: '',
         serviceSummary: { status: 'ready', label: '到店后可呼叫服务', detail: '扫码开台后显示本桌服务进度', live: false },
-        products: [],
+        visibleProducts: [],
         ...menuCategoryState([], this.data.selectedCategory, this.data.selectedSubcategory, false, this.ticketMenuRows, this.data),
         error: connectionError || customerErrorMessage(error, '今晚菜单暂时无法读取，请稍后再试'),
       }, () => this.applyFilters())
@@ -1720,7 +1737,6 @@ Page({
 
   async loadActiveData(request, recommendationEnabled) {
     // Resolve the bill independently so a stalled catalog cannot hide an earlier payment.
-    const performanceRead = this.readTablePerformance(request)
     const previous = wx.getStorageSync(PENDING_PAYMENT_KEY)
     const tableOrdersPromise = getTableOrders(previous?.tableScope === tableSessionCacheScope() ? previous.orderPublicId : undefined).catch(() => null)
     void this.refreshOrderPaymentState(request, tableOrdersPromise)
@@ -1734,7 +1750,7 @@ Page({
       if (this.updateCart(sharedCartView(verifiedCart, this.data.products), verifiedCart) === false) return
       if (!this.data.checkoutLocked && !this.data.cartWritesFrozen && !this.cartRecovery) {this.setData({ firstPageAddReady: true }); this.recordFirstAddReady()}
     }
-    const [, sharedCart] = await Promise.all([
+    const coreReads = Promise.all([
       this.timeOrderRead('menu_read', request, () => getMenu({ ...this.menuSnapshotOptions(request,false), onCatalogRestart: () => {
         firstPage = null
         if (this.isCurrentTableRequest(request)) this.setData({ menuLoadingMore: false, firstPageAddReady: false, detailProduct: null })
@@ -1750,12 +1766,14 @@ Page({
           const temporary = error.code === 'NETWORK_ERROR' || (error.code === 'MENU_CATALOG_INCOMPLETE'
             && (error.causeCode === 'NETWORK_ERROR' || [408,425,429].includes(error.statusCode) || error.statusCode >= 500))
           if (temporary && saved && saved.scope === request.scope && saved.owner === commandIdentityScope()) {
-            this.setData({products:saved.products, menuUpdatedAt:saved.updatedAt, menuLoadingMore:false, detailProduct:null,
+            this.setMenuCatalog(saved.products)
+            this.setData({menuUpdatedAt:saved.updatedAt, menuLoadingMore:false, detailProduct:null,
               ...menuCategoryState(saved.products, this.data.selectedCategory, this.data.selectedSubcategory, true, this.ticketMenuRows, this.data)})
             this.applyFilters()
             error = Object.assign(new Error('MENU_CACHED_READ_ONLY'), {code:'MENU_CACHED_READ_ONLY'})
           } else if (this.data.menuLoadingMore) {
-            this.setData({ menuLoadingMore: false, products: [], visibleProducts: [], detailProduct: null })
+            this.setMenuCatalog([])
+            this.setData({ menuLoadingMore: false, visibleProducts: [], detailProduct: null })
           }
         }
         if (!request || this.isCurrentTableRequest(request)) this.recordOrderTiming('menu', this.orderLoadStartedAt, false)
@@ -1767,6 +1785,9 @@ Page({
       if (this.isCurrentTableRequest(request)) this.setData({ firstPageAddReady: false })
       throw error
     })
+    // Start the optional lineup only after bill, menu and cart have their slots.
+    const performanceRead = this.readTablePerformance(request)
+    const [, sharedCart] = await coreReads
     if (!ownsMenu()) return false
     // The menu is already visible. Keep image fallbacks and any category selected while the cart was loading.
     const products = this.data.products
@@ -2074,13 +2095,16 @@ Page({
       const urls = new Map()
       const {apiBaseUrl} = getRuntimeConfig()
       for (const product of failed) urls.set(product.productId, publicImageUrl(product.imageUrl,'menu',apiBaseUrl))
-      for (const key of ['products','visibleProducts']) {
-        this.data[key].forEach((product,index) => {
-          if (!urls.has(product.productId)) return
-          patch[key+'['+index+'].imageFailed'] = false
-          patch[key+'['+index+'].listImageUrl'] = urls.get(product.productId)
-        })
-      }
+      this.data.products.forEach((product, index) => {
+        if (urls.has(product.productId)) this.data.products[index] = {
+          ...product, imageFailed: false, listImageUrl: urls.get(product.productId),
+        }
+      })
+      this.data.visibleProducts.forEach((product, index) => {
+        if (!urls.has(product.productId)) return
+        patch[`visibleProducts[${index}].imageFailed`] = false
+        patch[`visibleProducts[${index}].listImageUrl`] = urls.get(product.productId)
+      })
     }
     if (Object.keys(patch).length) this.setData(patch)
   },
@@ -2103,10 +2127,9 @@ Page({
       }
       const field = retryOriginal ? 'listImageUrl' : 'imageFailed'
       const value = retryOriginal ? product.imageUrl : true
-      const patch = { [`products[${index}].${field}`]: value }
+      this.data.products[index] = { ...product, [field]: value }
       const visibleIndex = this.data.visibleProducts.findIndex(item => item.productId === id)
-      if (visibleIndex >= 0) patch[`visibleProducts[${visibleIndex}].${field}`] = value
-      this.setData(patch)
+      if (visibleIndex >= 0) this.setData({ [`visibleProducts[${visibleIndex}].${field}`]: value })
     } else if(this.data.detailProduct && this.data.detailProduct.productId===id) {
       this.setData({detailProduct:Object.assign({},this.data.detailProduct,{imageFailed:true})})
     }

@@ -8,7 +8,7 @@ const config = { isDevelopment: false, defaultTableCode: '', defaultTableToken: 
 
 // Run the actual App, session and Home modules together: page-only mocks hide
 // the second launch parse that can discard the App's current scan.
-function fixture(storage = new Map()) {
+function fixture(storage = new Map(), overrides = {}) {
   const app = { globalData: {} }, cache = new Map()
   let pageDefinition
   const wx = {
@@ -39,6 +39,7 @@ function fixture(storage = new Map()) {
           getReservations: async () => ({ reservations: [] }),
           getReservationPerformances: async () => null,
           getCustomerBenefits: async () => [],
+          ...overrides,
         }
         return load(new URL(`${name}.js`, url))
       },
@@ -107,4 +108,61 @@ test('cold unscanned Home launch still does not revive a previous active table f
   assert.equal(f.app.globalData.tableSession.tableToken, '')
   assert.equal(home.data.canEnter, false)
   assert.equal(home.data.table, null)
+})
+
+function pendingRead() {
+  let resolve
+  const promise = new Promise(done => { resolve = done })
+  return { promise, resolve }
+}
+
+test('unscanned Home publishes public information without waiting for reservations or login', async () => {
+  const reservations = pendingRead(), content = pendingRead(), lineup = pendingRead()
+  const f = fixture(new Map(), {
+    getReservations: () => reservations.promise,
+    getMiniBootstrap: () => content.promise,
+    getReservationPerformances: () => lineup.promise,
+  })
+  f.app.onLaunch({ query: {} })
+  const home = f.home()
+  assert.equal(home.data.loading, false)
+  home.data.upcomingReservation = { title: 'old customer' }
+  const load = home.loadData()
+  assert.equal(home.data.upcomingReservation, null)
+  assert.equal(home.data.canEnter, false)
+  lineup.resolve({ schedules: [] })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(home.data.performance.hasSchedule, false)
+  assert.equal(home.data.loading, false)
+  content.resolve({ content: [], activities: [] })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(home.data.brandStoryCard)
+  reservations.resolve({ reservations: [] })
+  await load
+  assert.equal(home.data.hasTableSession, false)
+})
+
+test('public cards never unlock a scanned table or overwrite a newer Home visit', async () => {
+  const table = pendingRead(), first = pendingRead()
+  let reads = 0
+  const f = fixture(new Map(), {
+    getGuestSession: () => table.promise,
+    getMiniBootstrap: () => ++reads === 1 ? first.promise : Promise.resolve({membership:{id:'new'}}),
+  })
+  f.app.onLaunch({ query: { scene: tokenA } })
+  const home = f.home()
+  const old = home.loadData()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(home.data.loading, true)
+  assert.equal(home.data.canEnter, false)
+  home.onHide()
+  const current = home.loadData()
+  table.resolve({data:{status:'waiting_for_table',table:{code:'W02'}}})
+  await current
+  first.resolve({membership:{id:'old'}})
+  await old
+  assert.equal(home.data.membership.id, 'new')
+  assert.equal(home.data.visitState, 'waiting')
+  assert.equal(home.data.canEnter, false)
+  home.onHide()
 })

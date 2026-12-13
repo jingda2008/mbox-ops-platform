@@ -24,6 +24,11 @@ try{
   await page.getByRole('button',{name:/微信菜单统计/}).click()
   await page.getByText('含子类点击去重 11 人').waitFor()
   assert.equal(await page.locator('.mi-card').filter({hasText:'下午茶'}).getByText('12.5%',{exact:true}).count(),1)
+  // The entrance translation can round a 44px DOMRect to 43.999992px.
+  // Wait for the actual animation, preserving the strict target size check.
+  await page.locator('.menu-insights').evaluate(async el=>{
+   await Promise.all(el.getAnimations().filter(a=>a.animationName==='menu-insights-enter').map(a=>a.finished))
+  })
   for (const width of [320,375,390,430,1200]){
    await page.setViewportSize({width,height:900})
    const metrics=page.locator('.menu-insights')

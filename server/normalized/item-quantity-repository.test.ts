@@ -2394,6 +2394,22 @@ integration('quantity after-sales PostgreSQL candidate',()=>{
     await runner.run(scope,tx=>new ItemQuantityRefundRepository(tx).decide({caseId:created.caseId,employeeId:reviewerId,decision:'approved',reason:'实物核对测试'}))
     return {...row,...created,stockId}
   }
+  it('keeps the same physical allocation and balance when a split is reopened from both entry points',async()=>{
+    const row=await bottledStock('500')
+    const snapshot=async()=> (await pool.query(`
+      SELECT stock.id,stock.unit_id,stock.quantity,stock.status,stock.original_movement_id,
+        balance.on_hand_quantity,
+        (SELECT count(*) FROM mbox.inventory_movements WHERE inventory_item_id=$1) AS movements
+      FROM mbox.order_item_unit_inventory stock
+      JOIN mbox.inventory_balances balance USING(tenant_id,store_id,inventory_item_id)
+      WHERE stock.inventory_item_id=$1 ORDER BY stock.unit_id`,[row.stockId])).rows
+    const before=await snapshot()
+    expect(before.length).toBeGreaterThan(1)
+    expect(before.every(part=>Number(part.quantity)===500)).toBe(true)
+    await runner.run(scope,tx=>new ItemQuantityRepository(tx).initialize(row.itemId))
+    expect(await runner.run(scope,tx=>new ItemUnitInventoryRepository(tx).initialize(row.itemId))).toBe('allocated')
+    expect(await snapshot()).toEqual(before)
+  })
   it('returns the original captured package once even after the current catalogue capacity changes',async()=>{
     const row=await bottledStock('500')
     await pool.query('UPDATE mbox.inventory_items SET package_volume_ml=330 WHERE id=$1',[row.stockId])

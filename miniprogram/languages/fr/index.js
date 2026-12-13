@@ -67,6 +67,7 @@ module.exports = {
     "正在查这笔订单": "Vérification en cours…",
     "订单核对中": "Vérification en cours",
     "上次提交结果待核对": "Dernier envoi à vérifier",
+    "请切回提交时的会员账号核对积分订单，或请服务员帮忙。": "Revenez au compte utilisé pour cette commande avec des points ou demandez au personnel de la vérifier.",
     "暂未查到原单，可稍后再查或请服务员核对。": "Commande introuvable pour le moment. Réessayez ou demandez au personnel.",
     "暂时无法核对，可再查一次或请服务员核对。": "Vérification indisponible. Réessayez ou demandez au personnel.",
     "· 还差": "· Encore",

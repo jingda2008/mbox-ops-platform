@@ -98,6 +98,10 @@ function currentStaffPointsOwner() {
   const principal = wx.getStorageSync('mbox.wechat.identity.principal.v1') || {}
   return JSON.stringify([principal.principalId || principal.memberId || null, !!wx.getStorageSync('mbox.membership.loggedOut.v1')])
 }
+const ORIGINAL_POINTS_MEMBER = '请切回提交时的会员账号核对积分订单，或请服务员帮忙。'
+function otherPointsMember(attempt) {
+  return Boolean(attempt?.staffPointsOwner && attempt.staffPointsOwner !== currentStaffPointsOwner())
+}
 function currentVisitRecord(key) {
   const value = wx.getStorageSync(key)
   return value && getTableSession().cartScope && value.cartScope === getTableSession().cartScope
@@ -636,6 +640,11 @@ Page({
       this.invalidateCheckoutCoupons(true,false)
       this.setData({checkoutConfirmVisible:false,tabPoints:[],tabPointsError:''})
       this.tabPointsRead=null
+      const attempt = this.data.checkoutLocked && wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
+      if (attempt?.staffPointsOwner && attempt.tableScope === tableSessionCacheScope()) {
+        this.lookupInFlight = null
+        this.setData({lookupChecking:false, lookupMissing:false, lookupText:otherPointsMember(attempt) ? ORIGINAL_POINTS_MEMBER : ''})
+      }
     }
     this.staffPointsOwner=owner
     return owner
@@ -1037,8 +1046,27 @@ Page({
     this.sharedCartTimer = setTimeout(async () => {
       this.sharedCartTimer = null
       if (!this.isCurrentTableRequest(expected)) return
-      if (this.data.checkoutLocked) return this.scheduleSharedCartPoll(5000, expected)
-      const synchronized = await this.refreshSharedCart(true, expected)
+      let synchronized
+      if (this.data.checkoutLocked) {
+        // Never unlock, recover or retry another member's checkout. Only the
+        // current table's shared items can still be read after switching users.
+        const attempt = wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
+        if (!otherPointsMember(attempt) || attempt.tableScope !== tableSessionCacheScope() || this.data.busy) {
+          return this.scheduleSharedCartPoll(5000, expected)
+        }
+        const reader = currentStaffPointsOwner()
+        try {
+          const cart = await getSharedCart()
+          if (!this.isCurrentTableRequest(expected)) return
+          if (reader !== currentStaffPointsOwner() || !this.data.checkoutLocked ||
+            wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)?.idempotencyKey !== attempt.idempotencyKey) {
+            return this.scheduleSharedCartPoll(5000, expected)
+          }
+          synchronized = this.updateCart(sharedCartView(cart, this.data.products), cart) !== false
+        } catch { synchronized = false }
+      } else {
+        synchronized = await this.refreshSharedCart(true, expected)
+      }
       if (!this.isCurrentTableRequest(expected)) return
       this.sharedCartPollFailures = synchronized ? 0 : (this.sharedCartPollFailures || 0) + 1
       const nextDelay = Math.min(60000, 5000 * (2 ** Math.min(this.sharedCartPollFailures, 4)))
@@ -1604,6 +1632,7 @@ Page({
         ? {kind:'pending',mark:'·',title:'原单状态已更新',copy:'请在本桌账单查看最新收款状态。',canRetry:false} : this.data.paymentResult),
       success: completedPayment ? (completedPayment.kind === 'success' ? completedPayment.title : '') : this.data.success,
       checkoutLocked, helpRequested: Boolean(pendingCheckout?.helpRequested),
+      ...(otherPointsMember(pendingCheckout) ? {lookupMissing:false, lookupText:ORIGINAL_POINTS_MEMBER} : {}),
     })
 
   },
@@ -2925,9 +2954,13 @@ Page({
     const table = request?.scope ? request : this.currentTableRequest()
     const attempt = wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
     if (!attempt || attempt.tableScope !== tableSessionCacheScope() || !this.isCurrentTableRequest(table) || this.lookupInFlight) return
+    if (otherPointsMember(attempt)) {
+      this.setData({lookupMissing:false, lookupText:ORIGINAL_POINTS_MEMBER})
+      return
+    }
     const lookupStarted = Date.now()
     const read = this.lookupInFlight = {}
-    const current = () => this.lookupInFlight === read && this.isCurrentTableRequest(table) &&
+    const current = () => this.lookupInFlight === read && this.isCurrentTableRequest(table) && !otherPointsMember(attempt) &&
       wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)?.idempotencyKey === attempt.idempotencyKey
     this.setData({lookupChecking:true,lookupMissing:false,lookupText:'正在查这笔订单'})
     try {
@@ -2980,6 +3013,10 @@ Page({
     const tableRequest = request || this.currentTableRequest()
     if (!tableRequest || !this.isCurrentTableRequest(tableRequest)) return
     const attempt = wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
+    if (otherPointsMember(attempt) && attempt.tableScope === tableSessionCacheScope()) {
+      this.setData({lookupMissing:false, lookupText:ORIGINAL_POINTS_MEMBER})
+      return
+    }
     const decision = decideRecovery(attempt, {type:'retry'}, {tableScope:tableSessionCacheScope()})
     if (decision.action !== 'reuse') {
       wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)

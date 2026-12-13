@@ -67,6 +67,7 @@ module.exports = {
     "正在查这笔订单": "Bestellung wird geprüft…",
     "订单核对中": "Bestellung wird geprüft",
     "上次提交结果待核对": "Letzte Anfrage prüfen",
+    "请切回提交时的会员账号核对积分订单，或请服务员帮忙。": "Wechseln Sie zum Mitgliedskonto dieser Punktebestellung oder bitten Sie das Personal um Hilfe.",
     "暂未查到原单，可稍后再查或请服务员核对。": "Bestellung noch nicht gefunden. Erneut prüfen oder Personal fragen.",
     "暂时无法核对，可再查一次或请服务员核对。": "Prüfung nicht möglich. Erneut versuchen oder Personal fragen.",
     "· 还差": "· Noch",

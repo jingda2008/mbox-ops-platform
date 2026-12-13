@@ -725,3 +725,67 @@ test('an unavailable cart after a rescan leaves the checkout closed and supports
     assert.equal(h.state.calls.includes('submit'), false)
   } finally { h.dispose() }
 })
+
+for (const switched of [false,true]) test('pending points checkout protects the owner and keeps a read-only cart after '+(switched?'member change':'logout'),async()=>{
+  const principal='mbox.wechat.identity.principal.v1'
+  const pending='mbox.pending.guest.checkout.v1'
+  const late=deferred(),poll=deferred(),sent=[]
+  let quantity=1,reads=0
+  const scan = {path:'pages/order/index',query:{scene:'abcdefgh01234567abcdefgh01234567'}}
+  const connection = {status:'active',cartProtocolVersion:2,cartScope:'isolated_table_visit_001',table:{code:'BAR3',displayName:'吧台3'}}
+  function cart(quantity) {
+    return {generation:1,version:quantity,totalAmountMinor:800*quantity,lines:[
+      {productId:'p-0',name:'商品0',quantity,unitPriceMinor:800,subtotalAmountMinor:800*quantity,available:true,
+        portionIds:Array.from({length:quantity},(_,i)=>'PORTION-'+i)},
+    ]}
+  }
+  const h=createOrderPage({realScan:true,pollCart:true,menuCount:2,overrides:{
+    getGuestSession:async()=>{h.session.rememberTableConnection(connection);return {data:connection}},
+    getCheckoutPoints:async()=>({ticketCheckout:false}),
+    getCustomerBenefitWallet:async()=>({items:[],nextCursor:null}),checkCheckoutCouponAvailability:async()=>({available:false}),
+    prepareSharedCartUpgrade:async()=>({status:'not_offered'}),
+    getSharedCart:async()=>{if(quantity===2)poll.resolve();return cart(quantity)},
+    getAssistedPointsProposal:async()=>({id:'REQUEST-A',cart_generation:1,cart_version:1,expires_at:new Date(Date.now()+60000).toISOString()}),
+    adoptAssistedPointsProposal:async()=>({cart:cart(1),notes:{},quote:{id:'QUOTE-A',generation:1,version:1,current:true,pointsUsed:8,payableMinor:0,expiresAt:new Date(Date.now()+60000).toISOString()}}),
+    getCheckoutStatus:async()=>++reads===2?late.promise:{order:null},
+    checkoutSharedCart:async(_input,key)=>{
+      sent.push(key)
+      if(sent.length===1)throw Error('lost response')
+      throw Object.assign(Error('本次未提交'),{code:'ASSISTED_POINTS_REPLACED',commitDisposition:'not_committed',statusCode:409})
+    },
+  }})
+  const {page,state:{storage}}=h
+  try {
+    storage.set(principal,{principalId:'A'})
+    h.app.onShow(scan);await page.onShow();await page.orderExtrasPending;await page.readStaffPoints();await page.adoptStaffPoints();await page.confirmCheckout()
+    assert.equal(page.data.checkoutLocked,true)
+    assert.equal(page.data.lookupMissing,true)
+    const lookup=page.checkOriginalCheckout()
+    assert.equal(reads,2)
+    h.auth.clearCustomerSession();h.auth.markMembershipLoggedOut()
+    if(switched){storage.set(principal,{principalId:'B'});h.auth.clearMembershipLoggedOut()}
+    late.resolve({order:null});await lookup
+    assert.equal(page.data.lookupMissing,false)
+    page.onHide();await page.onShow();await page.orderExtrasPending
+    h.app.onShow(scan);await page.scanReload.reload;await page.openCheckout()
+    assert.equal(page.data.lookupMissing,false)
+    assert.match(page.data.lookupText,/切回.*会员.*服务员/)
+    await page.retryOriginalSubmission();await page.retryCheckout()
+    assert.equal(reads,2)
+    assert.equal(sent.length,1)
+    quantity=2
+    page.stopSharedCartPolling();page.scheduleSharedCartPoll(1)
+    await Promise.race([poll.promise,sleep(500)]);await sleep(0)
+    assert.equal(page.data.cartCount,2)
+    assert.equal(page.data.checkoutLocked,true)
+    assert.equal(storage.get(pending).idempotencyKey,sent[0])
+    page.onHide();storage.set(principal,{principalId:'A'});h.auth.clearMembershipLoggedOut()
+    await page.onShow();await page.openCheckout()
+    assert.equal(page.data.lookupMissing,true)
+    await page.retryOriginalSubmission()
+    assert.equal(page.data.checkoutLocked,false)
+    assert.equal(page.data.cartCount,2)
+    assert.equal(storage.has(pending),false)
+    assert.deepEqual(sent,[sent[0],sent[0]])
+  } finally {h.dispose()}
+})

@@ -24,7 +24,11 @@ function harness(platform, getOrders, submitService) {
   const resultDeclaration=tree.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='orderPaymentResult')
   const orderPaymentResult=resultDeclaration ? vm.runInNewContext('('+resultDeclaration.getText(tree)+')') : undefined
   const serviceCalls=[]
-  const actions = vm.runInNewContext(`({${methods.map((node) => node.getText(tree)).join(',')}})`, {
+  const identityHelpers = platform === 'miniprogram' ? tree.statements.filter(node =>
+    (ts.isFunctionDeclaration(node) && ['currentStaffPointsOwner','otherPointsMember'].includes(node.name?.text)) ||
+    (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(tree) === 'ORIGINAL_POINTS_MEMBER'))
+  ).map(node=>node.getText(tree)).join('\n') : ''
+  const actions = vm.runInNewContext(`${identityHelpers}\n({${methods.map((node) => node.getText(tree)).join(',')}})`, {
     dateTime: formatModule.exports.dateTime, orderPaymentResult,
     reportCheckoutChoice:()=>{},setTimeout:fn=>queueMicrotask(fn),createServiceTask:async body=>{
       serviceCalls.push(body)

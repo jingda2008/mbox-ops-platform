@@ -29,6 +29,20 @@
       h2 { margin: 1px 0 5px; font-size: 16px; letter-spacing: 0; }
       li p { margin: 0; color: #aeb1aa; font-size: 14px; line-height: 1.6; }
       .warning { margin-top: 22px; padding: 15px; border-left: 3px solid #d8b64c; background: #191b18; color: #c9cbc5; font-size: 13px; line-height: 1.65; }
+      .button:not(.secondary) {
+        color: #fffefa; border-color: #6f8776; border-radius: 12px;
+        background: #143d32 linear-gradient(145deg, #295845, #154536 46%, #163c2f 77%, #4a5338 94%, #273f31);
+      }
+      @media (max-width: 540px) {
+        main { padding: max(12px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+        header { padding-bottom: 12px; gap: 10px; }
+        .mark { width: 44px; height: 44px; border-radius: 10px; }
+        .intro { padding: 16px 0 12px; }
+        h1 { font-size: 24px; }
+        .intro p { margin-top: 6px; font-size: 15px; }
+        .actions { gap: 8px; }
+        .button { min-height: 48px; padding: 12px; }
+      }
     </style>
   </head>
   <body>

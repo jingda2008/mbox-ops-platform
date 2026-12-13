@@ -618,7 +618,7 @@ function ScheduleStep(props: ReservationBookingViewProps & { busy: boolean }) {
   return (
     <section className="reservation-step" aria-labelledby="reservation-schedule-title">
       <div className="reservation-title-row">
-        <div><p>RESERVATION</p><h1 id="reservation-schedule-title">选择日期和人数</h1></div>
+        <h1 id="reservation-schedule-title">选择日期和人数</h1>
         <CalendarDays size={22} aria-hidden="true" />
       </div>
       <p className="reservation-intro">先确认到店时间和人数，再选择位置偏好并填写联系信息。</p>

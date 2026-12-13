@@ -375,30 +375,47 @@ integration('guest scans preserve identity and location under contention', () =>
           tableIndex < 2 ? undefined : third.call('/lines',add(reviewed)),fourth.call('/upgrade-opportunity',payload),
         ])
         expect(offer.statusCode,offer.body).toBe(200)
-        const results = extra ? [payA,payB,extra] : [payA,payB]
-        for (const res of results.filter(r=>r.statusCode!==201 && r.statusCode!==200)) {
+        // Two fresh checkout keys may never both succeed. A positive add that arrives
+        // after submission, however, belongs to the next empty cart.
+        const payments = [payA,payB]
+        const paid = payments.findIndex(r=>r.statusCode===201)
+        expect(payments.filter(r=>r.statusCode===201).length).toBeLessThanOrEqual(1)
+        for (const res of payments.filter(r=>r.statusCode!==201)) {
           expect(res.statusCode,res.body).toBe(409)
           expect(res.json().error.code).toBe('SHARED_CART_VERSION_CONFLICT')
         }
-        const paid = [payA,payB].findIndex(r=>r.statusCode===201)
-        expect(results.filter(r=>r.statusCode===201 || r.statusCode===200)).toHaveLength(1)
+        if (extra && extra.statusCode!==200) {
+          expect(extra.statusCode,extra.body).toBe(409)
+          expect(extra.json().error.code).toBe('SHARED_CART_VERSION_CONFLICT')
+        }
         if (paid >= 0) {
           const replay = await members[paid]!.read('/checkout',payload,keys[paid])
-          expect(replay.order.publicId).toBe(results[paid]!.json().data.order.publicId)
+          expect(replay.order.publicId).toBe(payments[paid]!.json().data.order.publicId)
         } else {
+          expect(extra?.statusCode).toBe(200)
           const updated = await first.read('')
-          expect(updated.lines[0].quantity).toBe(5)
+          expect(updated).toMatchObject({generation:reviewed.generation, version:reviewed.version+1, lines:[{productId:product,quantity:5}]})
+          expect(extra!.json().data).toMatchObject({cartPublicId:updated.cartPublicId,version:updated.version,lines:updated.lines})
           await first.read('/checkout',cartVersion(updated))
         }
+        // Also force the late arrival once per scenario, independent of scheduler timing.
+        const lateAdd = tableIndex===0 ? await third.read('/lines',add(reviewed))
+          : paid>=0 && extra?.statusCode===200 ? extra.json().data : undefined
         const recorded = await admin.query(`SELECT o.total_amount_minor AS amount,p.amount_minor AS payment
-          FROM mbox.orders o JOIN mbox.payments p ON p.order_id=o.id WHERE o.table_session_id=$1`,[table.sessionId])
+          FROM mbox.orders o LEFT JOIN mbox.payments p ON p.order_id=o.id WHERE o.table_session_id=$1`,[table.sessionId])
         expect(recorded.rows.map(r=>[Number(r.amount),Number(r.payment)])).toEqual([[39000*(paid>=0?4:5),39000*(paid>=0?4:5)]])
         const next = await fourth.read('')
-        expect(next.lines).toHaveLength(0)
-        const cart = await fourth.read('/lines',add(next))
+        expect(next.generation).toBe(reviewed.generation+1)
+        if (tableIndex===0 || (paid>=0 && extra?.statusCode===200)) {
+          expect(next).toMatchObject({version:1,lines:[{productId:product,quantity:1}]})
+          expect(lateAdd).toMatchObject({cartPublicId:next.cartPublicId,generation:next.generation,version:1,lines:next.lines})
+        } else {
+          expect(next.lines).toHaveLength(0)
+        }
+        const cart = lateAdd ? next : await fourth.read('/lines',add(next))
         const quote = await fourth.read('/points-quote',{...cartVersion(cart),points})
         return { cart, settlement:{...cartVersion(cart),couponQuoteId:quote.id}, customer:fourth,
-          mixedWinner:paid>=0?'checkout':'add' }
+          mixedWinner:paid<0?'add':lateAdd?'checkout-then-add':'checkout' }
       }))
       // Hold only T0's cart row, and establish the PostgreSQL blocker chain before sending controls.
       const holder = await admin.connect()

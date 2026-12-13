@@ -174,3 +174,18 @@
 /* Keep the open menu above route notices and below urgent print and pickup alerts. */
 .normalized-staff-action-shell > .staff-utility-bar:has(.staff-page-tools[open]),
 .staff-module-panel > .staff-module-bar:has(.staff-page-tools[open]) { z-index: 64; }
+
+.normalized-login header { background: var(--mbox-metal-green) var(--mbox-green-sheen); }
+.normalized-login-form button:enabled { background: var(--mbox-metal-green) var(--mbox-button-sheen); }
+@media (max-width: 480px) {
+  .normalized-login header {
+    min-height: 60px;
+    gap: 10px;
+    padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
+  }
+  .normalized-login header small { font-size: 12px; color: #e3e8df; }
+  .normalized-login-copy { padding: 20px 16px 8px; }
+  .normalized-login-copy > p { display: none; }
+  .normalized-login-copy h1 { font-size: 22px; }
+  .normalized-login-form { padding: 12px 16px 20px; gap: 12px; }
+}

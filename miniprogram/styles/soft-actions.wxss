@@ -77,12 +77,6 @@
 .page.page .ledger-tab:not([disabled]) {
   border-radius:18px;background:#eeeee8;color:#515c52;border-color:transparent;
 }
-.page.page .chip.is-on:not([disabled]),
-.page.page .show-chip.is-selected:not([disabled]),
-.page.page .ledger-tab.is-active:not([disabled]) {
-  background:#deebe1;color:#214f3e;border-color:#a8c4b3;
-  box-shadow:inset 0 0 0 1rpx #a8c4b3;
-}
 .page.page .service-option.service-option {
   border-radius:14px;border-color:#d5dfd4;background:#fafbf7;
 }
@@ -112,4 +106,25 @@
 .page.page button:focus-visible { outline:2px solid #537b64;outline-offset:2px; }
 @media (prefers-reduced-motion:reduce) {
   .page.page button,.page.page button::before { transition:none; }
+}
+
+/* Only the active option carries the brand finish. Preserve the original hit areas. */
+.page.order-page .category-grid .category-chip.is-active:not([disabled]),
+.page.page .ledger-tabs .ledger-tab.is-active:not([disabled]),
+.page.page .chip.is-on:not([disabled]),
+.page.page .show-chip.is-selected:not([disabled]) {
+  color:#fff4d9; border-color:#143d32; background-color:#143d32;
+  background-image:linear-gradient(113deg,#14382f,#214934 36%,#103128 64%,#364d38 82%,#55563c 90%,#1b3c30);
+  box-shadow:none;
+}
+.page.page .show-chip.is-selected:not([disabled]) text { color:#fff4d9; }
+.page.page .ledger-tabs .ledger-tab,
+.page.reservations-page .show-row .show-chip,
+.page.page .chip { min-height:44px; }
+.page.page .save-button:not([disabled]),
+.page.page .editorial-panel__action:not([disabled]),
+.page.page .flow-actions .primary-button:not([disabled]) {
+  background-color:#143d32;
+  background-image:linear-gradient(145deg,#295845,#154536 46%,#163c2f 77%,#4a5338 94%,#273f31);
+  color:#fffefa; border-color:transparent; box-shadow:none;
 }

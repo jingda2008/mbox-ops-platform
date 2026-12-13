@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useCashierQuery } from './useCashierQuery'
 import type { CashierScope, CashierQuery } from './cashier-query'
 import { staffPaymentResult, watchStaffPaymentStatus } from './staff-actions/staff-payment-status'
@@ -137,7 +138,8 @@ const cashierScopes = [
 ] as const
 
 
-export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavigate, refreshToken }: {
+export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavigate, refreshToken, navigationHost }: {
+  navigationHost?: HTMLDivElement | null
   api: NormalizedApiClient
   auth: StaffAuthView
   onLoginRequired(): void
@@ -437,11 +439,12 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
     <label className="cashier-field"><span>起始营业日</span><input type="date" value={fromDate} onChange={event=>{setFromDate(event.target.value);setDebtPage(0)}}/></label>
     <label className="cashier-field"><span>结束营业日</span><input type="date" value={toDate} onChange={event=>{setToDate(event.target.value);setDebtPage(0)}}/></label>
   </div>
-  return <><nav className="cashier-action-row cashier-scope-tabs" aria-label="账款范围">{cashierScopes.map(([scope,label])=><button key={scope} type="button" aria-pressed={collectionScope===scope} disabled={busyKey!==null} onClick={()=>{
+  const scopeTabs = <nav className="cashier-action-row cashier-scope-tabs" aria-label="账款范围">{cashierScopes.map(([scope,label])=><button key={scope} type="button" aria-pressed={collectionScope===scope} disabled={busyKey!==null} onClick={()=>{
     if(scope===collectionScope)return
     pendingScopeScroll.current=scope
     setPhase('loading');setCollectionScope(scope);setDebtPage(0);setTicketLookup('')
   }}>{label}</button>)}</nav>
+  return <>{navigationHost ? createPortal(scopeTabs, navigationHost) : scopeTabs}
     {activeView?.selectedTable && activeView.query===query.trim()
       && <section aria-label="查询桌次实收"><b>{activeView.selectedTable.tableCode} · 当前桌次（{activeView.selectedTable.businessDate}）</b><SessionMoneySummary money={activeView.selectedTable.money}/>
         {phase==='error'&&<strong role="status">当前结果待核对。上次读取 {lastReadAt?.toLocaleTimeString('zh-CN',{hour12:false})}，请先查原付款。</strong>}</section>}

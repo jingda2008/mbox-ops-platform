@@ -1143,3 +1143,9 @@
   .catalog-management-form:has(.listing-editor-nav) { padding:10px; }
 }
 .listing-next { min-height:44px; border:1px solid #adc6b3; border-radius:8px; background:#edf6ee; color:#215636; font:inherit; font-weight:700; }
+
+/* A scope selector can occupy the mobile title cell without duplicating controls. */
+.staff-module-panel > .staff-module-bar > .staff-module-navigation-slot:empty { display: none; }
+.staff-module-panel > .staff-module-bar:has(.staff-module-navigation-slot:not(:empty)) > h1 {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}

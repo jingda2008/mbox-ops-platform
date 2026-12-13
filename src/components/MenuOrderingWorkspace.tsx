@@ -1015,6 +1015,14 @@ export function MenuOrderingWorkspace({
   const upgradeProduct = orderedProducts.find((product) => product.id === upgradePromptProductId) ?? null
   const upgradeSourceProduct = orderedProducts.find((product) => product.id === upgradeSourceProductId) ?? null
 
+  const comparingAsGuest = !staffAssisted && comparisonOptions.length > 0
+  const recommendationParty = `${Math.max(1, partySize)} 位${recommendationScene && recommendationScene !== 'unsure' ? ` · ${recommendationSceneLabels[recommendationScene] ?? '同行'}` : ''}`
+  const recommendationMeta = (
+    <span className="menu-recommendation-heading-meta">
+      <span className="menu-recommendation-heading-meta-full">已按 {recommendationParty}筛选</span>
+      <span className="menu-recommendation-heading-meta-compact">{recommendationParty}已筛选</span>
+    </span>
+  )
   const recommendationTools = <GuestRecommendationTools
         context={recommendationContext}
         onContextChange={updateRecommendationContext}
@@ -1076,12 +1084,9 @@ export function MenuOrderingWorkspace({
           </nav>}
           {guestSalesMode && !staffAssisted && (renderGuestTools ? renderGuestTools(recommendationTools) : recommendationTools)}
           {staffAssisted && guestMenuView === 'recommend' && !searchQuery.trim() && recommendationTools}
-          {guestSalesMode && guestMenuView === 'recommend' && !searchQuery.trim() && <header className="menu-recommendation-heading">
+          {guestSalesMode && guestMenuView === 'recommend' && !searchQuery.trim() && !comparingAsGuest && <header className="menu-recommendation-heading">
             <div><strong>今夜甄选</strong></div>
-            <span className="menu-recommendation-heading-meta">
-              <span className="menu-recommendation-heading-meta-full">已按 {Math.max(1, partySize)} 位{recommendationScene && recommendationScene !== 'unsure' ? ` · ${recommendationSceneLabels[recommendationScene] ?? '同行'}` : ''}筛选 · 直接比较</span>
-              <span className="menu-recommendation-heading-meta-compact">{Math.max(1, partySize)} 位{recommendationScene && recommendationScene !== 'unsure' ? ` · ${recommendationSceneLabels[recommendationScene] ?? '同行'}` : ''}已筛选</span>
-            </span>
+            {recommendationMeta}
           </header>}
           {guestSalesMode && guestMenuView === 'recommend' && !searchQuery.trim() && recommendationFeedback && <div className="menu-recommendation-feedback" role="status" aria-live="polite" data-testid="recommendation-updated-feedback">
             <CheckCircle2 size={15} aria-hidden="true" />
@@ -1089,12 +1094,13 @@ export function MenuOrderingWorkspace({
           </div>}
           {guestSalesMode && guestMenuView === 'recommend' && !searchQuery.trim() && comparisonOptions.length > 0 && <section className="menu-recommendation-compare" aria-label="今夜推荐方案对比">
             <header>
-              <strong>{comparisonOptions.length >= 3 ? '三款都适合今晚' : '今晚适合您的选择'}</strong>
-              <span>左右滑动比较酒型、价格和内容</span>
+              {comparingAsGuest ? recommendationMeta : <strong>{comparisonOptions.length >= 3 ? '三款都适合今晚' : '今晚适合您的选择'}</strong>}
+              {comparisonOptions.length > 1 && <span className="menu-comparison-hint">左右滑动比较酒型、价格和内容</span>}
             </header>
             <div className={`menu-recommendation-options has-${Math.min(3, comparisonOptions.length)}`}>
               {comparisonOptions.map((option) => {
                 const product = option.product
+                const headline = recommendationConfig(product).headline || option.reason
                 const quantity = cart[product.id] ?? 0
                 const status = availability.get(product.id)!
                 const comparisonAmount = bundleComparisonAmount(product, orderedProducts)
@@ -1130,7 +1136,7 @@ export function MenuOrderingWorkspace({
                   <div className="menu-recommendation-option-copy">
                     <button type="button" className="menu-recommendation-option-title" aria-label={`查看${product.name}详情`} onClick={() => openProductDetail(product)}>
                       <strong>{product.name}</strong>
-                      <span>{recommendationConfig(product).headline || option.reason}</span>
+                      {headline && headline.trim() !== product.name.trim() && <span>{headline}</span>}
                     </button>
                     <p>{menuProductContents(product, orderedProducts)}</p>
                     <div className="menu-recommendation-option-value">

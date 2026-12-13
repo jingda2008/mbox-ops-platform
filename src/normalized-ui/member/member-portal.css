@@ -58,3 +58,10 @@
 .member-gate-title img { border-radius: 50%; }
 
 .normalized-member-benefits .normalized-member-count { margin-left: auto; color: #375941; font-size: 14px; font-weight: 600; }
+
+.normalized-member > header { background: var(--mbox-metal-green) var(--mbox-green-sheen); }
+@media (max-width: 759px) {
+  .normalized-member > header { min-height: 54px; padding: calc(5px + env(safe-area-inset-top)) 12px 5px; }
+  .normalized-member-identity { gap: 6px; padding: 12px; background: var(--mbox-metal-green); }
+  .normalized-member-identity h1 { margin: 3px 0; font-size: 23px; }
+}

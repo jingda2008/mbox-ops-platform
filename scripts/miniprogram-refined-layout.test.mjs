@@ -505,3 +505,46 @@ test('menu, recommendation and detail cards lead with names while keeping prices
     }
   } finally { await browser.close() }
 })
+
+test('WeChat scan and selected performance time stay legible on dark surfaces', async () => {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage()
+    const base = 'miniprogram'
+    const ext = 'wxss'
+    const app = await css(resolve(root, base, 'app.' + ext))
+    const order = await css(resolve(root, base, 'pages/order/index.' + ext))
+    const reservation = await css(resolve(root, base, 'pages/reservations/index.' + ext))
+    for (const width of [320, 360, 375, 390]) {
+      await page.setViewportSize({ width, height: 740 })
+      await page.setContent(`<style>${reset}${scale(app + order + reservation, width)}</style>
+        <page>
+          <view class="page order-page">
+            <view class="browse-intro browse-intro--compact">
+              <view class="browse-intro__copy"><text class="scan-strip-title">今晚菜单</text></view>
+              <button class="primary-button gate-button">到店扫码点单</button>
+            </view>
+          </view>
+          <view class="page reservations-page">
+            <view class="show-row show-row--mini">
+              <button class="show-chip is-selected"><text>现场演出</text><text>20:00 – 21:00</text></button>
+              <button class="show-chip"><text>晚场</text><text>21:00 – 22:00</text></button>
+            </view>
+          </view>
+        </page>`)
+      const result = await page.evaluate(() => {
+        const scan = getComputedStyle(document.querySelector('.gate-button'))
+        const selected = getComputedStyle(document.querySelector('.is-selected text:last-child'))
+        return {
+          scan: scan.backgroundColor,
+          time: selected.color,
+          fits: [...document.querySelectorAll('button')].every(button => {
+            const rect = button.getBoundingClientRect()
+            return rect.left >= 0 && rect.right <= innerWidth + 1 && rect.height >= 44
+          }),
+        }
+      })
+      assert.deepEqual(result, { scan: 'rgb(245, 238, 229)', time: 'rgb(255, 244, 217)', fits: true }, base + ' ' + width)
+    }
+  } finally { await browser.close() }
+})

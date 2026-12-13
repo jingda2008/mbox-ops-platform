@@ -7,11 +7,13 @@
 .print-alert-content p{margin:6px 0}.print-alert-content summary{cursor:pointer;min-height:44px;display:flex;align-items:center;text-decoration:underline}
 .print-alert-content ol{padding-left:22px;line-height:1.6}.print-alert-actions{display:flex;gap:8px;flex-wrap:wrap}
 .staff-print-alert-notice.is-compact{overflow:visible;max-height:none}.is-compact .print-alert-heading>span{min-width:0}
+.print-alert-compact[open] > summary > span:first-child,
+.print-alert-compact:not([open]) > summary > span:last-child { display: none; }
 .print-alert-compact>summary{min-height:44px;min-width:44px;padding:0 8px;display:flex;align-items:center;cursor:pointer;text-decoration:underline}
 .print-alert-compact[open]>.print-alert-content{position:absolute;top:100%;left:0;right:0;max-height:45vh;overflow:auto;padding:12px;background:#fff0d8;border:2px solid #b95b13;box-shadow:0 8px 18px #0003}
 @media(max-width:480px){.staff-print-alert-notice{padding:6px 8px}.print-alert-heading>span{min-width:150px}.print-alert-heading button{flex-shrink:0;font-size:12px}.print-alert-actions button{flex:1 1 140px}}
 
-@media (max-width: 480px) {
+@media (max-width: 759px) {
   .staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -23,6 +25,29 @@
   }
   .staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading > :not(span) {
     grid-row: 2;
+  }
+  /* An open incident must reserve its height above the module and its tabs. */
+  .staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading > button {
+    align-self: start;
+    z-index: 1;
+  }
+  .staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading > button:first-of-type { grid-column: 1; }
+  .staff-print-alert-notice.is-compact:not(.is-dedicated) .print-alert-heading > button:nth-of-type(2) { grid-column: 2; }
+  .staff-print-alert-notice:not(.is-dedicated) .print-alert-compact { grid-column: 3; }
+  .staff-print-alert-notice:not(.is-dedicated) .print-alert-compact[open] { grid-column: 1 / -1; }
+  .staff-print-alert-notice:not(.is-dedicated) .print-alert-compact > summary { justify-content: center; }
+  .staff-print-alert-notice:not(.is-dedicated) .print-alert-compact[open] > summary {
+    width: calc((100% - 16px) / 3);
+    margin-left: auto;
+    font-weight: 700;
+  }
+  .staff-print-alert-notice:not(.is-dedicated) .print-alert-compact[open] > .print-alert-content {
+    position: static;
+    max-height: min(32vh, 250px);
+    padding: 4px 0;
+    border: none;
+    border-top: 1px solid #c58d59;
+    box-shadow: none;
   }
 }
 

@@ -45,6 +45,13 @@ for (const width of [320, 1280]) test(`active print alarms, sound and recovery a
   await refresh()
   await expect(notice.getByText('1 张失败或结果不确定', {exact: false})).toBeVisible()
   expect(await tones()).toBe(4)
+  if (width === 320) {
+    await expect(notice.getByText('收起详情')).toBeVisible()
+    await expect.poll(() => notice.evaluate(element => {
+      const panel = element.querySelector('.print-alert-content')!
+      return panel.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom + 1
+    })).toBe(true)
+  }
   await notice.getByText('查看处理方法', {exact: true}).click()
   await expect(notice.getByText(/结果不确定时，核实原票/)).toBeVisible()
   await notice.getByRole('button', {name: '暂缓声音 5 分钟'}).click()

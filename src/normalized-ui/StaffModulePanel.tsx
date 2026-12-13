@@ -388,6 +388,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>(ticketReception ? 'ready' : 'loading')
   const [message, setMessage] = useState<string | null>(null)
   const [data, setData] = useState<ModuleData>(emptyData)
+  const [cashierNavigationHost, setCashierNavigationHost] = useState<HTMLDivElement | null>(null)
   const [paymentRefreshToken, setPaymentRefreshToken] = useState(0)
   const [orderRefreshToken, setOrderRefreshToken] = useState(0)
   const [benefitRefreshToken, setBenefitRefreshToken] = useState(0)
@@ -526,6 +527,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
         auth={auth}
         onLoginRequired={onLoginRequired}
         onNavigate={onNavigate}
+        navigationHost={cashierNavigationHost}
         refreshToken={paymentRefreshToken}
       /><ItemAfterSalesPendingPanel employeeId={auth.employee.id}/><GroupVoucherRedemptionPanel api={api} auth={auth}/>
         <OrderFinancialRecoveryPanel api={api} auth={auth}/></>
@@ -543,7 +545,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
     if (module === 'member-management') return <CustomerExperienceManagementPanel api={api} auth={auth} dashboard={null} mode="member-management" />
     if (module === 'devices') return <DevicesModule api={api} auth={auth} devices={data.devices} jobs={data.printJobs} bridges={data.printBridges} routes={data.printerRoutes} onChanged={refresh} />
     return <SettingsModule api={api} auth={auth} policy={data.commercePolicy} onChanged={refresh} />
-  }, [api, auth, data, module, onLoginRequired, onNavigate, paymentRefreshToken, orderRefreshToken, benefitRefreshToken, performerState, phase, load, refresh])
+  }, [api, auth, data, module, onLoginRequired, onNavigate, cashierNavigationHost, paymentRefreshToken, orderRefreshToken, benefitRefreshToken, performerState, phase, load, refresh])
 
   const modulePresentation = {
     orders: {title:'订单中心',icon:PackageSearch},
@@ -565,7 +567,7 @@ export function StaffModulePanel({ api, auth, module, toolbar, initialBlockerFac
   } satisfies Record<Exclude<StaffModule, 'operations' | 'member-accounts'>, { title: string; icon: typeof Settings2 }>
   const { title, icon: Icon } = modulePresentation[module]
 
-  return <StaffModuleFrame toolbar={toolbar} title={ticketReception ? '门票接待' : title} icon={Icon} initialBlockerFact={initialBlockerFact} loading={phase === 'loading'} onRefresh={ticketReception || selfLoadingModules.has(module) ? undefined : () => {
+  return <StaffModuleFrame toolbar={toolbar} onPhoneNavigation={module === 'payments' ? setCashierNavigationHost : undefined} title={ticketReception ? '门票接待' : title} icon={Icon} initialBlockerFact={initialBlockerFact} loading={phase === 'loading'} onRefresh={ticketReception || selfLoadingModules.has(module) ? undefined : () => {
     if (module === 'payments') setPaymentRefreshToken(value => value + 1)
     else if (module === 'orders') setOrderRefreshToken(value => value + 1)
     else if (module === 'member-fulfillment') setBenefitRefreshToken(value => value + 1)

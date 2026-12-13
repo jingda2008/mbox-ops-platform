@@ -156,7 +156,7 @@ export function StaffPrintAlertNotice({api, permissions, roleCodes = [], canOpen
       </span>
       <button type="button" aria-label={sound ? '关闭打印提醒声音' : '开启打印提醒声音'} aria-pressed={sound} onClick={() => void toggleSound()}>{compactNotice || inTools ? sound ? '声音已开' : '开启声音' : sound ? '关闭打印提醒声音' : '开启打印提醒声音'}</button>
       {active && !stale && <button type="button" onClick={()=>fold(true)}>收起提醒</button>}
-      {(active || stale) && <details className="print-alert-compact"><summary aria-label="查看异常与处理方法">查看异常</summary>{details}</details>}
+      {(active || stale) && <details className="print-alert-compact"><summary aria-label="查看异常与处理方法"><span>查看异常</span><span>收起详情</span></summary>{details}</details>}
     </div>}
     {!inTools && orderNotices}
     {soundError && <p role="status">{soundError}</p>}

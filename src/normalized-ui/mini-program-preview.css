@@ -89,3 +89,14 @@
 .mini-preview-tabs button.is-active { background: linear-gradient(180deg,rgba(49,93,70,.09),rgba(49,93,70,0) 78%); box-shadow: inset 0 2px #315d46; }
 @media (max-width: 520px) { .mini-preview-stage { display: block; min-height: 100dvh; padding: 0; background: var(--mini-paper); }.mini-preview-shell { width: 100%; height: 100dvh; border: 0; border-radius: 0; box-shadow: none; } }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+
+/* Keep browser previews usable on compact phones, including detail sheets. */
+.mini-event-card footer button, .mini-performance-sheet > header button { min-height: 44px; min-width: 44px; }
+.mini-primary:enabled { background: var(--mbox-metal-green) var(--mbox-button-sheen); }
+.mini-home-stage-card::after, .mini-home-activity-card::after { pointer-events: none; }
+@media (max-width: 759px) {
+  .mini-band, .mini-order-browse-head { min-height: 0; padding: 14px 16px; }
+  .mini-band h1, .mini-home-hero h1 { font-size: 24px; margin: 6px 0; }
+  .mini-home-hero { min-height: 0; padding: 8px 16px 12px; }
+  .mini-band, .mini-home-hero, .mini-order-browse-head { background: var(--mbox-metal-green) var(--mbox-green-sheen); }
+}

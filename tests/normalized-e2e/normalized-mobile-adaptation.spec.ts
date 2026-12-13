@@ -268,3 +268,50 @@ test('manager operational routes remain usable in phone landscape', async ({ pag
     await expect(page.getByRole('alert')).toContainText('当前账号没有这个页面的有效权限')
   }
 })
+
+test('cashier keeps one usable scope selector with the return action, including on rotation', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await loginManager(page, await fixture())
+  await page.getByRole('button', { name: '现场', exact: true }).first().click()
+  await expect(page.getByLabel('搜索桌号或区域')).toBeVisible()
+  await page.getByRole('navigation', { name: '岗位快捷功能' }).getByRole('button', { name: /收银|退款/ }).click()
+  const bar = page.locator('.staff-module-bar')
+  const scopes = page.getByRole('navigation', { name: '账款范围' })
+  const search = page.getByLabel('查找收银订单')
+  await search.fill('W1')
+  await expect(bar.getByRole('button', { name: '返回上一页' })).toBeVisible()
+  await expect(bar.getByRole('button', { name: '工作台' })).toBeVisible()
+  await expect(bar.getByRole('button', { name: /刷新/ })).toBeVisible()
+  for (const { width, height } of phoneProfiles) {
+    await page.setViewportSize({ width, height })
+    await expect(scopes).toHaveCount(1)
+    await expect(bar.locator('.cashier-scope-tabs')).toHaveCount(width < 760 ? 1 : 0)
+    await expect(scopes.getByRole('button')).toHaveCount(3)
+    await expect(search).toHaveValue('W1')
+    await expectNoHorizontalOverflow(page, 'cashier ' + width)
+    await expectTouchTargets(page, '.staff-module-bar', 'cashier ' + width)
+    if (width < 760) {
+      const rects = await bar.locator('button, summary').evaluateAll(items => items
+        .filter(item => item.getClientRects().length > 0)
+        .map(item => {
+          const r = item.getBoundingClientRect()
+          return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, clipped: item.scrollWidth > item.clientWidth + 1 }
+        }).sort((a, b) => a.left - b.left))
+      expect(rects.length).toBeGreaterThanOrEqual(7)
+      for (const [i, rect] of rects.entries()) {
+        expect(rect.clipped).toBe(false)
+        expect(rect.left).toBeGreaterThanOrEqual(i === 0 ? 0 : rects[i - 1]!.right - 1)
+        expect(rect.right).toBeLessThanOrEqual(width)
+        expect(Math.abs(rect.top - rects[0]!.top)).toBeLessThan(6)
+      }
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 568 })
+  for (const name of ['历史账单', '未结账款', '收银待办']) {
+    const choice = scopes.getByRole('button', { name, exact: true })
+    await choice.click()
+    await expect(choice).toHaveAttribute('aria-pressed', 'true')
+  }
+  await bar.getByRole('button', { name: '返回上一页' }).click()
+  await expect(page.getByLabel('搜索桌号或区域')).toBeVisible()
+})

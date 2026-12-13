@@ -975,3 +975,15 @@
   .staff-member-workspace > button,
   .staff-member-workspace > button.staff-member-more { flex: 1 0 auto; white-space: nowrap; padding-inline: 6px; }
 }
+
+@media (min-width: 760px) {
+  .normalized-workspace .normalized-topbar {
+    background: var(--mbox-metal-green) var(--mbox-green-sheen); box-shadow: none;
+  }
+  .normalized-workspace .normalized-role-nav { box-shadow: none; background: #fffefa; }
+  .normalized-workspace .normalized-role-nav-list button:focus-visible { outline: 2px solid var(--mbox-metal-green); }
+  .normalized-staff-action-shell :is(.staff-task-section-nav button[aria-current="page"], .staff-history-tabs button[aria-pressed="true"],
+    .cashier-scope-tabs button[aria-pressed="true"], .operating-period button[aria-pressed="true"]) {
+    color: #fff4d9; background: var(--mbox-metal-green) var(--mbox-green-sheen); border-color: transparent;
+  }
+}

@@ -1888,3 +1888,39 @@ button:active:not(:disabled) {
 .guest-gate > section.is-browse_menu { min-height: 0; padding-block: 24px; border-color: #d1dccf; border-top-color: #446a50; }
 .is-browse_menu .guest-gate-icon { box-shadow: none; color: #315c47; background: #e5eee5; border-color: #c8d9c8; }
 .guest-gate .guest-browse-menu { display: inline-flex; align-items: center; gap: 16px; align-self: flex-start; justify-content: center; box-sizing: border-box; margin-top: 14px; min-height: 46px; padding: 8px 26px; border-radius: 12px; background: #2b5942; color: #fffdf6; text-decoration: none; font-weight: 650; }
+
+/* The menu owns its category bar. Keep the table, service actions and live act visible. */
+@media (max-width: 759px) {
+  .guest-app-restored-menu > .guest-header {
+    min-height: 54px;
+    padding: calc(5px + env(safe-area-inset-top)) 12px 5px;
+    background: #fffefa;
+  }
+  .guest-app-restored-menu .guest-performance-card { min-height: 56px; padding: 6px 12px; }
+  .guest-app-restored-menu .guest-performance-card.is-live {
+    background: var(--mbox-metal-green) var(--mbox-green-sheen);
+  }
+  .guest-app-restored-menu .guest-performance-card.is-live .guest-performance-copy small { color: #f4f2e9; }
+}
+
+.guest-app-restored-menu .menu-recommendation-compare > header {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-bottom: 4px;
+}
+.guest-app-restored-menu .menu-recommendation-compare > header .menu-recommendation-heading-meta,
+.guest-app-restored-menu .menu-recommendation-heading-meta span {
+  max-width: none;
+  color: #294a3c;
+  font-size: 12px;
+  font-weight: 650;
+  text-align: left;
+}
+.guest-app-restored-menu .menu-recommendation-compare > header .menu-comparison-hint {
+  max-width: none;
+  font-size: 11px;
+}
+@media (min-width: 761px) {
+  .guest-app-restored-menu .menu-comparison-hint { display: none; }
+}

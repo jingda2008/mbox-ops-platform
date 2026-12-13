@@ -3,10 +3,10 @@
 
 @media (max-width: 759px) {
   :is(.normalized-workspace, .normalized-staff-action-shell:not(.three-screen-shell), .normalized-mobile-menu) {
-    --phone-paper: #f2f5f4;
-    --phone-ink: #142822;
-    --phone-muted: #546962;
-    --phone-green: #09664f;
+    --phone-paper: #f4f4ef;
+    --phone-ink: #172b25;
+    --phone-muted: #526259;
+    --phone-green: #174c3e;
     --phone-hairline: #e2e9e7;
     --phone-lift: 0 3px 9px #0c302407, 0 0 0 .5px #0c302410;
     color: var(--phone-ink);
@@ -18,10 +18,10 @@
     padding: 0 0 calc(88px + env(safe-area-inset-bottom));
   }
   .normalized-workspace .normalized-topbar {
-    padding: calc(12px + env(safe-area-inset-top)) var(--gutter) 6px;
+    padding: calc(5px + env(safe-area-inset-top)) var(--gutter) 2px;
     border: none;
     border-radius: 0;
-    background: #0a322b;
+    background: var(--mbox-metal-green) var(--mbox-green-sheen);
     box-shadow: none;
   }
   .normalized-topbar .normalized-brand { min-width: 0; overflow-wrap: anywhere; }
@@ -39,17 +39,9 @@
     isolation: isolate;
     align-items: center;
     gap: 12px;
-    padding: 14px var(--gutter) 36px;
-    background: radial-gradient(ellipse at 92% 110%, #1c745d, transparent 74%), #0a322b;
-    color: white;
-  }
-  .normalized-identity::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 0 18%;
-    z-index: -1;
-    background: repeating-radial-gradient(ellipse at 96% 185%, transparent 0 10px, #e2d4a835 11px, transparent 12px);
-    mask-image: linear-gradient(170deg, transparent 30%, #000 72%, transparent);
+    padding: 5px var(--gutter) 21px;
+    background: var(--mbox-metal-green) var(--mbox-green-sheen);
+    color: #fffefa;
   }
   .normalized-workspace .normalized-identity > div { flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
   .normalized-workspace .normalized-identity h1 { color: white; font-size: 23px; line-height: 1.25; }
@@ -70,7 +62,7 @@
     box-shadow: var(--phone-lift);
     padding: 8px 14px 12px;
   }
-  .normalized-identity + .normalized-section { position: relative; margin-top: -20px; }
+  .normalized-identity + .normalized-section { position: relative; margin-top: -12px; }
   .normalized-workspace .normalized-section-heading { margin: 0 0 6px; }
   .normalized-workspace .normalized-section h2 { font-size: 18px; font-weight: 700; }
   .normalized-section .staff-todo-refresh { color: var(--phone-green); }
@@ -78,7 +70,7 @@
     display: flex;
     align-items: start;
     gap: 4px;
-    padding: 12px 8px;
+    padding: 9px 8px;
   }
   .staff-shortcuts .normalized-section-heading,
   .staff-shortcuts .normalized-quick-grid { display: contents; }
@@ -235,11 +227,11 @@
   .normalized-staff-action-shell:not(.three-screen-shell) .staff-actions-panel { background: var(--phone-paper); }
   .normalized-staff-action-shell .staff-module-panel > .staff-module-bar,
   .normalized-staff-action-shell:not(.three-screen-shell) > .staff-utility-bar {
-    min-height: 52px;
-    padding: calc(4px + env(safe-area-inset-top)) 6px 4px;
+    min-height: 48px;
+    padding: calc(2px + env(safe-area-inset-top)) 6px 2px;
     border: none;
     color: white;
-    background: linear-gradient(110deg, #0a322b 12%, #114f42 100%);
+    background: var(--mbox-metal-green) var(--mbox-green-sheen);
     box-shadow: inset 0 -1px #eed6a74a;
   }
   .normalized-staff-action-shell:not(.three-screen-shell) :is(.staff-module-bar, .staff-utility-bar)
@@ -302,7 +294,7 @@
     display: flex;
     gap: 2px;
     padding: 3px;
-    background: #e4ebe9;
+    background: var(--mbox-segment);
     border-radius: 14px;
   }
   :is(.normalized-mobile-menu .staff-work-mode, .staff-todo-filters > div,
@@ -324,12 +316,37 @@
       .normalized-staff-action-shell .cashier-action-row.cashier-scope-tabs,
       .staff-actions-panel .staff-reservations--list .staff-reservation-ranges,
       .normalized-staff-action-shell .staff-table-workspace .staff-table-tools > div) > button[aria-pressed=true] {
-    background: white; color: #06553e; box-shadow: 0 2px 5px #10261d17; font-weight: 700;
+    background: var(--mbox-metal-green) var(--mbox-green-sheen); color: #fff4d9; box-shadow: none; font-weight: 700;
+  }
+
+  /* The back, home, refresh and more controls keep their own 44px targets.
+     Keep full labels and allow two lines with a return button on short rows. */
+  .normalized-staff-action-shell .staff-module-panel > .staff-module-bar:has(.staff-module-navigation-slot:not(:empty)) {
+    padding: calc(4px + env(safe-area-inset-top)) 2px 4px;
+    gap: 0;
+    color: var(--phone-ink);
+    background: var(--phone-paper);
+    box-shadow: none;
+  }
+  .staff-module-panel > .staff-module-bar:has(.staff-module-navigation-slot:not(:empty))
+    :is(.staff-return-actions > button, .staff-page-tools > summary, .staff-module-bar > button) {
+    color: var(--mbox-metal-green);
+  }
+  .normalized-staff-action-shell .staff-module-navigation-slot .cashier-action-row.cashier-scope-tabs {
+    display: grid;
+    width: 100%;
+    margin: 0;
+    gap: 1px;
+    padding: 3px;
+  }
+  .normalized-staff-action-shell .staff-module-navigation-slot .cashier-action-row.cashier-scope-tabs > button {
+    padding: 1px; font-size: clamp(13px, 3.7vw, 15px); line-height: 1.28;
+    text-wrap: balance; white-space: normal; min-width: 44px;
   }
 
   /* Orders and cashier use the same search affordance. Preserve every status colour. */
   .normalized-staff-action-shell .operating-history-panel.is-order-center {
-    padding: 12px; margin-block: 0; border: 0; background: transparent;
+    padding: 8px 10px; margin-block: 0; border: 0; background: transparent;
   }
   .is-order-center .history-order-filters .history-search-field { position: relative; }
   .is-order-center .history-order-filters .history-search-field > span {
@@ -354,7 +371,7 @@
   }
   .normalized-staff-action-shell .is-order-center .history-order-filters > button,
   .normalized-staff-action-shell .cashier-workbench .cashier-workbench-search button {
-    border: none; background: var(--phone-green); color: #fff; border-radius: 12px; box-shadow: none; font-size: 15px;
+    border: none; background: var(--mbox-metal-green) var(--mbox-button-sheen); color: #fff; border-radius: 12px; box-shadow: none; font-size: 15px;
   }
   .normalized-staff-action-shell .cashier-workbench .cashier-workbench-filters label,
   .is-order-center .history-order-filters .history-payment-filter {
@@ -363,7 +380,7 @@
   .is-order-center .history-date-presets > button {
     border: none; border-radius: 13px; background: white; color: var(--phone-green);
   }
-  .is-order-center .history-date-presets > button[aria-pressed="true"] { background: #d8efe5; color: #064535; }
+  .is-order-center .history-date-presets > button[aria-pressed="true"] { background: var(--mbox-metal-green) var(--mbox-green-sheen); color: #fff4d9; }
   .is-order-center .history-order-bucket .history-session-card {
     background: white; border: none; border-radius: 16px; box-shadow: var(--phone-lift);
   }
@@ -456,8 +473,11 @@
   .is-order-center .history-clear-only > button {
     border: 0; background: #e6f2ee; color: #075a43; border-radius: 11px; box-shadow: none; font-weight: 600;
   }
+  .cashier-workbench .cashier-order-action > button {
+    min-height: 48px; min-width: 92px; max-width: 52%; white-space: normal;
+  }
   .cashier-workbench .cashier-order-action > .cashier-primary-action {
-    background: var(--phone-green); color: white; border-radius: 11px; box-shadow: none;
+    background: var(--mbox-metal-green) var(--mbox-button-sheen); color: white; border-radius: 11px; box-shadow: none;
   }
   .cashier-workbench .cashier-workbench-filters { gap: 6px; margin-bottom: 0; }
   .cashier-workbench .cashier-workbench-filters select { padding-inline: 6px; width: 100%; min-width: 0; }
@@ -539,18 +559,18 @@
     font-size: 12px; color: var(--phone-muted);
   }
   .normalized-staff-action-shell .staff-member-workspace {
-    margin: 10px 8px 0; padding: 3px; border: none; border-radius: 14px; background: #e4ebe9;
+    margin: 10px 8px 0; padding: 3px; border: none; border-radius: 14px; background: var(--mbox-segment);
   }
   .normalized-staff-action-shell .staff-member-workspace > button {
     background: transparent; font-size: 14px; padding-inline: 3px; font-weight: 550; color: #415951;
   }
   .normalized-staff-action-shell .staff-member-workspace > button[aria-current="page"] {
-    background: white; box-shadow: 0 2px 5px #10261d17; color: #06553e; font-weight: 700;
+    background: var(--mbox-metal-green) var(--mbox-green-sheen); box-shadow: none; color: #fff4d9; font-weight: 700;
   }
   .normalized-staff-action-shell .staff-member-workspace > div { padding: 4px; }
   .normalized-staff-action-shell .staff-member-workspace > div button { padding-inline: 9px; }
   .normalized-staff-action-shell .staff-task-section-nav:not([aria-label="库存工作"]) > button[aria-current="page"] {
-    background: var(--phone-green); color: white; border-color: transparent;
+    background: var(--mbox-metal-green) var(--mbox-green-sheen); color: #fff4d9; border-color: transparent;
   }
 
   /* Keep task navigation in the document flow. A multi-row sticky menu obscures inputs. */
@@ -617,4 +637,67 @@
   .cashier-workbench .cashier-order:not(.cashier-order-with-points-refund) > .cashier-order-toggle { padding-block: 7px; }
   .cashier-workbench .cashier-order .cashier-order-action { padding-block: 4px; }
   .is-order-center .history-date-presets > button, .is-order-center .history-clear-only > button { padding-inline: 6px; font-size: 13px; }
+}
+
+/* Non-transactional controls only. Do not recolour a payment status, exception or destructive action. */
+@media (max-width: 759px) {
+  .normalized-staff-action-shell:not(.three-screen-shell) .staff-actions-panel { padding-top: 8px; }
+  .staff-actions-panel > [aria-label="预收款财务待办"]:has(> button:only-child) { margin-block: 0 6px; }
+  .staff-actions-panel .staff-table-workspace .staff-table-tools { padding-top: 2px; gap: 7px; }
+  .staff-actions-panel .staff-table-area { margin-top: 6px; }
+  .staff-actions-panel .staff-table-area h2 { margin: 6px 0; font-size: 17px; }
+  /* Only share the heading row when no financial notice or empty state intervenes. */
+  .staff-actions-panel .staff-floor-jump:has(+ .staff-table-area) { float: right; }
+  .staff-actions-panel .staff-floor-jump + .staff-table-area > h2 {
+    display: flex; align-items: center; min-height: 44px; margin-block: 0;
+    overflow-wrap: anywhere;
+  }
+  .staff-actions-panel .staff-floor-jump + .staff-table-area { margin-top: 0; }
+  .staff-actions-panel .staff-floor-jump + .staff-table-area > .staff-table-grid { clear: both; }
+
+  .normalized-staff-action-shell .staff-task-section-nav[aria-label="库存工作"] {
+    gap: 3px; padding: 3px; border: 0; border-radius: 14px; background: var(--mbox-segment);
+    top: calc(var(--staff-print-notice-height, 0px) + 48px + env(safe-area-inset-top));
+  }
+  .normalized-staff-action-shell .staff-task-section-nav[aria-label="库存工作"] > button {
+    flex: 1 1 auto; border: 0; border-radius: 11px; min-height: 44px; padding: 5px;
+    background: transparent; color: var(--phone-ink); box-shadow: none;
+  }
+  .normalized-staff-action-shell .staff-task-section-nav[aria-label="库存工作"] > button[aria-current="page"],
+  .normalized-staff-action-shell:not(.three-screen-shell) .staff-history-tabs button[aria-pressed="true"],
+  .normalized-staff-action-shell .operating-period button[aria-pressed="true"],
+  .normalized-staff-action-shell .catalog-menu-tabs button[aria-pressed="true"] {
+    background: var(--mbox-metal-green) var(--mbox-green-sheen);
+    color: #fff4d9; box-shadow: none; font-weight: 650;
+  }
+  .normalized-staff-action-shell .cashier-workbench { gap: 7px; padding: 8px 10px; }
+  .normalized-staff-action-shell .cashier-workbench .cashier-workbench-search { padding-block: 2px; }
+  .normalized-staff-action-shell .staff-module-navigation-slot .cashier-scope-tabs > button:not([aria-pressed="true"]) + button:not([aria-pressed="true"]) {
+    box-shadow: -1px 0 0 #c6cfc5; border-start-start-radius: 0; border-end-start-radius: 0;
+  }
+  .normalized-staff-action-shell .staff-module-panel .member-report { padding: 8px 10px; gap: 6px; }
+  .staff-module-panel .member-report-head > h3 {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .staff-module-panel .member-report-head summary { display: list-item; min-height: 44px; padding: 11px 0; }
+  .staff-module-panel .member-report-search label { overflow-wrap: anywhere; }
+  .normalized-staff-action-shell .member-report .member-report-submit:not(:disabled),
+  .normalized-staff-action-shell .inventory-primary-scan:not(:disabled),
+  .normalized-staff-action-shell .staff-actions-panel .staff-reception > header button:not(:disabled),
+  .normalized-staff-action-shell .staff-actions-panel .staff-reservation-search button:not(:disabled) {
+    background: var(--mbox-metal-green) var(--mbox-button-sheen); color: #fffefa;
+  }
+  .normalized-staff-action-shell:not(.three-screen-shell) :is(.cashier-scope-tabs, .staff-table-tools, .staff-reservation-ranges,
+    .staff-task-section-nav, .staff-member-workspace, .history-date-presets, .staff-history-tabs, .cashier-order-action)
+    button:enabled:active { filter: brightness(.88); }
+  @media (forced-colors: active) {
+    .normalized-staff-action-shell :is(button[aria-pressed="true"], button[aria-current="page"]) { outline: 2px solid Highlight; outline-offset: -3px; }
+  }
+}
+
+/* With a print incident on a short screen the module bar scrolls away. */
+@media (max-width: 759px) and (max-height: 600px) {
+  html:has(.staff-print-alert-notice.needs-attention) .staff-task-section-nav[aria-label="库存工作"] {
+    top: var(--staff-print-notice-height, 0px);
+  }
 }

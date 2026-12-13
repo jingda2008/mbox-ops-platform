@@ -6,3 +6,23 @@
 .hero h1 { margin: 0; color: #f2eedf; font-size: clamp(25px, 3vw, 34px); }
 .hero p { margin: 6px 0; color: #c2cdbf; }
 main:has(#dashboard:not([hidden])) .hero { display: none; }
+
+/* Keep login and promotion downloads in reach on phones. */
+header { background: #143d32 linear-gradient(113deg,#14382f,#214934 36%,#103128 65%,#4b5038 90%,#1b3c30); }
+header > a { display: inline-flex; align-items: center; min-height: 44px; }
+#message:empty { margin: 0; min-height: 0; }
+#auth button:not(.secondary):enabled { min-height: 48px; border-radius: 11px; }
+@media (max-width: 540px) {
+  header { gap: 10px; padding: 4px 12px; flex-wrap: wrap; }
+  header > button { min-height: 44px; padding: 6px 10px; margin: 0 0 0 auto; }
+  main { padding: 12px; }
+  .hero { padding: 0; }
+  body:has(#auth:not([hidden])) > header > span { display: none; }
+  .hero h1 { font-size: 22px; }
+  .hero p, #auth-help { margin: 4px 0; font-size: 14px; }
+  #auth { margin-top: 10px; padding: 14px; }
+  #auth h2 { margin-bottom: 4px; font-size: 18px; }
+  #auth label { margin: 10px 0; }
+  #auth input { min-height: 44px; padding: 8px 10px; }
+  #auth button { width: 100%; margin: 4px 0; }
+}

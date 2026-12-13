@@ -534,3 +534,13 @@
 
 .reservation-progress li[aria-current="step"] { color: #204b34; font-weight: 750; }
 .reservation-progress li[aria-current="step"] span { box-shadow: 0 0 0 3px #e2eade; }
+
+.reservation-booking .reservation-header { background: var(--mbox-metal-green) var(--mbox-green-sheen); }
+.reservation-booking .reservation-primary:enabled { background: var(--mbox-metal-green) var(--mbox-button-sheen); }
+@media (max-width: 759px) {
+  .reservation-booking .reservation-header { min-height: 54px; padding: calc(5px + env(safe-area-inset-top)) 12px 5px; }
+  .reservation-booking .reservation-progress { padding-block: 7px; }
+  .reservation-booking .reservation-step { padding-top: 12px; }
+  .reservation-booking .reservation-title-row { margin-bottom: 4px; }
+  .reservation-booking .reservation-intro { margin-bottom: 10px; }
+}

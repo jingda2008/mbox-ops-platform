@@ -29,7 +29,7 @@
 .page.page .coupons-hero,
 .page.page .notifications-hero,
 .page.page .performance-hero {
-  padding-top:24rpx; padding-bottom:24rpx; margin-bottom:20rpx;
+  padding-top:18rpx; padding-bottom:18rpx; margin-bottom:16rpx;
 }
 .page.page .hero-title,
 .page.page .story-article__title,
@@ -147,6 +147,41 @@
 /* Browsing keeps the menu first; scan remains a reachable compact action. */
 .page.page .browse-intro--compact { display:flex;align-items:center;justify-content:space-between;gap:16rpx;margin:0;padding:4rpx 20rpx;border-radius:18rpx;box-shadow:none; }
 .page.page .browse-intro--compact .browse-intro__copy { flex:1;min-width:0;padding:0; }
-.page.page .scan-strip-title { display:block;font-size:26rpx;line-height:1.5;font-weight:600; }
+.page.page .scan-strip-title { display:block;font-weight:600;font-size:28rpx;line-height:1.35;font-family:"Songti SC","STSong",serif; }
 .page.page .scan-strip-copy { display:block;font-size:22rpx;line-height:1.5;color:#e4e8df; }
-.page.page .browse-intro--compact .gate-button { flex:0 0 auto;width:auto;max-width:50%;min-height:44px;margin:0;padding:8rpx 16rpx;font-size:24rpx;line-height:1.5;background:#f5eee5;color:#214f3e; }
+.page.order-page .browse-intro--compact .primary-button.gate-button:not([disabled]) { flex:0 0 auto;width:auto;max-width:50%;min-height:44px;margin:0;padding:8rpx 16rpx;font-size:24rpx;line-height:1.5;background:#f5eee5;color:#214f3e; }
+
+/* Leave product images, system components, payment, consent and error states untouched. */
+.page.page .home-hero,
+.page.page .community-hero,
+.page.page .profile-hero {
+  padding-top:16rpx; padding-bottom:20rpx; margin-bottom:16rpx;
+}
+.page.page .home-hero .hero-content,
+.page.page .community-hero .community-hero__content { margin-top:16rpx; }
+.page.page .top-band,
+.page.page .home-hero,
+.page.page .profile-hero,
+.page.page .community-hero,
+.page.page .points-head,
+.page.page .reservation-head,
+.page.page .service-head,
+.page.page .status-head,
+.page.order-page .table-heading,
+.page.order-page .browse-intro.browse-intro--compact {
+  background-color:#143d32;
+  background-image:linear-gradient(113deg,#14382f,#214934 36%,#103128 64%,#364d38 82%,#55563c 90%,#1b3c30);
+}
+
+.page.page .home-hero .hero-title { margin-top:0; }
+.page.order-page .browse-intro.browse-intro--compact { padding:4rpx 16rpx 4rpx 22rpx; gap:10rpx; }
+.page.order-page .menu-tools .category-grid { gap:3px 4px; }
+.page.order-page .category-grid .category-chip:not(.is-active):not(.category-more):not([disabled]) {
+  color:#425147; background:#fffdf9; border:1rpx solid #e9e8df;
+}
+.page.order-page .category-grid .category-chip:not(.category-more) {
+  padding:3px 2px; border-radius:11px; line-height:1.35; word-break:normal; overflow-wrap:break-word;
+}
+.page.page .show-row--mini .show-chip { box-sizing:border-box; min-width:0; max-width:100%; }
+.page.page .show-row--mini .show-chip text:last-child { font-size:22rpx; line-height:1.4; }
+.page.page .show-row--mini .show-chip:not(.is-selected) text:last-child { color:#556258; }

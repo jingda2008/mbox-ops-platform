@@ -1,6 +1,12 @@
 :root {
   color-scheme: light;
   --mbox-canvas: #eef1eb;
+  /* Surfaces for navigation and actions only. Payment and status colours stay independent. */
+  --mbox-metal-green: #143d32;
+  --mbox-champagne: #f2dbab;
+  --mbox-green-sheen: linear-gradient(113deg, #14382f, #214934 36%, #103128 64%, #364d38 82%, #59583b 90%, #1b3c30);
+  --mbox-button-sheen: linear-gradient(145deg, #295845, #154536 46%, #163c2f 77%, #4a5338 94%, #273f31);
+  --mbox-segment: #e5e8e0;
   --mbox-surface: #f9faf7;
   --mbox-surface-soft: #f5f7f3;
   --mbox-surface-muted: #e7ebe4;

@@ -1,7 +1,7 @@
 import { orderPointsDelta } from './loyalty-order-points.js'
 import type { JsonValue } from './command-executor.js'
 import type { ScopedTransaction } from './transaction-runner.js'
-import { LoyaltyAccrualRepository } from './loyalty-accrual-repository.js'
+import { LoyaltyRewardPosting } from './loyalty-reward-posting.js'
 import { LoyaltyOperationalControlRepository } from './loyalty-operational-control-repository.js'
 import { RecommendationFinancialAttributionRepository } from './recommendation-financial-attribution-repository.js'
 
@@ -57,7 +57,7 @@ export class LoyaltyRecollectionRepository {
     if(preview.status!=='ready'||!context)return {...preview,applied:false}
     if(preview.recoveryPaymentId!==input.paymentId)throw new Error('Loyalty recovery settlement receipt changed')
     await new LoyaltyOperationalControlRepository(tx).assertPositiveAccrualActive()
-    const accrual=new LoyaltyAccrualRepository(tx)
+    const posting=new LoyaltyRewardPosting(tx)
     let available=context.available_points,pending=context.pending_recovery_points,growth=context.growth_value
     for(const plan of plans){
       const application=plan.application
@@ -72,8 +72,8 @@ export class LoyaltyRecollectionRepository {
       if(!settlement)throw new Error('Loyalty restoration settlement fact is missing')
       let points=plan.points,growthDelta=plan.growth
       if(context.calculation_model==='exact_carry'){
-        if(context.points_rounding_scope!=='order')points=await accrual.applyExactCarry({membershipId:context.membership_id,policyVersionId:context.policy_version_id,currency:context.currency,rewardKind:'points',denominator:BigInt(context.points_denominator!),roundingMode:context.rounding_mode,numeratorDelta:BigInt(application.eligible_refund_amount_minor)*BigInt(context.points_numerator_per_minor!)})
-        growthDelta=await accrual.applyExactCarry({membershipId:context.membership_id,policyVersionId:context.policy_version_id,currency:context.currency,rewardKind:'growth',denominator:BigInt(context.growth_denominator!),roundingMode:context.rounding_mode,numeratorDelta:BigInt(application.eligible_refund_amount_minor)*BigInt(context.growth_numerator_per_minor!)})
+        if(context.points_rounding_scope!=='order')points=await posting.applyExactCarry({membershipId:context.membership_id,policyVersionId:context.policy_version_id,currency:context.currency,rewardKind:'points',denominator:BigInt(context.points_denominator!),roundingMode:context.rounding_mode,numeratorDelta:BigInt(application.eligible_refund_amount_minor)*BigInt(context.points_numerator_per_minor!)})
+        growthDelta=await posting.applyExactCarry({membershipId:context.membership_id,policyVersionId:context.policy_version_id,currency:context.currency,rewardKind:'growth',denominator:BigInt(context.growth_denominator!),roundingMode:context.rounding_mode,numeratorDelta:BigInt(application.eligible_refund_amount_minor)*BigInt(context.growth_numerator_per_minor!)})
         if(points!==plan.points||growthDelta!==plan.growth)throw new Error('Loyalty carry changed after its locked recovery preview')
       }
       const restored=(await tx.query<{id:string}>(`INSERT INTO mbox.loyalty_recollection_restorations
@@ -94,7 +94,7 @@ export class LoyaltyRecollectionRepository {
             SELECT $1,$2,id,'restore',$4,remaining_points,'refund',$5,$6,$7 FROM mbox.loyalty_point_lots WHERE tenant_id=$1 AND store_id=$2 AND id=$3`,
           [tenantId,storeId,lot.lotId,lot.points,application.refund_id,`lot:recollection:${application.refund_id}:${lot.movementId}`,input.occurredAt])
         }
-        if(plan.extraPoints>0)await accrual.createPointLot({membershipId:context.membership_id,customerId:context.customer_id,sourceLedgerEntryId:ledger.id,sourceType:'supplement',sourceId:restored.id,points:plan.extraPoints,availableAt:input.occurredAt,expiresAt:context.expires_at,idempotencyKey:`lot:recollection:${application.refund_id}:carry`})
+        if(plan.extraPoints>0)await posting.createPointLot({membershipId:context.membership_id,customerId:context.customer_id,sourceLedgerEntryId:ledger.id,sourceType:'supplement',sourceId:restored.id,points:plan.extraPoints,availableAt:input.occurredAt,expiresAt:context.expires_at,idempotencyKey:`lot:recollection:${application.refund_id}:carry`})
         if(plan.expired>0)await tx.query(`INSERT INTO mbox.loyalty_point_ledger
           (tenant_id,store_id,membership_id,customer_id,entry_type,points_delta,balance_after,source_type,source_id,reason,policy_version_id,order_id,payment_id,idempotency_key,occurred_at)
           VALUES($1,$2,$3,$4,'expire',$5,$6,'order',$7,'恢复原贡献时原积分期限已经届满，不延长有效期',$8,$9,$10,$11,$12)`,
@@ -112,7 +112,7 @@ export class LoyaltyRecollectionRepository {
       redemption_status=CASE WHEN $5=0 AND redemption_status='suspended' THEN 'active' ELSE redemption_status END
       WHERE tenant_id=$1 AND store_id=$2 AND membership_id=$3`,[tenantId,storeId,context.membership_id,available,pending,growth])
     await tx.query('UPDATE mbox.customer_memberships SET points_balance=$4,lifetime_points=$5 WHERE tenant_id=$1 AND store_id=$2 AND id=$3',[tenantId,storeId,context.membership_id,available,growth])
-    if(preview.growthDelta>0)await accrual.evaluateMembershipTier(context.membership_id,input.occurredAt,`recollection:${input.orderId}:${plans.at(-1)!.application.id}`)
+    if(preview.growthDelta>0)await posting.evaluateMembershipTier(context.membership_id,input.occurredAt,`recollection:${input.orderId}:${plans.at(-1)!.application.id}`)
     return {...preview,applied:true}
   }
   private async plan(orderId:string,occurredAt:string):Promise<{preview:LoyaltyRecoveryPreview;context?:Context;plans:Plan[]}>{

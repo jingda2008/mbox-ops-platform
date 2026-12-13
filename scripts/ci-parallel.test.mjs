@@ -3,7 +3,9 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import test from 'node:test'
-import { discoverPostgresTests, partitionPostgres, postgresGroups, selectPostgresGroup } from './ci-postgres-groups.mjs'
+import { checkManifest } from './ci-preflight.mjs'
+import { verificationSummary } from './ci-verification-summary.mjs'
+import { verifyPreviousClient, discoverPostgresTests, partitionPostgres, postgresGroups, selectPostgresGroup } from './ci-postgres-groups.mjs'
 import { encodeGroup, verifyGroups } from './ci-browser-coverage.mjs'
 
 const workflow = readFileSync('.github/workflows/ci.yml', 'utf8')
@@ -60,4 +62,43 @@ test('browser summary rejects missing, repeated, corrupted, failed or unrelated 
   }
   const missing = encodeGroup('fixtures', sha, [{ name: 'member', cases: second }])
   assert.equal(verifyGroups({ ...inputs, fixtures: missing }, sha, listed).passed, false)
+})
+
+test('fast preflight rejects stale dependencies or missing commands before starting the workers', () => {
+  const pkg = JSON.parse(readFileSync('package.json'))
+  const lock = JSON.parse(readFileSync('package-lock.json'))
+  checkManifest(pkg, lock)
+  assert.throws(() => checkManifest(pkg, {}), /根记录/)
+  assert.throws(() => checkManifest({ ...pkg, dependencies: {} }, lock), /dependencies/)
+  assert.throws(() => checkManifest({ ...pkg, scripts: {} }, lock), /必要验证命令/)
+  assert.match(workflow, /classify:[\s\S]*?node scripts\/ci-preflight.mjs\s+- id: scope/)
+})
+
+test('the concurrency group requires a separate previous client and the shared-table fixture', () => {
+  const group = ['server/normalized/guest-scan-concurrency.integration.test.ts']
+  assert.match(workflow, /if: matrix.group == 'concurrency'\s+uses: actions\/checkout@v6\s+with:\s+ref: [0-9a-f]{40}/)
+  assert.match(workflow, /MBOX_COMPAT_MINIPROGRAM=.*GITHUB_ENV[\s\S]*?--ci-group/)
+  assert.throws(() => verifyPreviousClient(group, {}), /Missing/)
+  assert.throws(() => verifyPreviousClient(group, { MBOX_COMPAT_MINIPROGRAM: './miniprogram' }), /Missing/)
+  const env = { MBOX_COMPAT_MINIPROGRAM: 'miniprogram', MBOX_RESCAN_TEST_PACKAGE: 'test-reference' }
+  assert.throws(() => verifyPreviousClient([], env), /Missing/)
+  verifyPreviousClient(group, env)
+})
+
+test('the Chinese verification summary cannot claim a deployment or hide a failed or missing check', () => {
+  const full = { classify: 'success', docs: 'skipped', quality: 'success', fast_quality: 'skipped',
+    normalized_database: 'success', normalized_browser: 'success', performance: 'success', image: 'skipped' }
+  assert.match(verificationSummary('full', full, 'success', false), /尚未部署/)
+  assert.match(verificationSummary('full', { ...full, image: 'success' }, 'success', true), /仍需核对营业状态/)
+  assert.match(verificationSummary('full', full, 'success', true), /暂停发布/)
+  for (const failure of ['cancelled', 'failure', undefined, 'skipped']) {
+    assert.match(verificationSummary('full', { ...full, normalized_database: failure }, 'success', false), /暂停发布/)
+  }
+  assert.match(verificationSummary('full', full, 'failure', false), /暂停发布/)
+  const fast = { ...full, quality: 'skipped', fast_quality: 'success', performance: 'skipped', normalized_database: 'skipped' }
+  for (const scope of ['ui','frontend']) assert.match(verificationSummary(scope, fast, 'success', false), /尚未部署/)
+  fast.normalized_browser = 'skipped'
+  assert.match(verificationSummary('miniprogram', fast, 'success', false), /尚未部署/)
+  assert.match(verificationSummary('docs', { ...fast, docs: 'success', fast_quality: 'skipped' }, 'success', false), /尚未部署/)
+  assert.match(verificationSummary('other', fast, 'success', false), /暂停发布/)
 })

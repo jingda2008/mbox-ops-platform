@@ -940,6 +940,43 @@ verify_previous_runtime_database_identity() {
       '. + {containerId:$containerId,releaseSha:$releaseSha,imageDigest:$imageDigest,environmentSha:$environmentSha}'
 }
 
+# A single read-only snapshot per stage. Never consume a previous attempt's file.
+verify_release_store_activity() {
+  local stage=$1 mode=$2 file tmp
+  file="${release_dir}/store-activity-${stage}.json"
+  rm -f "${file}" || return 1
+  tmp=$(mktemp "${release_dir}/.activity.XXXXXX") || return 1
+  if ! docker run --rm --env-file "${release_env}" --network "${network}" \
+    --read-only --security-opt no-new-privileges --cap-drop ALL --env MBOX_START_WORKERS=false \
+    "${image_tag}" node dist-normalized/server/verify-normalized-runtime-config.js --store-activity "${mode}" > "${tmp}"; then
+    rm -f "${tmp}"
+    echo "暂停上线：${stage} 无法读取门店交易状态，请核对数据库连接及运行账号。" >&2
+    return 1
+  fi
+  if ! jq -se --arg sha "${release_sha}" --arg digest "${expected_digest}" --arg mode "${mode}" '
+      length == 1 and (.[0] |
+        .releaseSha == $sha and .imageDigest == $digest and .mode == $mode and
+        (.checkedAt | sub("[.][0-9]+Z$";"Z") | fromdateiso8601 | now - . | . >= -1 and . <= 15) and
+        (.status == "pass" or .status == "hold") and (.blockers | type == "array") and
+        (.snapshot | .stores == 1 and .readOnly == true and
+          ([.activeTables,.newOrders,.recentPayments,.olderPayments,.processingRefunds] |
+            all(type == "number" and . >= 0 and . == floor)))
+      )' "${tmp}" >/dev/null; then
+    rm -f "${tmp}"
+    echo "暂停上线：${stage} 门店状态记录缺失、过期或版本不符。" >&2
+    return 1
+  fi
+  mv "${tmp}" "${file}" || return 1
+  jq -r --arg stage "${stage}" '"门店核对 \($stage) · 在用桌 \(.snapshot.activeTables) · 近5分钟新单 \(.snapshot.newOrders) · 近期或仍有效待付 \(.snapshot.recentPayments) · 其他未决付款 \(.snapshot.olderPayments) · 退款处理中 \(.snapshot.processingRefunds)"' "${file}" >&2
+  if ! jq -e '.status == "pass" and .blockers == [] and
+    .snapshot.recentPayments == 0 and .snapshot.processingRefunds == 0 and
+    (.mode == "rolling" or .snapshot.olderPayments == 0) and
+    (.mode != "maintenance" or .snapshot.activeTables == 0)' "${file}" >/dev/null; then
+    echo "暂停上线：请核对未完成交易。维护升级需等待在用桌次自然结束，再重新验证。" >&2
+    return 1
+  fi
+}
+
 archive_release_evidence() {
   local evidence_directory=$1
   local object_prefix=$2
@@ -1050,6 +1087,10 @@ relay_backup_stage=${release_dir}/relay-backup-ready
 relay_backup_preparation=${relay_backup_stage}/backup-preparation.json
 relay_backup_report=${release_dir}/preverified-backup-upload.json
 release_state_require "${state_file}" migration_compatible
+activity_mode=rolling
+if [ "${migration_changed}" = 1 ]; then activity_mode=schema; fi
+if [ "${contract_migration}" = 1 ]; then activity_mode=maintenance; fi
+verify_release_store_activity preflight "${activity_mode}"
 recent_backup=
 if [ "${contract_migration}" = 1 ]; then
   verify_previous_runtime_database_identity > "${release_dir}/rollback-database-identity-drain.json"
@@ -1084,6 +1125,11 @@ if [ "${contract_migration}" = 1 ]; then
   docker cp "${maintenance_candidate_caddy}" "${caddy_container}:/tmp/Caddyfile.contract-maintenance"
   docker exec "${caddy_container}" caddy validate \
     --config /tmp/Caddyfile.contract-maintenance --adapter caddyfile >/dev/null
+  if ! verify_release_store_activity before-maintenance maintenance; then
+    # Ingress is still unchanged. Do not let the restore handler restart the serving app.
+    docker stop -t 5 "${maintenance_container}" >/dev/null || echo "请检查未启用的维护容器。" >&2
+    record_preflight_failure 2
+  fi
   docker exec "${caddy_container}" caddy reload \
     --config /tmp/Caddyfile.contract-maintenance --adapter caddyfile >/dev/null
   maintenance_response="${release_dir}/maintenance-response.json"
@@ -1099,6 +1145,8 @@ if [ "${contract_migration}" = 1 ]; then
     psql -XAt --dbname="${contract_database_url}" \
     --command="SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend'")" = 0
   : > "${release_dir}/.writer-drained"
+  # No more external writes. Catch requests accepted during the switch to maintenance.
+  verify_release_store_activity drained maintenance
   release_state_transition "${state_file}" migration_compatible writer_drained
   assert_backup_targets_application_database
   DATABASE_SERVICE="${backup_database_service}" \
@@ -1423,6 +1471,7 @@ if [ "${contract_migration}" = 1 ]; then
   docker update --restart=no "${candidate}" >/dev/null
   docker stop -t 20 "${candidate}" >/dev/null
   docker rm "${candidate}" >/dev/null
+  verify_release_store_activity before-resume maintenance
   : > "${release_dir}/.contract-write-resumed"
   full_candidate_docker_args=(
     run -d
@@ -1484,6 +1533,19 @@ if [ "${contract_migration}" = 1 ]; then
     "${release_dir}/rollback-database-identity-drain.json" > "${release_dir}/rollback-database-identity-cutover.json"
 else
   verify_previous_runtime_database_identity > "${release_dir}/rollback-database-identity-cutover.json"
+  # Old traffic is still routed to the original service. A business hold
+  # must not restart, stop or reconfigure that service.
+  if ! verify_release_store_activity cutover "${activity_mode}"; then
+    trap - ERR INT TERM
+    if ! docker stop -t 20 "${candidate}" >/dev/null; then
+      write_release_failure 2 store-activity-hold-candidate-stop-failed
+      emit_release_audit deployment_failed error store-activity-hold-candidate-stop-failed
+      exit 2
+    fi
+    write_release_failure 2 store-activity-hold-before-cutover
+    emit_release_audit deployment_failed warning store-activity-hold-before-cutover
+    exit 2
+  fi
 fi
 release_state_transition "${state_file}" candidate_deep_verified cutover_started
 : > "${release_dir}/.cutover-started"
@@ -1591,6 +1653,13 @@ install -d -m 0700 "${deployment_evidence}"
 cp "${release_dir}/deployment-manifest.json" "${deployment_evidence}/"
 cp "${release_dir}/predeployment-oss-verification.json" "${deployment_evidence}/"
 cp "${release_dir}/oss-backup-verification.json" "${deployment_evidence}/"
+activity_stages=(preflight cutover)
+if [ "${contract_migration}" = 1 ]; then
+  activity_stages=(preflight before-maintenance drained before-resume)
+fi
+for activity_stage in "${activity_stages[@]}"; do
+  cp "${release_dir}/store-activity-${activity_stage}.json" "${deployment_evidence}/"
+done
 cp "${release_dir}/config-preflight.json" "${deployment_evidence}/"
 cp "${release_dir}/database-maintenance-preflight.json" "${deployment_evidence}/"
 cp "${release_dir}/rollback-database-identity-preflight.json" "${deployment_evidence}/"

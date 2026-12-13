@@ -31,6 +31,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+      - name: Check dependencies, release metadata and deployment scripts before starting workers
+        run: node scripts/ci-preflight.mjs
       - id: scope
         name: Classify change risk
         env:
@@ -60,8 +62,6 @@ jobs:
           else
             git diff --check "${GITHUB_SHA}^" "${GITHUB_SHA}"
           fi
-      - name: Verify release metadata
-        run: node scripts/verify-release-metadata.mjs
       - name: Verify CI change classifier
         run: node --test scripts/ci-change-scope.test.mjs
 
@@ -175,6 +175,24 @@ jobs:
       - run: npm ci
       - name: Apply normalized-only migrations to a clean database
         run: npm run db:migrate:normalized
+      # Keep the reference outside the candidate source. Never run old install scripts.
+      - name: Load the pinned rc.347 Mini Program source
+        if: matrix.group == 'concurrency'
+        uses: actions/checkout@v6
+        with:
+          ref: 6ff5dae2e2d99736eeb148f9f7699c3f714f1b79
+          persist-credentials: false
+          path: artifacts/previous-client
+          sparse-checkout: miniprogram
+      - name: Verify previous client recovery before the two-device order journey
+        if: matrix.group == 'concurrency'
+        env:
+          MBOX_RESCAN_TEST_PACKAGE: ${{ github.workspace }}/artifacts/previous-client/miniprogram
+        run: |
+          test "$(git -C artifacts/previous-client rev-parse HEAD)" = 6ff5dae2e2d99736eeb148f9f7699c3f714f1b79
+          test -s "$MBOX_RESCAN_TEST_PACKAGE/pages/order/index.js"
+          node --test scripts/miniprogram-rescan-guest-cart.test.mjs scripts/miniprogram-recovery-audit.test.mjs
+          echo "MBOX_COMPAT_MINIPROGRAM=$MBOX_RESCAN_TEST_PACKAGE" >> "$GITHUB_ENV"
       - name: Run every normalized PostgreSQL transaction and RLS test
         env:
           TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -679,3 +697,17 @@ jobs:
             sha256sum --check ./*.sha256
           )
           gh release upload "${GITHUB_REF_NAME}" release-evidence/* --clobber
+      - name: Explain the verification outcome
+        if: always()
+        env:
+          VERIFY_STATUS: ${{ job.status }}
+          SCOPE: ${{ needs.classify.outputs.scope }}
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
+          QUALITY_RESULT: ${{ needs.quality.result }}
+          FAST_QUALITY_RESULT: ${{ needs.fast_quality.result }}
+          NORMALIZED_DATABASE_RESULT: ${{ needs.normalized_database.result }}
+          NORMALIZED_BROWSER_RESULT: ${{ needs.normalized_browser.result }}
+          PERFORMANCE_RESULT: ${{ needs.performance.result }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+        run: node scripts/ci-verification-summary.mjs

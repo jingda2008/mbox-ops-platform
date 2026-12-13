@@ -51,7 +51,7 @@ integration('guest scans preserve identity and location under contention', () =>
     }
     return { scope, businessDate, tables, customers }
   }
-  async function orderingApplication(scope: {tenantId:string; storeId:string}) {
+  async function orderingApplication(scope: {tenantId:string; storeId:string}, station: 'none' | 'bar' = 'none') {
     const { tenantId, storeId } = scope
     const config = loadNormalizedRuntimeConfig({ NODE_ENV:'test', DATABASE_URL:runtimeUrl,
       MBOX_TENANT_ID:tenantId, MBOX_STORE_ID:storeId, MBOX_NORMALIZED_SECRET:secret,
@@ -62,7 +62,7 @@ integration('guest scans preserve identity and location under contention', () =>
     await admin.query("INSERT INTO mbox.store_commerce_policies(tenant_id,store_id,online_payment_enabled,reason,updated_by_employee_id) VALUES($1,$2,true,'隔离模拟支付',$3) ON CONFLICT(tenant_id,store_id) DO UPDATE SET online_payment_enabled=true",[tenantId,storeId,staff[0]])
     await admin.query(`INSERT INTO mbox.loyalty_policy_versions(tenant_id,store_id,policy_code,version,status,points_numerator,points_denominator_minor,growth_numerator,growth_denominator_minor,rounding_mode,points_validity_months,effective_from,drafted_by_employee_id,approved_by_employee_id,approved_at,published_by_employee_id,published_at,publication_mode,reason,points_rounding_scope,cash_redemption_enabled)
       VALUES($1,$2,'BASE',1,'published',1,1000,1,100,'floor',18,now()-interval '1 day',$3,$4,now(),$5,now(),'separated','隔离测试','order',true)`,[tenantId,storeId,...staff])
-    await admin.query("INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station,inventory_control_mode) VALUES($1,$2,$3,'TEST','测试饮品','drink','none','not_managed')",[product,tenantId,storeId])
+    await admin.query("INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station,inventory_control_mode) VALUES($1,$2,$3,'TEST','测试饮品','drink',$4,'not_managed')",[product,tenantId,storeId,station])
     await admin.query("INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,price_type,amount_minor,currency,valid_from) VALUES($1,$2,$3,'standard',39000,'CNY',now()-interval '1 day')",[tenantId,storeId,product])
     await admin.query("INSERT INTO mbox.customer_experience_features(tenant_id,store_id,feature_code,rollout_state,reason) VALUES($1,$2,'checkout_upgrade','enabled','隔离测试') ON CONFLICT(tenant_id,store_id,feature_code) DO UPDATE SET rollout_state='enabled'",[tenantId,storeId])
     const application = await createNormalizedApp({ config:{...config,startWorkers:false}, logger:false })
@@ -76,68 +76,82 @@ integration('guest scans preserve identity and location under contention', () =>
     await admin.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','fixture',1600,1600,now()-interval '1 day',now()+interval '1 year')",[tenantId,storeId,membership,customer])
     return membership
   }
-  it.each([
-    ...['original','A first','B first','simultaneous','refresh'].map(clickOrder=>({clickOrder,loseDenial:false})),
-    ...['A first','B first','simultaneous'].map(clickOrder=>({clickOrder,loseDenial:true})),
-  ])('settles only the designated member after staff reissue: $clickOrder, lost denial $loseDenial',async({clickOrder,loseDenial})=>{
-    const legacy=process.env.MBOX_TEST_LEGACY_STAFF_POINTS==='1'
-    const f=await fixture(1,2),table=f.tables[0]!,{tenantId,storeId}=f.scope
-    await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])
-    const {product,application}=await orderingApplication(f.scope)
-    try{
-      const memberships=await Promise.all(f.customers.map(customer=>fundMember(f.scope,customer)))
-      const guestHeaders=await Promise.all(f.customers.map(async customerId=>{
-        const device='device-'+customerId
-        const scan=await service.scanTable({scope:f.scope,businessDate:f.businessDate,tableQrToken:table.token,customerId,deviceFingerprint:device})
-        if(scan.status!=='active')throw Error('expected active guest')
-        return {'x-mbox-guest-session':scan.sessionToken,'x-mbox-guest-device':device}
-      }))
-      const employee=(await admin.query('SELECT id FROM mbox.employees WHERE store_id=$1 LIMIT 1',[storeId])).rows[0].id
-      await grantFixtureStaffPermissions(admin,f.scope,[employee],['order.create','payment.collect.all_tables','table.view_all'])
-      const credential=randomUUID(),lease=randomUUID(),token=randomUUID()
-      await admin.query("INSERT INTO mbox.store_daily_credentials(id,tenant_id,store_id,business_date,credential_hash,valid_from,valid_until,configured_by_employee_id) VALUES($1,$2,$3,$4,'scrypt$fixture',now()-interval '1 hour',now()+interval '8 hours',$5)",[credential,tenantId,storeId,f.businessDate,employee])
-      await admin.query("INSERT INTO mbox.store_device_access_leases(id,tenant_id,store_id,daily_credential_id,business_date,device_key_hash,lease_token_hash,issued_at,expires_at) VALUES($1,$2,$3,$4,$5,repeat('a',64),repeat('b',64),now()-interval '1 hour',now()+interval '8 hours')",[lease,tenantId,storeId,credential,f.businessDate])
-      await admin.query("INSERT INTO mbox.staff_sessions(tenant_id,store_id,employee_id,device_access_lease_id,session_token_hash,issued_at,expires_at,online_lease_until) VALUES($1,$2,$3,$4,$5,now(),now()+interval '6 hours',now()+interval '30 minutes')",[tenantId,storeId,employee,lease,hashOpaqueToken(token)])
+  const clients = [{ version: 'current', clientRoot: process.env.MBOX_RESCAN_TEST_PACKAGE || 'miniprogram' }]
+  if (process.env.MBOX_COMPAT_MINIPROGRAM) {
+    clients.push({ version: 'previous', clientRoot: process.env.MBOX_COMPAT_MINIPROGRAM })
+  }
+  describe.each(clients)('$version Mini Program against the candidate API', ({ clientRoot }) => {
+    // Every case owns a separate tenant, client VM and app. Keep the timed
+    // rescan probes and the other lock-sensitive tests sequential.
+    it.concurrent.each([
+      ...['original','A first','B first','simultaneous','refresh'].map(clickOrder=>({clickOrder,loseDenial:false})),
+      ...['A first','B first','simultaneous'].map(clickOrder=>({clickOrder,loseDenial:true})),
+    ])('settles only the designated member after staff reissue: $clickOrder, lost denial $loseDenial',async({clickOrder,loseDenial})=>{
+      const legacy=process.env.MBOX_TEST_LEGACY_STAFF_POINTS==='1'
+      const f=await fixture(1,2),table=f.tables[0]!,{tenantId,storeId}=f.scope
+      await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])
+      const {product,application}=await orderingApplication(f.scope, 'bar')
+      try{
+        const memberships=await Promise.all(f.customers.map(customer=>fundMember(f.scope,customer)))
+        const guestHeaders=await Promise.all(f.customers.map(async customerId=>{
+          const device='device-'+customerId
+          const scan=await service.scanTable({scope:f.scope,businessDate:f.businessDate,tableQrToken:table.token,customerId,deviceFingerprint:device})
+          if(scan.status!=='active')throw Error('expected active guest')
+          return {'x-mbox-guest-session':scan.sessionToken,'x-mbox-guest-device':device}
+        }))
+        const employee=(await admin.query('SELECT id FROM mbox.employees WHERE store_id=$1 LIMIT 1',[storeId])).rows[0].id
+        await grantFixtureStaffPermissions(admin,f.scope,[employee],['order.create','payment.collect.all_tables','table.view_all'])
+        const credential=randomUUID(),lease=randomUUID(),token=randomUUID()
+        await admin.query("INSERT INTO mbox.store_daily_credentials(id,tenant_id,store_id,business_date,credential_hash,valid_from,valid_until,configured_by_employee_id) VALUES($1,$2,$3,$4,'scrypt$fixture',now()-interval '1 hour',now()+interval '8 hours',$5)",[credential,tenantId,storeId,f.businessDate,employee])
+        await admin.query("INSERT INTO mbox.store_device_access_leases(id,tenant_id,store_id,daily_credential_id,business_date,device_key_hash,lease_token_hash,issued_at,expires_at) VALUES($1,$2,$3,$4,$5,repeat('a',64),repeat('b',64),now()-interval '1 hour',now()+interval '8 hours')",[lease,tenantId,storeId,credential,f.businessDate])
+        await admin.query("INSERT INTO mbox.staff_sessions(tenant_id,store_id,employee_id,device_access_lease_id,session_token_hash,issued_at,expires_at,online_lease_until) VALUES($1,$2,$3,$4,$5,now(),now()+interval '6 hours',now()+interval '30 minutes')",[tenantId,storeId,employee,lease,hashOpaqueToken(token)])
 
-      const memberNumbers=await Promise.all(memberships.map(async id=>(await admin.query('SELECT member_no FROM mbox.customer_memberships WHERE id=$1',[id])).rows[0].member_no))
-      const staff=(memberNo:string,points:number|null,reviewId?:string)=>application.app.inject({method:'POST',
-        url:legacy?'/api/commerce/assisted-points':'/api/commerce/shared-cart-points',headers:{authorization:'Bearer '+token},
-        payload:{tableSessionId:table.sessionId,memberNo,points,...(legacy?{items:[{productId:product,quantity:1}]}:{reviewId})}})
-      const harnessPath='../../scripts/test-support/assisted-points-journey.mjs'
-      const {checkAssistedPointsJourney}=await import(harnessPath)
-      const result=await checkAssistedPointsJourney({legacy,product,clickOrder,loseDenial,
-        send:(actor:number,url:string,method:'GET'|'POST',payload:Record<string,unknown>|undefined,key?:string)=>application.app.inject({
-          method,url,headers:{...guestHeaders[actor],...(key?{'idempotency-key':key}:{})},...(payload?{payload}:{})}),
-        expire:(id:string)=>admin.query("UPDATE mbox.assisted_points_proposals SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[id]),
-        propose:async(actor=0)=>{
-          const preview=await staff(memberNumbers[actor],null);expect(preview.statusCode,preview.body).toBe(200)
-          const sent=await staff(memberNumbers[actor],390,preview.json().data.reviewId);expect(sent.statusCode,sent.body).toBe(200)
-          return sent.json().data.id
-        }})
-      const orders=(await admin.query('SELECT public_id,payment_status,created_by_customer_id FROM mbox.orders WHERE table_session_id=$1',[table.sessionId])).rows
-      const balances=await Promise.all(memberships.map(async id=>(await admin.query('SELECT available_points FROM mbox.loyalty_accounts WHERE membership_id=$1',[id])).rows[0].available_points))
-      const debits=(await admin.query("SELECT membership_id,points_delta FROM mbox.loyalty_point_ledger WHERE store_id=$1 AND entry_type='redeem'",[storeId])).rows
-      const payer=clickOrder==='original'?0:1
-      expect(orders).toEqual([{public_id:result.orderId,payment_status:'paid',created_by_customer_id:f.customers[payer]}])
-      expect(balances).toEqual(payer===0?[1210,1600]:[1600,1210])
-      expect(debits).toEqual([{membership_id:memberships[payer],points_delta:-390}])
-      console.log('staff_points_journey',JSON.stringify({legacy,clickOrder,loseDenial,...result,orders:orders.length,debits:debits.length,balances}))
-    }finally{await application.app.close()}
-  },45000)
-  it.each([false,true])('recovers the original order and cart after the first rescan response is lost (legacy %s)',async legacy=>{
-    const f=await fixture(1),table=f.tables[0]!
-    await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])
-    const {product,application}=await orderingApplication(f.scope)
-    try{
-      const harnessPath='../../scripts/test-support/rapid-rescan-recovery.mjs'
-      const {checkRapidScan}=await import(harnessPath)
-      await checkRapidScan(process.env.MBOX_RESCAN_TEST_PACKAGE || 'miniprogram',
-        (url:string,method:'POST'|'GET',headers:Record<string,string>,payload?:Record<string,unknown>)=>
-          application.app.inject({method,url,headers,...(payload?{payload}:{})}),table.token,product,legacy)
-      expect((await admin.query('SELECT count(*)::int n FROM mbox.orders WHERE table_session_id=$1',[table.sessionId])).rows[0].n).toBe(1)
-      if(!legacy)expect((await admin.query('SELECT count(*)::int n FROM mbox.guest_sessions WHERE table_session_id=$1',[table.sessionId])).rows[0].n).toBe(1)
-    }finally{await application.app.close()}
-  },25000)
+        const memberNumbers=await Promise.all(memberships.map(async id=>(await admin.query('SELECT member_no FROM mbox.customer_memberships WHERE id=$1',[id])).rows[0].member_no))
+        const staff=(memberNo:string,points:number|null,reviewId?:string)=>application.app.inject({method:'POST',
+          url:legacy?'/api/commerce/assisted-points':'/api/commerce/shared-cart-points',headers:{authorization:'Bearer '+token},
+          payload:{tableSessionId:table.sessionId,memberNo,points,...(legacy?{items:[{productId:product,quantity:1}]}:{reviewId})}})
+        const harnessPath='../../scripts/test-support/assisted-points-journey.mjs'
+        const {checkAssistedPointsJourney}=await import(harnessPath)
+        const result=await checkAssistedPointsJourney({clientRoot,legacy,product,clickOrder,loseDenial,
+          send:(actor:number,url:string,method:'GET'|'POST',payload:Record<string,unknown>|undefined,key?:string)=>application.app.inject({
+            method,url,headers:{...guestHeaders[actor],...(key?{'idempotency-key':key}:{})},...(payload?{payload}:{})}),
+          expire:(id:string)=>admin.query("UPDATE mbox.assisted_points_proposals SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[id]),
+          propose:async(actor=0)=>{
+            const preview=await staff(memberNumbers[actor],null);expect(preview.statusCode,preview.body).toBe(200)
+            const sent=await staff(memberNumbers[actor],390,preview.json().data.reviewId);expect(sent.statusCode,sent.body).toBe(200)
+            return sent.json().data.id
+          }})
+        const orders=(await admin.query('SELECT public_id,payment_status,created_by_customer_id FROM mbox.orders WHERE table_session_id=$1',[table.sessionId])).rows
+        const balances=await Promise.all(memberships.map(async id=>(await admin.query('SELECT available_points FROM mbox.loyalty_accounts WHERE membership_id=$1',[id])).rows[0].available_points))
+        const debits=(await admin.query("SELECT membership_id,points_delta FROM mbox.loyalty_point_ledger WHERE store_id=$1 AND entry_type='redeem'",[storeId])).rows
+        const payer=clickOrder==='original'?0:1
+        expect(orders).toEqual([{public_id:result.orderId,payment_status:'paid',created_by_customer_id:f.customers[payer]}])
+        expect(balances).toEqual(payer===0?[1210,1600]:[1600,1210])
+        expect(debits).toEqual([{membership_id:memberships[payer],points_delta:-390}])
+        const tickets=await admin.query(`SELECT task.station_code,task.quantity,task.status
+          FROM mbox.orders o JOIN mbox.order_items item ON item.order_id=o.id
+          JOIN mbox.kds_tasks task ON task.order_item_id=item.id
+          WHERE o.table_session_id=$1 AND o.public_id=$2 AND item.product_id=$3`,
+          [table.sessionId,result.orderId,product])
+        expect(tickets.rows).toEqual([{station_code:'bar',quantity:1,status:'pending'}])
+        console.log('staff_points_journey',JSON.stringify({legacy,clickOrder,loseDenial,...result,orders:orders.length,debits:debits.length,balances}))
+      }finally{await application.app.close()}
+    },45000)
+    it.each([false,true])('recovers the original order and cart after the first rescan response is lost (legacy %s)',async legacy=>{
+      const f=await fixture(1),table=f.tables[0]!
+      await admin.query('UPDATE mbox.table_sessions SET guest_cart_protocol_version=2 WHERE id=$1',[table.sessionId])
+      const {product,application}=await orderingApplication(f.scope)
+      try{
+        const harnessPath='../../scripts/test-support/rapid-rescan-recovery.mjs'
+        const {checkRapidScan}=await import(harnessPath)
+        await checkRapidScan(clientRoot,
+          (url:string,method:'POST'|'GET',headers:Record<string,string>,payload?:Record<string,unknown>)=>
+            application.app.inject({method,url,headers,...(payload?{payload}:{})}),table.token,product,legacy)
+        expect((await admin.query('SELECT count(*)::int n FROM mbox.orders WHERE table_session_id=$1',[table.sessionId])).rows[0].n).toBe(1)
+        if(!legacy)expect((await admin.query('SELECT count(*)::int n FROM mbox.guest_sessions WHERE table_session_id=$1',[table.sessionId])).rows[0].n).toBe(1)
+      }finally{await application.app.close()}
+    },25000)
+  })
   it('saves a consenting guest phone for one paid order and allows restricted after-sales contact until withdrawal',async () => {
     const f = await fixture(1,2), table = f.tables[0]!, owner = f.customers[0]!
     const { tenantId,storeId } = f.scope

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -504,4 +504,72 @@ printf 'real-rsync-owner-regression=passed\\n'
     const args = process.getuid() === 0 ? [fixture] : ['-n', 'bash', fixture]
     assert.match(execFileSync(command, args, {encoding: 'utf8', timeout: 30000}), /real-rsync-owner-regression=passed/)
   } finally { rmSync(dir, {recursive: true, force: true}) }
+})
+
+test('release requires a fresh single store report, and a late hold stops only the candidate', async t => {
+  const source = await read('../deploy/aliyun/activate-release.sh')
+  const guard = source.slice(source.indexOf('verify_release_store_activity() {'), source.indexOf('archive_release_evidence() {'))
+  const cutover = source.slice(source.indexOf('  if ! verify_release_store_activity cutover'), source.indexOf('\nfi\nrelease_state_transition "${state_file}" candidate_deep_verified cutover_started'))
+  assert.match(cutover, /store-activity-hold-before-cutover/)
+  const maintenance = source.slice(source.indexOf('  if ! verify_release_store_activity before-maintenance'), source.indexOf('  docker exec "${caddy_container}" caddy reload', source.indexOf('  if ! verify_release_store_activity before-maintenance')))
+  const dir = mkdtempSync(join(tmpdir(), 'release-activity-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const snapshot = { stores: 1, readOnly: true, activeTables: 2, newOrders: 3, recentPayments: 0, olderPayments: 0, processingRefunds: 0 }
+  const report = { releaseSha: 'commit', imageDigest: 'digest', mode: 'rolling', status: 'pass', blockers: [],
+    checkedAt: new Date().toISOString(), snapshot }
+  const run = (data, mode = 'rolling', code = 0, stage = cutover, stopCode = 0) => spawnSync('bash', ['-ec', `
+    set -Euo pipefail
+    release_dir=. release_env=env network=local image_tag=image release_sha=commit expected_digest=digest candidate=new maintenance_container=maintenance
+    trap 'echo unexpected-restart; exit 90' ERR
+    record_preflight_failure() { echo untouched; exit "$1"; }
+    docker() {
+      if [ "$1" = run ]; then printf '%s' "$REPLY_JSON"; return "$RC"; fi
+      echo "$*" >&2
+      return "$STOP_CODE"
+    }
+    write_release_failure() { echo "failed $*"; }
+    emit_release_audit() { :; }
+    ${guard}
+    ${stage}
+    echo switched
+  `], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, activity_mode: mode, RC: String(code), STOP_CODE: String(stopCode),
+    REPLY_JSON: typeof data === 'string' ? data : JSON.stringify(data) } })
+  const busy = run({ ...report, mode: 'maintenance', status: 'hold', blockers: ['active_tables'] }, 'maintenance', 0, maintenance)
+  assert.equal(busy.status, 2)
+  assert.equal(busy.stdout, 'untouched\n')
+  assert.match(busy.stderr, /stop -t 5 maintenance/)
+  const failedStop = run(report, 'rolling', 1, cutover, 1)
+  assert.equal(failedStop.status, 2)
+  assert.equal(failedStop.stdout, 'failed 2 store-activity-hold-candidate-stop-failed\n')
+  const valid = run(report)
+  assert.equal(valid.status, 0, valid.stderr)
+  assert.equal(valid.stdout, 'switched\n')
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'store-activity-cutover.json'))), report)
+  const reject = (...args) => {
+    const result = run(...args)
+    assert.equal(result.status, 2, result.stderr)
+    assert.deepEqual(result.stderr.split('\n').filter(line => line.startsWith('stop ')), ['stop -t 20 new'])
+    assert.equal(result.stdout, 'failed 2 store-activity-hold-before-cutover\n')
+  }
+  reject(report, 'rolling', 1)
+  assert.equal(existsSync(join(dir, 'store-activity-cutover.json')), false)
+  for (const data of ['', '{', JSON.stringify(report) + '\n' + JSON.stringify(report), { ...report, status: 'hold' },
+    { ...report, blockers: ['payment_in_progress'] }, { ...report, checkedAt: new Date(0).toISOString() },
+    { ...report, releaseSha: 'other' }, { ...report, imageDigest: 'other' }, { ...report, mode: 'schema' }]) reject(data)
+  for (const change of [{ stores: 0 }, { readOnly: false }, { recentPayments: 1 }, { processingRefunds: 1 },
+    { newOrders: -1 }, { activeTables: null }, { olderPayments: 0.5 }]) reject({ ...report, snapshot: { ...snapshot, ...change } })
+  reject({ ...report, mode: 'schema', snapshot: { ...snapshot, olderPayments: 1 } }, 'schema')
+  reject({ ...report, mode: 'maintenance' }, 'maintenance')
+  assert.equal(run({ ...report, mode: 'maintenance', snapshot: { ...snapshot, activeTables: 0 } }, 'maintenance').status, 0)
+})
+
+test('maintenance rechecks before closing ingress, after draining writes and before resuming them', async () => {
+  const source = await read('../deploy/aliyun/activate-release.sh')
+  let position = -1
+  for (const marker of ['verify_release_store_activity preflight', 'verify_release_store_activity before-maintenance',
+    'caddy reload', '/.writer-drained"', 'verify_release_store_activity drained', 'assert_backup_targets_application_database',
+    'verify_release_store_activity before-resume', '/.contract-write-resumed"']) {
+    position = source.indexOf(marker, position + 1)
+    assert.notEqual(position, -1, marker)
+  }
 })

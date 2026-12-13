@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { basename, relative } from 'node:path'
+import { existsSync } from 'node:fs'
+import { basename, relative, resolve } from 'node:path'
 
 // Approximate seconds from the rc.348 development suite. Keep the two long
 // concurrency fixtures apart. Weights affect scheduling only, never inclusion.
@@ -52,6 +53,16 @@ export function selectPostgresGroup(name) {
   if (!postgresGroups.includes(name)) throw new Error('Unknown PostgreSQL test group: ' + name)
   const files = discoverPostgresTests()
   const group = partitionPostgres(files)[name]
+  if (name === 'concurrency' && process.env.GITHUB_ACTIONS === 'true') verifyPreviousClient(group, process.env)
   console.log('PostgreSQL group %s: %d of %d files', name, group.length, files.length)
   return group
+}
+
+export function verifyPreviousClient(group, env) {
+  const root = env.MBOX_COMPAT_MINIPROGRAM
+  if (!root || resolve(root) === resolve(env.MBOX_RESCAN_TEST_PACKAGE || 'miniprogram') ||
+      !existsSync(resolve(root, 'pages/order/index.js')) ||
+      !group.includes('server/normalized/guest-scan-concurrency.integration.test.ts')) {
+    throw new Error('Missing previous Mini Program or compatibility test in the concurrency group')
+  }
 }

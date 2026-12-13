@@ -3,8 +3,8 @@ import {resolve} from 'node:path'
 import {createOrderPage,deferred,sleep} from './order-performance-harness.mjs'
 import {liveMiniHarness} from '../miniprogram-live-contract-harness.mjs'
 
-export async function checkAssistedPointsJourney({product,send,propose,expire,legacy,clickOrder='original',loseDenial=false}) {
-  const platform=resolve(process.env.MBOX_RESCAN_TEST_PACKAGE || 'miniprogram')
+export async function checkAssistedPointsJourney({clientRoot,product,send,propose,expire,legacy,clickOrder='original',loseDenial=false}) {
+  const platform=resolve(clientRoot || process.env.MBOX_RESCAN_TEST_PACKAGE || 'miniprogram')
   const scan={path:'pages/order/index',query:{scene:'abcdefgh01234567abcdefgh01234567'}}
   const connection={status:'active',cartProtocolVersion:2,cartScope:'isolated_table_visit_001',table:{code:'BAR3'}}
   const calls=[]

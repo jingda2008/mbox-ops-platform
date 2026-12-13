@@ -1,5 +1,7 @@
 # Cloud Run 不可变发布运行手册
 
+> 历史 Cloud Run 方案。当前 M-BOX 门店运行在阿里云，请使用[上线与小问题处理手册](mbox-release-flow.md)及[阿里云部署说明](../deploy/aliyun/README.md)。下文的自动部署和回滚入口不适用于当前门店。
+
 ## 一次性配置
 
 GitHub 环境 `production` 需要审批保护，并配置：

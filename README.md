@@ -32,6 +32,10 @@ npm run dev
 
 构建后的启动命令是 `npm run start`；正式部署统一通过 [部署说明](deploy/aliyun/README.md) 中的 `./deploy/aliyun/deploy-release.sh`，固定已合并SHA、镜像和配置，完成备份回读及候选验证后切流。不要把一组最小开发变量直接用于生产发布。
 
+## 上线和小问题处理
+
+见[上线与小问题处理手册](docs/mbox-release-flow.md)。`npm run release:plan` 查看本次影响范围，`npm run release:fix` 做本地预查。两者均不会发布。正式标签在同一条 CI 内完成验证和制包，门店部署与小程序平台发布分别确认。
+
 ## 验证
 
 ```bash

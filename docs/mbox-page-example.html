@@ -6,35 +6,47 @@
 <title>M-BOX 页面规则 · 收银待办</title>
 <style>
 *{box-sizing:border-box}
-:root{--ink:#142e28;--muted:#526861;--line:#d9e2dd;--green:#09664f;--paper:#f2f5f4;--deep:#0c392f}
-body{color:var(--ink);background:#f6f6f0;margin:0;font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
-button{font:inherit;cursor:pointer;min-height:44px;min-width:44px;border:0;color:inherit;padding:8px 14px;border-radius:11px;background:white;touch-action:manipulation}
-button:focus-visible,[tabindex]:focus-visible{outline:3px solid #ba6910;outline-offset:2px}
-button:active{filter:brightness(.94)}
+:root{
+ --ink:#172b25;--muted:#59645e;--line:#dcded6;--paper:#f4f4ef;
+ --deep:#102e26;--green:#174c3e;
+ --mbox-metal-green:#143d32;
+ --mbox-champagne:#f2dbab;
+ --mbox-green-sheen:linear-gradient(113deg,#1c382f,#0f3229 19%,#1a4233 32%,#254c3a 42%,#103128 61%,#314c37 77%,#686443 86%,#374d38 90%,#12362d);
+ --mbox-brass-line:linear-gradient(112deg,#a67c40,#ecd49d 24%,#fff2ca 42%,#c49c59 72%,#f3dcad);
+}
+body{color:var(--ink);background:#f6f5ef;margin:0;font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;cursor:pointer;min-height:44px;min-width:44px;border:0;color:inherit;padding:8px 14px;border-radius:10px;background:#fffefa;touch-action:manipulation}
+button:focus-visible,[tabindex]:focus-visible{outline:3px solid #885719;outline-offset:2px}
+button:active{filter:brightness(.91)}
 main{max-width:1176px;padding:0 32px 32px;margin:auto}
 header,.row,figcaption,.tool,.dock,.tabs{display:flex;align-items:center;justify-content:space-between;gap:10px}
-header{padding:25px 0 20px;border-bottom:1px solid var(--line);color:var(--muted);font-size:14px}
-header strong{display:inline-block;font-size:17px;color:var(--deep);margin-right:20px;font-weight:800;letter-spacing:.04em}
+header{padding:25px 0 20px;border-bottom:1px solid #dcd9cc;color:var(--muted);font-size:14px}
+header strong{display:inline-block;font-size:18px;line-height:1;color:var(--deep);padding-right:17px;margin-right:16px;border-right:1px solid #b9985a;font-weight:800;letter-spacing:.09em}
 header small{font-size:13px}
 .layout{display:grid;grid-template-columns:minmax(242px,1fr) 334px 334px;gap:clamp(20px,3.1vw,46px);margin-top:34px}
 aside{padding-top:30px;max-width:336px}
-h1{font-size:clamp(27px,2.6vw,36px);letter-spacing:-.04em;line-height:1.25;margin:0 0 16px}
+h1{font-size:clamp(26px,2.55vw,34px);letter-spacing:-.035em;line-height:1.28;margin:0 0 16px}
 p{margin:0}
 .intro{color:var(--muted);line-height:1.75}
 .states{display:grid;gap:8px;grid-template-columns:1fr 1fr;margin:26px 0}
-.states button{padding:10px;font-size:15px;border:1px solid var(--line)}
+.states button{padding:10px;font-size:15px;box-shadow:inset 0 0 0 1px #d8d9d1}
 .states button:last-child{grid-column:1/-1}
-button[aria-pressed=true]{background:var(--deep);color:white;border-color:var(--deep)}
-.takeaway{border-top:1px solid #cbd6d0;padding-top:20px}
+.states button[aria-pressed=true],.primary{
+ color:#fffdf6;background-color:var(--mbox-metal-green);
+ background-image:linear-gradient(165deg,#f3cf760d,#03191016),var(--mbox-green-sheen);
+ box-shadow:inset 0 1px 0 #fbde9a66,inset 0 -1px 0 #071f1bb3;
+}
+.takeaway{border-top:1px solid #dcd9cc;padding-top:20px}
 .takeaway strong{font-size:19px;color:var(--green)}
 .takeaway p{margin-top:9px;font-size:15px}
 .hint{margin-top:17px;color:var(--muted);font-size:14px}
 figure{margin:0;width:334px;max-width:100%;min-width:0}
-figcaption{font-weight:680;font-size:16px;margin:0 5px 13px}
+figcaption{font-weight:660;font-size:16px;margin:0 5px 13px}
 figcaption span{color:var(--muted);font-size:13px;font-weight:450}
 #after figcaption{color:var(--green)}
-.phone{border-radius:27px;border:7px solid #213e36;box-shadow:0 12px 32px #163e2a10;background:var(--paper);height:582px;overflow:hidden;display:flex;flex-direction:column;font-size:14px;line-height:1.4;font-variant-numeric:tabular-nums}
-#before .phone{border-color:#818e88;box-shadow:none}
+.phone{border-radius:30px;border:7px solid #213e36;background:var(--paper);height:582px;overflow:hidden;display:flex;flex-direction:column;font-size:14px;line-height:1.4;font-variant-numeric:tabular-nums}
+#before{--paper:#f2f5f4;--deep:#0c392f;--green:#09664f;--muted:#526861}
+#before .phone{border-color:#818e88}
 .tool{background:var(--deep);color:white;padding:0 15px;min-height:50px;font-weight:650;font-size:17px}
 .tool span{font-size:13px;font-weight:400}
 .tabs{padding:4px;margin:9px 10px 0;gap:2px;background:#e2e9e6;border-radius:13px;min-height:46px;font-size:13px;font-weight:560}
@@ -48,13 +60,12 @@ figcaption span{color:var(--muted);font-size:13px;font-weight:450}
 .minor{min-height:50px;padding:14px 12px;font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .minor span{font-size:13px;color:var(--muted)}
 .pad{padding:18px 14px}
-.find{display:flex;align-items:center;color:#526861;margin-bottom:11px;gap:8px;background:#fff;border:1px solid #dfe6e2;padding:0 11px;min-height:44px;border-radius:12px}
+.find{display:flex;align-items:center;color:var(--muted);margin-bottom:11px;gap:8px;background:#fff;border:1px solid #dfe6e2;padding:0 11px;min-height:44px;border-radius:12px}
 .find svg{flex:none}
 .number{font-size:23px;font-weight:700;letter-spacing:-.02em;white-space:nowrap}
 .action{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:13px;flex-wrap:wrap}
-.action button,.primary{font-weight:600;color:white;background:var(--green);min-height:44px}
-.pill{display:inline-block;padding:4px 8px;border-radius:8px;font-size:13px;color:#885118;background:#fff1d9;font-weight:600}
-.quiet{background:#e8f1ed;color:#1e624f}
+.primary{font-weight:600;min-height:44px;font-size:15px;display:inline-flex;gap:8px;align-items:center;justify-content:center}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:8px;font-size:13px;color:#885118;background:#fff1d9;font-weight:600}
 .alert{border-color:#d2a669}
 .solo{padding:20px 14px}
 .solo p{margin:8px 0 15px}
@@ -66,8 +77,46 @@ figcaption span{color:var(--muted);font-size:13px;font-weight:450}
 .detail .row{margin:13px 0}
 .detail button{width:100%;margin-top:15px}
 #before .action b{padding:12px;background:#edf1ef;border-radius:10px;color:#446259}
-footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
-@media(max-width:1030px){
+/* 建议布局。金属反光只用于导航和主操作，分组用留白与细线。 */
+#after .phone{border-color:transparent;background:linear-gradient(var(--mbox-metal-green) 94px,var(--paper) 94px) padding-box,linear-gradient(117deg,#292e28,#474e44 23%,#161f1c 45%,#14201e 74%,#485448 90%,#1e2722) border-box;box-shadow:0 14px 32px #1e332820,0 2px 4px #1e332812}
+.bar{
+ flex:none;background-color:var(--mbox-metal-green);
+ background-image:linear-gradient(160deg,#efda9d1a,transparent 35%,#03191040),var(--mbox-green-sheen);
+ color:#fffdf6;box-shadow:inset 0 1px #eed49933;
+}
+.bar .tool{background:none;color:inherit;padding:2px 17px 0;letter-spacing:.025em}
+.bar .tool span{display:flex;align-items:center;gap:6px;font-size:12px;letter-spacing:.02em}
+.bar .tool svg,.primary svg{color:var(--mbox-champagne)}
+.bar .tabs{margin:0;padding:0 6px;min-height:44px;font-size:14px;font-weight:450;gap:0;color:#f3f4eb;border-radius:0;background:none}
+.bar .tabs span{position:relative;line-height:24px}
+.bar .tabs span:first-child{background:none;box-shadow:none;color:#ffe5ac;font-weight:650}
+.bar .tabs span:first-child::after{content:"";position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:34px;height:3px;border-radius:2px;background:var(--mbox-brass-line)}
+#after .sheet{padding:12px}
+#after .find{border-color:#e0e2da;border-radius:12px;color:#606a64;padding:0 13px;background:#fffefa}
+#after .box,#after .more{background:#fffefa;border:1px solid #e2e3da;border-radius:16px;margin-bottom:12px}
+#after .box{padding:15px}
+#after .box.alert{border-color:#cc9b57}
+#after .row h2{font-size:24px;font-weight:680;line-height:1.2;letter-spacing:-.025em}
+#after .box p{line-height:1.5;font-size:13px}
+#after .box.alert p:last-of-type{color:#82420e;font-weight:550}
+#after .action{padding-top:12px;border-top:1px solid #ecebe4;align-items:flex-end}
+#after .number{font-size:26px;font-weight:670;line-height:1.2;margin-top:3px}
+#after .number::first-letter{font-size:18px;margin-right:2px}
+#after .pill{border-radius:20px;font-weight:550;font-size:12px;background:#faf0dc;color:#81480d;padding:5px 10px}
+#after .pill::before{content:"";background:#ac5b14;border-radius:50%;height:6px;width:6px}
+#after .minor{padding:0;min-height:48px;border:0;border-radius:0;margin:0;background:none;gap:10px}
+#after .minor+.minor{border-top:1px solid #ecebe4}
+#after .more{padding:0 13px}
+.more .minor span{margin-left:auto;display:flex}
+.more svg{color:#3e5d50;flex:none}
+.more span svg{color:#737c74}
+#after .dock{padding:4px 4px 6px;min-height:60px;gap:0;background:#fffefa;color:#626a64}
+#after .dock>*{display:flex;flex-direction:column;gap:3px;align-items:center;justify-content:center;flex:1;min-height:44px;font-size:11px;white-space:nowrap;border:0;padding:0}
+#after .dock b{color:var(--mbox-metal-green);font-weight:700}
+#after .dock b svg{fill:var(--mbox-metal-green);stroke:var(--mbox-metal-green)}
+#after .dock b svg path{stroke:var(--mbox-champagne);fill:none}
+footer{margin-top:26px;padding-top:16px;border-top:1px solid #dcd9cc;font-size:13px;color:var(--muted)}
+@media(max-width:1040px){
  .layout{grid-template-columns:334px 334px;justify-content:center;margin-top:23px;gap:24px}
  aside{grid-column:1/-1;max-width:none;padding:0}
  h1{margin-bottom:7px}
@@ -80,7 +129,7 @@ footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line);font-si
 @media(max-width:760px){
  main{padding:0 14px 24px;max-width:500px}
  header{font-size:13px;padding:8px 0}
- header strong{margin-right:10px;font-size:15px}
+ header strong{margin-right:9px;padding-right:9px;font-size:15px}
  .layout{grid-template-columns:minmax(0,1fr);gap:9px;margin-top:9px}
  aside{display:contents}
  h1,.intro{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
@@ -92,7 +141,7 @@ footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line);font-si
  .states button{font-size:14px;padding:7px 8px}
  .takeaway strong{font-size:17px}
  .takeaway p,.hint{font-size:14px}
- .view{display:flex;padding:4px;border-radius:13px;background:#dde6e1}
+ .view{display:flex;padding:4px;border-radius:13px;background:#e7e7df}
  .view button{flex:1;font-size:14px;background:transparent}
  .view [aria-pressed=true]{color:var(--green);background:white}
  figure{margin:auto}
@@ -101,6 +150,15 @@ footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line);font-si
  .phone{height:clamp(434px,calc(100svh - 237px),582px)}
  .dock{padding:0 10px}
 }
+@media(max-width:360px){
+ #after .sheet{padding:9px}
+ #after .box{padding:12px}
+ #after .find{margin-bottom:9px}
+}
+@media(forced-colors:active){
+ button[aria-pressed=true],.bar .tabs span:first-child,#after .dock b{text-decoration:underline;text-underline-offset:4px}
+ button{border:1px solid ButtonText}
+}
 </style>
 </head>
 <body>
@@ -108,8 +166,8 @@ footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line);font-si
 <header><div><strong>M-BOX</strong>页面规则 · 收银待办</div><small>离线示例</small></header>
 <div class="layout" data-view="after">
 <aside>
-<h1>第一屏，先看该办的事</h1>
-<p class="intro">同一张收银页，换个状态，最重要的信息也会变。点选下面的场景，对照两种布局。</p>
+<h1>首屏就能办事</h1>
+<p class="intro">切换收银场景，看看哪些信息可以省去，哪些必须让员工一眼看到。</p>
 <div class="states" role="group" aria-label="业务场景">
 <button aria-pressed="true">有待办</button><button aria-pressed="false">暂无待办</button>
 <button aria-pressed="false">跨日待核对</button><button aria-pressed="false">读取失败</button>
@@ -124,7 +182,7 @@ footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line);font-si
 <figure id="before"><figcaption>常见问题 <span>信息堆叠</span></figcaption><div class="phone"></div></figure>
 <figure id="after"><figcaption>建议布局 <span>按当前任务排列</span></figcaption><div class="phone"></div></figure>
 </div>
-<footer>两种布局均为示意，使用虚构账单。仅场景切换、布局切换和建议布局中的绿色按钮可操作。示例不连接门店，也不会发起收款。</footer>
+<footer>两种布局均为示意，使用虚构账单。仅场景切换、布局切换和建议布局中的主按钮可操作。示例不连接门店，也不会发起收款。</footer>
 </main>
 <script>
 const scenes = [
@@ -139,8 +197,36 @@ const sceneButtons = [...document.querySelectorAll('.states button')]
 const layoutButtons = [...document.querySelectorAll('.view button')]
 const search = '<div class="find"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><g stroke="currentColor" fill="none" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></g></svg>桌号、票号、单号或金额</div>'
 const row = (name,value) => '<div class="minor">'+name+'<span>'+value+'</span></div>'
-const frame = '<div class="tool">收银与退款<span>示例门店</span></div><div class="tabs"><span>收银待办</span><span>未结账款</span><span>历史账单</span></div><div class="sheet"></div><div class="dock"><span>经营分析</span><span>现场</span><b>收银</b><span>库存</span><span>全部</span></div>'
-document.querySelectorAll('.phone').forEach(el=>el.innerHTML=frame)
+const paths = {
+ store:'<path d="M4 11v10h16V11M3 11l2-8h14l2 8a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0ZM10 21v-6h4v6"/>',
+ chart:'<path d="M4 3v17h16M8 15v-4m5 4V5m5 10V8"/>',
+ tables:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+ bill:'<rect x="3" y="2" width="18" height="20" rx="4"/><path d="m9 6 3 4 3-4M8.5 10h7m-7 4h7M12 10v8"/>',
+ inventory:'<path d="m3 7 9-5 9 5v10l-9 5-9-5V7Zm0 0 9 5 9-5M12 12v10M7.5 4.5l9 5"/>',
+ all:'<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
+ check:'<path d="M8 4H5v17h14V4h-3M8 2h8v5H8zM9 14l2 2 4-5"/>',
+ member:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/>',
+ next:'<path d="m9 5 7 7-7 7"/>',
+ arrow:'<path d="M3 12h17m-7-7 7 7-7 7"/>'
+}
+const icon=(name,size=21)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">'+paths[name]+'</svg>'
+const tools=styled=>'<div class="tool">收银与退款<span>'+(styled?icon('store',15):'')+'示例门店</span></div>'
+const tabs='<div class="tabs"><span>收银待办</span><span>未结账款</span><span>历史账单</span></div>'
+const labels=['经营分析','现场','收银','库存','全部']
+const symbols=['chart','tables','bill','inventory','all']
+function frame(styled){
+ const bar=styled?'<div class="bar">'+tools(true)+tabs+'</div>':tools(false)+tabs
+ const dock=labels.map((label,n)=>{
+  const tag=n===2?'b':'span'
+  return '<'+tag+'>'+(styled?icon(symbols[n]):'')+label+'</'+tag+'>'
+ }).join('')
+ return bar+'<div class="sheet"></div><div class="dock">'+dock+'</div>'
+}
+$('#before .phone').innerHTML=frame(false)
+$('#after .phone').innerHTML=frame(true)
+const entries=[['check','上一营业日结账检查'],['member','原挂桌单使用会员积分']]
+const folded=entries.map(([,label])=>row(label,'›')).join('')
+const more='<div class="more">'+entries.map(([symbol,label])=>row(icon(symbol,18)+label,icon('next',15))).join('')+'</div>'
 const old = $('#before .sheet'), current = $('#after .sheet')
 function render(i){
  const [reason,why,action] = scenes[i]
@@ -151,17 +237,16 @@ function render(i){
  const cross=i===2, empty=i===1, failed=i===3, restricted=i===4
  const badge=cross?'结果待核对':'未付款'
  const date=cross?'12 月 12 日营业单 · ':''
- const act='<button class="primary" id="open">'+action+'</button>'
+ const act='<button class="primary" id="open">'+action+icon('arrow',16)+'</button>'
  const bill='<div class="box '+(cross?'alert':'')+'"><div class="row"><h2>W2</h2><span class="pill">'+badge+'</span></div><p>'+date+'账单 M2600126</p>'+
    (cross?'<p>付款结果还未确认，请先查原单。</p>':restricted?'<p>请有收款权限的员工处理。</p>':'')+
    '<div class="action"><div><small>'+(cross?'待核对金额':'待收')+'</small><div class="number">¥78.00</div></div>'+act+'</div></div>'
- const folded=row('上一营业日结账检查','›')+row('原挂桌单使用会员积分','›')
  const noise='<div class="box pad"><h2>本营业日待办</h2><p>2026-12-13</p><small>查看本营业日的收银待办事项</small></div>'
  const oldBill=empty?row('收银待办','暂无待办'):failed?row('订单','读取异常'):bill.replace(act,'<b>查看</b>')
  old.innerHTML=noise+search+row('活动收银','暂无待办')+row('待处理商品','暂无待办')+folded+oldBill
  const state=empty?'<div class="box solo"><h2>暂无待办</h2><p>订单、活动和商品都没有待办事项。</p>'+act+'</div>':
  failed?'<div class="box solo alert"><h2>订单待办读取失败</h2><p>未能确认是否有待收款项。</p>'+act+'</div>':bill
- current.innerHTML=search+state+folded
+ current.innerHTML=search+state+more
  old.scrollTop=current.scrollTop=0
  $('#open').onclick=()=>{
   if(failed){render(0);$('#open').focus({preventScroll:true});return}

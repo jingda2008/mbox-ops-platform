@@ -12,14 +12,14 @@
  --mbox-metal-green:#143d32;
  --mbox-champagne:#f2dbab;
  --mbox-green-sheen:linear-gradient(113deg,#1c382f,#0f3229 19%,#1a4233 32%,#254c3a 42%,#103128 61%,#314c37 77%,#686443 86%,#374d38 90%,#12362d);
- --mbox-brass-line:linear-gradient(112deg,#a67c40,#ecd49d 24%,#fff2ca 42%,#c49c59 72%,#f3dcad);
+ --mbox-button-sheen:linear-gradient(145deg,#295845,#154536 46%,#163c2f 77%,#4a5338 93%,#273f31);
 }
 body{color:var(--ink);background:#f6f5ef;margin:0;font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
 button{font:inherit;cursor:pointer;min-height:44px;min-width:44px;border:0;color:inherit;padding:8px 14px;border-radius:10px;background:#fffefa;touch-action:manipulation}
 button:focus-visible,[tabindex]:focus-visible{outline:3px solid #885719;outline-offset:2px}
 button:active{filter:brightness(.91)}
 main{max-width:1176px;padding:0 32px 32px;margin:auto}
-header,.row,figcaption,.tool,.dock,.tabs{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header,.row,figcaption,.tool,.dock,#before .tabs{display:flex;align-items:center;justify-content:space-between;gap:10px}
 header{padding:25px 0 20px;border-bottom:1px solid #dcd9cc;color:var(--muted);font-size:14px}
 header strong{display:inline-block;font-size:18px;line-height:1;color:var(--deep);padding-right:17px;margin-right:16px;border-right:1px solid #b9985a;font-weight:800;letter-spacing:.09em}
 header small{font-size:13px}
@@ -31,7 +31,7 @@ p{margin:0}
 .states{display:grid;gap:8px;grid-template-columns:1fr 1fr;margin:26px 0}
 .states button{padding:10px;font-size:15px;box-shadow:inset 0 0 0 1px #d8d9d1}
 .states button:last-child{grid-column:1/-1}
-.states button[aria-pressed=true],.primary{
+.states button[aria-pressed=true]{
  color:#fffdf6;background-color:var(--mbox-metal-green);
  background-image:linear-gradient(165deg,#f3cf760d,#03191016),var(--mbox-green-sheen);
  box-shadow:inset 0 1px 0 #fbde9a66,inset 0 -1px 0 #071f1bb3;
@@ -49,9 +49,9 @@ figcaption span{color:var(--muted);font-size:13px;font-weight:450}
 #before .phone{border-color:#818e88}
 .tool{background:var(--deep);color:white;padding:0 15px;min-height:50px;font-weight:650;font-size:17px}
 .tool span{font-size:13px;font-weight:400}
-.tabs{padding:4px;margin:9px 10px 0;gap:2px;background:#e2e9e6;border-radius:13px;min-height:46px;font-size:13px;font-weight:560}
-.tabs span{flex:1;text-align:center;padding:10px 0}
-.tabs span:first-child{color:var(--green);border-radius:10px;background:white;box-shadow:0 2px 4px #0c392f0d}
+#before .tabs{padding:4px;margin:9px 10px 0;gap:2px;background:#e2e9e6;border-radius:13px;min-height:46px;font-size:13px;font-weight:560}
+#before .tabs span{flex:1;text-align:center;padding:10px 0}
+#before .tabs span:first-child{color:var(--green);border-radius:10px;background:white;box-shadow:0 2px 4px #0c392f0d}
 .sheet{padding:11px 10px;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .sheet h2{margin:0;font-size:18px}
 .sheet p{font-size:14px;color:var(--muted);margin:7px 0}
@@ -64,53 +64,63 @@ figcaption span{color:var(--muted);font-size:13px;font-weight:450}
 .find svg{flex:none}
 .number{font-size:23px;font-weight:700;letter-spacing:-.02em;white-space:nowrap}
 .action{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:13px;flex-wrap:wrap}
-.primary{font-weight:600;min-height:44px;font-size:15px;display:inline-flex;gap:8px;align-items:center;justify-content:center}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:8px;font-size:13px;color:#885118;background:#fff1d9;font-weight:600}
 .alert{border-color:#d2a669}
-.solo{padding:20px 14px}
 .solo p{margin:8px 0 15px}
 .dock{background:#fff;min-height:54px;border-top:1px solid var(--line);padding:0 17px;color:var(--muted);font-size:13px}
 .dock b{color:var(--green);border-top:3px solid var(--green);align-self:stretch;display:flex;align-items:center;padding:0 5px}
 .view{display:none}
-.detail{padding:17px 14px}
-.detail h2{margin-bottom:16px}
-.detail .row{margin:13px 0}
+.detail h2{margin-bottom:8px}
 .detail button{width:100%;margin-top:15px}
-#before .action b{padding:12px;background:#edf1ef;border-radius:10px;color:#446259}
-/* 建议布局。金属反光只用于导航和主操作，分组用留白与细线。 */
-#after .phone{border-color:transparent;background:linear-gradient(var(--mbox-metal-green) 94px,var(--paper) 94px) padding-box,linear-gradient(117deg,#292e28,#474e44 23%,#161f1c 45%,#14201e 74%,#485448 90%,#1e2722) border-box;box-shadow:0 14px 32px #1e332820,0 2px 4px #1e332812}
-.bar{
- flex:none;background-color:var(--mbox-metal-green);
- background-image:linear-gradient(160deg,#efda9d1a,transparent 35%,#03191040),var(--mbox-green-sheen);
- color:#fffdf6;box-shadow:inset 0 1px #eed49933;
+#after .pill.paid{background:#e6f2eb;color:#174c3e}
+#after .pill.paid::before{background:#27684e}
+/* 建议布局。固定一行分段按钮，查找和门店随内容滚动。 */
+#after .phone{border-color:transparent;background:linear-gradient(var(--paper),var(--paper)) padding-box,linear-gradient(117deg,#292e28,#474e44 23%,#161f1c 45%,#14201e 74%,#485448 90%,#1e2722) border-box;box-shadow:0 14px 32px #1e332820,0 2px 4px #1e332812}
+.bar{padding:8px 10px 0}
+.bar .tabs{padding:3px;border-radius:15px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;background:#e5e8e0}
+.bar button{font-size:15px;font-weight:550;line-height:1.3;background:none;padding:6px 2px;color:#405047;min-height:44px;border-radius:12px}
+.bar button[aria-pressed=true]{
+ color:#fff4d9;font-weight:650;background-color:var(--mbox-metal-green);
+ background-image:linear-gradient(165deg,#f3cf760d,#03191016),var(--mbox-green-sheen);
+ box-shadow:inset 0 1px 0 #f4dfaf66,inset 0 -1px 0 #081c17aa;
 }
-.bar .tool{background:none;color:inherit;padding:2px 17px 0;letter-spacing:.025em}
-.bar .tool span{display:flex;align-items:center;gap:6px;font-size:12px;letter-spacing:.02em}
-.bar .tool svg,.primary svg{color:var(--mbox-champagne)}
-.bar .tabs{margin:0;padding:0 6px;min-height:44px;font-size:14px;font-weight:450;gap:0;color:#f3f4eb;border-radius:0;background:none}
-.bar .tabs span{position:relative;line-height:24px}
-.bar .tabs span:first-child{background:none;box-shadow:none;color:#ffe5ac;font-weight:650}
-.bar .tabs span:first-child::after{content:"";position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:34px;height:3px;border-radius:2px;background:var(--mbox-brass-line)}
-#after .sheet{padding:12px}
-#after .find{border-color:#e0e2da;border-radius:12px;color:#606a64;padding:0 13px;background:#fffefa}
-#after .box,#after .more{background:#fffefa;border:1px solid #e2e3da;border-radius:16px;margin-bottom:12px}
-#after .box{padding:15px}
+.bar button:active,.primary:active{filter:brightness(.85);box-shadow:inset 0 2px 4px #05151159}
+.bar button:not([aria-pressed=true]):active{background:#d2d9ce}
+#after .sheet{padding:9px 10px 10px}
+.lookup{display:flex;gap:10px;align-items:center;margin-bottom:9px}
+.store{display:flex;align-items:center;gap:5px;font-size:13px;color:#46594f;flex:none}
+.store svg{color:#796037}
+#after .find{flex:1;min-width:0;border-color:#dcded6;margin:0;border-radius:12px;color:#59645e;padding:0 10px;background:#fffefa;gap:6px}
+.find input{font:inherit;font-size:16px;width:100%;min-width:0;color:var(--ink);background:transparent;border:none;outline:none;padding:0}
+.find input::placeholder{font-size:14px;color:var(--muted);opacity:1}
+.find:focus-within{outline:2px solid var(--green)}
+#after .box,#after .more{background:#fffefa;border:1px solid #e2e3da;border-radius:15px;margin-bottom:10px}
+#after .box{padding:14px}
 #after .box.alert{border-color:#cc9b57}
-#after .row h2{font-size:24px;font-weight:680;line-height:1.2;letter-spacing:-.025em}
-#after .box p{line-height:1.5;font-size:13px}
+#after .row{gap:8px;flex-wrap:wrap}
+#after .listing .row h2{font-size:23px;font-weight:680;line-height:1.25;letter-spacing:-.025em}
+#after .reference{color:var(--muted);font-size:13px;margin-right:auto}
+#after .box p{line-height:1.5;font-size:14px}
 #after .box.alert p:last-of-type{color:#82420e;font-weight:550}
-#after .action{padding-top:12px;border-top:1px solid #ecebe4;align-items:flex-end}
-#after .number{font-size:26px;font-weight:670;line-height:1.2;margin-top:3px}
+#after .action{align-items:center;margin-top:12px;gap:10px}
+#after .number{font-size:26px;font-weight:670;line-height:1.16;margin-top:1px}
 #after .number::first-letter{font-size:18px;margin-right:2px}
-#after .pill{border-radius:20px;font-weight:550;font-size:12px;background:#faf0dc;color:#81480d;padding:5px 10px}
+.primary{
+ background-color:var(--mbox-metal-green);background-image:var(--mbox-button-sheen);
+ color:#fffefa;font-size:16px;line-height:1.35;font-weight:620;
+ border-radius:12px;min-width:120px;min-height:48px;padding:9px 16px;
+ box-shadow:inset 0 1px 0 #fbde9a4d,inset 0 -1px 0 #081f18bb;
+}
+#after .pill{border-radius:7px;font-weight:550;font-size:12px;background:#faf0dc;color:#81480d;padding:4px 8px}
 #after .pill::before{content:"";background:#ac5b14;border-radius:50%;height:6px;width:6px}
 #after .minor{padding:0;min-height:48px;border:0;border-radius:0;margin:0;background:none;gap:10px}
+#after .detail .minor{min-height:38px}
 #after .minor+.minor{border-top:1px solid #ecebe4}
 #after .more{padding:0 13px}
 .more .minor span{margin-left:auto;display:flex}
 .more svg{color:#3e5d50;flex:none}
 .more span svg{color:#737c74}
-#after .dock{padding:4px 4px 6px;min-height:60px;gap:0;background:#fffefa;color:#626a64}
+#after .dock{padding:3px 4px 5px;min-height:55px;gap:0;background:#fffefa;color:#59645e}
 #after .dock>*{display:flex;flex-direction:column;gap:3px;align-items:center;justify-content:center;flex:1;min-height:44px;font-size:11px;white-space:nowrap;border:0;padding:0}
 #after .dock b{color:var(--mbox-metal-green);font-weight:700}
 #after .dock b svg{fill:var(--mbox-metal-green);stroke:var(--mbox-metal-green)}
@@ -127,36 +137,29 @@ footer{margin-top:26px;padding-top:16px;border-top:1px solid #dcd9cc;font-size:1
  .hint{margin-top:7px}
 }
 @media(max-width:760px){
- main{padding:0 14px 24px;max-width:500px}
- header{font-size:13px;padding:8px 0}
- header strong{margin-right:9px;padding-right:9px;font-size:15px}
- .layout{grid-template-columns:minmax(0,1fr);gap:9px;margin-top:9px}
+ main{max-width:500px;padding:0 0 24px}
+ header{display:none}
+ .layout{grid-template-columns:minmax(0,1fr);gap:0;margin-top:0}
  aside{display:contents}
  h1,.intro{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
- .states{gap:6px;margin:0}
- .takeaway{order:4;margin-top:7px}
- .hint{order:5}
- .view{order:2}
- figure{order:3}
- .states button{font-size:14px;padding:7px 8px}
+ .states{display:none}
+ .takeaway{order:4;margin:6px 14px 0}
+ .hint{order:5;margin:5px 14px 0}
  .takeaway strong{font-size:17px}
  .takeaway p,.hint{font-size:14px}
- .view{display:flex;padding:4px;border-radius:13px;background:#e7e7df}
- .view button{flex:1;font-size:14px;background:transparent}
- .view [aria-pressed=true]{color:var(--green);background:white}
- figure{margin:auto}
+ .view{display:flex;order:2;padding:8px;gap:6px;align-items:center;background:#e4e5de}
+ .view button{flex:1;font-size:14px;padding:6px 3px;background:transparent}
+ .view [aria-pressed=true]{color:var(--green);background:white;font-weight:600}
+ .view select{font:inherit;font-size:14px;border:1px solid var(--line);background:#fffefa;color:var(--ink);border-radius:9px;min-height:44px;max-width:49%;padding:5px}
+ figure{order:1;width:100%}
  figcaption{display:none}
  [data-view="after"] #before,[data-view="before"] #after{display:none}
- .phone{height:clamp(434px,calc(100svh - 237px),582px)}
+ #after .phone,#before .phone{border:0;border-radius:0;box-shadow:none;height:clamp(426px,100svh - 60px,790px);background:var(--paper)}
  .dock{padding:0 10px}
-}
-@media(max-width:360px){
- #after .sheet{padding:9px}
- #after .box{padding:12px}
- #after .find{margin-bottom:9px}
+ footer{margin:14px 14px 0;padding-top:10px}
 }
 @media(forced-colors:active){
- button[aria-pressed=true],.bar .tabs span:first-child,#after .dock b{text-decoration:underline;text-underline-offset:4px}
+ button[aria-pressed=true],#after .dock b{text-decoration:underline;text-underline-offset:4px}
  button{border:1px solid ButtonText}
 }
 </style>
@@ -177,16 +180,17 @@ footer{margin-top:26px;padding-top:16px;border-top:1px solid #dcd9cc;font-size:1
 <p class="hint" id="hint"></p>
 </aside>
 <div class="view" role="group" aria-label="对照布局">
+<select aria-label="切换模拟场景"></select>
 <button aria-pressed="false" data-set="before">常见问题</button><button aria-pressed="true" data-set="after">建议布局</button>
 </div>
 <figure id="before"><figcaption>常见问题 <span>信息堆叠</span></figcaption><div class="phone"></div></figure>
-<figure id="after"><figcaption>建议布局 <span>按当前任务排列</span></figcaption><div class="phone"></div></figure>
+<figure id="after"><figcaption>建议布局 <span>可切换栏目、查看账单</span></figcaption><div class="phone"></div></figure>
 </div>
-<footer>两种布局均为示意，使用虚构账单。仅场景切换、布局切换和建议布局中的主按钮可操作。示例不连接门店，也不会发起收款。</footer>
+<footer>两种布局均为示意，使用虚构账单。建议布局可切换收银栏目、搜索和查看示例账单。底部导航与辅助入口仅展示位置。示例不连接门店，也不会发起收款。</footer>
 </main>
 <script>
 const scenes = [
- ['先显示第一笔待收款','当前标签已说明这是收银待办。默认日期和重复标题可以省去，让桌号、待收金额和入口靠在一起。','查看账单'],
+ ['先显示第一笔待收款','三个栏目直接切换，省去重复标题。桌号、单号和状态放在一起，金额旁边就能点“查看账单”。','查看账单'],
  ['没事可办，就简短说明','只有订单、活动和商品都已成功读完且为空，才能合成一句“暂无待办”。查单入口仍然保留。','查看历史账单'],
  ['跨日时，日期就是关键信息','让营业日跟着原单。付款状态还不确定时，先查原单，避免把同一笔款收两遍。','查原单'],
  ['不知道结果，就不能写成零','网络出错只说明没读到。说清哪个部分失败，保留其他入口。重试读取，不重新提交交易。','重新读取'],
@@ -195,7 +199,6 @@ const scenes = [
 const $ = sel => document.querySelector(sel)
 const sceneButtons = [...document.querySelectorAll('.states button')]
 const layoutButtons = [...document.querySelectorAll('.view button')]
-const search = '<div class="find"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><g stroke="currentColor" fill="none" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></g></svg>桌号、票号、单号或金额</div>'
 const row = (name,value) => '<div class="minor">'+name+'<span>'+value+'</span></div>'
 const paths = {
  store:'<path d="M4 11v10h16V11M3 11l2-8h14l2 8a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0ZM10 21v-6h4v6"/>',
@@ -207,15 +210,16 @@ const paths = {
  check:'<path d="M8 4H5v17h14V4h-3M8 2h8v5H8zM9 14l2 2 4-5"/>',
  member:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/>',
  next:'<path d="m9 5 7 7-7 7"/>',
- arrow:'<path d="M3 12h17m-7-7 7 7-7 7"/>'
+ search:'<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>'
 }
 const icon=(name,size=21)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">'+paths[name]+'</svg>'
-const tools=styled=>'<div class="tool">收银与退款<span>'+(styled?icon('store',15):'')+'示例门店</span></div>'
-const tabs='<div class="tabs"><span>收银待办</span><span>未结账款</span><span>历史账单</span></div>'
+const tabs=['收银待办','未结账款','历史账单']
 const labels=['经营分析','现场','收银','库存','全部']
 const symbols=['chart','tables','bill','inventory','all']
 function frame(styled){
- const bar=styled?'<div class="bar">'+tools(true)+tabs+'</div>':tools(false)+tabs
+ const bar=styled?
+  '<div class="bar"><div class="tabs" role="group" aria-label="收银与退款">'+tabs.map(label=>'<button aria-pressed="false">'+label+'</button>').join('')+'</div></div>':
+  '<div class="tool">收银与退款<span>示例门店</span></div><div class="tabs">'+tabs.map(label=>'<span>'+label+'</span>').join('')+'</div>'
  const dock=labels.map((label,n)=>{
   const tag=n===2?'b':'span'
   return '<'+tag+'>'+(styled?icon(symbols[n]):'')+label+'</'+tag+'>'
@@ -227,37 +231,92 @@ $('#after .phone').innerHTML=frame(true)
 const entries=[['check','上一营业日结账检查'],['member','原挂桌单使用会员积分']]
 const folded=entries.map(([,label])=>row(label,'›')).join('')
 const more='<div class="more">'+entries.map(([symbol,label])=>row(icon(symbol,18)+label,icon('next',15))).join('')+'</div>'
-const old = $('#before .sheet'), current = $('#after .sheet')
+const old=$('#before .sheet'),current=$('#after .sheet')
+const sections=[...document.querySelectorAll('.bar button')]
+const picker=$('.view select')
+sceneButtons.forEach((button,i)=>picker.add(new Option('示例 · '+button.textContent,i)))
+const store='<span class="store">'+icon('store',16)+'示例门店</span>'
+const lookup='<div class="lookup"><label class="find">'+icon('search',17)+
+ '<input type="search" aria-label="搜索本栏桌号、票号、单号或金额" placeholder="桌号、票号、单号或金额"></label>'+store+'</div>'
+let scene=0, section=0
+// 只在同一模拟场景内记住各栏位置。切换场景时，清除所有搜索和选择。
+const positions=tabs.map(()=>({query:'',scroll:0}))
+function remember(){
+ if($('#back'))return
+ positions[section]={query:$('.lookup input')?.value??'',scroll:current.scrollTop}
+}
 function render(i){
- const [reason,why,action] = scenes[i]
+ scene=i
+ positions.forEach(p=>{p.query='';p.scroll=0})
  sceneButtons.forEach((b,n)=>b.setAttribute('aria-pressed',n===i))
- $('#reason').textContent=reason
- $('#why').textContent=why
- $('#hint').textContent='在建议布局中点“'+action+'”，试一下下一步。'
- const cross=i===2, empty=i===1, failed=i===3, restricted=i===4
- const badge=cross?'结果待核对':'未付款'
- const date=cross?'12 月 12 日营业单 · ':''
- const act='<button class="primary" id="open">'+action+icon('arrow',16)+'</button>'
- const bill='<div class="box '+(cross?'alert':'')+'"><div class="row"><h2>W2</h2><span class="pill">'+badge+'</span></div><p>'+date+'账单 M2600126</p>'+
-   (cross?'<p>付款结果还未确认，请先查原单。</p>':restricted?'<p>请有收款权限的员工处理。</p>':'')+
-   '<div class="action"><div><small>'+(cross?'待核对金额':'待收')+'</small><div class="number">¥78.00</div></div>'+act+'</div></div>'
+ picker.selectedIndex=i
+ $('#reason').textContent=scenes[i][0]
+ $('#why').textContent=scenes[i][1]
+ $('#hint').textContent='可切换三个栏目，也可在收银待办里点“'+scenes[i][2]+'”。'
  const noise='<div class="box pad"><h2>本营业日待办</h2><p>2026-12-13</p><small>查看本营业日的收银待办事项</small></div>'
- const oldBill=empty?row('收银待办','暂无待办'):failed?row('订单','读取异常'):bill.replace(act,'<b>查看</b>')
- old.innerHTML=noise+search+row('活动收银','暂无待办')+row('待处理商品','暂无待办')+folded+oldBill
- const state=empty?'<div class="box solo"><h2>暂无待办</h2><p>订单、活动和商品都没有待办事项。</p>'+act+'</div>':
- failed?'<div class="box solo alert"><h2>订单待办读取失败</h2><p>未能确认是否有待收款项。</p>'+act+'</div>':bill
- current.innerHTML=search+state+more
- old.scrollTop=current.scrollTop=0
+ const last=i===1?row('收银待办','暂无待办'):i===3?row('订单','读取异常'):row('W2 · ¥78.00',i===2?'12 月 12 日待核对':'未付款')
+ old.innerHTML=noise+'<div class="find">'+icon('search',18)+'桌号、票号、单号或金额</div>'+row('活动收银','暂无待办')+row('待处理商品','暂无待办')+folded+last
+ old.scrollTop=0
+ showSection(0)
+}
+function filterBill(fields,query){
+ const input=$('.lookup input')
+ input.value=query
+ input.oninput=()=>{
+  const value=input.value.trim().toLowerCase()
+  const match=fields.some(field=>field.toLowerCase().includes(value))
+  $('.listing .box').hidden=!match
+  $('.no-match').hidden=match
+ }
+ input.oninput()
+}
+function showSection(n){
+ section=n
+ sections.forEach((button,k)=>button.setAttribute('aria-pressed',k===n))
+ current.setAttribute('aria-label',tabs[n])
+ const history=n===2, cross=n===0&&scene===2, restricted=n===0&&scene===4
+ const failed=n===0&&scene===3, empty=n===0&&scene===1
+ const table=history?'W1':'W2', amount=history?'126.00':'78.00'
+ const number=history?'M2600119':'M2600126',ticket=history?'0119':'0126'
+ const day=history||cross?'2026-12-12':'2026-12-13'
+ const badge=history?'已收款':cross?'结果待核对':'未付款'
+ const action=history?'查看账单':scenes[scene][2]
+ const button='<button class="primary" id="open">'+action+'</button>'
+ if(n===1||empty||failed){
+  const title=failed?'订单待办读取失败':empty?'暂无待办':'暂无未结账款'
+  const explanation=failed?'未能确认是否有待收款项。':empty?'订单、活动和商品均已查完。':''
+  current.innerHTML='<div class="box solo '+(failed?'alert':'')+'"><div class="row"><h2>'+title+'</h2>'+store+'</div>'+
+   (explanation?'<p>'+explanation+'</p>'+button:'')+'</div>'+(n===0?more:'')
+ }else{
+  const note=cross?'<p>12 月 12 日营业单 · 请勿重复收款</p>':
+    restricted?'<p>请有收款权限的员工处理。</p>':history?'<p>12 月 12 日营业单</p>':''
+  const bill='<div class="box '+(cross?'alert':'')+'"><div class="row"><h2>'+table+'</h2>'+
+    '<span class="reference">账单 '+number+'</span><span class="pill '+(history?'paid':'')+'">'+badge+'</span></div>'+note+
+    '<div class="action"><div><small>'+(cross?'待核对金额':history?'已收':'待收')+'</small><div class="number">¥'+amount+'</div></div>'+button+'</div></div>'
+  current.innerHTML=lookup+'<div class="listing">'+bill+
+    '<div class="no-match box" role="status" hidden>没有匹配的账单，请修改或清空搜索。</div></div>'+(n===0?more:'')
+  filterBill([table,number,ticket,amount,'¥'+amount],positions[n].query)
+ }
+ current.scrollTop=positions[n].scroll
+ if(!$('#open'))return
  $('#open').onclick=()=>{
   if(failed){render(0);$('#open').focus({preventScroll:true});return}
-  const details=empty?'<h2>历史账单</h2>'+row('W1 · 12 月 12 日','已收 ¥126.00'):
-   '<h2>W2 · 账单 M2600126</h2>'+row('所属营业日',cross?'2026-12-12':'2026-12-13')+row('账单金额','¥78.00')+row('付款状态',badge)+'<p>'+(cross?'仍在核对，请勿重复收款。':restricted?'仅可查看，请有收款权限的员工处理。':'请核对桌号和应收金额。此示例不执行收款。')+'</p>'
-  current.innerHTML='<div class="box detail">'+details+'<button class="primary" id="back">返回待办</button></div>'
+  remember()
+  if(empty){showSection(2);sections[2].focus({preventScroll:true});return}
+  const hint=history?'该账单已结清。':cross?'仍在核对，请勿重复收款。':restricted?'仅可查看，请有收款权限的员工处理。':'请核对桌号和应收金额。此示例不执行收款。'
+  current.innerHTML='<div class="box detail"><h2>'+table+' · 账单 '+number+'</h2>'+row('门店','示例门店')+
+    row('所属营业日',day)+row('账单金额','¥'+amount)+row('付款状态',badge)+
+    '<p>'+hint+'</p><button class="primary" id="back">返回'+tabs[n]+'</button></div>'
   current.scrollTop=0
-  $('#back').focus({preventScroll:true})
-  $('#back').onclick=()=>{render(i);$('#open').focus({preventScroll:true})}
+  $('#back').focus()
+  $('#back').onclick=()=>{showSection(n);$('#open').focus({preventScroll:true})}
  }
 }
+sections.forEach((button,n)=>button.onclick=()=>{
+ if(n!==section){remember();showSection(n)}
+ else if($('#back'))$('#back').click()
+})
+picker.onchange=()=>render(picker.selectedIndex)
 sceneButtons.forEach((b,n)=>b.onclick=()=>render(n))
 layoutButtons.forEach(b=>b.onclick=()=>{
  $('.layout').dataset.view=b.dataset.set

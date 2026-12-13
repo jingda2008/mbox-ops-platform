@@ -1,5 +1,11 @@
 # M-BOX repository working rules
 
+## 页面生成与修改
+
+- 设计、生成、重构或审查 M-BOX 页面、文案、导航、表单、弹层、样式及共享界面组件前，先读 [M-BOX 页面设计与交互规则](docs/mbox-page-design.md)。涉及具体平台时同时遵守该目录的 AGENTS.md。
+- 先确定岗位或顾客、入口、对象、状态、主动作和完成结果。首屏优先任务，精简重复标题与默认日期，保留跨日、金额、风险及权限信息。员工端减少查找和重复输入，顾客端突出商品，结账清楚展示实付。
+- 不借界面优化增加未经要求的功能或删减必要核对。交付时按规则第五节验证实际路径、窄屏、异常恢复和返回，说明未验证项。规则用于指导实现，不要把设计说明写进业务页面。
+
 ## Commercialization checklist
 
 - Read `docs/commercialization-pending-checklist.md` before changing commercial behavior, releases, payments, inventory, recommendations, permissions, hardware integration, or operating acceptance.

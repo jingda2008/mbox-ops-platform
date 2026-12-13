@@ -264,6 +264,7 @@ async function restartAnonymousCustomerSession() {
 
 module.exports = {
   observeMemberIdentity,
+  getCustomerSessionRevision: () => identityGeneration + ':' + sessionRevision,
   getCustomerIdentityGeneration: () => identityGeneration,
   ensureCustomerSession,
   ensureWechatIdentity,

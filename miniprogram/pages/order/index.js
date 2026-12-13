@@ -802,6 +802,7 @@ Page({
   chooseTicketDay(event) {
     this.setData({ticketDay: event.currentTarget.dataset.day}, () => this.applyFilters())
   },
+  recordTicketTap(event) { this.menuInsights?.ticket(event.currentTarget.dataset.ticket) },
   ticketCoverFailed(event) {
     const {id, cover} = event.currentTarget.dataset
     this.ticketMenuRows = (this.ticketMenuRows || []).map(ticket =>
@@ -850,6 +851,11 @@ Page({
     })
   },
   async onShow() {
+    try {
+      if (!this.menuInsights && wx.getAccountInfoSync?.().miniProgram?.envVersion === 'release') {
+        this.menuInsights = require('../../utils/menu-insights').start(this)
+      }
+    } catch (_) {}
     if (!this.stopMemberObserver) this.stopMemberObserver=observeMemberIdentity(()=>this.syncStaffPointsOwner())
     this.syncStaffPointsOwner()
     this.observeMenuImageNetwork()
@@ -906,6 +912,8 @@ Page({
     })
   },
   onHide() {
+    this.menuInsights?.close()
+    this.menuInsights = null
     if(this.assistedQuoteId && this.data.couponQuote?.id===this.assistedQuoteId)this.setData({checkoutConfirmVisible:false})
     if(this.stopMemberObserver){this.stopMemberObserver();this.stopMemberObserver=null}
     this.clearStaffPointsView()
@@ -921,6 +929,8 @@ Page({
     this.stopMenuWindowRefresh(); this.stopWaitingPoll(); this.stopSharedCartPolling(); this.stopServicePolling(); this.stopShakeRecommendation()
   },
   onUnload() {
+    this.menuInsights?.close()
+    this.menuInsights = null
     this.menuSearch = null
     if(this.stopMemberObserver){this.stopMemberObserver();this.stopMemberObserver=null}
     this.clearStaffPointsView()
@@ -1725,6 +1735,7 @@ Page({
       this.applyFilters()
       this.setData({menuScrollTarget:this.data.browseOnly?'browse-menu-anchor':'connected-menu-anchor'})
     })
+    this.menuInsights?.tap(selectedCategory)
   },
   clearMenuSearch() { this.setData({searchText:''}, () => this.applyFilters()) },
   selectSubcategory(event) {
@@ -1735,6 +1746,7 @@ Page({
       this.applyFilters()
       this.setData({menuScrollTarget:this.data.browseOnly?'browse-menu-anchor':'connected-menu-anchor'})
     })
+    this.menuInsights?.tap(code, true)
   },
   observeMenuImageNetwork() {
     if (this.imageNetworkListener || !wx.onNetworkStatusChange || !wx.offNetworkStatusChange) return
@@ -1817,6 +1829,7 @@ Page({
         selectionSource:String(event.currentTarget.dataset.source||''), imageFailed:false,
       }),
       detailSelectionsComplete:(detailProduct.bundleChoiceGroups||[]).length===0,detailEditUnitIndex:-1 })
+    this.menuInsights?.detail(productId)
     this.maybeInviteCheckoutMember(this.currentTableRequest(), 'product')
   },
   closeProductDetail() { const issued = this.data.detailProduct && this.data.detailProduct.issuedCouponBenefitId; this.setData({ detailProduct: null,detailInformationExpanded:false,detailSelectionsComplete:true,detailEditUnitIndex:-1, ...(issued ? { checkoutConfirmVisible: true, couponEntryOpen: true } : {}) }) },
@@ -1848,6 +1861,7 @@ Page({
     }
     const rows = selectMenuRows(search ? this.menuSearch.index : null, products, tickets, this.data, search)
     this.setData({ ...descriptionPatch, ...rows }, onVisible)
+    this.menuInsights?.observe()
   },
 
   ensureInitialRecommendations(request) {
@@ -1865,6 +1879,7 @@ Page({
   onRecommend() {
     if (this.recommendationFeatureDisabled) return
     if (this.data.recommendationBusy) return
+    this.menuInsights?.shortcut('guided')
     if (this.orderExtraErrors && this.orderExtraErrors.recommendation) {
       return this.loadOrderExtra('recommendation', this.currentTableRequest())
     }
@@ -1962,6 +1977,7 @@ Page({
     if (this.data.recommendationBusy || this.data.shakeArmed) return
     const tableRequest = this.currentTableRequest()
     if (!tableRequest || !this.isCurrentTableRequest(tableRequest)) return
+    this.menuInsights?.shortcut('shake')
     if (!wx.startAccelerometer || !wx.onAccelerometerChange) return this.recommend('shake', tableRequest)
     this.setData({ shakeArmed: true, recommendationError: '' })
     let completed = false
@@ -2049,6 +2065,7 @@ Page({
           selectionSource:String(event.currentTarget.dataset.source||'menu_add'),
         }),
         detailInformationExpanded:false,detailSelectionsComplete:(product.bundleChoiceGroups||[]).length===0,detailEditUnitIndex:-1 })
+      this.menuInsights?.detail(productId)
       return
     }
     return this.commitProductAdd(productId,event.currentTarget.dataset.source||'',[])
@@ -2424,6 +2441,7 @@ Page({
       if (!writeGuard.isCurrentWrite(write)) return false
       this.recordOrderTiming('add', feedbackStartedAt, true)
       this.updateCart(sharedCartView(sharedCart, this.data.products), sharedCart)
+      if (delta > 0) this.menuInsights?.add(productId)
       return true
     } catch (error) {
       this.recordOrderTiming('add', feedbackStartedAt, false)

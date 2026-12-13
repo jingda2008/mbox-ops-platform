@@ -1,3 +1,4 @@
+import { saveMenuInsights } from './menu-insights.js'
 import { saveWechatOrderBatch } from './wechat-order-samples.js'
 import { displayLanguages, pageNames, readPageDisplay } from '../../src/shared/wechat-page-display.js'
 import {loyaltyRuleDisplay} from './loyalty-rule-display.js'
@@ -191,6 +192,11 @@ export const customerExperienceApiPlugin: FastifyPluginAsync<CustomerExperienceA
       reason: text(body.reason, '撤回说明', 2, 500), idempotencyKey: idempotencyKey(request),
     })
     return reply.send({ data: result.value, meta: { replayed: result.replayed } })
+  }))
+
+  app.post('/public/mini/menu-insights', {bodyLimit:8192}, async (request, reply) => handle(reply, async () => {
+    const context = await options.resolvePublicContext(request)
+    return saveMenuInsights(request, reply, context, options.transactions)
   }))
 
   app.post('/public/mini/order-samples', {bodyLimit:8192}, async (request, reply) => handle(reply, async () => {

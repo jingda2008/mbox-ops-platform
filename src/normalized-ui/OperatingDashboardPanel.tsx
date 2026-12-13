@@ -1,3 +1,4 @@
+import { MenuInsights } from './MenuInsights'
 import { OperatingSources } from './OperatingSources'
 import { BarChart3, UsersRound } from 'lucide-react'
 import type { BusinessDayBlockerFact } from '../shared/business-day-closure-contracts'
@@ -130,6 +131,7 @@ export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, o
       </div>}
 
     </section> : <p>当前账号没有全店经营利润查看权限；下方仅显示已授权的费用或销售内容。</p>}
+    {canProfit && range && !error && <MenuInsights key={authKey+rangeKey+':'+reload+':'+revision} api={api} start={range.start} end={range.end} current={current} onLoginRequired={onLoginRequired}/>}
     {canSales && <section className="operating-detail-card" aria-label="员工销售归属"><div className="operating-section-head"><h2><UsersRound aria-hidden="true" size={19}/>员工销售归属</h2><small>所选期间 · 当前授权范围</small></div>{salesError ? <p role="alert">{salesError}<button type="button" onClick={() => setSalesReload(value => value + 1)}>重新读取销售归属</button></p> : sales?.key === rangeKey ? <EmployeeSalesSummary sales={sales.rows}/> : <p role="status">正在读取所选期间销售归属…</p>}</section>}
     <section ref={todoRegion} tabIndex={-1} aria-label="当前待处理"><h2>当前待处理 · 截至现在</h2><p>待办始终显示当前情况，不随所选日期变化。</p>{report && <p>目前全部有效未收款：<strong>{dashboardMoney(report.dashboard.currentAllOutstandingMinor)}</strong>，包含历史遗留；查询时间 {beijingUpdatedAt(report.asOf)}（北京时间）。</p>}{bootstrap && <StaffTodoPanel key={authKey} shortcutHost={todoShortcut} onShortcut={() => { todoRegion.current?.focus(); todoRegion.current?.scrollIntoView({block:"start"}) }} api={api} bootstrap={bootstrap} onNavigate={onNavigate} onLoginRequired={onLoginRequired}/>}</section>
     {canProfit && report && <div className="operating-report">

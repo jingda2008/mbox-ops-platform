@@ -45,7 +45,7 @@ export function createOrderPage({ platform='miniprogram', baseline=false, delays
         if(spec.endsWith('/platform'))return runtime
         if(spec.endsWith('/config/index')||spec==='../config/index')return {getRuntimeConfig:()=>{
           state.configReads = (state.configReads || 0) + 1
-          return {apiBaseUrl:'https://menu.example.test',isDevelopment:false,mode:'production',wechatIdentityEnabled:false,alipayPaymentEnabled}
+          return {apiBaseUrl:'https://menu.example.test',storeId:'fixture',isDevelopment:false,mode:'production',wechatIdentityEnabled:false,alipayPaymentEnabled}
         }}
         if(!realScan && (spec.endsWith('/session')||spec==='./session'))return {getTableSession:()=>state.session,tableSessionCacheScope:()=>`${state.session.tableToken}:${state.session.cartScope}`}
         if(spec.endsWith('/public-share'))return {enablePublicShareMenu:()=>{},publicSharePayload:v=>v,publicTimelinePayload:v=>v}
@@ -79,5 +79,5 @@ export function createOrderPage({ platform='miniprogram', baseline=false, delays
   if (!pollCart) page.startSharedCartPolling=()=>{}
   page.startServicePolling=()=>{};page.ensureInitialRecommendations=()=>{}
   page.handlePaymentAction=async()=>{}
-  return {page,state,api,menu,app,auth:realScan?readModule(resolve(root,'utils/auth.js')):null,commands:adoptionTransport?readModule(resolve(root,'utils/recoverable-command.js')):null,session:realScan?readModule(resolve(root,'utils/session.js')):null,dispose:()=>{for(const id of state.timers)clearTimeout(id);page.invalidateTableRequests()}}
+  return {page,state,api,menu,app,runtime,auth:realScan?readModule(resolve(root,'utils/auth.js')):null,commands:adoptionTransport?readModule(resolve(root,'utils/recoverable-command.js')):null,session:realScan?readModule(resolve(root,'utils/session.js')):null,dispose:()=>{for(const id of state.timers)clearTimeout(id);page.invalidateTableRequests()}}
 }

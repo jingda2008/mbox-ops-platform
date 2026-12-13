@@ -13,7 +13,7 @@ import type { StaffAuthView } from '../../../src/normalized-api'
 import { dashboardRange, type DashboardReport } from '../../../src/normalized-ui/operating-dashboard-presentation'
 const owner='11111111-1111-4111-8111-111111111111'
 const permissions=['commercial.profit.view','commercial.sales.view_all','commercial.cost.view','catalog.product.manage']
-const state={employee:owner,permissions,route:'/staff/operations',failProfit:false,failSales:false,failCounts:false,holdMonth:false,revision:0,printAllowed:true,printUnknown:false,printAccessMissing:false}
+const state={employee:owner,permissions,route:'/staff/operations',failProfit:false,menuMode:'ready',failSales:false,failCounts:false,holdMonth:false,revision:0,printAllowed:true,printUnknown:false,printAccessMissing:false}
 const calls:string[]=[],writes:unknown[]=[],printCalls:Array<{path:string;body:unknown;options:{idempotencyKey:string}}>=[],releases:Array<()=>void>=[]
 let update=()=>{}
 const auth=():StaffAuthView=>({employee:{id:state.employee,code:'fixture',displayName:'测试管理者',roleCodes:['OWNER']},session:{id:`session-${state.employee}`,employeeId:state.employee,issuedAt:'2026-10-23T00:00:00Z',expiresAt:'2099-01-01T00:00:00Z',onlineLeaseUntil:'2099-01-01T00:00:00Z',isOnline:true},permissions:state.permissions,deniedPermissions:[]})
@@ -22,6 +22,24 @@ function report(url:URL):DashboardReport{const period=(url.searchParams.get('per
 const api={
  getStaffBootstrap:async()=>({data:bootstrap()}),
  getEndpoint:async(path:string)=>{calls.push(path);const url=new URL(path,'http://fixture');
+ if(path.includes('/menu-insights?') && state.menuMode==='error')throw Error('模拟读取失败')
+ if(path.includes('/menu-insights?') && state.menuMode==='empty')return {data:{firstDay:null,rows:[],items:[],shortcuts:[]}}
+ if(path.includes('/menu-insights?') && state.menuMode==='slow')await new Promise<void>(resolve=>releases.push(resolve))
+ if(path.includes('/menu-insights?'))return {data:{firstDay:'2026-10-23',rows:[
+  {type:'category',name:'会员福利',code:'11123',parent:null,taps:17,visitors:10,inclusive:11,viewers:16,added:3,converted:2},
+  {type:'category',name:'下午茶',code:'911111',parent:'11123',taps:5,visitors:4,inclusive:4,viewers:16,added:3,converted:2},
+  {type:'category',name:'特调鸡尾酒',code:'cocktail',parent:null,taps:14,visitors:9,inclusive:9,viewers:32,added:9,converted:6},
+  {type:'category',name:'小食与果盘',code:'snack',parent:null,taps:12,visitors:8,inclusive:8,viewers:35,added:6,converted:5},
+  {type:'category',name:'精酿啤酒',code:'beer',parent:null,taps:7,visitors:6,inclusive:6,viewers:24,added:4,converted:3},
+  {type:'category',name:'无酒精饮品',code:'drinks',parent:null,taps:7,visitors:5,inclusive:5,viewers:40,added:5,converted:4},
+ ],items:[
+   {type:'bundle',name:'下午茶套餐',code:'tea',parent:'911111',taps:9,visitors:7,inclusive:7,viewers:16,added:3,converted:2},
+   {type:'bundle',name:'双人鸡尾酒套餐',code:'duo',parent:'cocktail',taps:8,visitors:6,inclusive:6,viewers:12,added:4,converted:3},
+   {type:'bundle',name:'炸物分享套餐',code:'fries',parent:'snack',taps:6,visitors:4,inclusive:4,viewers:10,added:3,converted:2},
+   {type:'bundle',name:'精酿尝鲜组合',code:'beer-set',parent:'beer',taps:3,visitors:2,inclusive:2,viewers:8,added:1,converted:0},
+   {type:'ticket',name:'周五整桌演出票 · 2026-10-23 21:30 · 舞台区 v1',code:'show',parent:null,taps:11,visitors:9,inclusive:9,viewers:40,added:0,converted:1},
+   ...Array.from({length:14},(_,i)=>({type:'product',name:['茉莉花茶','经典莫吉托','松露薯条','西柚金汤力','德式小麦啤酒','青柠苏打水','蜜桃乌龙','百香果气泡水','香辣鸡翅','美式咖啡','荔枝马天尼','香草拿铁','炸物拼盘','桂花乌龙冷萃茶'][i],code:'item-'+i,parent:['drinks','cocktail','snack','cocktail','beer'][i%5],taps:10+i,visitors:7+i,inclusive:7+i,viewers:40-i,added:5,converted:i===13?4:1})),
+ ],shortcuts:[{type:'shortcut',name:'套餐组合',code:'bundles',parent:null,taps:23,visitors:18,inclusive:18,viewers:0,added:0,converted:0}]}}
  if(path.includes('/profit?')){const value=report(url);if(state.holdMonth&&url.searchParams.get('period')==='month')await new Promise<void>(resolve=>releases.push(resolve));if(state.failProfit)throw Error('经营接口读取中断');if(!state.permissions.includes('commercial.profit.view'))throw new NormalizedApiError('无经营权限','http','none',403);return {data:url.searchParams.get('view')==='sources'?{sources:value.sources,asOf:value.asOf}:value}}
  if(path.includes('/employee-sales')){if(state.failSales)throw Error('销售归属读取中断');return {data:[{employeeCode:'public',employeeDisplayName:'测试员工',productCode:'tea',productName:'茶',quantity:'1',salesAmountMinor:500,currency:'CNY'}]}}
  if(path.includes('/owner-finance'))return {data:{businessDate:'2026-10-23',categories:[],costCenters:[],employees:[],compensationRules:[],costs:[],recurringRules:[],payrollRuns:[],payrollLines:[],canViewCost:true,canViewPayroll:false}}

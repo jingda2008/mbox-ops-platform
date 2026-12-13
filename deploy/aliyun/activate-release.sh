@@ -288,13 +288,13 @@ fetch_active_ready_response() {
   temporary=$(mktemp "${release_dir}/.active-ready.XXXXXX")
   for attempt in $(seq 1 "${attempts}"); do
     response=$(docker exec "${active_container}" \
-      wget -q -O - http://127.0.0.1:8787/api/ready 2>/dev/null || true)
-    if printf '%s' "${response}" | jq -e \
+      wget -q -O - http://127.0.0.1:8787/api/ready 2>/dev/null) || response=
+    if printf '%s' "${response}" | jq -se \
       --arg sha "${expected_sha}" \
       --arg digest "${expected_digest}" \
       --arg schema "${expected_schema}" \
       --arg tier "${expected_tier}" \
-      '.status == "ready"
+      'length == 1 and (.[0] | .status == "ready"
         and .commitSha == $sha
         and .releaseImageDigest == $digest
         and ((.schemaVersion | tostring) | test("^[0-9]+$"))
@@ -303,7 +303,7 @@ fetch_active_ready_response() {
         and .deploymentTier == $tier
         and .runtimeRole == "normal"
         and .writeEnabled == true
-        and .workers.status == "healthy"' >/dev/null 2>&1; then
+        and .workers.status == "healthy")' >/dev/null 2>&1; then
       printf '%s' "${response}" > "${temporary}"
       mv "${temporary}" "${output_file}"
       return 0
@@ -870,9 +870,9 @@ restore_contract_database_and_previous_app() {
       wget -q -O - http://127.0.0.1:8787/api/ready 2>/dev/null) || rollback_ok=0
   fi
   if [ "${rollback_ok}" = 1 ]; then
-    printf '%s' "${previous_private_ready}" | jq -e \
+    printf '%s' "${previous_private_ready}" | jq -se \
       --arg sha "${previous_release_sha}" --argjson schema "${previous_schema_version}" \
-      '.status=="ready" and .commitSha==$sha and (.schemaVersion|tonumber)==$schema' \
+      'length == 1 and (.[0] | .status=="ready" and .commitSha==$sha and (.schemaVersion|tonumber)==$schema)' \
       >/dev/null 2>&1 || rollback_ok=0
   fi
   if [ "${rollback_ok}" = 1 ]; then
@@ -938,6 +938,44 @@ verify_previous_runtime_database_identity() {
     | jq --arg containerId "${active_container_id}" --arg releaseSha "${previous_release_sha}" \
       --arg imageDigest "${previous_platform_image_digest}" --arg environmentSha "${previous_environment_sha}" \
       '. + {containerId:$containerId,releaseSha:$releaseSha,imageDigest:$imageDigest,environmentSha:$environmentSha}'
+}
+
+# A single read-only snapshot per stage. Never consume a previous attempt's file.
+verify_release_store_activity() {
+  local stage=$1 mode=$2 file tmp
+  file="${release_dir}/store-activity-${stage}.json"
+  rm -f "${file}" || return 1
+  tmp=$(mktemp "${release_dir}/.activity.XXXXXX") || return 1
+  if ! docker run --rm --env-file "${release_env}" --network "${network}" \
+    --read-only --security-opt no-new-privileges --cap-drop ALL --env MBOX_START_WORKERS=false \
+    "${image_tag}" node dist-normalized/server/verify-normalized-runtime-config.js --store-activity "${mode}" > "${tmp}"; then
+    rm -f "${tmp}"
+    echo "暂停上线：${stage} 无法读取门店交易状态，请核对数据库连接及运行账号。" >&2
+    return 1
+  fi
+  if ! jq -se --arg sha "${release_sha}" --arg digest "${expected_digest}" --arg mode "${mode}" '
+      length == 1 and (.[0] |
+        .releaseSha == $sha and .imageDigest == $digest and .mode == $mode and
+        (.checkedAt | sub("[.][0-9]+Z$";"Z") | fromdateiso8601 | now - . | . >= -1 and . <= 15) and
+        (.status == "pass" or .status == "hold") and (.blockers | type == "array") and
+        (.snapshot | .stores == 1 and .readOnly == true and .releasedFollowups <= .olderPayments and
+          ([.activeTables,.newOrders,.recentPayments,.olderPayments,.releasedFollowups,.processingRefunds] |
+            all(type == "number" and . >= 0 and . == floor)))
+      )' "${tmp}" >/dev/null; then
+    rm -f "${tmp}"
+    echo "暂停上线：${stage} 门店状态记录缺失、过期或版本不符。" >&2
+    return 1
+  fi
+  mv "${tmp}" "${file}" || return 1
+  jq -r --arg stage "${stage}" '"门店核对 \($stage) · 在用桌 \(.snapshot.activeTables) · 近5分钟新单 \(.snapshot.newOrders) · 近期或仍有效待付 \(.snapshot.recentPayments) · 历史待付 \(.snapshot.olderPayments) · 其中已释放待对账 \(.snapshot.releasedFollowups) · 退款处理中 \(.snapshot.processingRefunds)"' "${file}" >&2
+  if ! jq -e '.status == "pass" and .blockers == [] and
+    .snapshot.recentPayments == 0 and .snapshot.processingRefunds == 0 and
+    (.mode == "rolling" or .snapshot.olderPayments == 0 or
+      (.mode == "analytics" and .snapshot.olderPayments == .snapshot.releasedFollowups)) and
+    (.mode != "maintenance" or .snapshot.activeTables == 0)' "${file}" >/dev/null; then
+    echo "暂停上线：请核对未完成交易。维护升级需等待在用桌次自然结束，再重新验证。" >&2
+    return 1
+  fi
 }
 
 archive_release_evidence() {
@@ -1050,6 +1088,22 @@ relay_backup_stage=${release_dir}/relay-backup-ready
 relay_backup_preparation=${relay_backup_stage}/backup-preparation.json
 relay_backup_report=${release_dir}/preverified-backup-upload.json
 release_state_require "${state_file}" migration_compatible
+# No environment override. Require the unchanged previous lineage plus only the
+# reviewed menu-events table. Any other change retains the strict schema gate.
+activity_mode=rolling
+if [ "${migration_changed}" = 1 ]; then
+  activity_mode=schema
+  if jq -se --slurpfile prior "${previous_release_dir}/release-manifest.json" '
+    length == 1 and ($prior|length) == 1 and
+    $prior[0].migration.count == 395 and ($prior[0].migration.files|length) == 395 and
+    .[0].migration.count == 396 and .[0].migration.files == ($prior[0].migration.files + [
+      {filename:"396_wechat_menu_insights.sql",sha256:"973723a7677eeab85f5cc7c52a6d27d39aa0b34a3be3625afa67832fab9f44d5"}
+    ])' "${manifest}" >/dev/null; then
+    activity_mode=analytics
+  fi
+fi
+if [ "${contract_migration}" = 1 ]; then activity_mode=maintenance; fi
+verify_release_store_activity preflight "${activity_mode}"
 recent_backup=
 if [ "${contract_migration}" = 1 ]; then
   verify_previous_runtime_database_identity > "${release_dir}/rollback-database-identity-drain.json"
@@ -1084,6 +1138,11 @@ if [ "${contract_migration}" = 1 ]; then
   docker cp "${maintenance_candidate_caddy}" "${caddy_container}:/tmp/Caddyfile.contract-maintenance"
   docker exec "${caddy_container}" caddy validate \
     --config /tmp/Caddyfile.contract-maintenance --adapter caddyfile >/dev/null
+  if ! verify_release_store_activity before-maintenance maintenance; then
+    # Ingress is still unchanged. Do not let the restore handler restart the serving app.
+    docker stop -t 5 "${maintenance_container}" >/dev/null || echo "请检查未启用的维护容器。" >&2
+    record_preflight_failure 2
+  fi
   docker exec "${caddy_container}" caddy reload \
     --config /tmp/Caddyfile.contract-maintenance --adapter caddyfile >/dev/null
   maintenance_response="${release_dir}/maintenance-response.json"
@@ -1099,6 +1158,8 @@ if [ "${contract_migration}" = 1 ]; then
     psql -XAt --dbname="${contract_database_url}" \
     --command="SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend'")" = 0
   : > "${release_dir}/.writer-drained"
+  # No more external writes. Catch requests accepted during the switch to maintenance.
+  verify_release_store_activity drained maintenance
   release_state_transition "${state_file}" migration_compatible writer_drained
   assert_backup_targets_application_database
   DATABASE_SERVICE="${backup_database_service}" \
@@ -1388,22 +1449,23 @@ release_state_transition "${state_file}" provisioned candidate_healthy
 
 candidate_ready=$(docker exec "${candidate}" \
   wget -q -O - http://127.0.0.1:8787/api/ready)
-printf '%s' "${candidate_ready}" | jq -e \
+printf '%s' "${candidate_ready}" | jq -se \
   --arg sha "${release_sha}" \
   --arg digest "${expected_digest}" \
   --arg schemaFlavor "normalized-core-v1" \
   --arg deploymentTier "${deployment_tier}" \
   --argjson contractMigration "${contract_migration}" \
   --argjson schemaVersion "${expected_schema_version}" \
-  '.status == "ready"
+  'length == 1 and (.[0] | .status == "ready"
     and .schemaFlavor == $schemaFlavor
+    and (.schemaVersion | tostring | test("^[0-9]+$"))
     and (.schemaVersion | tonumber) >= $schemaVersion
     and .commitSha == $sha
     and .releaseImageDigest == $digest
     and .deploymentTier == $deploymentTier
     and (if $contractMigration == 1
       then .runtimeRole == "contract_candidate" and .writeEnabled == false
-      else .runtimeRole == "normal" and .writeEnabled == true end)' >/dev/null
+      else .runtimeRole == "normal" and .writeEnabled == true end))' >/dev/null
 
 candidate_ip=$(docker inspect "${candidate}" --format "{{with index .NetworkSettings.Networks \"${network}\"}}{{.IPAddress}}{{end}}")
 [[ "${candidate_ip}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]
@@ -1423,6 +1485,7 @@ if [ "${contract_migration}" = 1 ]; then
   docker update --restart=no "${candidate}" >/dev/null
   docker stop -t 20 "${candidate}" >/dev/null
   docker rm "${candidate}" >/dev/null
+  verify_release_store_activity before-resume maintenance
   : > "${release_dir}/.contract-write-resumed"
   full_candidate_docker_args=(
     run -d
@@ -1455,10 +1518,10 @@ if [ "${contract_migration}" = 1 ]; then
   test "${full_candidate_health_failed:-0}" = 0
   test "$(docker inspect "${candidate}" --format '{{.State.Health.Status}}')" = healthy
   full_candidate_ready=$(docker exec "${candidate}" wget -q -O - http://127.0.0.1:8787/api/ready)
-  printf '%s' "${full_candidate_ready}" | jq -e \
+  printf '%s' "${full_candidate_ready}" | jq -se \
     --arg sha "${release_sha}" --arg digest "${expected_digest}" \
-    '.status=="ready" and .commitSha==$sha and .releaseImageDigest==$digest
-      and .runtimeRole=="normal" and .writeEnabled==true' >/dev/null
+    'length == 1 and (.[0] | .status=="ready" and .commitSha==$sha and .releaseImageDigest==$digest
+      and .runtimeRole=="normal" and .writeEnabled==true)' >/dev/null
 fi
 
 candidate_ip=$(docker inspect "${candidate}" \
@@ -1484,6 +1547,19 @@ if [ "${contract_migration}" = 1 ]; then
     "${release_dir}/rollback-database-identity-drain.json" > "${release_dir}/rollback-database-identity-cutover.json"
 else
   verify_previous_runtime_database_identity > "${release_dir}/rollback-database-identity-cutover.json"
+  # Old traffic is still routed to the original service. A business hold
+  # must not restart, stop or reconfigure that service.
+  if ! verify_release_store_activity cutover "${activity_mode}"; then
+    trap - ERR INT TERM
+    if ! docker stop -t 20 "${candidate}" >/dev/null; then
+      write_release_failure 2 store-activity-hold-candidate-stop-failed
+      emit_release_audit deployment_failed error store-activity-hold-candidate-stop-failed
+      exit 2
+    fi
+    write_release_failure 2 store-activity-hold-before-cutover
+    emit_release_audit deployment_failed warning store-activity-hold-before-cutover
+    exit 2
+  fi
 fi
 release_state_transition "${state_file}" candidate_deep_verified cutover_started
 : > "${release_dir}/.cutover-started"
@@ -1591,6 +1667,13 @@ install -d -m 0700 "${deployment_evidence}"
 cp "${release_dir}/deployment-manifest.json" "${deployment_evidence}/"
 cp "${release_dir}/predeployment-oss-verification.json" "${deployment_evidence}/"
 cp "${release_dir}/oss-backup-verification.json" "${deployment_evidence}/"
+activity_stages=(preflight cutover)
+if [ "${contract_migration}" = 1 ]; then
+  activity_stages=(preflight before-maintenance drained before-resume)
+fi
+for activity_stage in "${activity_stages[@]}"; do
+  cp "${release_dir}/store-activity-${activity_stage}.json" "${deployment_evidence}/"
+done
 cp "${release_dir}/config-preflight.json" "${deployment_evidence}/"
 cp "${release_dir}/database-maintenance-preflight.json" "${deployment_evidence}/"
 cp "${release_dir}/rollback-database-identity-preflight.json" "${deployment_evidence}/"

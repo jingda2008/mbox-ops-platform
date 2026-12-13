@@ -27,11 +27,15 @@ if (!base || /^0+$/.test(base)) {
 
 let paths = []
 if (base) {
-  paths = git('diff', '--name-only', '--diff-filter=ACMRTUXB', base, head).split('\n').filter(Boolean)
+  // Include deletions and both sides of a rename. A deleted payment module
+  // plus a stylesheet must never be classified as a presentation-only change.
+  paths = execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', base, head, '--'], {
+    encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+  }).split('\0').filter(Boolean)
 }
 
 const result = classifyChangedPaths(paths, { forceFull })
-const releaseArtifactRequired = ref.startsWith('refs/tags/v')
+const releaseArtifactRequired = ref.startsWith('refs/tags/v') && event === 'push'
 const githubOutput = option('github-output') ?? process.env.GITHUB_OUTPUT
 if (githubOutput) {
   await appendFile(githubOutput, [

@@ -1,3 +1,4 @@
+import {saveMenuInsights,readMenuInsights} from './menu-insights.js'
 import {GuestSessionService,hashTableQrCredential} from './guest-session-repository.js'
 import {hardwareApiPlugin} from './hardware-api.js'
 import {PrintTicketSourceRepository} from './print-ticket-source.js'
@@ -386,6 +387,18 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
       VALUES($1,$2,$3,$4,'phone',$5,$6,1,$7,'138****0000','wechat_phone_authorization',$4,repeat('b',64),clock_timestamp())`,
       [scope.tenantId,scope.storeId,'CVC'+randomUUID().replaceAll('-','').toUpperCase(),customer,phone.contactHash,phone.encryptedValue,phone.encryptionKeyId]))
     await expect(buy(4)).rejects.toMatchObject({code:'TICKET_CAPACITY_FULL'})
+    // Two tickets purchased on one account count once. The navigator tap alone is not a purchase.
+    const businessDate=await run(async tx=>(await tx.query<{day:string}>('SELECT mbox.current_operating_business_date($1,$2)::text AS day',[scope.tenantId,scope.storeId])).rows[0]!.day)
+    const tracking=Fastify()
+    tracking.post('/events',(req,reply)=>saveMenuInsights(req,reply,{scope,customerId:customer,actorRef:'guest',businessDate},{run:(_scope,fn)=>run(fn)}))
+    try {
+      const result=await tracking.inject({url:'/events',method:'POST',payload:{batchId:randomUUID(),events:[
+        {kind:'ticket_view',key:offer.id,age:2000},{kind:'ticket_detail',key:offer.id,age:500},
+      ]}})
+      expect(result.statusCode,result.body).toBe(204)
+    } finally {await tracking.close()}
+    const metrics=()=>run(async tx=>(await readMenuInsights(tx,businessDate,businessDate)).items.find(row=>row.code===offer.id))
+    expect(await metrics()).toMatchObject({type:'ticket',visitors:1,taps:1,viewers:1,added:0,converted:0})
     const order=await buy(2)
     expect(order.amountMinor).toBe(100000)
     expect((await run(publicTableTickets))[0]?.remaining).toBe(1)
@@ -416,6 +429,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     expect(await run(tx=>creditTableTicketGifts(tx,order.id,payment))).toBe(0)
     const lots=(await admin.query(`SELECT l.original_points,l.remaining_points,l.membership_id,t.ordinal FROM mbox.table_tickets t
       JOIN mbox.loyalty_point_lots l ON l.id=t.point_lot_id WHERE t.registration_id=$1 ORDER BY t.ordinal`,[order.id])).rows
+    expect((await metrics())?.converted).toBe(1)
     expect(lots).toHaveLength(2)
     expect(lots.map(l=>l.original_points)).toEqual([550,550])
     expect(lots[0]?.membership_id).toBe(lots[1]?.membership_id)

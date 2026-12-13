@@ -4,6 +4,8 @@ This directory is the only supported application deployment entry for the
 normalized runtime. The release process consumes one image, one full commit
 SHA, one image digest and `normalized-runtime-config/v1`.
 
+[中文上线、试运行与小问题处理手册](../../docs/mbox-release-flow.md)
+
 ## Candidate freeze
 
 Formal release tags must point to a commit reachable from `origin/main`. The
@@ -18,16 +20,17 @@ fix may replace it, and that replacement is a new candidate.
 2. Run the redacted real-environment configuration preflight.
 3. Check public DNS, TLS and enabled external endpoints.
 4. Inspect migration lineage and checksums without writing the database.
-5. Create and verify the database backup in private OSS.
+5. Confirm current store activity and verify the database backup in private OSS. A relay may stage the backup before activation.
 6. Run migrations and provisioning.
 7. Start a zero-traffic candidate on an isolated port.
 8. Verify API, browser, table QR, reservation and employee deep routes.
-9. Switch Caddy traffic and repeat verification on the formal URL.
+9. Recheck transactions before switching traffic or resuming writes, then repeat verification on the formal URL.
 10. Upload release evidence, checksums and state journal to OSS.
 
 Configuration, external or migration-compatibility failures happen before any
-database write. Candidate, cutover or formal verification failures restore the
-previous immutable image without rebuilding it.
+database write. For a compatible rollback, restore the previous immutable image without rebuilding it.
+After a forward-only write boundary, keep the maintenance hold and follow the
+recovery plan. Check the release journal before retrying.
 
 ## Provisioning and live configuration
 
@@ -71,7 +74,7 @@ The client must have the deployment private key. Password authentication is
 not supported.
 
 ```bash
-MBOX_RELEASE_TAG=v1.0.0-rc.83 \
+MBOX_RELEASE_TAG="${TAG:?set the approved release tag}" \
 MBOX_DEPLOYMENT_TIER=production \
 MBOX_SSH_HOST=10.100.80.223 \
 MBOX_SSH_PORT=22 \
@@ -95,10 +98,15 @@ This override applies only to the operator-side HTTPS readiness check before
 activation. It does not alter production DNS, Caddy, payment callbacks, or the
 runtime's public URL.
 
-Dry-run artifact validation:
+For offline package checks, use `MBOX_DEPLOY_DRY_RUN=local` with the matching
+checkout, release tag and a complete local bundle. This checks local consistency
+only. The remote dry run below also contacts GitHub and the target host over SSH.
+The default or explicit `0` performs the actual deployment. Other values fail closed.
+
+Remote dry run:
 
 ```bash
-MBOX_RELEASE_TAG=v1.0.0-rc.83 \
+MBOX_RELEASE_TAG="${TAG:?set the approved release tag}" \
 MBOX_DEPLOY_DRY_RUN=1 \
 ./deploy/aliyun/deploy-release.sh
 ```

@@ -255,6 +255,7 @@ function request(path, options) {
     ? String(settings.expectedTableScope || tableRequestScope(session))
     : null
   const reservationAtSend = settings.credentialDomain === 'none' ? '' : reservationCookie()
+  const analytics = path === '/api/public/mini/menu-insights'
   const issuingReservation = path === '/api/public/reservation/session' && settings.method === 'POST'
   const guestRequest = requestCredentialDomain(path) === 'guest'
   const transfer = guestRequest && currentTransfer(session)
@@ -278,7 +279,7 @@ function request(path, options) {
       method: settings.method || 'GET',
       data: settings.data,
       header,
-      timeout: config.requestTimeoutMs,
+      timeout: analytics ? 1800 : config.requestTimeoutMs,
       success(response) {
         try {
           if (settings.credentialDomain !== 'none' && (generation !== credentialGeneration || identity !== identityScope()
@@ -290,7 +291,7 @@ function request(path, options) {
           // into a newly persisted member or guest session on the device.
           const scannedVisit = scan && member && header.authorization && response.statusCode===200 &&
             settings.data?.expectedCartScope && response.data?.data?.cartScope===settings.data.expectedCartScope
-          if (settings.credentialDomain !== 'none') {
+          if (!analytics && settings.credentialDomain !== 'none') {
             const guestCookieScopeMatches = expectedTableScope === null
               || tableRequestScope(getTableSession()) === expectedTableScope
             // A late response for an expired cookie may clear it after its replacement arrived.

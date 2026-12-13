@@ -184,8 +184,8 @@ for _ in $(seq 1 60); do
 done
 test "$(docker inspect "${rollback_container}" --format '{{.State.Health.Status}}')" = healthy
 rollback_ready=$(docker exec "${rollback_container}" wget -q -O - http://127.0.0.1:8787/api/ready)
-printf '%s' "${rollback_ready}" | jq -e --arg previousReleaseSha "${previous_release_sha}" \
-  '.status == "ready" and .commitSha == $previousReleaseSha' >/dev/null
+printf '%s' "${rollback_ready}" | jq -se --arg previousReleaseSha "${previous_release_sha}" \
+  'length == 1 and (.[0] | .status == "ready" and .commitSha == $previousReleaseSha)' >/dev/null
 
 docker exec "${caddy_container}" cat /etc/caddy/Caddyfile > "${current_caddy}"
 grep -q 'mbox-app:8787' "${current_caddy}"

@@ -5,6 +5,7 @@ import { connect } from 'node:tls'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import {Pool} from 'pg'
+import { checkReleaseStoreActivity } from './normalized/release-store-activity.js'
 import {buildRuntimeDatabaseContainerProbe} from './normalized/runtime-database-container-probe.js'
 import {assertRuntimeDatabasePool} from './normalized/runtime-database-identity.js'
 import { loadNormalizedRuntimeConfig } from './normalized/normalized-runtime-config.js'
@@ -105,6 +106,14 @@ const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === resolv
 if (isDirectRun && process.argv.includes('--emit-container-probe')) {
   const compiledGuard=await readFile(new URL('./normalized/runtime-database-identity.js',import.meta.url),'utf8')
   process.stdout.write(buildRuntimeDatabaseContainerProbe(compiledGuard))
+} else if (isDirectRun && process.argv[2] === '--store-activity') {
+  try {
+    const report = await checkReleaseStoreActivity(process.argv[3] ?? '')
+    process.stdout.write(JSON.stringify(report) + '\n')
+  } catch {
+    process.stderr.write('Store activity could not be verified with the restricted login.\n')
+    process.exitCode = 1
+  }
 } else if (isDirectRun) {
   const storeArgument = process.argv.find((argument) => argument.startsWith('--store='))
   const storeConfig = storeArgument

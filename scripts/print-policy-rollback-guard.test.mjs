@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {spawnSync} from 'node:child_process'
 const helper=new URL('../deploy/aliyun/release-state.sh',import.meta.url).pathname
-for(const result of ['safe','blocked','query_failed'])test(`rollback guard drains writers and ${result}`,async()=>{
+for(const result of ['safe','blocked','query_failed','silent_success','missing_policies','empty_scope','contradictory'])test(`rollback guard drains writers and ${result}`,async()=>{
  const dir=await mkdtemp(join(tmpdir(),'mbox-print-rollback-')),bin=join(dir,'bin'),log=join(dir,'docker.log')
  try{
   await mkdir(bin);await writeFile(join(dir,'release-manifest.json'),JSON.stringify({migration:{count:260}}));await writeFile(join(dir,'app.env'),'')
@@ -18,6 +18,12 @@ if [[ "$1" == run ]]; then
  safe) echo '{"status":"safe","tenantId":"tenant","storeId":"store","policies":[],"action":"allow_previous_workers"}' ;;
  blocked) echo '{"status":"blocked","reason":"cashier_payment_inherited_cutoff","action":"keep_previous_workers_stopped"}';exit 2 ;;
  query_failed) exit 9 ;;
+ silent_success) exit 0 ;;
+ missing_policies) echo '{"status":"safe","tenantId":"tenant","storeId":"store","action":"allow_previous_workers"}' ;;
+ empty_scope) echo '{"status":"safe","tenantId":"tenant","storeId":"","policies":[],"action":"allow_previous_workers"}' ;;
+ contradictory)
+   echo '{"status":"blocked"}'
+   echo '{"status":"safe","tenantId":"tenant","storeId":"store","policies":[],"action":"allow_previous_workers"}' ;;
  esac
 fi
 `,{mode:0o700})

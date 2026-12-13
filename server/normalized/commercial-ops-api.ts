@@ -1,3 +1,4 @@
+import { readMenuInsights } from './menu-insights.js'
 import { reauthorizingCommands } from './staff-authorized-command.js'
 import { orderHistoryAccess } from './order-history-access.js'
 import {isStaffAuthenticationRequiredError,STAFF_AUTHENTICATION_REQUIRED_ERROR} from './staff-api-authentication.js'
@@ -168,6 +169,16 @@ export const commercialOpsApiPlugin: FastifyPluginAsync<CommercialOpsApiOptions>
   const createRepository = options.createRepository ?? ((transaction) => new CommercialOpsRepository(transaction))
   const createAccess = options.createStaffAccessRepository ?? ((transaction) => new StaffAccessRepository(transaction))
   const createPublicId = options.createPublicId ?? defaultPublicId
+
+  app.get('/commercial-ops/menu-insights', async (request, reply) => handleRoute(reply, async () => {
+    const context = await options.resolveContext(request)
+    await assertLivePermission(options.transactions, createAccess, context, 'commercial.profit.view')
+    const range = readRange(request.query, context.businessDate)
+    const data = await options.transactions.run(context.scope,
+      tx => readMenuInsights(tx, range.startDate, range.endDate), {readOnly:true})
+    await assertLivePermission(options.transactions, createAccess, context, 'commercial.profit.view')
+    return reply.header('cache-control','private, no-store').send({data})
+  }))
 
   app.get('/commercial-ops/profit', async (request, reply) => handleRoute(reply, async () => {
     const context = await options.resolveContext(request)

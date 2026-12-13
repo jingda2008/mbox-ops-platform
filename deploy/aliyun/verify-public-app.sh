@@ -83,25 +83,25 @@ verify_all_app_shells() {
 }
 
 target_route_failures=0
-for _ in $(seq 1 "${attempts}"); do
+for attempt in $(seq 1 "${attempts}"); do
   response=$(curl -fsS --max-time 5 \
     -H 'Accept: application/json' \
     -H 'User-Agent: mbox-release-verifier/1.0' \
-    "${public_url}/api/ready" 2>/dev/null || true)
-  if printf '%s' "${response}" | jq -e \
+    "${public_url}/api/ready" 2>/dev/null) || response=
+  if printf '%s' "${response}" | jq -se \
     --arg sha "${expected_sha}" \
     --arg digest "${expected_digest}" \
     --arg schemaFlavor 'normalized-core-v1' \
     --arg deploymentTier "${expected_tier}" \
     --argjson schemaVersion "${expected_schema_version}" \
     --argjson requireExtendedIdentity "${require_extended_identity}" \
-    '.status == "ready"
+    'length == 1 and (.[0] | .status == "ready"
       and .schemaFlavor == $schemaFlavor
+      and (.schemaVersion | tostring | test("^[0-9]+$"))
       and (.schemaVersion | tonumber) >= $schemaVersion
       and .commitSha == $sha
       and (($requireExtendedIdentity == 0) or .releaseImageDigest == $digest)
-      and (($requireExtendedIdentity == 0) or .deploymentTier == $deploymentTier)' >/dev/null 2>&1 \
-    >/dev/null 2>&1; then
+      and (($requireExtendedIdentity == 0) or .deploymentTier == $deploymentTier))' >/dev/null 2>&1; then
     verify_all_app_shells && exit 0
     target_route_failures=$((target_route_failures + 1))
     if [ "${target_route_failures}" -ge "${attempts}" ]; then
@@ -109,14 +109,14 @@ for _ in $(seq 1 "${attempts}"); do
         "${target_route_failures}" "${expected_sha}" >&2
       exit 1
     fi
-    sleep 2
+    if [ "$attempt" -lt "$attempts" ]; then sleep 2; fi
     continue
   fi
   observed_sha=$(printf '%s' "${response}" | jq -r '.commitSha // empty' 2>/dev/null || true)
   if [ "${observed_sha}" = "${expected_sha}" ]; then
     exit 1
   fi
-  sleep 2
+  if [ "$attempt" -lt "$attempts" ]; then sleep 2; fi
 done
 
 exit 1

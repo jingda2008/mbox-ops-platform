@@ -217,7 +217,7 @@
         <block wx:if="{{ticketsFirst}}"><block wx:for="{{visibleTickets}}" wx:key="id"><template wx:if="{{!item.searchCategory}}" is="menuTicketCard" data="{{ticket:item}}"/></block></block>
         <template wx:if="{{leadTicket && leadTicketAfter < 0}}" is="menuTicketCard" data="{{ticket: leadTicket}}" />
         <block wx:for="{{visibleProducts}}" wx:key="productId">
-          <view class="product-row {{item.available || item.scheduledDisplay ? '' : 'is-unavailable'}} {{item.scheduledDisplay ? 'is-scheduled' : ''}}">
+          <view class="product-row {{item.available || item.scheduledDisplay ? '' : 'is-unavailable'}} {{item.scheduledDisplay ? 'is-scheduled' : ''}}" data-id="{{item.productId}}">
             <view class="product-media" data-id="{{item.productId}}" role="button" aria-label="查看{{item.name}}大图和详情" hover-class="product-row--pressed" bindtap="openProductDetail">
               <image wx:if="{{item.imageUrl && !item.imageFailed}}" src="{{item.listImageUrl || item.imageUrl}}" lazy-load="{{index > 3}}" mode="aspectFill" data-image-index="{{index}}" data-load-generation="{{menuImageGeneration}}" bindload="recordFirstScreenImage" data-id="{{item.productId}}" binderror="productImageFailed" />
               <view wx:else class="product-media__placeholder"><text>{{item.imageFailed ? '图片暂未加载，可查看详情' : 'M-BOX'}}</text></view>
@@ -412,7 +412,7 @@
 
 <!-- End default language -->
 </block><template name="menuTicketCard">
-  <navigator class="product-row ticket-row" hover-class="product-row--pressed" url="/pages/table-tickets/index?id={{ticket.id}}" aria-label="{{ticket.name}}，{{ticket.price}}一桌，查看详情">
+  <navigator class="product-row ticket-row" data-ticket="{{ticket.id}}" bindtap="recordTicketTap" hover-class="product-row--pressed" url="/pages/table-tickets/index?id={{ticket.id}}" aria-label="{{ticket.name}}，{{ticket.price}}一桌，查看详情">
     <view class="product-media {{ticket.cover ? '' : 'ticket-cover-default'}}">
       <image wx:if="{{ticket.cover}}" src="{{ticket.cover}}" mode="aspectFill" lazy-load data-id="{{ticket.id}}" data-cover="{{ticket.cover}}" binderror="ticketCoverFailed" />
       <text wx:if="{{!ticket.cover}}" class="ticket-area">演出门票</text>

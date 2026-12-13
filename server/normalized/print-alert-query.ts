@@ -1,7 +1,7 @@
 import { readOrderProductionNotices } from './order-production-notices.js'
 import type { ScopedTransaction } from './transaction-runner.js'
 import { StaffAccessRepository, StaffAccessDeniedError } from './staff-access-repository.js'
-import { resolveFulfillmentAllowedStations } from './fulfillment-query-service.js'
+import { resolveFulfillmentAllowedStations } from './fulfillment-station-scope.js'
 import { printAlertStations, type PrintAlertSnapshot, type PrintAlertStation } from '../../src/shared/print-alerts.js'
 
 /** A read-only live alarm. A missing heartbeat is not proof of a missing paper. */

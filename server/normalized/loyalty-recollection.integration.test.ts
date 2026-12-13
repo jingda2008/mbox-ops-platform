@@ -142,6 +142,29 @@ const url=process.env.TEST_NORMALIZED_DATABASE_URL,runtimeUrl=process.env.TEST_N
   await authorize(f);await cash(f)
   expect(await state(f)).toMatchObject({available_points:0,pending_recovery_points:0,growth_value:40,restored:1})
  })
+ it('rolls back an interrupted restoration including its point lots and permits a single retry',async()=>{
+  const f=await fixture()
+  await refund(f,f.payment.id,2000)
+  await authorize(f)
+  await pause('pause')
+  const paid=await cash(f)
+  await pause('resume')
+  const input={orderId:f.order,paymentId:paid.value.id,actorRef:'rollback-test',occurredAt:new Date().toISOString()}
+  const lots=async()=> (await pool.query('SELECT id,remaining_points,expires_at FROM mbox.loyalty_point_lots WHERE membership_id=$1 ORDER BY id',[f.membership])).rows
+  const before=await state(f),originalLots=await lots()
+  await expect(runner.run(scope,async tx=>{
+   const result=await new LoyaltyRecollectionRepository(tx).applyApprovedRecovery(input)
+   expect(result.applied).toBe(true)
+   throw new Error('interrupt after restoration')
+  })).rejects.toThrow('interrupt after restoration')
+  expect(await state(f)).toEqual(before)
+  expect(await lots()).toEqual(originalLots)
+  const retry=()=>runner.run(scope,tx=>new LoyaltyRecollectionRepository(tx).applyApprovedRecovery(input))
+  expect((await retry()).applied).toBe(true)
+  expect((await retry()).applied).toBe(false)
+  expect(await state(f)).toMatchObject({available_points:40,growth_value:40,restored:1,awards:1})
+  expect(await lots()).toEqual(originalLots.map(lot=>({...lot,remaining_points:40})))
+ })
  it('serializes independent restoration requests and preserves original policy and lot expiry',async()=>{
   const f=await fixture(),before=(await pool.query('SELECT id,expires_at::text FROM mbox.loyalty_point_lots WHERE membership_id=$1',[f.membership])).rows[0]
   await refund(f,f.payment.id,2000);await authorize(f);await pause('pause');const paid=await cash(f);await pause('resume')

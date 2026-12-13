@@ -98,6 +98,10 @@ function currentStaffPointsOwner() {
   const principal = wx.getStorageSync('mbox.wechat.identity.principal.v1') || {}
   return JSON.stringify([principal.principalId || principal.memberId || null, !!wx.getStorageSync('mbox.membership.loggedOut.v1')])
 }
+const ORIGINAL_POINTS_MEMBER = '请切回提交时的会员账号核对积分订单，或请服务员帮忙。'
+function otherPointsMember(attempt) {
+  return Boolean(attempt?.staffPointsOwner && attempt.staffPointsOwner !== currentStaffPointsOwner())
+}
 function currentVisitRecord(key) {
   const value = wx.getStorageSync(key)
   return value && getTableSession().cartScope && value.cartScope === getTableSession().cartScope
@@ -636,6 +640,11 @@ Page({
       this.invalidateCheckoutCoupons(true,false)
       this.setData({checkoutConfirmVisible:false,tabPoints:[],tabPointsError:''})
       this.tabPointsRead=null
+      const attempt = this.data.checkoutLocked && wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
+      if (attempt?.staffPointsOwner && attempt.tableScope === tableSessionCacheScope()) {
+        this.lookupInFlight = null
+        this.setData({lookupChecking:false, lookupMissing:false, lookupText:otherPointsMember(attempt) ? ORIGINAL_POINTS_MEMBER : ''})
+      }
     }
     this.staffPointsOwner=owner
     return owner
@@ -802,6 +811,7 @@ Page({
   chooseTicketDay(event) {
     this.setData({ticketDay: event.currentTarget.dataset.day}, () => this.applyFilters())
   },
+  recordTicketTap(event) { this.menuInsights?.ticket(event.currentTarget.dataset.ticket) },
   ticketCoverFailed(event) {
     const {id, cover} = event.currentTarget.dataset
     this.ticketMenuRows = (this.ticketMenuRows || []).map(ticket =>
@@ -850,6 +860,11 @@ Page({
     })
   },
   async onShow() {
+    try {
+      if (!this.menuInsights && wx.getAccountInfoSync?.().miniProgram?.envVersion === 'release') {
+        this.menuInsights = require('../../utils/menu-insights').start(this)
+      }
+    } catch (_) {}
     if (!this.stopMemberObserver) this.stopMemberObserver=observeMemberIdentity(()=>this.syncStaffPointsOwner())
     this.syncStaffPointsOwner()
     this.observeMenuImageNetwork()
@@ -906,6 +921,8 @@ Page({
     })
   },
   onHide() {
+    this.menuInsights?.close()
+    this.menuInsights = null
     if(this.assistedQuoteId && this.data.couponQuote?.id===this.assistedQuoteId)this.setData({checkoutConfirmVisible:false})
     if(this.stopMemberObserver){this.stopMemberObserver();this.stopMemberObserver=null}
     this.clearStaffPointsView()
@@ -921,6 +938,8 @@ Page({
     this.stopMenuWindowRefresh(); this.stopWaitingPoll(); this.stopSharedCartPolling(); this.stopServicePolling(); this.stopShakeRecommendation()
   },
   onUnload() {
+    this.menuInsights?.close()
+    this.menuInsights = null
     this.menuSearch = null
     if(this.stopMemberObserver){this.stopMemberObserver();this.stopMemberObserver=null}
     this.clearStaffPointsView()
@@ -1027,8 +1046,27 @@ Page({
     this.sharedCartTimer = setTimeout(async () => {
       this.sharedCartTimer = null
       if (!this.isCurrentTableRequest(expected)) return
-      if (this.data.checkoutLocked) return this.scheduleSharedCartPoll(5000, expected)
-      const synchronized = await this.refreshSharedCart(true, expected)
+      let synchronized
+      if (this.data.checkoutLocked) {
+        // Never unlock, recover or retry another member's checkout. Only the
+        // current table's shared items can still be read after switching users.
+        const attempt = wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
+        if (!otherPointsMember(attempt) || attempt.tableScope !== tableSessionCacheScope() || this.data.busy) {
+          return this.scheduleSharedCartPoll(5000, expected)
+        }
+        const reader = currentStaffPointsOwner()
+        try {
+          const cart = await getSharedCart()
+          if (!this.isCurrentTableRequest(expected)) return
+          if (reader !== currentStaffPointsOwner() || !this.data.checkoutLocked ||
+            wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)?.idempotencyKey !== attempt.idempotencyKey) {
+            return this.scheduleSharedCartPoll(5000, expected)
+          }
+          synchronized = this.updateCart(sharedCartView(cart, this.data.products), cart) !== false
+        } catch { synchronized = false }
+      } else {
+        synchronized = await this.refreshSharedCart(true, expected)
+      }
       if (!this.isCurrentTableRequest(expected)) return
       this.sharedCartPollFailures = synchronized ? 0 : (this.sharedCartPollFailures || 0) + 1
       const nextDelay = Math.min(60000, 5000 * (2 ** Math.min(this.sharedCartPollFailures, 4)))
@@ -1594,6 +1632,7 @@ Page({
         ? {kind:'pending',mark:'·',title:'原单状态已更新',copy:'请在本桌账单查看最新收款状态。',canRetry:false} : this.data.paymentResult),
       success: completedPayment ? (completedPayment.kind === 'success' ? completedPayment.title : '') : this.data.success,
       checkoutLocked, helpRequested: Boolean(pendingCheckout?.helpRequested),
+      ...(otherPointsMember(pendingCheckout) ? {lookupMissing:false, lookupText:ORIGINAL_POINTS_MEMBER} : {}),
     })
 
   },
@@ -1725,6 +1764,7 @@ Page({
       this.applyFilters()
       this.setData({menuScrollTarget:this.data.browseOnly?'browse-menu-anchor':'connected-menu-anchor'})
     })
+    this.menuInsights?.tap(selectedCategory)
   },
   clearMenuSearch() { this.setData({searchText:''}, () => this.applyFilters()) },
   selectSubcategory(event) {
@@ -1735,6 +1775,7 @@ Page({
       this.applyFilters()
       this.setData({menuScrollTarget:this.data.browseOnly?'browse-menu-anchor':'connected-menu-anchor'})
     })
+    this.menuInsights?.tap(code, true)
   },
   observeMenuImageNetwork() {
     if (this.imageNetworkListener || !wx.onNetworkStatusChange || !wx.offNetworkStatusChange) return
@@ -1817,6 +1858,7 @@ Page({
         selectionSource:String(event.currentTarget.dataset.source||''), imageFailed:false,
       }),
       detailSelectionsComplete:(detailProduct.bundleChoiceGroups||[]).length===0,detailEditUnitIndex:-1 })
+    this.menuInsights?.detail(productId)
     this.maybeInviteCheckoutMember(this.currentTableRequest(), 'product')
   },
   closeProductDetail() { const issued = this.data.detailProduct && this.data.detailProduct.issuedCouponBenefitId; this.setData({ detailProduct: null,detailInformationExpanded:false,detailSelectionsComplete:true,detailEditUnitIndex:-1, ...(issued ? { checkoutConfirmVisible: true, couponEntryOpen: true } : {}) }) },
@@ -1848,6 +1890,7 @@ Page({
     }
     const rows = selectMenuRows(search ? this.menuSearch.index : null, products, tickets, this.data, search)
     this.setData({ ...descriptionPatch, ...rows }, onVisible)
+    this.menuInsights?.observe()
   },
 
   ensureInitialRecommendations(request) {
@@ -1865,6 +1908,7 @@ Page({
   onRecommend() {
     if (this.recommendationFeatureDisabled) return
     if (this.data.recommendationBusy) return
+    this.menuInsights?.shortcut('guided')
     if (this.orderExtraErrors && this.orderExtraErrors.recommendation) {
       return this.loadOrderExtra('recommendation', this.currentTableRequest())
     }
@@ -1962,6 +2006,7 @@ Page({
     if (this.data.recommendationBusy || this.data.shakeArmed) return
     const tableRequest = this.currentTableRequest()
     if (!tableRequest || !this.isCurrentTableRequest(tableRequest)) return
+    this.menuInsights?.shortcut('shake')
     if (!wx.startAccelerometer || !wx.onAccelerometerChange) return this.recommend('shake', tableRequest)
     this.setData({ shakeArmed: true, recommendationError: '' })
     let completed = false
@@ -2049,6 +2094,7 @@ Page({
           selectionSource:String(event.currentTarget.dataset.source||'menu_add'),
         }),
         detailInformationExpanded:false,detailSelectionsComplete:(product.bundleChoiceGroups||[]).length===0,detailEditUnitIndex:-1 })
+      this.menuInsights?.detail(productId)
       return
     }
     return this.commitProductAdd(productId,event.currentTarget.dataset.source||'',[])
@@ -2424,6 +2470,7 @@ Page({
       if (!writeGuard.isCurrentWrite(write)) return false
       this.recordOrderTiming('add', feedbackStartedAt, true)
       this.updateCart(sharedCartView(sharedCart, this.data.products), sharedCart)
+      if (delta > 0) this.menuInsights?.add(productId)
       return true
     } catch (error) {
       this.recordOrderTiming('add', feedbackStartedAt, false)
@@ -2907,9 +2954,13 @@ Page({
     const table = request?.scope ? request : this.currentTableRequest()
     const attempt = wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
     if (!attempt || attempt.tableScope !== tableSessionCacheScope() || !this.isCurrentTableRequest(table) || this.lookupInFlight) return
+    if (otherPointsMember(attempt)) {
+      this.setData({lookupMissing:false, lookupText:ORIGINAL_POINTS_MEMBER})
+      return
+    }
     const lookupStarted = Date.now()
     const read = this.lookupInFlight = {}
-    const current = () => this.lookupInFlight === read && this.isCurrentTableRequest(table) &&
+    const current = () => this.lookupInFlight === read && this.isCurrentTableRequest(table) && !otherPointsMember(attempt) &&
       wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)?.idempotencyKey === attempt.idempotencyKey
     this.setData({lookupChecking:true,lookupMissing:false,lookupText:'正在查这笔订单'})
     try {
@@ -2962,6 +3013,10 @@ Page({
     const tableRequest = request || this.currentTableRequest()
     if (!tableRequest || !this.isCurrentTableRequest(tableRequest)) return
     const attempt = wx.getStorageSync(CHECKOUT_ATTEMPT_KEY)
+    if (otherPointsMember(attempt) && attempt.tableScope === tableSessionCacheScope()) {
+      this.setData({lookupMissing:false, lookupText:ORIGINAL_POINTS_MEMBER})
+      return
+    }
     const decision = decideRecovery(attempt, {type:'retry'}, {tableScope:tableSessionCacheScope()})
     if (decision.action !== 'reuse') {
       wx.removeStorageSync(CHECKOUT_ATTEMPT_KEY)

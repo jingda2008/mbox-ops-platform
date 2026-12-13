@@ -1,3 +1,5 @@
+import {spawnSync} from 'node:child_process'
+import { assessStoreActivity, readStoreActivity } from './release-store-activity.js'
 import {randomUUID} from 'node:crypto'
 import Fastify from 'fastify'
 import {Pool} from 'pg'
@@ -154,4 +156,55 @@ integration('cash and current three-screen commands use one parent lock order',(
       expect(entries.rows[0]?.n).toBe(1)
     }finally{active=false;orderLocked();sessionLocked();requestSession();await concurrentApp.close()}
   },30000)
+  it('observes a payment arriving after preflight and a refund before cutover through the restricted login', async () => {
+    const row = await item()
+    const read = () => readStoreActivity(runtime, scope)
+    const probe = (url: string) => spawnSync(process.execPath, [
+      '--import', 'tsx', 'server/verify-normalized-runtime-config.ts', '--store-activity', 'rolling',
+    ], {encoding:'utf8', timeout:15000, env:{PATH:process.env.PATH, DATABASE_URL:url,
+      MBOX_TENANT_ID:tenantId, MBOX_STORE_ID:storeId, MBOX_RELEASE_SHA:'test', MBOX_RELEASE_IMAGE_DIGEST:'test-image'}})
+    const initial = await read()
+    expect(initial.readOnly).toBe(true)
+    expect(initial.activeTables).toBeGreaterThan(0)
+    expect(assessStoreActivity(initial, 'rolling').status).toBe('pass')
+    expect(assessStoreActivity(initial, 'maintenance').blockers).toContain('active_tables')
+    const unsafe = probe(databaseUrl!)
+    expect(unsafe.status).toBe(1)
+    expect(unsafe.stdout).toBe('')
+    expect(unsafe.stderr).toBe('Store activity could not be verified with the restricted login.\n')
+    const paymentId = randomUUID()
+    await pool.query(`INSERT INTO mbox.payments(id,tenant_id,store_id,order_id,public_id,provider,method,amount_minor,status)
+      VALUES($1::uuid,$2,$3,$4,$1::text,'wechat','jsapi',5000,'pending')`, [paymentId,tenantId,storeId,row.orderId])
+    expect(assessStoreActivity(await read(), 'rolling').blockers).toEqual(['payment_in_progress'])
+    const reply = probe(runtimeUrl!)
+    expect(reply.status).toBe(0)
+    expect(JSON.parse(reply.stdout)).toMatchObject({releaseSha:'test',imageDigest:'test-image',
+      status:'hold',blockers:['payment_in_progress'],snapshot:{readOnly:true,recentPayments:1}})
+    await pool.query("UPDATE mbox.payments SET status='succeeded',succeeded_at=now(),provider_transaction_id=public_id WHERE id=$1", [paymentId])
+    expect(assessStoreActivity(await read(), 'rolling').status).toBe('pass')
+    const past = randomUUID()
+    const oldOrder = await item()
+    await pool.query(`INSERT INTO mbox.payments(id,tenant_id,store_id,order_id,public_id,provider,method,amount_minor,status,created_at,updated_at)
+      VALUES($1::uuid,$2,$3,$4,$1::text,'postar','native_qr',5000,'pending',now()-interval '2 days',now()-interval '2 days')`,
+      [past,tenantId,storeId,oldOrder.orderId])
+    expect(assessStoreActivity(await read(), 'analytics').status).toBe('hold')
+    await pool.query(`INSERT INTO mbox.payment_reconciliation_states(payment_id,tenant_id,store_id,phase,released_at)
+      VALUES($1,$2,$3,'released',now()-interval '1 day')`,[past,tenantId,storeId])
+    expect(assessStoreActivity(await read(), 'analytics').status).toBe('pass')
+    expect(assessStoreActivity(await read(), 'schema').status).toBe('hold')
+    await pool.query("UPDATE mbox.payment_reconciliation_states SET lease_until=now()+interval '1 minute' WHERE payment_id=$1",[past])
+    expect(assessStoreActivity(await read(), 'analytics').status).toBe('hold')
+    await pool.query("UPDATE mbox.payment_reconciliation_states SET lease_until=NULL, phase='finance_review' WHERE payment_id=$1",[past])
+    expect(assessStoreActivity(await read(), 'analytics').status).toBe('hold')
+    await pool.query("UPDATE mbox.payment_reconciliation_states SET phase='stopped',stop_reason='finance_review_required',automatic_query_stopped_at=now() WHERE payment_id=$1",[past])
+    expect(assessStoreActivity(await read(), 'analytics').status).toBe('pass')
+    const approver = randomUUID()
+    await pool.query("INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name) VALUES($1,$2,$3,'review','测试审批人')", [approver,tenantId,storeId])
+    await pool.query(`INSERT INTO mbox.refunds(tenant_id,store_id,payment_id,public_id,amount_minor,status,reason,
+        requested_by_employee_id,approved_by_employee_id,decision_reason)
+      VALUES($1,$2,$3,$4,5000,'processing','隔离退款校验',$5,$6,'同意退款')`, [tenantId,storeId,paymentId,randomUUID(),employeeId,approver])
+    expect(assessStoreActivity(await read(), 'rolling').blockers).toEqual(['refund_in_progress'])
+    expect((await readStoreActivity(runtime,{tenantId,storeId:randomUUID()})).stores).toBe(0)
+  },35000)
+
 })

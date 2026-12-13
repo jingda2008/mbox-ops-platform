@@ -214,7 +214,7 @@
         <block wx:if="{{ticketsFirst}}"><block wx:for="{{visibleTickets}}" wx:key="id"><template wx:if="{{!item.searchCategory}}" is="intl_menuTicketCard" data="{{uiLabels, uiProducts, uiNames, ticket:item}}"/></block></block>
         <template wx:if="{{leadTicket && leadTicketAfter < 0}}" is="intl_menuTicketCard" data="{{uiLabels, uiProducts, uiNames, ticket: leadTicket}}" />
         <block wx:for="{{visibleProducts}}" wx:key="productId">
-          <view class="product-row {{item.available || item.scheduledDisplay ? '' : 'is-unavailable'}} {{item.scheduledDisplay ? 'is-scheduled' : ''}}">
+          <view class="product-row {{item.available || item.scheduledDisplay ? '' : 'is-unavailable'}} {{item.scheduledDisplay ? 'is-scheduled' : ''}}" data-id="{{item.productId}}">
             <view class="product-media" data-id="{{item.productId}}" role="button" aria-label="{{i.label(uiLabels['查看'], '查看')}}{{i.menuName(item.name, item.productId || item.id, uiProducts[item.productId || item.id], uiNames[item.name], uiLabels[item.name])}}{{i.label(uiLabels['大图和详情'], '大图和详情')}}" hover-class="product-row--pressed" bindtap="openProductDetail">
               <image wx:if="{{item.imageUrl && !item.imageFailed}}" src="{{item.listImageUrl || item.imageUrl}}" lazy-load="{{index > 3}}" mode="aspectFill" data-image-index="{{index}}" data-load-generation="{{menuImageGeneration}}" bindload="recordFirstScreenImage" data-id="{{item.productId}}" binderror="productImageFailed" />
               <view wx:else class="product-media__placeholder"><text>{{i.label(uiLabels[item.imageFailed ? '图片暂未加载，可查看详情' : 'M-BOX'], item.imageFailed ? '图片暂未加载，可查看详情' : 'M-BOX')}}</text></view>
@@ -407,7 +407,7 @@
 <launch-popup ui-language="{{uiLanguage}}" />
 
 <template name="intl_menuTicketCard">
-  <navigator class="product-row ticket-row" hover-class="product-row--pressed" url="/pages/table-tickets/index?id={{ticket.id}}" aria-label="{{ticket.name}}，{{ticket.price}}{{i.label(uiLabels['一桌，查看详情'], '一桌，查看详情')}}">
+  <navigator class="product-row ticket-row" data-ticket="{{ticket.id}}" bindtap="recordTicketTap" hover-class="product-row--pressed" url="/pages/table-tickets/index?id={{ticket.id}}" aria-label="{{ticket.name}}，{{ticket.price}}{{i.label(uiLabels['一桌，查看详情'], '一桌，查看详情')}}">
     <view class="product-media {{ticket.cover ? '' : 'ticket-cover-default'}}">
       <image wx:if="{{ticket.cover}}" src="{{ticket.cover}}" mode="aspectFill" lazy-load data-id="{{ticket.id}}" data-cover="{{ticket.cover}}" binderror="ticketCoverFailed" />
       <text wx:if="{{!ticket.cover}}" class="ticket-area">{{i.label(uiLabels['演出门票'], '演出门票')}}</text>

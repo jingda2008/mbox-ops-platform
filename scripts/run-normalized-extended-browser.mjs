@@ -36,7 +36,10 @@ for (const group of groups) {
     throw new Error(`${group.name} must pass all ${group.count} cases without skipped, flaky, or failed tests`)
   }
 }
-if (!process.argv.includes('--groups-only')) {
+if (process.argv.includes('--groups-only')) {
+  const summary = reports.map(({ name, report }) => ({ name, cases: reportCases(report) }))
+  writeFileSync(resolve(root, 'groups.json'), JSON.stringify(summary) + '\n')
+} else {
   const baseline = JSON.parse(readFileSync('artifacts/normalized-browser-baseline/report.json', 'utf8'))
   const dedicated = ['three-screen', 'member', 'service'].map(name => ({ name, report: JSON.parse(readFileSync(`artifacts/normalized-browser-${name}/report.json`, 'utf8')) }))
   const coverage = reconcileBrowserCoverage(baseline, [...dedicated, ...reports])

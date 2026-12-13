@@ -20,6 +20,16 @@ const apps: FastifyInstance[] = []
 afterEach(async () => Promise.all(apps.splice(0).map((app) => app.close())))
 
 describe('commercialOpsApiPlugin', () => {
+  it('protects menu metrics before and after reading', async () => {
+    const fixture=buildFixture()
+    const url='/api/commercial-ops/menu-insights'
+    expect((await fixture.app.inject(url)).json()).toEqual({data:{firstDay:null,rows:[],items:[],shortcuts:[]}})
+    expect(fixture.assertPermission).toHaveBeenCalledWith(employeeId,'commercial.profit.view')
+    fixture.assertPermission.mockResolvedValueOnce(effectiveAccess()).mockRejectedValueOnce(new StaffAccessDeniedError('revoked'))
+    expect((await fixture.app.inject(url)).statusCode).toBe(403)
+    expect((await buildFixture({denyPermission:true}).app.inject(url)).statusCode).toBe(403)
+  })
+
   it('withholds cost sources when their separate permission is revoked while the report is loading', async () => {
     const access = effectiveAccess()
     const fixture = buildFixture({ access })

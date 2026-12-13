@@ -90,3 +90,58 @@ test('manual CI is diagnostic while only version tags request a deployable artif
   assert.match(source, /const releaseArtifactRequired = ref\.startsWith\('refs\/tags\/v'\)/)
   assert.doesNotMatch(source, /releaseArtifactRequired[^\n]*workflow_dispatch/)
 })
+
+test('Mini Program display-only edits keep the package checks but never qualify for a release tag', () => {
+  for (const file of ['miniprogram/app.wxss', 'miniprogram/pages/home/index.wxss', 'miniprogram/assets/drinks/a.webp']) {
+    const selected = classifyChangedPaths([file, 'docs/change.md'])
+    assert.equal(selected.scope, 'miniprogram')
+    assert.equal(selected.fast, true)
+    assert.equal(classifyChangedPaths([file], { forceFull: true }).scope, 'full')
+  }
+  for (const file of [
+    'miniprogram/app.js', 'miniprogram/app.json', 'miniprogram/pages/order/index.wxss',
+    'miniprogram/pages/home/index.wxml', 'miniprogram/assets/payment.png',
+    'miniprogram/utils/submit.js', 'server/orders.ts', 'scripts/check-miniprogram.mjs',
+    'miniprogram/pages/home/index.wxss ', 'src/App.css',
+  ]) assert.equal(classifyChangedPaths(['miniprogram/app.wxss', file]).scope, 'full', file)
+})
+
+test('CI accounts for deletions and the source of renames in the actual git diff', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const cwd = mkdtempSync(join(tmpdir(), 'mbox-ci-diff-'))
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', ...args], { cwd })
+  const inspect = ref => JSON.parse(execFileSync(process.execPath, [
+    fileURLToPath(new URL('classify-ci-scope.mjs', import.meta.url)), '--base', 'HEAD^', '--head', 'HEAD',
+    '--event', 'push', '--ref', ref,
+  ], { cwd, env: { ...process.env, GITHUB_OUTPUT: '' } }))
+  function commit() {
+    git('add', '-A')
+    git('commit', '-qm', 'fixture')
+  }
+  try {
+    git('init', '-q')
+    mkdirSync(join(cwd, 'server'))
+    mkdirSync(join(cwd, 'miniprogram'))
+    writeFileSync(join(cwd, 'server/order.ts'), 'orders')
+    writeFileSync(join(cwd, 'server/pay.ts'), 'payments')
+    commit()
+    renameSync(join(cwd, 'server/order.ts'), join(cwd, 'miniprogram/app.wxss'))
+    commit()
+    assert.equal(inspect('refs/heads/main').scope, 'full')
+    rmSync(join(cwd, 'server/pay.ts'))
+    writeFileSync(join(cwd, 'miniprogram/app.wxss'), 'a{}')
+    commit()
+    assert.equal(inspect('refs/heads/main').scope, 'full')
+    writeFileSync(join(cwd, 'miniprogram/app.wxss'), 'b{}')
+    commit()
+    assert.equal(inspect('refs/heads/main').scope, 'miniprogram')
+    assert.equal(inspect('refs/tags/v1').scope, 'full')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})

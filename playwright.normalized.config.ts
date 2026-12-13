@@ -26,7 +26,11 @@ export default defineConfig({
     video: 'retain-on-failure',
   },
   webServer: {
-    command: 'npm run build:normalized && tsx scripts/start-normalized-browser-e2e.ts',
+    // The fixture job builds once on a clean runner. Each invocation still
+    // starts its own server and database. Local runs always build by default.
+    command: process.env.CI && process.env.GITHUB_SHA && process.env.NORMALIZED_E2E_BUILT_SHA === process.env.GITHUB_SHA
+      ? 'tsx scripts/start-normalized-browser-e2e.ts'
+      : 'npm run build:normalized && tsx scripts/start-normalized-browser-e2e.ts',
     env: {
       ...process.env,
       TEST_NORMALIZED_ADMIN_URL: process.env.TEST_NORMALIZED_ADMIN_URL

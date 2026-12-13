@@ -299,3 +299,11 @@ test('uses the normalized real-browser gate for UI and frontend changes', () => 
     assert.equal(document.decision, 'ALLOW')
   }
 })
+
+test('mini-program presentation changes require the same full package check even for a tiny edit', () => {
+  for (const result of ['success', 'skipped', 'failure', 'cancelled']) {
+    const doc = runWriter({ scope: 'miniprogram', results: { fast_quality: result } })
+    assert.deepEqual(doc.requiredGateIds, ['fast_quality'])
+    assert.equal(doc.decision, result === 'success' ? 'ALLOW' : 'DENY')
+  }
+})

@@ -106,8 +106,6 @@ jobs:
         run: node scripts/member-card-create-recovery-browser.mjs
       - name: Verify customer purchase, card entry and scan feedback
         run: node scripts/customer-experience-b06-browser.mjs
-      - name: Verify candidate, upload and release gate semantics
-        run: npm run release:miniprogram:test
 
   fast_quality:
     if: needs.classify.outputs.fast == 'true'
@@ -143,8 +141,12 @@ jobs:
     if: needs.classify.outputs.scope == 'full'
     needs: classify
     runs-on: ubuntu-latest
-    # The full PostgreSQL suite measured 20m33s, followed by a fixed four-minute
-    # HTTP acceptance run and setup. Keep all tests and workload gates intact.
+    # Each runner has its own PostgreSQL cluster. The shortest group also
+    # runs the unchanged HTTP workload and boundary checks.
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [transactions, concurrency, operations, recovery]
     timeout-minutes: 45
     services:
       postgres:
@@ -176,15 +178,16 @@ jobs:
       - name: Run every normalized PostgreSQL transaction and RLS test
         env:
           TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: npm run test:normalized:postgres
+        run: npm run test:normalized:postgres -- --ci-group "${{ matrix.group }}"
       - name: Run real normalized HTTP workflows against an isolated database
+        if: matrix.group == 'recovery'
         env:
           DURATION_SECONDS: 60
           OUTPUT_FILE: artifacts/normalized-http-acceptance/report.json
           APP_COMMIT_SHA: ${{ github.sha }}
         run: npm run acceptance:normalized:http
       - name: Seal normalized HTTP acceptance evidence
-        if: always()
+        if: always() && matrix.group == 'recovery'
         run: |
           if [ -f artifacts/normalized-http-acceptance/report.json ]; then
             cd artifacts/normalized-http-acceptance
@@ -192,7 +195,7 @@ jobs:
             sha256sum --check SHA256SUMS
           fi
       - name: Upload normalized HTTP acceptance evidence
-        if: always()
+        if: always() && matrix.group == 'recovery'
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
@@ -201,134 +204,78 @@ jobs:
           if-no-files-found: warn
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
       - name: Enforce normalized code and migration boundaries
+        if: matrix.group == 'recovery'
         run: |
           npm run architecture:normalized:new
           npm run architecture:normalized:zero
 
-  normalized_browser:
-    if: needs.classify.outputs.scope == 'full' || needs.classify.outputs.scope == 'ui' || needs.classify.outputs.scope == 'frontend'
+  browser_first:
     needs: classify
+    if: needs.classify.outputs.scope == 'full' || needs.classify.outputs.scope == 'ui' || needs.classify.outputs.scope == 'frontend'
+    uses: ./.github/workflows/browser-checks.yml
+    with:
+      group: first
+
+  browser_second:
+    needs: classify
+    if: needs.classify.outputs.scope == 'full' || needs.classify.outputs.scope == 'ui' || needs.classify.outputs.scope == 'frontend'
+    uses: ./.github/workflows/browser-checks.yml
+    with:
+      group: second
+
+  browser_startup:
+    needs: classify
+    if: needs.classify.outputs.scope == 'full' || needs.classify.outputs.scope == 'ui' || needs.classify.outputs.scope == 'frontend'
+    uses: ./.github/workflows/browser-checks.yml
+    with:
+      group: startup
+
+  browser_fixtures:
+    needs: classify
+    if: needs.classify.outputs.scope == 'full' || needs.classify.outputs.scope == 'ui' || needs.classify.outputs.scope == 'frontend'
+    uses: ./.github/workflows/browser-checks.yml
+    with:
+      group: fixtures
+
+  normalized_browser:
+    needs: [classify, browser_first, browser_second, browser_startup, browser_fixtures]
+    if: always() && !cancelled() && (needs.classify.outputs.scope == 'full' || needs.classify.outputs.scope == 'ui' || needs.classify.outputs.scope == 'frontend')
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 8
     outputs:
-      startup_report_b64: ${{ steps.normalized-browser-evidence.outputs.startup_report_b64 }}
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: mbox
-          POSTGRES_PASSWORD: mbox_normalized_browser_test
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U mbox -d postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      TEST_NORMALIZED_ADMIN_URL: postgresql://mbox:mbox_normalized_browser_test@127.0.0.1:5432/postgres
-      APP_COMMIT_SHA: ${{ github.sha }}
+      startup_report_b64: ${{ needs.browser_startup.outputs.startup_report_b64 }}
     steps:
+      - name: Require every browser group including startup
+        env:
+          STARTUP_REPORT: ${{ needs.browser_startup.outputs.startup_report_b64 }}
+        run: |
+          test "${{ needs.browser_first.result }}" = success
+          test "${{ needs.browser_second.result }}" = success
+          test "${{ needs.browser_startup.result }}" = success
+          test "${{ needs.browser_fixtures.result }}" = success
+          test -n "$STARTUP_REPORT"
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: ${{ github.event_name == 'push' && github.ref_type != 'tag' && 'npm' || '' }}
       - run: npm ci
-      - id: normalized-playwright-cache
-        if: github.event_name == 'push' && github.ref_type != 'tag'
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
-      - name: Install Playwright system dependencies
-        run: npx playwright install-deps chromium
-      - if: github.ref_type == 'tag' || steps.normalized-playwright-cache.outputs.cache-hit != 'true'
-        name: Install Playwright Chromium
-        run: npx playwright install chromium
-      - name: Run normalized mobile commercial flows against an isolated database
-        run: npm run test:e2e:normalized
-      - name: Verify channel configuration, activation and financial recovery
+      - name: Check complete discovery, fixture coverage and no flaky results
         env:
-          CHANNEL_CONFIG_UI_EVIDENCE_DIR: artifacts/channel-config-ui
-          CHANNEL_UI_EVIDENCE_DIR: artifacts/channel-config-ui/operations
+          FIRST: ${{ needs.browser_first.outputs.cases }}
+          SECOND: ${{ needs.browser_second.outputs.cases }}
+          STARTUP: ${{ needs.browser_startup.outputs.cases }}
+          FIXTURES: ${{ needs.browser_fixtures.outputs.cases }}
         run: |
-          npm run test:channel-config-ui
-          npm run test:channel-ui
-      - name: Upload channel configuration evidence
+          mkdir -p artifacts
+          npx playwright test --config playwright.normalized.config.ts --list --reporter=json > artifacts/browser-inventory.json
+          node scripts/ci-browser-coverage.mjs verify
+      - name: Upload browser coverage
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: channel-config-ui-${{ github.sha }}
-          path: artifacts/channel-config-ui
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Seal normalized browser startup evidence
-        id: normalized-browser-evidence
-        run: |
-          node -e "const r=JSON.parse(require('fs').readFileSync('artifacts/normalized-browser/startup.json','utf8')); if(r.gate?.passed!==true) process.exit(1)"
-          printf 'startup_report_b64=%s\n' "$(base64 -w0 artifacts/normalized-browser/startup.json)" >> "${GITHUB_OUTPUT}"
-      - name: Preserve baseline browser evidence
-        run: cp -R artifacts/normalized-browser artifacts/normalized-browser-baseline
-      - name: Verify dedicated three-screen entry, orientation and resume on a fresh database
-        env:
-          NORMALIZED_E2E_THREE_SCREEN: 'true'
-          NORMALIZED_E2E_KITCHEN: 'true'
-        run: npm run test:e2e:normalized -- tests/normalized-e2e/normalized-three-screen-entry.spec.ts tests/normalized-e2e/normalized-button-audit.spec.ts tests/normalized-e2e/normalized-kitchen-orientation.spec.ts tests/normalized-e2e/normalized-three-screen-density.spec.ts tests/normalized-e2e/normalized-screen-resume.spec.ts
-      - name: Verify member scans and approval-gated recurring visit rewards on a fresh database
-        env:
-          NORMALIZED_E2E_MEMBER_CARDS: 'true'
-          NORMALIZED_E2E_MEMBER_VISIT_REWARDS: 'true'
-          NORMALIZED_E2E_MEMBER_REPORT: 'true'
-        run: |
-          cp -R artifacts/normalized-browser artifacts/normalized-browser-three-screen
-          npm run test:e2e:normalized -- tests/normalized-e2e/normalized-member-participation.spec.ts tests/normalized-e2e/normalized-member-visit-rewards.spec.ts tests/normalized-e2e/normalized-member-gifts.spec.ts tests/normalized-e2e/normalized-manual-points.spec.ts tests/normalized-e2e/normalized-member-report.spec.ts
-      - name: Preserve member browser evidence
-        run: cp -R artifacts/normalized-browser artifacts/normalized-browser-member
-      - name: Upload normalized browser evidence
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: normalized-browser-${{ github.sha }}
-          path: |
-            artifacts/normalized-browser/report
-            artifacts/normalized-browser/report.json
-            artifacts/normalized-browser/results
-            artifacts/normalized-browser/startup*.json
-            artifacts/normalized-browser-baseline
-            artifacts/normalized-browser-three-screen
-            artifacts/normalized-browser-member
-          if-no-files-found: warn
-          retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
-      - name: Verify employee service history and mandatory primary ownership on a fresh database
-        env:
-          NORMALIZED_E2E_SERVICE_HISTORY: 'true'
-        run: npm run test:e2e:normalized -- tests/normalized-e2e/normalized-table-service.spec.ts
-      - name: Upload employee service history browser evidence
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: table-service-browser-${{ github.sha }}
-          path: artifacts/normalized-browser
-          if-no-files-found: warn
-          retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
-
-      - name: Preserve service history browser evidence
-        run: cp -R artifacts/normalized-browser artifacts/normalized-browser-service
-      - name: Cover all remaining fixture cases and reject unverified baseline skips
-        run: npm run test:e2e:normalized:extended
-      - name: Upload complete skipped-case coverage and extended browser evidence
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: normalized-browser-extended-${{ github.sha }}
-          path: artifacts/normalized-browser-extended
-          if-no-files-found: warn
+          name: normalized-browser-coverage-${{ github.sha }}
+          path: artifacts/normalized-browser-extended/skip-coverage.json
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
 
   performance:
@@ -672,6 +619,15 @@ jobs:
             test "${DOCS_RESULT}" = success
             test "${QUALITY_RESULT}" = skipped
             test "${FAST_QUALITY_RESULT}" = skipped
+            test "${NORMALIZED_DATABASE_RESULT}" = skipped
+            test "${NORMALIZED_BROWSER_RESULT}" = skipped
+            test "${PERFORMANCE_RESULT}" = skipped
+            test "${IMAGE_RESULT}" = skipped
+          elif [ "${SCOPE}" = miniprogram ]; then
+            test "${RELEASE_ARTIFACT_REQUIRED}" = false
+            test "${DOCS_RESULT}" = skipped
+            test "${QUALITY_RESULT}" = skipped
+            test "${FAST_QUALITY_RESULT}" = success
             test "${NORMALIZED_DATABASE_RESULT}" = skipped
             test "${NORMALIZED_BROWSER_RESULT}" = skipped
             test "${PERFORMANCE_RESULT}" = skipped

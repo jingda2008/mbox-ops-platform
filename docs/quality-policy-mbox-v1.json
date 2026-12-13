@@ -7,6 +7,11 @@
       "requiredTestRunIds": ["docs"],
       "performance": {}
     },
+    "mbox-miniprogram-release-v1": {
+      "maximumEvidenceAgeHours": 24,
+      "requiredTestRunIds": ["fast_quality"],
+      "performance": {}
+    },
     "mbox-ui-release-v1": {
       "maximumEvidenceAgeHours": 24,
       "requiredTestRunIds": ["fast_quality", "normalized_browser"],

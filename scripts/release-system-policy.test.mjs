@@ -35,7 +35,12 @@ test('mini-program stages stay controlled while staff, service and database rele
   assert.match(packageJson.scripts.check, /release:miniprogram:test/)
   assert.match(packageJson.scripts.check, /check:miniprogram/)
   assert.match(packageJson.scripts['test:commercial'], /MBOX_MINIPROGRAM_RELEASE_STAGE=release npm run release:miniprogram:verify/)
-  assert.match(ci, /Verify candidate, upload and release gate semantics[\s\S]{0,120}release:miniprogram:test/)
+  // npm run check already includes the upload and release semantics suite.
+  for (const name of ['quality', 'fast_quality']) {
+    const job = ci.split('\n  ' + name + ':\n')[1].split(/\n  \w+:/)[0]
+    assert.match(job, /run: npm run check(?: |\n)/)
+    assert.doesNotMatch(job, /run: npm run release:miniprogram:test/)
+  }
   assert.doesNotMatch(ci, /MBOX_MINIPROGRAM_RELEASE_EVIDENCE_PATH/)
   assert.doesNotMatch(release, /MBOX_MINIPROGRAM_RELEASE_EVIDENCE_PATH/)
   assert.match(stages, /options: \[candidate, upload, release\]/)

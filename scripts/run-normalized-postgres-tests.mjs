@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import process from 'node:process'
 import { Client } from 'pg'
+import { selectPostgresGroup } from './ci-postgres-groups.mjs'
 
 const sourceUrl = process.env.TEST_NORMALIZED_DATABASE_URL
   ?? process.env.TEST_NORMALIZED_ADMIN_URL
@@ -108,7 +109,10 @@ try {
 }
 
 function runVitest(databaseUrl, runtimeDatabaseUrl) {
-  const selected = process.argv.slice(2)
+  const args = process.argv.slice(2)
+  const selected = args.length === 2 && args[0] === '--ci-group'
+    ? selectPostgresGroup(args[1])
+    : args
   if (selected.some(path => !/^server\/(?:normalized\/)?[a-z0-9.-]+\.test\.ts$/.test(path))) {
     throw new Error('定向数据库测试只接受 server 下的测试文件路径')
   }

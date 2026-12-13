@@ -53,25 +53,34 @@ export function isFrontendPath(path) {
     && !HIGH_RISK_PATHS.some((expression) => expression.test(path))
 }
 
+// A surface-only Mini Program edit cannot change the server or staff SPA.
+// Keep transaction pages, executable code, manifests and all unknown paths full.
+export function isMiniPresentationPath(path) {
+  return !HIGH_RISK_PATHS.some(expression => expression.test(path))
+    && (/^miniprogram\/(?:app|custom-tab-bar\/index|components\/(?:language-picker|state-panel)\/index|pages\/(?:home|brand-story|community|community-detail|performances|songs|privacy)\/index)\.wxss$/.test(path)
+      || /^miniprogram\/assets\/[\w/-]+\.(?:png|jpe?g|webp|gif)$/.test(path))
+}
+
 export function classifyChangedPaths(paths, options = {}) {
-  const normalized = [...new Set(paths.map((path) => path.trim()).filter(Boolean))].toSorted()
+  const normalized = [...new Set(paths.filter(Boolean))].toSorted()
   const forceFull = options.forceFull === true
   const runtimePaths = normalized.filter((path) => !isDocumentationPath(path))
   const docsOnly = !forceFull && normalized.length > 0 && runtimePaths.length === 0
   const uiOnly = !forceFull && runtimePaths.length > 0 && runtimePaths.every(isUiOnlyPath)
   const frontendOnly = !forceFull && runtimePaths.length > 0 && runtimePaths.every(isFrontendPath)
+  const miniOnly = !forceFull && runtimePaths.length > 0 && runtimePaths.every(isMiniPresentationPath)
   const migrationChanged = normalized.some((path) => (
     path.startsWith('database/migrations/')
     || path.startsWith('database/normalized-migrations/')
   ))
-  const scope = docsOnly ? 'docs' : uiOnly ? 'ui' : frontendOnly ? 'frontend' : 'full'
+  const scope = docsOnly ? 'docs' : uiOnly ? 'ui' : frontendOnly ? 'frontend' : miniOnly ? 'miniprogram' : 'full'
 
   return {
     scope,
     docsOnly,
     uiOnly,
     frontendOnly,
-    fast: scope === 'ui' || scope === 'frontend',
+    fast: scope === 'ui' || scope === 'frontend' || scope === 'miniprogram',
     full: scope === 'full',
     migrationChanged,
     paths: normalized,
@@ -83,8 +92,10 @@ export function classifyChangedPaths(paths, options = {}) {
           ? 'allowlisted presentation-only change'
           : frontendOnly
             ? 'allowlisted non-critical frontend change'
-            : normalized.length === 0
-              ? 'empty or unavailable diff defaults to full verification'
-              : 'critical, mixed, unknown or release-pipeline change',
+            : miniOnly
+              ? 'allowlisted mini-program presentation change'
+              : normalized.length === 0
+                ? 'empty or unavailable diff defaults to full verification'
+                : 'critical, mixed, unknown or release-pipeline change',
   }
 }

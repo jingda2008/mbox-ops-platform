@@ -44,7 +44,7 @@
     "architecture:normalized:verify": "node scripts/verify-normalized-architecture.mjs",
     "architecture:normalized:new": "node scripts/verify-normalized-new-code.mjs",
     "architecture:normalized:zero": "node scripts/verify-normalized-architecture.mjs --require-zero",
-    "ci:classifier:test": "node --test scripts/ci-change-scope.test.mjs",
+    "ci:classifier:test": "node --test scripts/ci-change-scope.test.mjs scripts/ci-parallel.test.mjs scripts/normalized-browser-coverage.test.mjs",
     "quality:evidence:test": "node --test scripts/verify-quality-evidence.test.mjs scripts/write-ci-quality-evidence.test.mjs scripts/release-evidence-eligibility.test.mjs scripts/store-configuration-version-ledger.test.mjs",
     "quality:evidence:verify": "node scripts/verify-quality-evidence.mjs",
     "quality:tc-register:test": "node --test scripts/verify-tc-register.test.mjs scripts/build-tc-reviewed-baseline.test.mjs scripts/verify-quality-model.test.mjs scripts/load-workload-model.test.mjs scripts/merge-rc68-load-reports.test.mjs",

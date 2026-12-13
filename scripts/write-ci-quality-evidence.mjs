@@ -20,6 +20,7 @@ if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== checkedOutSha) {
 
 const selectedByScope = {
   docs: ['docs'],
+  miniprogram: ['fast_quality'],
   ui: ['fast_quality', 'normalized_browser'],
   frontend: ['fast_quality', 'normalized_browser'],
   full: ['quality', 'normalized_database', 'normalized_browser', 'performance'],

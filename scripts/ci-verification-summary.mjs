@@ -20,7 +20,7 @@ export function verificationSummary(scope, results, status, tag) {
     && required.every(key => results[key] === 'success')
     && Object.keys(checks).every(key => required.includes(key) || results[key] === 'skipped')
   const lines = [
-    '## ' + (valid ? (tag ? '版本验证通过，部署前仍需核对营业状态' : '代码验证通过，尚未部署') : '验证未通过，暂停发布'),
+    '## ' + (valid ? (tag ? '版本验证通过，待核验发布包，部署前仍需核对营业状态' : '代码验证通过，尚未部署') : '验证未通过，暂停发布'),
     '', '本次范围为' + (scopes[scope] ?? '未确定') + '。', '',
     '| 项目 | 结果 |', '| --- | --- |',
   ]
@@ -39,5 +39,5 @@ export function verificationSummary(scope, results, status, tag) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const env = process.env
   const results = Object.fromEntries(Object.keys(checks).map(key => [key, env[key.toUpperCase() + '_RESULT']]))
-  appendFileSync(env.GITHUB_STEP_SUMMARY, verificationSummary(env.SCOPE, results, env.VERIFY_STATUS, env.GITHUB_REF_TYPE === 'tag'))
+  appendFileSync(env.GITHUB_STEP_SUMMARY, verificationSummary(env.SCOPE, results, env.VERIFY_STATUS, env.GITHUB_REF_TYPE === 'tag' && env.GITHUB_EVENT_NAME === 'push'))
 }

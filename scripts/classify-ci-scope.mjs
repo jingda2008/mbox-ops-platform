@@ -35,7 +35,7 @@ if (base) {
 }
 
 const result = classifyChangedPaths(paths, { forceFull })
-const releaseArtifactRequired = ref.startsWith('refs/tags/v')
+const releaseArtifactRequired = ref.startsWith('refs/tags/v') && event === 'push'
 const githubOutput = option('github-output') ?? process.env.GITHUB_OUTPUT
 if (githubOutput) {
   await appendFile(githubOutput, [

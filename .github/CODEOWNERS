@@ -11,3 +11,5 @@
 /.github/workflows/browser-checks.yml @jingda2008
 /scripts/ci-*.mjs @jingda2008
 /scripts/classify-ci-scope.mjs @jingda2008
+/scripts/verify-release-handoff.mjs @jingda2008
+/scripts/release-flow.test.mjs @jingda2008

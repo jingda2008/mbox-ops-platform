@@ -24,30 +24,35 @@ try {
   for (const route of routes) {
     const page = await context.newPage()
     const pageFailures = []
-    page.on('pageerror', (error) => pageFailures.push(`page:${error.message}`))
+    // A definitive error will fail this route even if the page later renders.
+    // Stop waiting for its root immediately and continue checking other routes.
+    let notify
+    const failed = new Promise(resolve => { notify = resolve })
+    const fail = message => { pageFailures.push(message); notify() }
+    page.on('pageerror', (error) => fail(`page:${error.message}`))
     page.on('requestfailed', (request) => {
       if (['script', 'stylesheet'].includes(request.resourceType())) {
-        pageFailures.push(`${request.resourceType()}:${new URL(request.url()).pathname}`)
+        fail(`${request.resourceType()}:${new URL(request.url()).pathname}`)
       }
     })
     page.on('response', (response) => {
       const resourceType = response.request().resourceType()
       if (['script', 'stylesheet'].includes(resourceType) && response.status() >= 400) {
-        pageFailures.push(`${resourceType}:${new URL(response.url()).pathname}=HTTP ${response.status()}`)
+        fail(`${resourceType}:${new URL(response.url()).pathname}=HTTP ${response.status()}`)
       }
     })
     try {
       const response = await page.goto(`${baseUrl}${route.path}`, { waitUntil: 'domcontentloaded', timeout: 10_000 })
-      if (response?.status() !== 200) pageFailures.push(`HTTP ${response?.status() ?? 'missing'}`)
-      const buildSha = await page.locator('meta[name="mbox-build-commit"]').getAttribute('content')
-      if (buildSha !== expectedSha) pageFailures.push(`build=${buildSha ?? 'missing'}`)
-      const root = page.locator(route.selector)
-      await root.waitFor({ state: 'attached', timeout: 5_000 })
-      await page.waitForFunction(() => {
-        const node = document.querySelector('#root')
-        return node !== null && node.children.length > 0 && (node.textContent?.trim().length ?? 0) > 0
-      }, undefined, { timeout: 8_000 })
-      await page.waitForTimeout(250)
+      if (response?.status() !== 200) throw new Error(`HTTP ${response?.status() ?? 'missing'}`)
+      const buildSha = await page.evaluate(() => document.querySelector('meta[name="mbox-build-commit"]')?.content)
+      if (buildSha !== expectedSha) throw new Error(`build=${buildSha ?? 'missing'}`)
+      if (!pageFailures.length) {
+        await Promise.race([failed, page.waitForFunction(selector => {
+          const node = document.querySelector(selector)
+          return node !== null && node.children.length > 0 && (node.textContent?.trim().length ?? 0) > 0
+        }, route.selector, { timeout: 8_000 })])
+      }
+      if (!pageFailures.length) await Promise.race([failed, page.waitForTimeout(250)])
     } catch (error) {
       pageFailures.push(error instanceof Error ? error.message : String(error))
     } finally {

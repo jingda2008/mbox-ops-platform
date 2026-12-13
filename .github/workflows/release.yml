@@ -1,8 +1,17 @@
 name: release
 
 on:
-  push:
-    tags: ['v*']
+  workflow_call:
+    inputs:
+      manifest_sha:
+        required: true
+        type: string
+      quality_sha:
+        required: true
+        type: string
+      runtime_sha:
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -16,7 +25,7 @@ jobs:
   publish-pre-release:
     name: Publish staff, service and database release
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 20
     environment:
       name: production
     steps:
@@ -43,38 +52,25 @@ jobs:
           node scripts/verify-release-metadata.mjs
           version=$(node -p "require('./package.json').version")
           test "${GITHUB_REF_NAME}" = "v${version}"
-      - id: verified-run
-        name: Wait for the successful tag CI image
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run_id=
-          # Allow 50 minutes for browser checks, 15 for the image and 5 for verification.
-          for _ in $(seq 1 420); do
-            run_id=$(gh run list \
-              --workflow ci.yml \
-              --branch "${GITHUB_REF_NAME}" \
-              --commit "${GITHUB_SHA}" \
-              --event push \
-              --json databaseId,status,conclusion,headSha \
-              --jq 'map(select(.status == "completed" and .conclusion == "success")) | .[0].databaseId // empty')
-            [ -n "${run_id}" ] && break
-            sleep 10
-          done
-          test -n "${run_id}"
-          printf 'run_id=%s\n' "${run_id}" >> "${GITHUB_OUTPUT}"
       - name: Download the CI-staged immutable bundle and evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          test "${GITHUB_EVENT_NAME}" = push
+          test "${GITHUB_REF}" = "refs/tags/${GITHUB_REF_NAME}"
+          test "$(gh release view "${GITHUB_REF_NAME}" --json isDraft --jq .isDraft)" = true
           mkdir -p release-artifact
           gh release download "${GITHUB_REF_NAME}" \
             --dir release-artifact \
             --clobber
       - name: Extract and verify the exact CI evidence bundles
         env:
-          VERIFIED_RUN_ID: ${{ steps.verified-run.outputs.run_id }}
+          VERIFIED_RUN_ID: ${{ github.run_id }}
+          MANIFEST_SHA: ${{ inputs.manifest_sha }}
+          QUALITY_SHA: ${{ inputs.quality_sha }}
+          RUNTIME_SHA: ${{ inputs.runtime_sha }}
         run: |
+          node scripts/verify-release-handoff.mjs
           quality_archive="quality-evidence-${GITHUB_SHA}.tar.gz"
           runtime_archive="runtime-quality-${GITHUB_SHA}.tar.gz"
           (
@@ -98,6 +94,7 @@ jobs:
             --policy docs/quality-policy-mbox-v1.json \
             --require-immutable \
             --require-release-pass
+          node scripts/verify-release-handoff.mjs --ledger release-artifact verified-ci-evidence/quality/ci-quality-evidence.json "${GITHUB_REF_NAME}" verified-ci-evidence/runtime
           node - <<'NODE'
           const fs = require('node:fs')
           const ledger = JSON.parse(fs.readFileSync('verified-ci-evidence/quality/ci-quality-evidence.json', 'utf8'))
@@ -165,7 +162,7 @@ jobs:
             --channel rc \
             --version "${version}" \
             --sha "${GITHUB_SHA}" \
-            --ci-run-id "${{ steps.verified-run.outputs.run_id }}" \
+            --ci-run-id "${GITHUB_RUN_ID}" \
             --input quality=verified-ci-evidence/quality \
             --input runtime=verified-ci-evidence/runtime \
             --input release=release-metadata
@@ -187,9 +184,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=${GITHUB_REF_NAME#v}
+          test "$(gh release view "${GITHUB_REF_NAME}" --json isDraft --jq .isDraft)" = true
           gh release edit "${GITHUB_REF_NAME}" \
             --verify-tag \
             --draft=false \
             --prerelease \
             --title "M-BOX Ops Platform ${version}" \
             --notes-file "docs/release-${version}.md"
+          echo '### 后台发布包已核验，尚未切换门店版本' >> "$GITHUB_STEP_SUMMARY"
+          echo '请按门店发布手册完成部署前检查、部署和上线后回查。小程序上传及平台发布单独记录。' >> "$GITHUB_STEP_SUMMARY"

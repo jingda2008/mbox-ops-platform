@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   classify:
@@ -82,16 +82,7 @@ jobs:
       - name: Verify security fork integrity, exploit rejection and glob compatibility
         run: npm run test:glob-security
       - name: Audit production and development dependencies
-        run: |
-          for attempt in 1 2 3 4 5; do
-            if npm audit --audit-level=moderate; then
-              exit 0
-            fi
-            echo "npm audit failed (attempt ${attempt}/5); retrying in $((attempt * 20))s"
-            sleep $((attempt * 20))
-          done
-          echo "npm audit failed after 5 attempts"
-          exit 1
+        run: node scripts/ci-dependency-audit.mjs
       - name: Run code, unit, metadata and production-build checks
         run: npm run check && npm run release:system:test && python3 deploy/website/channel-cooperation.test.py
       - name: Verify activity, cashier and gift recovery in real browser components
@@ -124,16 +115,7 @@ jobs:
       - name: Verify security fork integrity, exploit rejection and glob compatibility
         run: npm run test:glob-security
       - name: Audit production and development dependencies
-        run: |
-          for attempt in 1 2 3 4 5; do
-            if npm audit --audit-level=moderate; then
-              exit 0
-            fi
-            echo "npm audit failed (attempt ${attempt}/5); retrying in $((attempt * 20))s"
-            sleep $((attempt * 20))
-          done
-          echo "npm audit failed after 5 attempts"
-          exit 1
+        run: node scripts/ci-dependency-audit.mjs
       - name: Run deterministic frontend checks and production build
         run: npm run check
 
@@ -365,10 +347,12 @@ jobs:
           retention-days: 7
 
   image:
-    if: needs.classify.outputs.full == 'true' && needs.classify.outputs.release_artifact_required == 'true'
+    if: github.event_name == 'push' && needs.classify.outputs.full == 'true' && needs.classify.outputs.release_artifact_required == 'true'
     needs: [classify, quality, normalized_database, normalized_browser, performance]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      manifest_sha: ${{ steps.bundle.outputs.manifest_sha }}
     permissions:
       contents: write
       actions: write
@@ -405,6 +389,7 @@ jobs:
           cache-from: type=gha,scope=mbox-normalized-runtime
           cache-to: ${{ github.event_name == 'push' && github.ref_type != 'tag' && 'type=gha,mode=max,scope=mbox-normalized-runtime' || '' }}
       - name: Package immutable deployment bundle
+        id: bundle
         env:
           IMAGE_TAG: ${{ steps.metadata.outputs.image_tag }}
           VERSION: ${{ steps.metadata.outputs.version }}
@@ -495,6 +480,7 @@ jobs:
             cd release-artifact
             sha256sum "$(basename "${archive}")" > "$(basename "${archive}").sha256"
           )
+          echo "manifest_sha=$(sha256sum release-artifact/release-manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Upload the exact image used by validation and deployment
         if: github.ref_type != 'tag'
         continue-on-error: true
@@ -512,7 +498,11 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           test "${GITHUB_REF_NAME}" = "v${{ steps.metadata.outputs.version }}"
           assets=(release-artifact/*)
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+          if draft=$(gh release view "${GITHUB_REF_NAME}" --json isDraft --jq .isDraft); then
+            if [ "$draft" != true ]; then
+              echo '::error::已发布的版本不能覆盖。代码有变更时请使用新版本号。'
+              exit 1
+            fi
             gh release upload "${GITHUB_REF_NAME}" "${assets[@]}" --clobber
           else
             gh release create "${GITHUB_REF_NAME}" "${assets[@]}" \
@@ -524,6 +514,9 @@ jobs:
 
   verify:
     if: always()
+    outputs:
+      quality_sha: ${{ steps.seal.outputs.quality_sha }}
+      runtime_sha: ${{ steps.seal.outputs.runtime_sha }}
     needs: [classify, docs, quality, fast_quality, normalized_database, normalized_browser, performance, image]
     runs-on: ubuntu-latest
     permissions:
@@ -569,7 +562,7 @@ jobs:
           find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
           sha256sum --check SHA256SUMS
       - name: Materialize tag runtime evidence without Actions artifacts
-        if: success() && github.ref_type == 'tag' && needs.classify.outputs.scope == 'full'
+        if: success() && github.event_name == 'push' && github.ref_type == 'tag' && needs.classify.outputs.scope == 'full'
         env:
           LOAD_REPORT_B64: ${{ needs.performance.outputs.load_report_b64 }}
           STARTUP_REPORT_B64: ${{ needs.normalized_browser.outputs.startup_report_b64 }}
@@ -681,7 +674,8 @@ jobs:
             fi
           fi
       - name: Stage checksummed tag evidence in the pre-release
-        if: success() && github.ref_type == 'tag' && needs.classify.outputs.scope == 'full'
+        id: seal
+        if: success() && github.event_name == 'push' && github.ref_type == 'tag' && needs.classify.outputs.scope == 'full'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -696,7 +690,10 @@ jobs:
             sha256sum "$(basename "${runtime_archive}")" > "$(basename "${runtime_archive}").sha256"
             sha256sum --check ./*.sha256
           )
+          test "$(gh release view "${GITHUB_REF_NAME}" --json isDraft --jq .isDraft)" = true
           gh release upload "${GITHUB_REF_NAME}" release-evidence/* --clobber
+          echo "quality_sha=$(cut -d' ' -f1 "${quality_archive}.sha256")" >> "$GITHUB_OUTPUT"
+          echo "runtime_sha=$(cut -d' ' -f1 "${runtime_archive}.sha256")" >> "$GITHUB_OUTPUT"
       - name: Explain the verification outcome
         if: always()
         env:
@@ -711,3 +708,19 @@ jobs:
           PERFORMANCE_RESULT: ${{ needs.performance.result }}
           IMAGE_RESULT: ${{ needs.image.result }}
         run: node scripts/ci-verification-summary.mjs
+
+  # No waiting runner. Only a verified release tag can enter the protected job.
+  package_release:
+    needs: [classify, image, verify]
+    if: >-
+      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.classify.result == 'success' && needs.classify.outputs.scope == 'full' &&
+      needs.image.result == 'success' && needs.verify.result == 'success'
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release.yml
+    with:
+      manifest_sha: ${{ needs.image.outputs.manifest_sha }}
+      quality_sha: ${{ needs.verify.outputs.quality_sha }}
+      runtime_sha: ${{ needs.verify.outputs.runtime_sha }}

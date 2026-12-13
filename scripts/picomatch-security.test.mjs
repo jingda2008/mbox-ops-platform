@@ -126,5 +126,7 @@ test('release containers and CI include the security fork and mandatory exploit 
   assert.equal(docker.split('COPY vendor/picomatch/mbox-picomatch-4.0.7-mbox.3.tgz ./vendor/picomatch/').length - 1, 2)
   const ci = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8')
   assert.match(ci, /npm run test:glob-security/)
-  assert.match(ci, /npm audit --audit-level=moderate/)
+  assert.equal(ci.split('run: node scripts/ci-dependency-audit.mjs').length - 1, 2)
+  const audit = readFileSync(resolve(root, 'scripts/ci-dependency-audit.mjs'), 'utf8')
+  assert.match(audit, /spawnSync\('npm', \['audit', '--audit-level=moderate'/)
 })

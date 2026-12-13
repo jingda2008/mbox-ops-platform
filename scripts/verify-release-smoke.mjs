@@ -23,7 +23,7 @@ if (!baseUrl || !expectedSha || !expectedDigest) {
 if (!/^[0-9a-f]{40}$/.test(expectedSha)) throw new Error('expected SHA is not a full commit identity')
 if (!/^sha256:[0-9a-f]{64}$/.test(expectedDigest)) throw new Error('expected digest is not immutable')
 if (!['validation', 'production'].includes(expectedTier)) throw new Error('expected deployment tier is invalid')
-if (!Number.isInteger(expectedSchemaVersion) || expectedSchemaVersion < 1) {
+if (!Number.isSafeInteger(expectedSchemaVersion) || expectedSchemaVersion < 1) {
   throw new Error('expected schema version is invalid')
 }
 if (!Number.isInteger(attempts) || attempts < 1 || attempts > 30) {
@@ -38,7 +38,9 @@ if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 10_000) {
 
 let lastFailure = 'no response'
 let targetRouteFailures = 0
+let attempted = 0
 for (let attempt = 1; attempt <= attempts; attempt += 1) {
+  attempted = attempt
   try {
     const response = await fetch(`${baseUrl}/api/ready`, {
       headers: { accept: 'application/json', 'user-agent': 'mbox-release-verifier/1.0' },
@@ -56,12 +58,14 @@ for (let attempt = 1; attempt <= attempts; attempt += 1) {
     } catch {
       throw new Error('readiness response is not valid JSON')
     }
+    const schema = typeof body.schemaVersion === 'string' && /^[0-9]+$/.test(body.schemaVersion)
+      ? Number(body.schemaVersion) : body.schemaVersion
     const failures = [
       body.status !== 'ready' && `status=${body.status}`,
       body.commitSha !== expectedSha && `commitSha=${body.commitSha}`,
       body.releaseImageDigest !== expectedDigest && `releaseImageDigest=${body.releaseImageDigest ?? 'missing'}`,
       body.schemaFlavor !== 'normalized-core-v1' && `schemaFlavor=${body.schemaFlavor}`,
-      Number(body.schemaVersion) < expectedSchemaVersion && `schemaVersion=${body.schemaVersion}`,
+      (!Number.isSafeInteger(schema) || schema < expectedSchemaVersion) && 'schemaVersion=invalid or outdated',
       body.deploymentTier !== expectedTier && `deploymentTier=${body.deploymentTier ?? 'missing'}`,
     ].filter(Boolean)
     if (body.commitSha === expectedSha && failures.length > 0) {
@@ -98,7 +102,7 @@ for (let attempt = 1; attempt <= attempts; attempt += 1) {
   if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, waitMs))
 }
 
-throw new Error(`release smoke failed after ${attempts} attempts: ${lastFailure}`)
+throw new Error(`release smoke failed after ${attempted} attempt${attempted === 1 ? '' : 's'}: ${lastFailure}`)
 
 async function verifyBrowserRoutes() {
   const routeResults = await Promise.all(browserRoutes.map(async (route) => {

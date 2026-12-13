@@ -7,10 +7,19 @@ cd "${repo_root}"
 
 : "${MBOX_RELEASE_TAG:?MBOX_RELEASE_TAG is required, for example v1.0.0-rc.48}"
 
-node scripts/verify-release-browser-prerequisites.mjs
+# A typo in a rehearsal flag must never turn into an activation.
+dry_run=${MBOX_DEPLOY_DRY_RUN-0}
+case "${dry_run}" in
+  0|1|local) ;;
+  *) echo 'MBOX_DEPLOY_DRY_RUN 仅接受 local（仅本地）、1（远程预检）或 0（正式执行）。已停止。' >&2; exit 2 ;;
+esac
+[[ "${MBOX_RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || { echo '发布标签格式错误。' >&2; exit 2; }
+if [ "${dry_run}" != local ]; then
+  node scripts/verify-release-browser-prerequisites.mjs
+fi
 
 deployment_tier=${MBOX_DEPLOYMENT_TIER:-validation}
-if [ "${deployment_tier}" = production ]; then
+if [ "${deployment_tier}" = production ] && [ "${dry_run}" != local ]; then
   : "${MBOX_SSH_HOST:?MBOX_SSH_HOST is required for a production deployment}"
   : "${MBOX_PUBLIC_URL:?MBOX_PUBLIC_URL is required for a production deployment}"
 fi
@@ -27,7 +36,6 @@ public_url=${MBOX_PUBLIC_URL:-https://139.224.254.60}
 public_origin_ip=${MBOX_PUBLIC_ORIGIN_IP:-}
 backup_max_age_minutes=${MBOX_BACKUP_MAX_AGE_MINUTES:-720}
 bundle_dir=${MBOX_RELEASE_BUNDLE_DIR:-${repo_root}/.runtime/deploy/${MBOX_RELEASE_TAG}}
-dry_run=${MBOX_DEPLOY_DRY_RUN:-0}
 maintenance_mode=0
 if [ -n "${MBOX_MAINTENANCE_PLAN:-}" ]; then
   maintenance_mode=1
@@ -42,8 +50,10 @@ esac
 [[ "${ssh_host}" =~ ^[A-Za-z0-9.-]+$ ]]
 [[ "${evidence_ssh_host}" =~ ^[A-Za-z0-9.-]+$ ]]
 [[ "${evidence_ssh_port}" =~ ^[0-9]{1,5}$ ]]
-test -f "${ssh_key}"
-test -f "${evidence_ssh_key}"
+if [ "${dry_run}" != local ]; then
+  test -f "${ssh_key}"
+  test -f "${evidence_ssh_key}"
+fi
 
 public_host=$(node -e "
   const url = new URL(process.argv[1]);
@@ -77,8 +87,12 @@ if [ -n "${public_origin_ip}" ]; then
   public_curl_resolve=(--resolve "${public_host}:443:${public_origin_ip}")
 fi
 
-mkdir -p "${bundle_dir}"
 if [ ! -f "${bundle_dir}/release-manifest.json" ]; then
+  if [ "${dry_run}" = local ]; then
+    echo '本地缺少发布清单，请指定已下载的完整发布包。没有访问远端。' >&2
+    exit 1
+  fi
+  mkdir -p "${bundle_dir}"
   gh release download "${MBOX_RELEASE_TAG}" \
     --dir "${bundle_dir}" \
     --clobber
@@ -153,7 +167,7 @@ if [ "${maintenance_mode}" = 1 ]; then
   jq -e --arg sha "${release_sha}" --arg digest "${image_digest}" \
     '.mode == "planned-maintenance-forward-only" and .targetReleaseSha == $sha and .targetImageDigest == $digest' \
     "${MBOX_MAINTENANCE_PLAN}" >/dev/null
-  if [ "${MBOX_MAINTENANCE_PLAN}" != "${bundle_dir}/maintenance-plan.json" ]; then
+  if [ "${dry_run}" != local ] && [ "${MBOX_MAINTENANCE_PLAN}" != "${bundle_dir}/maintenance-plan.json" ]; then
     install -m 0600 "${MBOX_MAINTENANCE_PLAN}" "${bundle_dir}/maintenance-plan.json"
   fi
 else
@@ -166,48 +180,58 @@ test "$(shasum -a 256 "${BASH_SOURCE[0]}" | awk '{print $1}')" = "${expected_dep
 actual_archive_sha=$(shasum -a 256 "${bundle_dir}/${archive_name}" | awk '{print $1}')
 test "${actual_archive_sha}" = "${archive_sha}"
 
-if [ -z "${MBOX_CI_RUN_ID:-}" ]; then
-  MBOX_CI_RUN_ID=$(gh run list \
-    --workflow ci.yml \
-    --branch "${MBOX_RELEASE_TAG}" \
-    --commit "${release_sha}" \
-    --event push \
-    --json databaseId,status,conclusion,headSha \
-    --jq 'map(select(.status == "completed" and .conclusion == "success" and .headSha == "'"${release_sha}"'")) | .[0].databaseId // empty')
+# A run number is a selector, never a substitute for a successful tag check.
+manifest_run_id=$(read_manifest ci.runId)
+[[ "${manifest_run_id}" =~ ^[1-9][0-9]*$ ]]
+MBOX_CI_RUN_ID=${MBOX_CI_RUN_ID:-${manifest_run_id}}
+test "${MBOX_CI_RUN_ID}" = "${manifest_run_id}" || { echo '检查批次与发布清单不一致。' >&2; exit 1; }
+if [ "${dry_run}" != local ]; then
+  test "$(gh release view "${MBOX_RELEASE_TAG}" --json isDraft --jq .isDraft)" = false || {
+    echo '发布包尚未发布或无法验证，请先检查标签任务。' >&2; exit 1;
+  }
+  gh run list --workflow ci.yml --branch "${MBOX_RELEASE_TAG}" --commit "${release_sha}" --event push \
+    --json databaseId,status,conclusion,headSha,headBranch | \
+    jq -se --arg run "${MBOX_CI_RUN_ID}" --arg sha "${release_sha}" --arg tag "${MBOX_RELEASE_TAG}" \
+    'length == 1 and (.[0] | type == "array" and any(.[]; (.databaseId | tostring) == $run and
+      .headSha == $sha and .headBranch == $tag and .status == "completed" and .conclusion == "success"))' >/dev/null || {
+      echo '未确认本标签及提交的检查和制包已成功。请核对检查批次。' >&2; exit 1;
+    }
 fi
-test -n "${MBOX_CI_RUN_ID}"
 
-quality_dir=${bundle_dir}/verified-ci-evidence/quality
-runtime_dir=${bundle_dir}/verified-ci-evidence/runtime
-if [ ! -f "${quality_dir}/SHA256SUMS" ]; then
-  mkdir -p "${quality_dir}"
-  quality_archive="quality-evidence-${release_sha}.tar.gz"
-  if [ -f "${bundle_dir}/${quality_archive}" ] && [ -f "${bundle_dir}/${quality_archive}.sha256" ]; then
-    (cd "${bundle_dir}" && shasum -a 256 -c "${quality_archive}.sha256" >/dev/null)
-    tar -xzf "${bundle_dir}/${quality_archive}" -C "${quality_dir}"
-  else
-    gh run download "${MBOX_CI_RUN_ID}" --name "quality-evidence-${release_sha}" --dir "${quality_dir}"
-  fi
+# Re-extract into a fresh directory so a previous attempt cannot satisfy a missing check.
+evidence_tmp=$(mktemp -d "${TMPDIR:-/tmp}/mbox-evidence.XXXXXXXX")
+trap 'rm -rf "${evidence_tmp}"' EXIT
+quality_dir=${evidence_tmp}/quality
+runtime_dir=${evidence_tmp}/runtime
+mkdir -p "${quality_dir}" "${runtime_dir}"
+quality_archive="quality-evidence-${release_sha}.tar.gz"
+runtime_archive="runtime-quality-${release_sha}.tar.gz"
+if [ -f "${bundle_dir}/${quality_archive}" ] && [ -f "${bundle_dir}/${quality_archive}.sha256" ]; then
+  (cd "${bundle_dir}" && shasum -a 256 -c "${quality_archive}.sha256" >/dev/null)
+  tar -xzf "${bundle_dir}/${quality_archive}" -C "${quality_dir}"
+elif [ "${dry_run}" != local ]; then
+  gh run download "${MBOX_CI_RUN_ID}" --name "quality-evidence-${release_sha}" --dir "${quality_dir}"
+else
+  echo '缺少本批次质量检查压缩包或校验文件。' >&2; exit 1
 fi
-if [ ! -f "${runtime_dir}/SHA256SUMS" ]; then
-  mkdir -p "${runtime_dir}"
-  runtime_archive="runtime-quality-${release_sha}.tar.gz"
-  if [ -f "${bundle_dir}/${runtime_archive}" ] && [ -f "${bundle_dir}/${runtime_archive}.sha256" ]; then
-    (cd "${bundle_dir}" && shasum -a 256 -c "${runtime_archive}.sha256" >/dev/null)
-    tar -xzf "${bundle_dir}/${runtime_archive}" -C "${runtime_dir}"
-  else
-    gh run download "${MBOX_CI_RUN_ID}" --name "runtime-quality-${release_sha}" --dir "${runtime_dir}"
-  fi
+if [ -f "${bundle_dir}/${runtime_archive}" ] && [ -f "${bundle_dir}/${runtime_archive}.sha256" ]; then
+  (cd "${bundle_dir}" && shasum -a 256 -c "${runtime_archive}.sha256" >/dev/null)
+  tar -xzf "${bundle_dir}/${runtime_archive}" -C "${runtime_dir}"
+elif [ "${dry_run}" != local ]; then
+  gh run download "${MBOX_CI_RUN_ID}" --name "runtime-quality-${release_sha}" --dir "${runtime_dir}"
+else
+  echo '缺少本批次运行检查压缩包或校验文件。' >&2; exit 1
 fi
 for directory in "${quality_dir}" "${runtime_dir}"; do
   (cd "${directory}" && shasum -a 256 -c SHA256SUMS >/dev/null)
 done
-node -e "
-  const fs=require('node:fs');
-  const ledger=JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
-  if (ledger.source?.commitSha !== process.argv[2]) throw new Error('quality ledger commit mismatch');
-  if (String(ledger.ci?.runId) !== process.argv[3]) throw new Error('quality ledger CI run mismatch');
-" "${quality_dir}/ci-quality-evidence.json" "${release_sha}" "${MBOX_CI_RUN_ID}"
+node scripts/verify-quality-evidence.mjs --input "${quality_dir}/ci-quality-evidence.json" \
+  --policy docs/quality-policy-mbox-v1.json --require-immutable --require-release-pass
+node scripts/verify-release-handoff.mjs --ledger "${bundle_dir}" "${quality_dir}/ci-quality-evidence.json" "${MBOX_RELEASE_TAG}" "${runtime_dir}"
+if [ "${dry_run}" = local ]; then
+  printf 'dry_run=local_bundle_verified\nrelease=%s\nsha=%s\n仅完成本地包核验，未访问云端、检查门店或部署。\n' "${release_version}" "${release_sha}"
+  exit 0
+fi
 
 release_metadata=${bundle_dir}/release-metadata
 rm -rf "${release_metadata}"
@@ -247,6 +271,8 @@ node scripts/build-aliyun-evidence-bundle.mjs \
 node scripts/verify-sensitive-artifacts.mjs "${evidence_dir}"
 (cd "${evidence_dir}" && shasum -a 256 -c SHA256SUMS >/dev/null)
 
+rm -rf "${evidence_tmp}"
+trap - EXIT
 short_sha=${release_sha:0:7}
 remote_release_dir="/opt/mbox/releases/${short_sha}"
 ssh_target="${ssh_user}@${ssh_host}"
@@ -402,17 +428,17 @@ for _ in $(seq 1 12); do
   pre_activation_status=$(curl "${public_curl_resolve[@]}" -sS --connect-timeout 3 --max-time 8 \
     -H 'Accept: application/json' -H 'User-Agent: mbox-release-operator/1.0' \
     -o "${pre_activation_temporary}" -w '%{http_code}' \
-    "${public_url}/api/ready" 2>/dev/null || true)
+    "${public_url}/api/ready" 2>/dev/null) || pre_activation_status=
   if [ "${maintenance_mode}" = 1 ] && [ "${pre_activation_status}" = 503 ] \
-    && jq -e '.reason == "planned_maintenance_upgrade"' "${pre_activation_temporary}" >/dev/null 2>&1; then
+    && jq -se 'length == 1 and .[0].reason == "planned_maintenance_upgrade"' "${pre_activation_temporary}" >/dev/null 2>&1; then
     # The host controller must still bind the persistent journal/source identity.
     mv "${pre_activation_temporary}" "${pre_activation_ready}"
     pre_activation_verified=1
     break
   fi
   if [ "${pre_activation_status}" = 200 ] \
-    && jq -e --arg tier "${deployment_tier}" \
-      '.status == "ready" and .deploymentTier == $tier' \
+    && jq -se --arg tier "${deployment_tier}" \
+      'length == 1 and (.[0] | .status == "ready" and .deploymentTier == $tier)' \
       "${pre_activation_temporary}" >/dev/null 2>&1; then
     mv "${pre_activation_temporary}" "${pre_activation_ready}"
     pre_activation_verified=1

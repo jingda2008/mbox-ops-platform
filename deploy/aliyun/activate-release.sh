@@ -288,13 +288,13 @@ fetch_active_ready_response() {
   temporary=$(mktemp "${release_dir}/.active-ready.XXXXXX")
   for attempt in $(seq 1 "${attempts}"); do
     response=$(docker exec "${active_container}" \
-      wget -q -O - http://127.0.0.1:8787/api/ready 2>/dev/null || true)
-    if printf '%s' "${response}" | jq -e \
+      wget -q -O - http://127.0.0.1:8787/api/ready 2>/dev/null) || response=
+    if printf '%s' "${response}" | jq -se \
       --arg sha "${expected_sha}" \
       --arg digest "${expected_digest}" \
       --arg schema "${expected_schema}" \
       --arg tier "${expected_tier}" \
-      '.status == "ready"
+      'length == 1 and (.[0] | .status == "ready"
         and .commitSha == $sha
         and .releaseImageDigest == $digest
         and ((.schemaVersion | tostring) | test("^[0-9]+$"))
@@ -303,7 +303,7 @@ fetch_active_ready_response() {
         and .deploymentTier == $tier
         and .runtimeRole == "normal"
         and .writeEnabled == true
-        and .workers.status == "healthy"' >/dev/null 2>&1; then
+        and .workers.status == "healthy")' >/dev/null 2>&1; then
       printf '%s' "${response}" > "${temporary}"
       mv "${temporary}" "${output_file}"
       return 0
@@ -870,9 +870,9 @@ restore_contract_database_and_previous_app() {
       wget -q -O - http://127.0.0.1:8787/api/ready 2>/dev/null) || rollback_ok=0
   fi
   if [ "${rollback_ok}" = 1 ]; then
-    printf '%s' "${previous_private_ready}" | jq -e \
+    printf '%s' "${previous_private_ready}" | jq -se \
       --arg sha "${previous_release_sha}" --argjson schema "${previous_schema_version}" \
-      '.status=="ready" and .commitSha==$sha and (.schemaVersion|tonumber)==$schema' \
+      'length == 1 and (.[0] | .status=="ready" and .commitSha==$sha and (.schemaVersion|tonumber)==$schema)' \
       >/dev/null 2>&1 || rollback_ok=0
   fi
   if [ "${rollback_ok}" = 1 ]; then
@@ -1436,22 +1436,23 @@ release_state_transition "${state_file}" provisioned candidate_healthy
 
 candidate_ready=$(docker exec "${candidate}" \
   wget -q -O - http://127.0.0.1:8787/api/ready)
-printf '%s' "${candidate_ready}" | jq -e \
+printf '%s' "${candidate_ready}" | jq -se \
   --arg sha "${release_sha}" \
   --arg digest "${expected_digest}" \
   --arg schemaFlavor "normalized-core-v1" \
   --arg deploymentTier "${deployment_tier}" \
   --argjson contractMigration "${contract_migration}" \
   --argjson schemaVersion "${expected_schema_version}" \
-  '.status == "ready"
+  'length == 1 and (.[0] | .status == "ready"
     and .schemaFlavor == $schemaFlavor
+    and (.schemaVersion | tostring | test("^[0-9]+$"))
     and (.schemaVersion | tonumber) >= $schemaVersion
     and .commitSha == $sha
     and .releaseImageDigest == $digest
     and .deploymentTier == $deploymentTier
     and (if $contractMigration == 1
       then .runtimeRole == "contract_candidate" and .writeEnabled == false
-      else .runtimeRole == "normal" and .writeEnabled == true end)' >/dev/null
+      else .runtimeRole == "normal" and .writeEnabled == true end))' >/dev/null
 
 candidate_ip=$(docker inspect "${candidate}" --format "{{with index .NetworkSettings.Networks \"${network}\"}}{{.IPAddress}}{{end}}")
 [[ "${candidate_ip}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]
@@ -1504,10 +1505,10 @@ if [ "${contract_migration}" = 1 ]; then
   test "${full_candidate_health_failed:-0}" = 0
   test "$(docker inspect "${candidate}" --format '{{.State.Health.Status}}')" = healthy
   full_candidate_ready=$(docker exec "${candidate}" wget -q -O - http://127.0.0.1:8787/api/ready)
-  printf '%s' "${full_candidate_ready}" | jq -e \
+  printf '%s' "${full_candidate_ready}" | jq -se \
     --arg sha "${release_sha}" --arg digest "${expected_digest}" \
-    '.status=="ready" and .commitSha==$sha and .releaseImageDigest==$digest
-      and .runtimeRole=="normal" and .writeEnabled==true' >/dev/null
+    'length == 1 and (.[0] | .status=="ready" and .commitSha==$sha and .releaseImageDigest==$digest
+      and .runtimeRole=="normal" and .writeEnabled==true)' >/dev/null
 fi
 
 candidate_ip=$(docker inspect "${candidate}" \

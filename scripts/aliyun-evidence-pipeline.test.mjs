@@ -282,14 +282,17 @@ test('formal deployment requires OSS evidence before activation and uploads data
   assert.match(releaseWorkflow, /release configuration digest mismatch/)
   assert.match(releaseWorkflow, /deployment script digest mismatch/)
   const ciWorkflow = await read('../.github/workflows/ci.yml')
-  assert.match(ciWorkflow, /image_digest=\$\(tar -xOf "\$\{archive\}" index\.json/)
+  assert.match(ciWorkflow, /resolve_ref\(\) \{ tar -xOf "\$\{archive\}" index\.json/)
+  assert.match(ciWorkflow, /ref_json=\$\(resolve_ref[\s\S]*image_digest=.*jq -er '\.digest'/)
+  assert.match(ciWorkflow, /test "\$\{image_digest\}" = "sha256:\$\(tar -xOf "\$\{archive\}" "\$\{reference_blob\}"/)
   assert.doesNotMatch(ciWorkflow, /image_digest=\$\(docker image inspect/)
   assert.match(ciWorkflow, /reference_media_type=.*jq -er '\.mediaType'/)
   assert.match(ciWorkflow, /application\/vnd\.oci\.image\.index\.v1\+json/)
   assert.match(ciWorkflow, /application\/vnd\.oci\.image\.manifest\.v1\+json/)
   assert.match(ciWorkflow, /platform_manifest_digest=\$\{image_digest\}/)
   assert.match(ciWorkflow, /platform_image_digest=[\s\S]*?\.config\.digest/)
-  assert.match(ciWorkflow, /test "\$\{platform_image_digest\}" = "\$\(docker image inspect/)
+  assert.match(ciWorkflow, /docker_image_id=\$\(docker image inspect[\s\S]*case "\$\{docker_image_id\}" in/)
+  assert.match(ciWorkflow, /"\$\{platform_image_digest\}"\|"\$\{platform_manifest_digest\}"\|"\$\{image_digest\}"\) ;;[\s\S]*?exit 1/)
 })
 
 test('selective collection is outside the request path and only three stores can be written', async () => {
@@ -447,10 +450,8 @@ test('external rollback starts and verifies the previous SHA before candidate-IP
     'stage-release-evidence.sh', 'upload-oss-verified.sh', 'send-sls-events.sh',
     'prune-oss-images.sh', 'release-state.sh', 'normalize-runtime-env.sh', 'backup-postgres.sh',
     'restore-postgres.sh',
-  'maintenance-bootstrap.sh',
-  'maintenance-bootstrap.py',
-  'maintenance-ingress.mjs',
-  'publish-native-update.py',
+    'maintenance-bootstrap.sh', 'maintenance-bootstrap.py', 'maintenance-ingress.mjs',
+    'publish-native-update.py', 'commercial-worker-adapters.mjs',
   ]
   await Promise.all([
     mkdir(failedRelease, { recursive: true }),
@@ -747,6 +748,7 @@ test('release smoke fails closed on a missing digest and reports the observed di
   const releaseSha = 'a'.repeat(40)
   const releaseDigest = `sha256:${'b'.repeat(64)}`
   let responseDigest
+  let schemaVersion = 34
   let blockedBrowserRoute = null
   let invalidShellRoute = null
   let blockAsset = false
@@ -784,7 +786,7 @@ test('release smoke fails closed on a missing digest and reports the observed di
     response.setHeader('content-type', 'application/json')
     response.end(JSON.stringify({
       status: 'ready', commitSha: releaseSha, releaseImageDigest: responseDigest,
-      schemaFlavor: 'normalized-core-v1', schemaVersion: 34, deploymentTier: 'validation',
+      schemaFlavor: 'normalized-core-v1', schemaVersion, deploymentTier: 'validation',
     }))
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -806,6 +808,15 @@ test('release smoke fails closed on a missing digest and reports the observed di
     assert.notEqual(missing.status, 0)
     assert.match(missing.stderr, /releaseImageDigest=missing/)
     responseDigest = releaseDigest
+    for (const invalid of [undefined, null, 'invalid', 34.5, [34], 33]) {
+      schemaVersion = invalid
+      const result = await runChild(process.execPath, [new URL('./verify-release-smoke.mjs', import.meta.url).pathname], {
+        env: { ...environment, MBOX_RELEASE_SMOKE_ATTEMPTS: '3' }, stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /failed after 1 attempt: schemaVersion=invalid or outdated/)
+    }
+    schemaVersion = 34
     blockedBrowserRoute = '/staff/live'
     const missingBrowserRoute = await runChild(process.execPath, [new URL('./verify-release-smoke.mjs', import.meta.url).pathname], {
       env: environment, stdio: ['ignore', 'pipe', 'pipe'],

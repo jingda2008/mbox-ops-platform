@@ -147,3 +147,22 @@ test('six languages render the current recipe, both taste scores and staff copy 
   assert.equal(view.split('uiMenuDescriptions[item.productId]').length-1,2)
   assert.ok(view.includes('uiMenuDescriptions[detailProduct.productId]'))
 })
+
+test('bundle savings, next-day hours and new menu names survive all six translations', () => {
+  const view = vm.runInNewContext(fs.readFileSync(path.join(root, 'utils/language-view.wxs'), 'utf8') + '\nmodule.exports', { module: {} })
+  for (const [code, { products, labels }] of Object.entries(packs)) {
+    for (const key of ['组合省', '至少省', '次日', '任选', '还需选', '饮品五选二']) {
+      assert.ok(labels[key]?.trim(), code + ' ' + key)
+    }
+    for (const prefix of ['组合省', '至少省']) {
+      const amount = '¥1,258.50'
+      assert.equal(view.savings(prefix + ' ' + amount, labels['组合省'], labels['至少省']), labels[prefix] + ' ' + amount)
+    }
+    assert.equal(view.hours('18:00–次日02:00', labels['次日']), '18:00–' + labels['次日'] + ' 02:00')
+    assert.equal(view.hours('12:00–18:00', labels['次日']), '12:00–18:00')
+    const names = new Map(Object.values(products))
+    for (const name of ['下午茶套餐', '雪崽', '苹果茶', '橙汁', '柚子茶', '拿铁', '美式咖啡', '打包盒', '辅料']) {
+      assert.ok(names.get(name)?.trim(), code + ' ' + name)
+    }
+  }
+})

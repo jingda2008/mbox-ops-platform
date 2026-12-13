@@ -585,6 +585,7 @@ Page({
     cartWritesFrozen: false,
     cartSyncing: false,
     cartUpdatingProductId: '',
+    cartDecreasingProductId: '',
     clearingCart: false,
     cartTotal: '¥0.00',
     cartTotalCompact: '¥0',
@@ -1273,7 +1274,7 @@ Page({
       this.recommendationFeatureDisabled = false
       this.setData({
         busy: false, assistedPointsProposal: null, recommendationBusy: false, checkoutUpgradeNeedsRefresh: false,
-        cartSyncing: false, cartUpdatingProductId: '', clearingCart: false, quickServiceBusy: '',
+        cartSyncing: false, cartUpdatingProductId: '', cartDecreasingProductId: '', clearingCart: false, quickServiceBusy: '',
         checkoutLocked: false, pendingPayment: null, paymentResult: null, cart: [], cartVersion: 0, cartGeneration: 0,
         cartTotal: '¥0.00', cartTotalCompact: '¥0', cartCount: 0, cartQuantityByProduct: {}, cartExpanded: false, checkoutConfirmVisible: false, couponEntryOpen: false, issuedCouponPending: null, cartWritesFrozen: false,
         detailProduct: null,
@@ -2311,6 +2312,20 @@ Page({
     }
     const item = this.data.cart.find((line) => line.productId === productId)
     if (!item) return
+    if (event.currentTarget.dataset.source === 'menu') {
+      if (delta !== -1 || !this.data.orderReady || this.data.busy || this.data.cartSyncing || this.data.cartWritesFrozen) return
+      const { generation, version } = event.currentTarget.dataset
+      if (Number(generation) !== this.data.cartGeneration || Number(version) !== this.data.cartVersion) {
+        this.setData({ error: '同桌购物车已经更新，已为你刷新，请确认后再操作。' })
+        return
+      }
+      // A product card does not identify individual portions. Review their details before removing one.
+      const hasNotes = (item.noteUnits || []).some(unit => (unit.note || '').trim())
+      if (hasNotes || (item.quantity > 1 && (product?.bundleChoiceGroups || []).length)) {
+        this.openCartDetails()
+        return
+      }
+    }
     const attribution = this.data.recommendationAttribution
     const removedSelectedRecommendation = Boolean(
       item && item.quantity + delta <= 0 && attribution
@@ -2461,7 +2476,10 @@ Page({
     }
     const writeGuard = this.ensureTableRequestGuard()
     const write = writeGuard.beginWrite(tableRequest.scope, 'cart')
-    this.setData({ cartSyncing: true, cartUpdatingProductId: productId, error: '' })
+    this.setData({
+      cartSyncing: true, cartUpdatingProductId: delta > 0 ? productId : '',
+      cartDecreasingProductId: delta < 0 ? productId : '', error: '',
+    })
     const feedbackStartedAt = Date.now()
     try {
       const sharedCart = await adjustSharedCart(
@@ -2484,7 +2502,7 @@ Page({
         this.setData({ error: customerErrorMessage(error, '购物车暂时无法更新，请稍后重试') })
       }
       return false
-    } finally { if (writeGuard.finishWrite(write)) this.setData({ cartSyncing: false, cartUpdatingProductId: '' }) }
+    } finally { if (writeGuard.finishWrite(write)) this.setData({ cartSyncing: false, cartUpdatingProductId: '', cartDecreasingProductId: '' }) }
   },
 
   async clearCart() {

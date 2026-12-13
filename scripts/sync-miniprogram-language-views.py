@@ -48,8 +48,12 @@ def binding(s, path):
         return "{{i.choices(uiNames, unit.label)}}"
     if e == "item.productKind === 'bundle' ? (item.includedText || item.description) : item.description":
         return "{{item.productKind === 'bundle' && item.includedText ? i.parts(uiProducts, uiNames, uiLabels, item.bundleComponents, item.includedText) : uiMenuDescriptions[item.productId] || item.description}}"
-    if e == "detailProduct.description || '详情以当晚正式菜单为准'":
-        return "{{uiMenuDescriptions[detailProduct.productId] || detailProduct.description || " + lookup("'详情以当晚正式菜单为准'", fast) + "}}"
+    if fast and e in ("item.savingsText", "detailProduct.savingsText"):
+        return "{{i.savings(" + e + ", uiLabels['组合省'], uiLabels['至少省'])}}"
+    if fast and e in ("item.salesTimeText", "detailProduct.salesTimeText", "detailProduct.salesTimeText || detailProduct.supplyDescription"):
+        return "{{i.hours(" + lookup(e, fast) + ", uiLabels['次日'])}}"
+    if e == "detailProduct.description":
+        return "{{uiMenuDescriptions[detailProduct.productId] || detailProduct.description}}"
     if e == "detailProduct.includedText":
         return "{{i.parts(uiProducts, uiNames, uiLabels, detailProduct.bundleComponents, detailProduct.includedText)}}"
     if cjk.search(e) or re.search(

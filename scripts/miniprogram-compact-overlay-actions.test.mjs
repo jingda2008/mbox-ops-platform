@@ -41,7 +41,7 @@ test('order headers reclaim the space previously reserved for oversized dismiss 
   const style = await source('miniprogram/pages/order/index.wxss')
 
   assert.match(style, /\.recommend-question__head text:last-child\s*\{[^}]*padding-right:\s*112rpx;/)
-  assert.match(style, /\.checkout-confirm__head\s*\{\s*padding-right:\s*112rpx;/)
-  assert.match(style, /\.checkout-confirm__close-slot\s*\{[\s\S]*?width:\s*88rpx;[\s\S]*?height:\s*88rpx;/)
+  assert.match(style, /\.checkout-confirm__head\s*\{[^}]*min-height:\s*44px;[^}]*gap:\s*8px;/)
+  assert.match(style, /\.checkout-confirm__close-slot \.checkout-confirm__close\s*\{[^}]*width:\s*auto;[^}]*min-width:\s*44px;[^}]*max-width:\s*none;/)
   assert.doesNotMatch(style, /\.checkout-confirm__close-slot\s*\{[^}]*width:\s*200rpx;/)
 })

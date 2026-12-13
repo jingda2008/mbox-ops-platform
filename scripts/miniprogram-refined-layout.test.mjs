@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, mkdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { chromium } from 'playwright'
 
 const root = resolve(import.meta.dirname, '..')
@@ -186,16 +187,37 @@ test('compact pre-scan strip fits narrow screens and preserves a reachable scan 
   try {
     const page = await browser.newPage()
     const template = await readFile(resolve(root, 'miniprogram/pages/order/index.wxml'), 'utf8')
-    const strip = template.match(/<view wx:else class="browse-intro browse-intro--compact">[\s\S]*?<language-picker[^>]*\/>\s*<\/view>/)[0].replace(/<language-picker[^>]*\/>/, '<language-picker style="display:block"><button>Language</button></language-picker>')
+    const strip = template.match(/<view class="browse-intro browse-intro--compact">[\s\S]*?<language-picker[^>]*\/>\s*<\/view>/)[0]
+      .replace(/<language-picker[^>]*\/>/, '<language-picker style="display:block;flex:none;width:94px"><button>Language</button></language-picker>')
     const styles = await css(resolve(root, 'miniprogram/app.wxss')) + await css(resolve(root, 'miniprogram/pages/order/index.wxss'))
-    for (const width of widths) {
+    for (const width of [320,360,375,390,430]) {
       await page.setViewportSize({width,height:740})
-      await page.setContent(`<style>${reset}${scale(styles,width)}</style><page><view class="page order-page">${strip}</view></page>`)
-      await page.locator('language-picker button').click({timeout:2000})
-      inside(await geometry(page, '.gate-button'), width, 'scan/' + width)
-      const box = await page.locator('.browse-intro--compact').boundingBox()
-      assert.ok(box.height <= 52, 'keep the two-line scan banner compact')
-      assert.ok((await page.locator('.gate-button').boundingBox()).height >= 44, 'preserve the scan tap target')
+      for (const typing of [false,true]) {
+        let html = strip.replace(/<text wx:elif="\{\{menuLoadingMore\}\}".*?<\/text>/, '')
+          .replaceAll('{{visibleProducts.length + visibleTickets.length}}','198')
+          .replace('{{searchText}}',typing?'威士忌':'')
+        if (typing) {
+          html = html.replace(/<view wx:if="\{\{!searchText\}\}".*?<\/view>/,'')
+            .replace(/<text wx:elif="\{\{browseCatalogLoaded.*?<\/text><\/text>/,'')
+        } else {
+          html = html.replace(/<button wx:if="\{\{searchText\}\}"[\s\S]*?<\/button>/,'')
+        }
+        await page.setContent('<style>'+reset+scale(styles,width)+'</style><page><view class="page order-page"><view class="order-scroll__content">'+html+'</view></view></page>')
+        const bar = await page.locator('.browse-intro--compact').boundingBox()
+        const input = page.locator('.search-box input')
+        const scan = page.locator('.gate-button')
+        const entry = await input.boundingBox()
+        const action = await scan.boundingBox()
+        const lang = await page.locator('language-picker').boundingBox()
+        assert.ok(bar.height <= 52 && action.height >= 44 && entry.height >= 44)
+        assert.ok(entry.width >= 64 && entry.x + entry.width < action.x && action.x + action.width <= lang.x, JSON.stringify({width,typing,entry,action,lang}))
+        assert.ok(lang.x + lang.width <= bar.x+bar.width+1)
+        assert.equal(await page.locator('.menu-result-count').count(),1)
+        await input.click({trial:true,timeout:1000})
+        await scan.click({trial:true,timeout:1000})
+        if (typing) await page.locator('.menu-search-clear').click({trial:true,timeout:1000})
+        await page.locator('language-picker button').click({trial:true,timeout:1000})
+      }
     }
   } finally { await browser.close() }
 })
@@ -385,16 +407,32 @@ test('scheduled menu cards keep pictures, taste tags, price and selling hours se
    const styles=await css(resolve(root,platform,'app.'+ext))+await css(resolve(root,platform,'pages/order/index.'+ext))
    for(const width of widths){
     await page.setViewportSize({width,height:860})
-    const cards=['18:00–次日02:00','2026-11-10至2026-11-20 周五、周六 20:00–次日01:00'].map(time=>`<view class="product-row is-scheduled"><view class="product-media"><view class="product-media__placeholder"><text>M-BOX</text></view></view><view class="product-main"><text class="product-kind">经典鸡尾酒</text><text class="product-name">龙舌兰日出</text><view class="product-tastes"><text>酸度 2/5</text><text>甜度 2/5</text></view><text class="product-copy">龙舌兰 橙汁 红石榴</text></view><view class="product-action"><view class="product-action__meta"><text class="product-price">¥98.00</text><text class="product-availability">可销售时间</text><text class="product-availability-copy">${time}</text></view></view></view>`).join('')
+    const cards=['12:00–18:00','18:00–次日02:00','2026-11-10至2026-11-20 周五、周六 20:00–次日01:00'].map(time=>`<view class="product-row is-scheduled"><view class="product-media"><view class="product-media__placeholder"><text>M-BOX</text></view></view><view class="product-main"><text class="product-kind">经典鸡尾酒</text><text class="product-name">龙舌兰日出</text><view class="product-tastes"><text>酸度 2/5</text><text>甜度 2/5</text></view><text class="product-copy">龙舌兰 橙汁 红石榴</text></view><view class="product-action"><view class="product-action__meta"><text class="product-price">¥98.00</text><text class="product-availability">供应时间</text><text class="product-availability-copy">${time}</text></view></view></view>`).join('')
     await page.setContent(`<style>${reset}${scale(styles,width)}</style><page><view class="page order-page"><text>销售时段卡片布局验证 · 非原生小程序截图</text><view class="product-list product-list--browse">${cards}</view></view></page>`)
     for(const card of await page.locator('.product-row').all()){
      const main=await card.locator('.product-main').boundingBox(),action=await card.locator('.product-action').boundingBox(),bounds=await card.boundingBox()
      assert.ok(action.y>=main.y+main.height-1,'price must not overlap taste or description')
      const time=await card.locator('.product-availability-copy').boundingBox()
      assert.ok(time.y+time.height<=bounds.y+bounds.height+1,'selling time must remain inside card')
+     if(platform==='miniprogram'){
+       const label=await card.locator('.product-availability').boundingBox()
+       if(await card.locator('.product-availability-copy').innerText()==='12:00–18:00'){
+         assert.ok(Math.abs(time.y-label.y)<1 && time.x>=label.x+label.width, 'afternoon tea hours share a row at '+width)
+       }else if(time.y>label.y+1){
+         assert.ok(Math.abs(time.x-label.x)<1, 'long hours wrap flush with the label')
+       }
+     }
      assert.equal(await card.locator('.product-media').evaluate(n=>getComputedStyle(n).opacity),'1')
     }
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+    if(platform==='miniprogram'){
+      await page.locator('.product-list').evaluate(list=>list.classList.remove('product-list--browse'))
+      const tea=page.locator('.product-row').first()
+      const label=await tea.locator('.product-availability').boundingBox()
+      const hours=await tea.locator('.product-availability-copy').boundingBox()
+      assert.ok(Math.abs(hours.y-label.y)<1 && hours.x>=label.x+label.width, 'after scan at '+width)
+      await page.locator('.product-list').evaluate(list=>list.classList.add('product-list--browse'))
+    }
     if(platform==='miniprogram'&&width===390){const out=resolve(root,'artifacts/selling-time-20261108');await mkdir(out,{recursive:true});await page.screenshot({path:resolve(out,'scheduled-menu-layout.png'),fullPage:true})}
    }
   }
@@ -442,24 +480,138 @@ test('the cart keeps the subtotal, sync status and checkout action readable on n
     const page = await browser.newPage()
     for (const width of [320, 360, 375, 390, 430]) {
       await page.setViewportSize({width, height:568})
-      for (const [status, label] of [['订单核对中', '查看原订单'], ['正在同步同桌选择', '去结账'], ['连接待确认，点上方提示重试', '去结账']]) {
-        const markup = dock.replace(/<text wx:else>本桌 .*?<\/text>/, '').replace(/{{cartTotalCompact}}/g, '¥12,345.67')
-          .replace(/{{cartCount}}/g, '12').replace(/{{checkoutLocked \? '订单核对中'.*?}}/, status)
+      for (const [status, label] of [['', '去结账'], ['订单核对中', '查看原订单'], ['正在同步同桌选择', '去结账'], ['连接待确认，点上方提示重试', '去结账']]) {
+        const markup = dock.replace(/{{cartTotalCompact}}/g, '¥12,345.67')
+          .replace(/{{cartCount}}/g, '12')
+          .replace(/ disabled="[^"]+"/g, '')
+          .replace('class="checkout-button"', status && status !== '订单核对中' ? 'class="checkout-button" disabled' : 'class="checkout-button"')
+          .replace(/<text wx:if="[^"]+">\{\{checkoutLocked \? '订单核对中'.*?\}\}<\/text>/, status ? '<text>'+status+'</text>' : '')
           .replace(/{{checkoutLocked \? '查看原订单'.*?}}/, label)
         await page.setContent('<style>'+reset+scale(styles,width)+'</style><page><view class="page order-page"><view class="cart-dock"><view '+markup+'</view></page>')
         const copy = page.locator('.cart-overview__copy')
-        assert.equal(await copy.locator('text:last-child').innerText(), status)
-        assert.equal(await copy.locator('text:first-child').innerText(), '商品小计 ¥12,345.67')
+        assert.equal(await copy.locator('text').count(), status ? 2 : 1)
+        assert.equal(await page.locator('.cart-overview__badge').innerText(), '12')
+        if (status) assert.equal(await copy.locator(':scope > text').innerText(), status)
+        const subtotal = copy.locator('.cart-overview__amount > text')
+        assert.equal(await copy.locator('.cart-overview__label').count(), 0)
+        assert.equal(await subtotal.innerText(), '¥12,345.67')
+        assert.equal(await subtotal.evaluate(el => getComputedStyle(el).fontSize), '15px')
         const button = await page.locator('.checkout-button').boundingBox()
         const badge = await page.locator('.cart-overview__badge').boundingBox()
-        assert.ok(badge.x + badge.width < (await copy.boundingBox()).x)
+        const cart = await page.locator('.cart-overview__mark').boundingBox()
+        assert.ok(cart.x + cart.width < (await copy.boundingBox()).x)
+        assert.ok(Math.abs(cart.x + cart.width/2 - badge.x - badge.width/2) < 1)
+        assert.ok(Math.abs(cart.y + cart.height/2 - badge.y - badge.height/2) < 1)
+        assert.ok(badge.width < cart.width && badge.height < cart.height)
         assert.equal(await page.locator('.checkout-button').innerText(), label)
-        assert.ok(button.height >= 44 && button.x + button.width <= width)
+        const summary = await page.locator('.cart-summary').boundingBox()
+        const overview = await page.locator('.cart-overview').boundingBox()
+        assert.ok(summary.x >= 7 && Math.abs(summary.x * 2 + summary.width - width) < 1)
+        assert.equal(button.width, 96)
+        assert.ok(button.height >= 44 && button.x + button.width <= width - 10)
+        assert.ok(overview.height >= 44 && overview.x < 20 && overview.width >= width - 140)
+        assert.ok(overview.x + overview.width <= button.x - 4)
+        assert.ok(Math.abs(overview.y + overview.height/2 - button.y - button.height/2) <= 1)
+        const arrow = await copy.locator('.cart-overview__chevron').boundingBox()
+        const price = await subtotal.boundingBox()
+        assert.ok(arrow && arrow.x >= price.x + price.width && arrow.x <= price.x + price.width + 12)
+        assert.ok(arrow.x + arrow.width <= overview.x + overview.width)
+        assert.ok(Math.abs(cart.y + cart.height/2 - overview.y - overview.height/2) < 1)
+        if (!status && width >= 375) assert.ok((await page.locator('.cart-dock').boundingBox()).height <= 55)
         for (const element of await copy.locator('text').all()) {
           const box = await element.boundingBox()
           assert.ok(box && box.height >= 14 && box.x + box.width <= button.x)
           assert.ok(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1))
         }
+      }
+    }
+  } finally { await browser.close() }
+})
+
+test('WeChat menu keeps the full add target when the disc is smaller, pressed or disabled', async () => {
+  const styles = await css(resolve(root, 'miniprogram/app.wxss')) + await css(resolve(root, 'miniprogram/pages/order/index.wxss'))
+  const browser = await chromium.launch({headless:true})
+  try {
+    const page = await browser.newPage()
+    const action = '<view class="product-action"><view class="product-action__meta"><text class="product-price">¥98.00</text>' +
+      '</view><view class="product-controls"><button class="product-add-action"><view class="product-add-face"></view></button></view></view>'
+    for (const width of widths) {
+      await page.setViewportSize({width,height:740})
+      await page.setContent('<style>'+reset+scale(styles,width)+'</style><page><view class="page order-page">' +
+        '<view class="product-list"><view class="product-row">'+action+'</view></view></view></page>')
+      const button = page.locator('.product-add-action')
+      const bounds = await button.boundingBox()
+      const face = await page.locator('.product-add-face').boundingBox()
+      assert.deepEqual([bounds.width,bounds.height,face.width,face.height],[44,44,34,34])
+      assert.deepEqual([face.x - bounds.x,face.y - bounds.y],[5,5])
+      const price = await page.locator('.product-price').boundingBox()
+      assert.ok(price.x+price.width <= bounds.x && bounds.x+44 <= width)
+      // A tap just outside the painted circle still belongs to the same product.
+      await button.evaluate(el => {
+        el.addEventListener('click', () => { el.dataset.taps = String(Number(el.dataset.taps || 0)+1) })
+      })
+      for (const x of [2,22,42]) await page.mouse.click(bounds.x+x,bounds.y+22)
+      assert.equal(await button.getAttribute('data-taps'),'3')
+      await button.evaluate(el => el.classList.add('button-hover'))
+      const disc = page.locator('.product-add-face')
+      await disc.evaluate(async el => { await Promise.all(el.getAnimations().map(animation => animation.finished)) })
+      assert.deepEqual(await button.boundingBox(),bounds)
+      assert.ok((await disc.boundingBox()).width < 34)
+      await page.emulateMedia({reducedMotion:'reduce'})
+      assert.equal((await disc.boundingBox()).width,34)
+      await page.emulateMedia({reducedMotion:'no-preference'})
+      await button.evaluate(el => { el.disabled=true; el.classList.remove('button-hover') })
+      await page.mouse.click(bounds.x+22,bounds.y+22)
+      assert.equal(await button.getAttribute('data-taps'),'3')
+      assert.deepEqual(await button.boundingBox(),bounds)
+    }
+  } finally { await browser.close() }
+})
+
+test('selected menu cards keep both buttons, table count and price readable at narrow widths', async () => {
+  const styles = await css(resolve(root, 'miniprogram/app.wxss')) + await css(resolve(root, 'miniprogram/pages/order/index.wxss'))
+  const browser = await chromium.launch({headless:true})
+  try {
+    const page = await browser.newPage()
+    const card = (price,count,choice) => '<view class="product-row"><view></view><view></view>' +
+      '<view class="product-action product-action--selected"><view class="product-action__meta"><text class="product-price">'+price+'</text></view>' +
+      '<view class="product-controls"><button class="product-minus-action"><view class="product-minus-face"></view></button>' +
+      '<text class="product-count">'+count+'</text>' +
+      (choice?'<button class="product-choice-action">'+choice+'</button>':'<button class="product-add-action"><view class="product-add-face"></view></button>') +
+      '</view></view></view>'
+    const locales = await Promise.all(['en','de','fr','ja','ko','ru'].map(async code => {
+      const source = await readFile(resolve(root,'miniprogram/languages',code,'index.js'),'utf8')
+      return runInNewContext(source+'\nmodule.exports.labels', {module:{}})
+    }))
+    const sample = card('¥98.00',2) + card('¥2388.00',20,'选规格') + card('¥10000.00',20) +
+      locales.map(labels => card('¥666.00',1,labels['选规格'])).join('') +
+      card('¥1288.00',12,'Variante wählen') + card('¥98.00',20,'Choisir les options')
+    for (const width of widths) {
+      await page.setViewportSize({width,height:1024})
+      await page.setContent('<style>'+reset+scale(styles,width)+'</style><page><view class="page order-page"><view class="order-scroll__content">'+
+        '<view class="product-list">'+sample+'</view></view></view></page>')
+      for (const row of await page.locator('.product-row').all()) {
+        const metrics = await row.evaluate(el => {
+          const rect = selector => el.querySelector(selector).getBoundingClientRect().toJSON()
+          return {box:el.getBoundingClientRect().toJSON(),price:rect('.product-price'),minus:rect('.product-minus-action'),
+            disc:rect('.product-minus-face'),label:rect('.product-count'),plus:rect('button:last-child'),
+            add:el.querySelector('.product-add-face') && rect('.product-add-face'),
+            overflow:el.scrollWidth>el.clientWidth+1,priceLine:parseFloat(getComputedStyle(el.querySelector('.product-price')).lineHeight)}
+        })
+        const {box,price,minus,disc,label,plus,overflow,priceLine}=metrics
+        const info=JSON.stringify({width,...metrics})
+        assert.ok(!overflow && box.left>=0 && box.right<=width+1 && minus.left>=box.left && plus.right<=box.right,info)
+        assert.deepEqual([minus.width,minus.height,disc.width,disc.height],[44,44,34,34])
+        const centerY = rect => rect.top + rect.height / 2
+        assert.equal(label.height,34,info)
+        for (const rect of [minus,disc,plus]) assert.ok(Math.abs(centerY(rect)-centerY(label))<1,info)
+        if (metrics.add) {
+          assert.deepEqual([metrics.add.width,metrics.add.height,plus.width,plus.height],[34,34,44,44])
+          assert.ok(Math.abs(centerY(metrics.add)-centerY(label))<1,info)
+          assert.ok(Math.abs((label.left-disc.right)-(metrics.add.left-label.right))<1,info)
+        }
+        assert.ok(plus.width>=44 && plus.height>=44 && minus.right<=label.left && label.right<=plus.left,info)
+        assert.ok(price.height<=priceLine+1 && (price.right<=minus.left || price.bottom<=minus.top),info)
       }
     }
   } finally { await browser.close() }
@@ -478,7 +630,7 @@ test('menu, recommendation and detail cards lead with names while keeping prices
       '<view class="recommend-card"><view class="recommend-body"><text class="recommend-name">龙舌兰日出</text>',
       '<text class="recommend-reason">龙舌兰 橙汁 红石榴</text><view class="recommend-foot"><view><text class="recommend-price">¥98.00</text></view>',
       '<view class="recommend-actions"><button class="recommend-reject">不合适</button><button class="recommend-select">加入购物车</button></view></view></view></view>',
-      '<text class="product-detail-name">威士忌酸</text><view class="product-detail-footer"><view><text>当前售价</text><text>¥98.00</text></view><button>加入购物车</button></view>'
+      '<text class="product-detail-name">威士忌酸</text><view class="product-detail-footer"><view><text>¥98.00</text></view><button>加入购物车</button></view>'
     ].join('')
     for (const width of widths) {
       await page.setViewportSize({width,height:1024})
@@ -521,7 +673,6 @@ test('WeChat scan and selected performance time stay legible on dark surfaces', 
         <page>
           <view class="page order-page">
             <view class="browse-intro browse-intro--compact">
-              <view class="browse-intro__copy"><text class="scan-strip-title">今晚菜单</text></view>
               <button class="primary-button gate-button">到店扫码点单</button>
             </view>
           </view>

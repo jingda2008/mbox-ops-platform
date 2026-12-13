@@ -2,29 +2,33 @@ import { Pool } from 'pg'
 import { assertRuntimeDatabasePool } from './runtime-database-identity.js'
 import { ScopedPostgresTransactionRunner, type StoreScope } from './transaction-runner.js'
 
-export type ReleaseMode = 'rolling' | 'schema' | 'maintenance'
+export type ReleaseMode = 'rolling' | 'analytics' | 'schema' | 'maintenance'
 export interface StoreActivity extends Record<string, unknown> {
   stores: number
   activeTables: number
   newOrders: number
   recentPayments: number
   olderPayments: number
+  releasedFollowups: number
   processingRefunds: number
   readOnly: boolean
 }
 
 export function assessStoreActivity(snapshot: StoreActivity, mode: ReleaseMode) {
-  if (!['rolling', 'schema', 'maintenance'].includes(mode)) throw new Error('Unknown release mode')
+  if (!['rolling', 'analytics', 'schema', 'maintenance'].includes(mode)) throw new Error('Unknown release mode')
   const counts = [snapshot.activeTables, snapshot.newOrders, snapshot.recentPayments,
-    snapshot.olderPayments, snapshot.processingRefunds]
-  if (snapshot.stores !== 1 || snapshot.readOnly !== true ||
+    snapshot.olderPayments, snapshot.releasedFollowups, snapshot.processingRefunds]
+  if (snapshot.releasedFollowups > snapshot.olderPayments || snapshot.stores !== 1 || snapshot.readOnly !== true ||
       counts.some(count => !Number.isSafeInteger(count) || count < 0)) {
     throw new Error('Cannot verify read-only activity for exactly one store')
   }
   const blockers: string[] = []
   if (snapshot.recentPayments) blockers.push('payment_in_progress')
   if (snapshot.processingRefunds) blockers.push('refund_in_progress')
-  if (mode !== 'rolling' && snapshot.olderPayments) blockers.push('unresolved_payment')
+  // Released attempts still require financial follow-up. Only the audited,
+  // isolated analytics addition may distinguish them from unresolved work.
+  const pending = mode === 'analytics' ? snapshot.olderPayments - snapshot.releasedFollowups : snapshot.olderPayments
+  if (mode !== 'rolling' && pending) blockers.push('unresolved_payment')
   if (mode === 'maintenance' && snapshot.activeTables) blockers.push('active_tables')
   return { mode, status: blockers.length ? 'hold' : 'pass', blockers, snapshot }
 }
@@ -37,10 +41,17 @@ export async function readStoreActivity(runner: ScopedPostgresTransactionRunner,
     const result = await tx.query<StoreActivity>(`
       WITH attempts AS (
         SELECT (p.updated_at >= now() - interval '30 minutes'
+          OR COALESCE(r.lease_until > now(),false)
           OR EXISTS (SELECT 1 FROM mbox.payment_provider_actions a
             WHERE a.payment_id=p.id AND a.tenant_id=$1 AND a.store_id=$2
-              AND a.state IN ('creating','ready','unknown') AND a.expires_at>now())) AS recent
+              AND a.state IN ('creating','ready','unknown') AND a.expires_at>now())) AS recent,
+          (p.provider='postar' AND p.status='pending' AND r.released_at <= now() - interval '30 minutes'
+            AND ((r.phase='released' AND r.stop_reason IS NULL)
+              OR (r.phase='stopped' AND r.automatic_query_stopped_at IS NOT NULL
+                AND r.stop_reason IN ('historical_system_attempt_review','finance_review_required','provider_query_window_expired')))) AS followup
         FROM mbox.payments p
+        LEFT JOIN mbox.payment_reconciliation_states r
+          ON r.payment_id=p.id AND r.tenant_id=p.tenant_id AND r.store_id=p.store_id
         WHERE p.tenant_id=$1 AND p.store_id=$2 AND p.status IN ('created','pending')
           AND p.retry_released_at IS NULL
       )
@@ -52,6 +63,7 @@ export async function readStoreActivity(runner: ScopedPostgresTransactionRunner,
           AND created_at>=now()-interval '5 minutes') AS "newOrders",
         (SELECT count(*)::int FROM attempts WHERE recent) AS "recentPayments",
         (SELECT count(*)::int FROM attempts WHERE NOT recent) AS "olderPayments",
+        (SELECT count(*)::int FROM attempts WHERE NOT recent AND followup) AS "releasedFollowups",
         (SELECT count(*)::int FROM mbox.refunds WHERE tenant_id=$1 AND store_id=$2
           AND status='processing') AS "processingRefunds"
     `, [scope.tenantId, scope.storeId])
@@ -62,7 +74,7 @@ export async function readStoreActivity(runner: ScopedPostgresTransactionRunner,
 }
 
 export async function checkReleaseStoreActivity(mode: string) {
-  if (mode !== 'rolling' && mode !== 'schema' && mode !== 'maintenance') throw new Error('Invalid release mode')
+  if (mode !== 'rolling' && mode !== 'analytics' && mode !== 'schema' && mode !== 'maintenance') throw new Error('Invalid release mode')
   const { DATABASE_URL: url, MBOX_TENANT_ID: tenantId, MBOX_STORE_ID: storeId,
     MBOX_RELEASE_SHA: releaseSha, MBOX_RELEASE_IMAGE_DIGEST: imageDigest } = process.env
   if (!url || !tenantId || !storeId || !releaseSha || !imageDigest) throw new Error('Missing release identity')

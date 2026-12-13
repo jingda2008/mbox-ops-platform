@@ -514,7 +514,7 @@ test('release requires a fresh single store report, and a late hold stops only t
   const maintenance = source.slice(source.indexOf('  if ! verify_release_store_activity before-maintenance'), source.indexOf('  docker exec "${caddy_container}" caddy reload', source.indexOf('  if ! verify_release_store_activity before-maintenance')))
   const dir = mkdtempSync(join(tmpdir(), 'release-activity-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const snapshot = { stores: 1, readOnly: true, activeTables: 2, newOrders: 3, recentPayments: 0, olderPayments: 0, processingRefunds: 0 }
+  const snapshot = { stores: 1, readOnly: true, activeTables: 2, newOrders: 3, recentPayments: 0, olderPayments: 0, releasedFollowups: 0, processingRefunds: 0 }
   const report = { releaseSha: 'commit', imageDigest: 'digest', mode: 'rolling', status: 'pass', blockers: [],
     checkedAt: new Date().toISOString(), snapshot }
   const run = (data, mode = 'rolling', code = 0, stage = cutover, stopCode = 0) => spawnSync('bash', ['-ec', `
@@ -558,6 +558,8 @@ test('release requires a fresh single store report, and a late hold stops only t
     { ...report, releaseSha: 'other' }, { ...report, imageDigest: 'other' }, { ...report, mode: 'schema' }]) reject(data)
   for (const change of [{ stores: 0 }, { readOnly: false }, { recentPayments: 1 }, { processingRefunds: 1 },
     { newOrders: -1 }, { activeTables: null }, { olderPayments: 0.5 }]) reject({ ...report, snapshot: { ...snapshot, ...change } })
+  reject({ ...report, mode: 'analytics', snapshot: { ...snapshot, olderPayments: 2, releasedFollowups: 1 } }, 'analytics')
+  assert.equal(run({ ...report, mode: 'analytics', snapshot: { ...snapshot, olderPayments: 2, releasedFollowups: 2 } }, 'analytics').status, 0)
   reject({ ...report, mode: 'schema', snapshot: { ...snapshot, olderPayments: 1 } }, 'schema')
   reject({ ...report, mode: 'maintenance' }, 'maintenance')
   assert.equal(run({ ...report, mode: 'maintenance', snapshot: { ...snapshot, activeTables: 0 } }, 'maintenance').status, 0)
@@ -572,4 +574,26 @@ test('maintenance rechecks before closing ingress, after draining writes and bef
     position = source.indexOf(marker, position + 1)
     assert.notEqual(position, -1, marker)
   }
+})
+
+test('only the reviewed isolated analytics migration may distinguish historical reconciliation work', t => {
+  const source = readFileSync('deploy/aliyun/activate-release.sh','utf8')
+  const gate = source.slice(source.indexOf('activity_mode=rolling'),source.indexOf('verify_release_store_activity preflight'))
+  const dir = mkdtempSync(join(tmpdir(),'release-analytics-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const prior = Array.from({length:395},(_,i)=>({filename:String(i+1),sha256:'a'.repeat(64)}))
+  const addition = {filename:'396_wechat_menu_insights.sql',sha256:'973723a7677eeab85f5cc7c52a6d27d39aa0b34a3be3625afa67832fab9f44d5'}
+  const write = (path,files) => writeFileSync(join(dir,path),JSON.stringify({migration:{count:files.length,files}}))
+  write('release-manifest.json',prior)
+  const run = (changes,contract=0) => {
+    write('next.json',changes)
+    return execFileSync('bash',['-ec',gate+'\necho "$activity_mode"'],{cwd:dir,encoding:'utf8',env:{
+      PATH:process.env.PATH,previous_release_dir:dir,manifest:'next.json',migration_changed:'1',contract_migration:String(contract)
+    }}).trim()
+  }
+  assert.equal(run([...prior,addition]),'analytics')
+  assert.equal(run([...prior,addition],1),'maintenance')
+  assert.equal(run([...prior,{...addition,sha256:'b'.repeat(64)}]),'schema')
+  assert.equal(run([...prior,addition,addition]),'schema')
+  assert.equal(run([...prior].reverse().concat(addition)),'schema')
 })

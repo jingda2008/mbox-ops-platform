@@ -275,12 +275,19 @@ const {Client}=require('pg')
 })().catch(()=>{process.stdout.write(JSON.stringify({status:'blocked',reason:'scoped_runtime_query_failed',action:'keep_previous_workers_stopped'})+'\n');process.exitCode=2})
 NODE
   then
-    if jq -e '.status == "safe" and .action == "allow_previous_workers" and (.policies | length) == 0 and (.tenantId | type) == "string" and (.storeId | type) == "string"' "${temporary}" >/dev/null; then
+    # jq 1.6 can exit successfully on empty input. Slurp to require exactly
+    # one explicit decision and never let a trailing record override a block.
+    if jq -se '
+      length == 1 and (.[0] |
+        .status == "safe" and .action == "allow_previous_workers" and .policies == [] and
+        (.tenantId | type == "string" and length > 0) and
+        (.storeId | type == "string" and length > 0)
+      )' "${temporary}" >/dev/null; then
       mv "${temporary}" "${evidence}"
       return 0
     fi
   fi
-  if jq -e '.status == "blocked"' "${temporary}" >/dev/null 2>&1; then mv "${temporary}" "${evidence}"; else rm -f "${temporary}"; fi
+  if jq -se 'length == 1 and .[0].status == "blocked"' "${temporary}" >/dev/null 2>&1; then mv "${temporary}" "${evidence}"; else rm -f "${temporary}"; fi
   echo "rollback refused: print inheritance compatibility could not be verified; previous workers remain stopped; evidence=${evidence}" >&2
   return 2
 }

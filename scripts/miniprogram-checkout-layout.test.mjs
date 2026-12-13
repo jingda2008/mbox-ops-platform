@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { readFile } from 'node:fs/promises'
 import { resolve, dirname } from 'node:path'
 import { chromium } from 'playwright'
@@ -16,15 +17,20 @@ test('expanded checkout keeps payment visible and every form control scrollable 
   // Render the actual WXML hierarchy; emulate only native tags and fixture values.
   markup = markup.replace('{{(customTabBarHeight || 50) + 1}}', '85')
     .replace(/disabled="[^"]*"/g, '').replace(/<input([^>]*?)\/>/g, '<input$1>')
-    .replace(/\{\{[^}]+\}\}/g, expression => expression.includes('已抵 ') ? '选择抵扣积分 ›' : expression.includes('checkoutLocked ?') ? '确认支付' : expression.includes('cartTotal') ? '¥40.00' : expression.includes('item.name') ? '泰象气泡水' : expression.includes('pointsBalance') ? '0' : '')
+    .replace(/\{\{[^}]+\}\}/g, expression => expression.includes('checkoutLocked ?') ? '确认支付' : expression.includes('cartTotal') ? '¥40.00' : expression.includes('item.subtotalText') ? '¥196.00' : expression.includes('item.priceText') ? '¥98.00' : expression.includes('editingNoteProduct') ? '单品备注' : expression.includes('item.quantity') ? '2' : expression.includes('item.name') ? '泰象气泡水' : expression.includes('pointsBalance') ? '0' : '')
   const style = await css(resolve(root, 'miniprogram/app.wxss')) + await css(resolve(root, 'miniprogram/pages/order/index.wxss'))
+  const locales = await Promise.all(['en', 'de', 'fr', 'ja', 'ko', 'ru'].map(async code => {
+    const script = await readFile(resolve(root, 'miniprogram/languages', code, 'index.js'), 'utf8')
+    return runInNewContext(script + '\nmodule.exports.labels', {module:{}})
+  }))
   const browser = await chromium.launch({ headless: true })
   try {
     const page = await browser.newPage()
     for (const [width, height] of [[320,568], [360,780], [375,667], [384,850], [393,852], [412,915], [430,932], [720,360]]) {
       await page.setViewportSize({ width, height })
-      await page.setContent(`<style>html,body{margin:0;font-family:sans-serif}view,block,scroll-view{display:block}scroll-view{overflow-y:auto!important}button{box-sizing:border-box;font-family:inherit}text{overflow-wrap:anywhere}${style.replace(/(-?[\d.]+)rpx\b/g, (_, n) => `${Number(n)*width/750}px`)}</style>${markup}<div style="position:fixed;bottom:0;left:0;right:0;height:85px;z-index:9999;background:white">navigation</div>`)
+      await page.setContent(`<style>html,body{margin:0;font-family:sans-serif}view,block,scroll-view{display:block}scroll-view{overflow-y:auto!important}button{box-sizing:border-box;font-family:inherit}text{overflow-wrap:anywhere}${style.replace(/(-?[\d.]+)rpx\b/g, (_, n) => `${Number(n)*width/750}px`)}</style><view class="page order-page">${markup}</view><div style="position:fixed;bottom:0;left:0;right:0;height:85px;z-index:9999;background:white">navigation</div>`)
       await page.evaluate(() => {
+        document.querySelectorAll('.checkout-points-entry__action > text').forEach(el => el.remove())
         document.querySelector('.ticket-pay-options').style.display='none'
         document.querySelector('.checkout-confirm__feedback').style.display='none'
         document.querySelectorAll('.checkout-upgrade,.checkout-upgrade__message,.cart-line__selection,.cart-line__unavailable,.coupon-portion').forEach(el => el.remove())
@@ -38,12 +44,28 @@ test('expanded checkout keeps payment visible and every form control scrollable 
         }
       }
       await assertFooter()
+      const pointsRow = await page.locator('.checkout-points-entry').boundingBox()
+      const pointsButton = await page.locator('.checkout-points-entry__action').boundingBox()
+      assert.ok(pointsButton.height >= 44 && pointsButton.width >= pointsRow.width - 1, 'points row is a single tap target')
+      const note = page.locator('.checkout-item-detail [bindtap="toggleLineNotes"]')
+      const noteBox = await note.boundingBox()
+      const linePrice = await page.locator('.checkout-item-price').boundingBox()
+      assert.ok(noteBox.width >= 44 && noteBox.height >= 44, 'item note keeps a full tap target')
+      assert.ok(linePrice.x + linePrice.width < noteBox.x && noteBox.x + noteBox.width <= width)
+      assert.ok(Math.abs(linePrice.y + linePrice.height/2 - noteBox.y - noteBox.height/2) < 1)
+      await note.click({trial:true})
+      const close = await page.locator('.checkout-confirm__close').boundingBox()
+      const heading = await page.locator('.checkout-confirm__title').boundingBox()
+      assert.ok(Math.abs(heading.y + heading.height/2 - close.y - close.height/2) <= 1)
       const title = await page.locator('.checkout-item-name').boundingBox()
       const quantity = await page.locator('.checkout-item-quantity').boundingBox()
       assert.ok(Math.abs(title.y + title.height / 2 - quantity.y - quantity.height / 2) < 2, 'quantity aligns with item name')
       for (const step of await page.locator('.checkout-stepper > button').all()) {
         const box = await step.boundingBox()
         assert.ok(box.width >= 44 && box.height >= 44, 'quantity buttons retain finger-sized targets')
+        const face = await step.locator('view').boundingBox()
+        assert.deepEqual([face.width, face.height], [34, 34])
+        assert.ok(Math.abs(face.y + face.height/2 - quantity.y - quantity.height/2) < 1, 'disc aligns with quantity')
       }
       assert.equal(await page.locator('.checkout-points-picker__input').evaluate(el => getComputedStyle(el).color), 'rgb(41, 44, 38)')
       assert.equal(await page.locator('.checkout-points-entry [bindtap="openCheckoutPoints"]').evaluate(el => Boolean(el.closest('scroll-view'))), true, 'points entry scrolls with the order')
@@ -92,6 +114,34 @@ test('expanded checkout keeps payment visible and every form control scrollable 
         }
         if (!retry && process.env.MBOX_CHECKOUT_FEEDBACK_SCREENSHOTS && [320,393,720].includes(width)) {
           await page.screenshot({path:resolve(process.env.MBOX_CHECKOUT_FEEDBACK_SCREENSHOTS, `checkout-feedback-${width}x${height}.png`)})
+        }
+      }
+      if (height > 450) {
+        const full = await page.locator('.checkout-confirm__sheet').boundingBox()
+        await page.evaluate(() => {
+          document.querySelector('.checkout-confirm__feedback').style.display = 'none'
+          const lines = document.querySelector('.checkout-confirm__lines')
+          lines.replaceChildren(lines.querySelector('.checkout-confirm__line'), lines.querySelector('.checkout-note'))
+        })
+        const compact = await page.locator('.checkout-confirm__sheet').boundingBox()
+        assert.ok(compact.height < full.height && compact.y > 0, 'a short order leaves the menu visible')
+        assert.ok(Math.abs(compact.y + compact.height - (height - 85)) < 1, 'sheet stays above navigation')
+        await assertFooter()
+        if (width === 320) {
+          for (const labels of locales) {
+            for (const key of ['积分抵扣', '重新查看积分 ›', '已抵', '元 · 修改 ›']) {
+              assert.ok(labels[key] && labels[key] !== key, key)
+            }
+            const title = page.locator('.checkout-confirm__title')
+            const close = page.locator('.checkout-confirm__close')
+            await title.evaluate((el, text) => el.textContent = text, labels['确认订单'])
+            await close.evaluate((el, text) => el.textContent = text, labels['关闭'])
+            const heading = await title.boundingBox()
+            const action = await close.boundingBox()
+            assert.ok(action.width >= 44 && action.height >= 44 && action.x + action.width <= width)
+            assert.ok(heading.x + heading.width <= action.x - 6)
+            assert.ok(await close.evaluate(el => el.scrollWidth <= el.clientWidth + 1), labels['关闭'])
+          }
         }
       }
     }

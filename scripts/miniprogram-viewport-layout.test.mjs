@@ -38,7 +38,7 @@ test('persistent customer actions occupy layout rows instead of covering scrolla
   assert.match(orderStyle, /\.order-page\s*\{[^}]*display:\s*flex;[^}]*height:\s*100vh;[^}]*overflow:\s*hidden;/)
   assert.match(orderStyle, /\.order-scroll\s*\{[^}]*height:\s*0;[^}]*flex:\s*1 1 auto;/)
   assert.match(orderStyle, /\.cart-dock\s*\{[^}]*position:\s*relative;/)
-  assert.match(orderStyle, /Keep the native tab bar[\s\S]*?\.checkout-button\s*\{[^}]*width:\s*auto;[^}]*max-width:\s*100%;[^}]*justify-self:\s*stretch;/)
+  assert.match(orderStyle, /\.cart-summary \.checkout-button\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;[^}]*justify-self:\s*stretch;/)
 
   assert.match(detailView, /class="detail-scroll"[\s\S]*?class="detail-scroll__content"[\s\S]*?<\/view>\s*<\/scroll-view>\s*<view class="detail-dock">/)
   assert.match(detailStyle, /\.detail-scroll\s*\{[^}]*height:\s*0;[^}]*flex:\s*1 1 auto;/)

@@ -1,5 +1,5 @@
 import {lockQuantityOrder} from './item-quantity-lock.js'
-import {ItemUnitInventoryRepository} from './item-unit-inventory-repository.js'
+import {ItemUnitInventoryAllocation} from './item-unit-inventory-allocation.js'
 import type {ScopedTransaction} from './transaction-runner.js'
 import {ItemQuantityConflict,originalQuantityAmount,planItemQuantityHold,type ItemQuantityFacts} from './order-item-quantity-plan.js'
 
@@ -37,7 +37,7 @@ export class ItemQuantityRepository {
     const amount=item.parent_order_item_id===null&&(plain||item.quantity===1)?(plain?item.unit_price_minor:item.total_amount_minor):null
     await this.tx.query(`INSERT INTO mbox.order_item_quantity_units(tenant_id,store_id,order_item_id,unit_index,original_amount_minor,production_state)
       SELECT $1,$2,$3,n,$4::bigint,$5 FROM generate_series(0,$6::integer-1) n`,[...this.scope,item.id,amount,state,item.quantity])
-    await new ItemUnitInventoryRepository(this.tx).initialize(orderItemId)
+    await new ItemUnitInventoryAllocation(this.tx).initialize(orderItemId)
     units=await this.readUnits(orderItemId)
     return {item,units}
   }

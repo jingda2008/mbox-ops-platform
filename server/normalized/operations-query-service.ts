@@ -1,5 +1,5 @@
 import {currentRefundAttemptSql} from './refund-attempt-sql.js'
-import {resolveFulfillmentAllowedStations} from './fulfillment-query-service.js'
+import {resolveFulfillmentAllowedStations} from './fulfillment-station-scope.js'
 import {sessionMoneySql} from './session-money-sql.js'
 import { orderReceivableSql } from './order-collection-sql.js'
 import type { JsonObject } from './command-executor.js'

@@ -1,5 +1,5 @@
 import {barTicketHistory} from './bar-ticket-history.js'
-import {resolveFulfillmentAllowedStations} from './fulfillment-query-service.js'
+import {resolveFulfillmentAllowedStations} from './fulfillment-station-scope.js'
 import {purchaseReceiptLines} from './ticket-receipt-format.js'
 import { staffAuthorizedCommands } from './staff-authorized-command.js'
 import {authorizeHardwarePrintSource, stockReturnSourceAccess, authorizeStockReturnReplay, HardwareSourceAccessDeniedError} from './hardware-source-access.js'

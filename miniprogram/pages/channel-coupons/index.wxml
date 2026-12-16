@@ -17,12 +17,19 @@
         <button class="primary-button" bindtap="pointsProfile">查看我的积分</button>
       </block>
       <text wx:elif="{{gift.state === 'full'}}" class="title">本场已领完</text>
+      <block wx:elif="{{gift.state === 'unused'}}">
+        <text class="gift-receipt">上次赠分尚未抵扣</text>
+        <text>抵扣至少 1 分或上次赠分过期后可再领</text>
+        <text>上次赠分到期（北京） {{gift.retry}}</text>
+        <button class="primary-button" bindtap="pointsProfile">查看我的积分</button>
+      </block>
       <button wx:elif="{{needsLogin}}" class="primary-button" bindtap="login">登录会员后领取</button>
       <button wx:else class="primary-button" bindtap="receivePoints" loading="{{busy}}" disabled="{{busy}}">{{busy ? '领取中…' : '立即领取积分'}}</button>
-      <text wx:if="{{gift.expiry && (gift.state !== 'claimed' || gift.credited)}}">积分到期（北京） {{gift.expiry}}</text>
-      <text wx:elif="{{gift.state !== 'claimed'}}">领取后 {{gift.validDays}} 天有效</text>
-      <text wx:if="{{gift.state === 'open'}}">领取截止（北京） {{gift.ends}}</text>
+      <text wx:if="{{gift.state !== 'unused' && gift.expiry && (gift.state !== 'claimed' || gift.credited)}}">积分到期（北京） {{gift.expiry}}</text>
+      <text wx:elif="{{gift.state !== 'claimed' && gift.state !== 'unused'}}">领取后 {{gift.validDays}} 天有效</text>
+      <text wx:if="{{gift.state === 'open' || gift.state === 'unused'}}">领取截止（北京） {{gift.ends}}</text>
       <text>每位会员每场限领一次</text>
+      <text wx:if="{{gift.state === 'open' || gift.state === 'claimed'}}">下次领取前须已抵扣本次赠分至少 1 分或等到赠分过期</text>
     </block>
     <text wx:if="{{error}}" class="error">{{error}}</text>
     <button class="wallet-link" bindtap="load" disabled="{{busy || loading}}">刷新</button>

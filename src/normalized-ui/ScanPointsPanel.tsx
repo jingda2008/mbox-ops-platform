@@ -32,7 +32,7 @@ function describe(change: ScanPointsChange, current: ScanPointsRound | null) {
   if (change.action === 'toggle')
     return `${change.enabled ? '开启' : '关闭'}第 ${current?.roundNo} 场「${current?.title}」的领取。已领积分和领取次数不变。`
   const s = change.settings
-  return `${change.action === 'next' ? '新开一场，每位会员可重新领取一次' : '修改本场，已领会员不能再领'}。${s.title} · ${s.enabled ? '按时开放' : '保持关闭'}，每人 ${s.points} 积分，共 ${s.claimLimit} 次，最多发放 ${number(exposure(s, change.action === 'edit' ? current : null))} 积分。北京时间 ${display(s.startsAt)} 至 ${display(s.endsAt)}，积分${validity(s)}。`
+  return `${change.action === 'next' ? '新开一场，上次赠分已用于抵扣或已过期的会员可再领' : '修改本场，已领会员不能再领'}。${s.title} · ${s.enabled ? '按时开放' : '保持关闭'}，每人 ${s.points} 积分，共 ${s.claimLimit} 次，最多发放 ${number(exposure(s, change.action === 'edit' ? current : null))} 积分。北京时间 ${display(s.startsAt)} 至 ${display(s.endsAt)}，积分${validity(s)}。`
 }
 const toField = (date?: string | null) => (date ? display(date).replace(' ', 'T') : '')
 function RoundForm({
@@ -80,7 +80,7 @@ function RoundForm({
   }
   return (
     <form onSubmit={submit} onChange={() => setError('')} className="sg-form">
-      <strong>{next ? '新开一场 · 每位会员可再领一次' : '修改本场 · 保留已领记录'}</strong>
+      <strong>{next ? '新开一场 · 每人限领一次' : '修改本场 · 保留已领记录'}</strong>
       <label>
         活动名称
         <input required name="title" maxLength={60} defaultValue={original?.title ?? '到店领积分'} />
@@ -398,7 +398,7 @@ export function ScanPointsPanel({ api, auth }: { api: NormalizedApiClient; auth:
       {error && <p role="alert">{error}</p>}
       {!editing && (
         <>
-          <p>开关和改动由管理员、老板共同确认。暂停再开保留领取记录，新开一场才重置次数。</p>
+          <p>开关和改动由管理员、老板共同确认。暂停再开保留记录。跨场再领须上次赠分已抵扣至少 1 分或已过期。</p>
           <button disabled={busy} onClick={download}>
             <Download size={17} />
             下载固定小程序码

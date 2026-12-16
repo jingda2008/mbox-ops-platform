@@ -459,6 +459,17 @@ describe('fixed Mini Code for promotional points',()=>{
     expect(api.claimChannelCoupon).not.toHaveBeenCalled()
     expect(api.getGuestSession).not.toHaveBeenCalled()
   })
+  it('disables another claim until prior gift points are used or expire, then rechecks without claiming',async()=>{
+    const {page,api,timers}=harness('channel-coupons')
+    api.getScanPoints.mockResolvedValueOnce({...offer,state:'unused',retryAt:'2030-01-01T00:00:00Z'}).mockResolvedValueOnce(offer)
+    page.onLoad(entry);await page.onShow();await page.receivePoints()
+    expect(page.data.gift.state).toBe('unused')
+    expect(page.data.gift.retry).toContain('2030')
+    expect(timers.size).toBe(1)
+    await [...timers.values()][0]!()
+    expect(page.data.gift.state).toBe('open')
+    expect(api.claimScanPoints).not.toHaveBeenCalled()
+  })
   it('will not silently take a different round or claim with an old identity',async()=>{
     const {page,api,changeOwner}=harness('channel-coupons')
     api.getScanPoints.mockResolvedValueOnce(offer).mockResolvedValueOnce({...offer,roundId:'two'}).mockResolvedValueOnce({state:'closed'})

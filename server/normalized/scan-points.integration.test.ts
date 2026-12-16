@@ -244,8 +244,95 @@ integration('printed points entry with real roles, receipts and lot balances', (
     await approve(await propose({ action: 'next', ...(await version()), settings: revised }))
     const current = await version()
     expect(current.roundId).not.toBe(body.roundId)
+    const blocked = async () => {
+      expect((await get(one, guest)).json().data).toMatchObject({ state: 'unused', retryAt: expect.any(String) })
+      expect((await post(one, current, guest)).statusCode).toBe(409)
+      expect((await get(admin)).json().data.current.claimed).toBe(0)
+    }
+    await blocked()
+    const area = randomUUID(),
+      table = randomUUID(),
+      session = randomUUID(),
+      cart = randomUUID()
+    await db.query(
+      "INSERT INTO mbox.areas(tenant_id,store_id,id,code,name,area_type) VALUES($1,$2,$3,'A','Test','indoor')",
+      [...args, area],
+    )
+    await db.query(
+      "INSERT INTO mbox.tables(tenant_id,store_id,id,area_id,code,display_name,capacity) VALUES($1,$2,$3,$4,'T1','T1',4)",
+      [...args, table, area],
+    )
+    await db.query(
+      'INSERT INTO mbox.table_sessions(tenant_id,store_id,id,table_id,public_id,business_date,guest_count) VALUES($1,$2,$3,$4,$5,current_date,2)',
+      [...args, session, table, randomUUID()],
+    )
+    await db.query(
+      'INSERT INTO mbox.guest_shared_carts(tenant_id,store_id,id,table_session_id,public_id,generation,version) VALUES($1,$2,$3,$4,$5,1,1)',
+      [...args, cart, session, 'GSC' + randomUUID().replaceAll('-', '').toUpperCase()],
+    )
+    const quote = randomUUID()
+    const policy = (await available(one)).policyId
+    const product = randomUUID(),
+      line = randomUUID()
+    await db.query(
+      "INSERT INTO mbox.products(tenant_id,store_id,id,code,name,category_code,fulfillment_station) VALUES($1,$2,$3,'SCAN','Fixture','drink','none')",
+      [...args, product],
+    )
+    const client = await db.connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(
+        'INSERT INTO mbox.guest_shared_cart_lines(tenant_id,store_id,id,cart_id,product_id,quantity) VALUES($1,$2,$3,$4,$5,1)',
+        [...args, line, cart, product],
+      )
+      const portion = (
+        await client.query(
+          'SELECT id FROM mbox.guest_shared_cart_portions WHERE tenant_id=$1 AND store_id=$2 AND line_id=$3',
+          [...args, line],
+        )
+      ).rows[0].id
+      await client.query(
+        `INSERT INTO mbox.checkout_coupon_quotes(tenant_id,store_id,id,customer_id,cart_id,table_session_id,cart_generation,cart_version,subtotal_minor,discount_minor,payable_minor,currency,expires_at,request_key,request_fingerprint,points_used,points_policy_id)
+      VALUES($1,$2,$3,$4,$5,$6,1,1,1000,200,800,'CNY',now()+interval '5 minutes','gift-quote',repeat('a',64),2,$7)`,
+        [...args, quote, one, cart, session, policy],
+      )
+      await client.query(
+        "INSERT INTO mbox.checkout_coupon_quote_lines(tenant_id,store_id,quote_id,request_index,portion_id,product_id,standard_minor,discount_minor,line_fingerprint) VALUES($1,$2,$3,0,$4,$5,1000,200,repeat('b',64))",
+        [...args, quote, portion, product],
+      )
+      await client.query(
+        'INSERT INTO mbox.checkout_coupon_quote_seals(tenant_id,store_id,quote_id) VALUES($1,$2,$3)',
+        [...args, quote],
+      )
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+    await runner.run(scope, (tx) => new CheckoutPointsRepository(tx).reserve(quote, one))
+    await blocked()
+    await db.query("UPDATE mbox.checkout_point_holds SET status='consumed' WHERE quote_id=$1", [quote])
+    expect((await get(one, guest)).json().data.state).toBe('open')
+    const restore = (amount: number) =>
+      db.query(
+        `WITH updated AS (
+      UPDATE mbox.checkout_point_holds SET restored_points=$2 WHERE quote_id=$1 RETURNING quote_id)
+      UPDATE mbox.checkout_point_lots SET restored_points=$2 WHERE quote_id IN (SELECT quote_id FROM updated)`,
+        [quote, amount],
+      )
+    await restore(1)
+    expect((await get(one, guest)).json().data.state).toBe('open')
+    await restore(2)
+    await blocked()
+    await db.query(
+      "UPDATE mbox.scan_points_claims SET claimed_at=now()-interval '2 days',expires_at=now()-interval '1 day' WHERE round_id=$1 AND customer_id=$2",
+      [body.roundId, one],
+    )
+    expect((await get(one, guest)).json().data.state).toBe('open')
     expect((await post(one, current, guest)).json().data).toMatchObject({ points: 27, reused: false, expiresAt })
-    expect((await available(one)).availablePoints).toBe(77)
+    expect((await available(one)).availablePoints).toBe(75)
     expect((await get(owner, path + '/code')).statusCode).toBe(200)
     expect(render.mock.calls[0]![0]).toEqual(render.mock.calls[1]![0])
     expect(render.mock.calls[0]![0]).toMatchObject({ scene: 'CH_MBOXPOINTS', environment: 'release' })
@@ -254,7 +341,7 @@ integration('printed points entry with real roles, receipts and lot balances', (
       [scope.tenantId, one],
     )
     expect((await new LoyaltyPointsExpiryWorker(runner).runBatch(scope, 'test-worker')).expiredPoints).toBe(27)
-    expect((await available(one)).availablePoints).toBe(50)
+    expect((await available(one)).availablePoints).toBe(48)
     await approve(
       await propose({
         action: 'edit',

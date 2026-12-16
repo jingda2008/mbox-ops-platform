@@ -43,6 +43,10 @@ module.exports = {
     "龙舌兰": "Tequila"
   },
   labels: {
+    "上次赠分尚未抵扣": "Letzte Gutschrift noch ungenutzt",
+    "抵扣至少 1 分或上次赠分过期后可再领": "Mindestens 1 dieser Punkte beim Bezahlen einlösen oder den Verfall abwarten.",
+    "上次赠分到期（北京）": "Vorige Punkte verfallen (Peking)",
+    "下次领取前须已抵扣本次赠分至少 1 分或等到赠分过期": "Vor der nächsten Teilnahme mindestens 1 dieser Punkte beim Bezahlen einlösen oder den Verfall abwarten.",
     "正在读取活动…": "Aktion wird geladen…",
     "活动暂未开放": "Aktion derzeit geschlossen",
     "本场已领取": "Bereits abgeholt",

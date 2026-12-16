@@ -35,16 +35,40 @@ async function receipt(tx: ScopedTransaction, roundId: string, family: string[],
     )
   ).rows[0]
 }
+// The most recent grant follows the member across skipped rounds and merged identities.
+// A debit can be just a hold. Count only settled checkout allocations net of restorations.
+async function unusedPreviousGrant(tx: ScopedTransaction, family: string[], account: Account, now: string) {
+  const result = await tx.query<{ expires: string }>(
+    `WITH previous AS (
+      SELECT ledger_id,expires_at FROM mbox.scan_points_claims
+      WHERE tenant_id=$1 AND store_id=$2 AND (customer_id=ANY($3::uuid[]) OR membership_id=$4)
+      ORDER BY claimed_at DESC,round_id DESC LIMIT 1
+    )
+    SELECT expires_at::text AS expires FROM previous p
+    WHERE expires_at > $5::timestamptz AND NOT EXISTS (
+      SELECT 1 FROM mbox.loyalty_point_lots l
+      JOIN mbox.checkout_point_lots a ON (a.tenant_id,a.store_id,a.lot_id)=(l.tenant_id,l.store_id,l.id)
+      JOIN mbox.checkout_point_holds h ON (h.tenant_id,h.store_id,h.quote_id)=(a.tenant_id,a.store_id,a.quote_id)
+      WHERE l.tenant_id=$1 AND l.store_id=$2 AND l.source_ledger_entry_id=p.ledger_id
+      AND h.status='consumed' AND a.points>a.restored_points
+    )`,
+    [...scope(tx), family, account.membership_id, now],
+  )
+  return result.rows[0] ? new Date(result.rows[0].expires).toISOString() : null
+}
+
 export async function previewPoints(tx: ScopedTransaction, customerId: string) {
-  const offer = publicPointsRound(await pointsBoard(tx))
+  const board = await pointsBoard(tx)
+  const offer = publicPointsRound(board)
   if (offer.state === 'closed') return offer
   const { family } = await new ChannelDistributionRepository(tx).verifiedCustomer(customerId)
   const account = await member(tx, family)
   if (!account) return { ...offer, needsMember: true }
   const claimed = await receipt(tx, offer.roundId, family, account)
-  return claimed
-    ? { ...offer, state: 'claimed', ...claimed, expiresAt: new Date(claimed.expiresAt).toISOString() }
-    : offer
+  if (claimed) return { ...offer, state: 'claimed', ...claimed, expiresAt: new Date(claimed.expiresAt).toISOString() }
+  if (offer.state !== 'open') return offer
+  const retryAt = await unusedPreviousGrant(tx, family, account, board.now)
+  return retryAt ? { ...offer, state: 'unused', retryAt } : offer
 }
 
 export async function claimPoints(
@@ -66,6 +90,8 @@ export async function claimPoints(
   if (offer.roundId !== input.roundId || offer.revision !== input.revision)
     throw new ChannelBusinessError('活动已更新，请刷新后再领取')
   if (offer.state === 'full') throw new ChannelBusinessError('本场已领完')
+  if (await unusedPreviousGrant(tx, family, account, board.now))
+    throw new ChannelBusinessError('上次赠分尚未用于抵扣，可在抵扣或过期后再领')
   const reserved = await tx.query(
     `UPDATE mbox.scan_points_rounds SET claimed=claimed+1,issued=issued+points
     WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND revision=$4 AND enabled AND claimed<claim_limit

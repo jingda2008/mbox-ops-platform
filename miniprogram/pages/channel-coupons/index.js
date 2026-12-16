@@ -98,14 +98,16 @@ Page({
       owner = commandIdentityScope()
       const gift = await getScanPoints(loggedOut)
       if (generation !== this.generation || owner !== commandIdentityScope()) return
-      if (!gift || !['closed','open','claimed','full'].includes(gift.state)) throw Error('活动状态待核对')
+      if (!gift || !['closed','open','claimed','full','unused'].includes(gift.state)) throw Error('活动状态待核对')
       this.walletOwner = owner
       this.setData({gift: Object.assign({}, gift, {
         expiry: gift.expiresAt ? time(gift.expiresAt) : '',
+        retry: gift.retryAt ? time(gift.retryAt) : '',
         ends: gift.endsAt ? time(gift.endsAt) : '',
         recovered: gift.state === 'claimed' ? gift.points - gift.credited : 0,
       }), needsLogin: loggedOut || !!gift.needsMember, error:''})
-      const next = parseInstant(gift.opensAt || gift.endsAt || '') - Date.now()
+      const boundaries = [gift.opensAt, gift.endsAt, gift.retryAt].filter(Boolean).map(value => parseInstant(value))
+      const next = boundaries.length ? Math.min(...boundaries) - Date.now() : 0
       if (next > 0 && this.visible !== false) this.validityTimer = setTimeout(() => this.load(), Math.min(2147483647,next+1))
     } catch (_) {
       if (generation === this.generation) this.setData({error:'活动暂时无法读取，请刷新重试'})

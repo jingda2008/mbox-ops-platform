@@ -13,7 +13,7 @@ import type { StaffAuthView } from '../../../src/normalized-api'
 import { dashboardRange, type DashboardReport } from '../../../src/normalized-ui/operating-dashboard-presentation'
 const owner='11111111-1111-4111-8111-111111111111'
 const permissions=['commercial.profit.view','commercial.sales.view_all','commercial.cost.view','catalog.product.manage']
-const state={employee:owner,permissions,route:'/staff/operations',failProfit:false,menuMode:'ready',failSales:false,failCounts:false,holdMonth:false,revision:0,printAllowed:true,printUnknown:false,printAccessMissing:false}
+const state={employee:owner,permissions,route:'/staff/operations',failProfit:false,menuMode:'ready',dailyMode:'ready',failSales:false,failCounts:false,holdMonth:false,revision:0,printAllowed:true,printUnknown:false,printAccessMissing:false}
 const calls:string[]=[],writes:unknown[]=[],printCalls:Array<{path:string;body:unknown;options:{idempotencyKey:string}}>=[],releases:Array<()=>void>=[]
 let update=()=>{}
 const auth=():StaffAuthView=>({employee:{id:state.employee,code:'fixture',displayName:'测试管理者',roleCodes:['OWNER']},session:{id:`session-${state.employee}`,employeeId:state.employee,issuedAt:'2026-10-23T00:00:00Z',expiresAt:'2099-01-01T00:00:00Z',onlineLeaseUntil:'2099-01-01T00:00:00Z',isOnline:true},permissions:state.permissions,deniedPermissions:[]})
@@ -22,6 +22,18 @@ function report(url:URL):DashboardReport{const period=(url.searchParams.get('per
 const api={
  getStaffBootstrap:async()=>({data:bootstrap()}),
  getEndpoint:async(path:string)=>{calls.push(path);const url=new URL(path,'http://fixture');
+ if(path.includes('/daily-profit?')){
+   if(state.dailyMode==='error')throw Error('模拟读取失败')
+   if(state.dailyMode==='slow')await new Promise<void>(resolve=>releases.push(resolve))
+   const month=url.searchParams.get('month')!
+   const days=Array.from({length:month==='2026-09'?30:23},(_,i)=>{
+     const net=i===0?null:i===1?5000:20000
+     return {date:month+'-'+String(i+1).padStart(2,'0'),net,materials:10000,repriced:0,imputed:0,
+       staff:0,singer:0,band:0,venue:0,benefits:0,other:0,marketing:0,living:0,processing:0,reserve:0,
+       cost:10000,missing:[],profit:net===null?null:net-10000}
+   })
+   return {data:{month,current:'2026-10-23',asOf:'2026-10-23T04:00:00Z',monthlyBudget:0,salaryMonth:month,days}}
+ }
  if(path.includes('/menu-insights?') && state.menuMode==='error')throw Error('模拟读取失败')
  if(path.includes('/menu-insights?') && state.menuMode==='empty')return {data:{firstDay:null,rows:[],items:[],shortcuts:[]}}
  if(path.includes('/menu-insights?') && state.menuMode==='slow')await new Promise<void>(resolve=>releases.push(resolve))

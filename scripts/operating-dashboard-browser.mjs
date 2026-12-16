@@ -19,6 +19,43 @@ async function assertPrintTouchTargets(page){
 }
 async function run(name,fn){const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));try{await page.goto(url);await page.locator('.operating-metrics-primary').waitFor();await fn(page);assert.deepEqual(errors,[]);assert.equal((await page.evaluate(()=>window.dashboardHarness.writes)).length,0);results.push({name,status:'passed'});console.log('PASS',name)}catch(e){results.push({name,status:'failed',message:String(e)});await page.screenshot({path:join(output,`failure-${results.length}.png`),fullPage:true});console.error('FAIL',name,e)}finally{await context.close()}}
 try{
+ await run('daily estimates: owner access, weekdays, retry, switching and revocation',async page=>{
+  const entry=page.locator('.dp-entry'),dialog=page.locator('.daily-profit')
+  assert.equal(await entry.count(),0)
+  await page.evaluate(()=>window.dashboardHarness.render({permissions:[...window.dashboardHarness.state.permissions,'commercial.payroll.view'],dailyMode:'error'}))
+  await entry.waitFor()
+  assert.ok(!await page.evaluate(()=>window.dashboardHarness.calls.some(path=>path.includes('daily-profit'))))
+  await entry.click()
+  await dialog.getByRole('alert').waitFor()
+  await page.evaluate(()=>window.dashboardHarness.render({dailyMode:'ready'}))
+  await dialog.getByText('重新读取').click()
+  await dialog.getByText('+¥1,950.00').waitFor()
+  assert.equal(await dialog.locator('.dp-day').count(),23)
+  await dialog.getByText('未结束',{exact:true}).waitFor()
+  for(const width of [320,390,1024]){
+    await page.setViewportSize({width,height:width===320?568:844})
+    assert.ok(await dialog.evaluate(el=>[el,...el.querySelectorAll('.dp-scroll,.dp-day')].every(e=>e.scrollWidth<=e.clientWidth+1)))
+    assert.ok(await dialog.locator('summary,button,select').evaluateAll(nodes=>nodes.every(e=>e.getBoundingClientRect().width>=44&&e.getBoundingClientRect().height>=44)))
+    const colors=await dialog.evaluate(el=>['.dp-win i','.dp-loss i'].map(s=>getComputedStyle(el.querySelector(s)).backgroundColor))
+    assert.notEqual(colors[0],colors[1])
+  }
+  await dialog.locator('.dp-day summary').filter({hasText:'周一'}).first().click()
+  await dialog.getByText('乐队（周一无乐队）').filter({visible:true}).waitFor()
+  await dialog.getByRole('button',{name:'上个月'}).click()
+  await dialog.getByText('缺收款记录').waitFor()
+  assert.equal(await dialog.locator('.dp-day').count(),30)
+  assert.ok(await dialog.getByRole('button',{name:'上个月'}).isDisabled())
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({state:'detached'})
+  assert.ok(await entry.evaluate(el=>document.activeElement===el))
+  await page.evaluate(()=>window.dashboardHarness.render({dailyMode:'slow'}))
+  await entry.click()
+  await dialog.getByRole('status').waitFor()
+  await page.evaluate(()=>window.dashboardHarness.render({permissions:['commercial.profit.view']}))
+  await page.evaluate(()=>window.dashboardHarness.release())
+  await dialog.waitFor({state:'detached'})
+  assert.equal(await entry.count(),0)
+ })
  await run('menu metrics open on demand, fit narrow screens and clear when permission is lost',async page=>{
   assert.equal(await page.evaluate(()=>window.dashboardHarness.calls.some(path=>path.includes('/menu-insights'))),false)
   await page.getByRole('button',{name:/微信菜单统计/}).click()

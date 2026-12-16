@@ -1,3 +1,5 @@
+import { canReadDailyProfit, firstProfitMonth } from '../../src/shared/daily-profit.js'
+import { readDailyProfit } from './daily-profit.js'
 import { readMenuInsights } from './menu-insights.js'
 import { reauthorizingCommands } from './staff-authorized-command.js'
 import { orderHistoryAccess } from './order-history-access.js'
@@ -169,6 +171,24 @@ export const commercialOpsApiPlugin: FastifyPluginAsync<CommercialOpsApiOptions>
   const createRepository = options.createRepository ?? ((transaction) => new CommercialOpsRepository(transaction))
   const createAccess = options.createStaffAccessRepository ?? ((transaction) => new StaffAccessRepository(transaction))
   const createPublicId = options.createPublicId ?? defaultPublicId
+
+  app.get('/commercial-ops/daily-profit', async (request, reply) => handleRoute(reply, async () => {
+    reply.header('cache-control','private, no-store').header('vary','Cookie, Authorization')
+    const context = await options.resolveContext(request)
+    const authorize = async () => {
+      const access = await resolveLiveAccess(options.transactions,createAccess,context)
+      if (!canReadDailyProfit(access.roleCodes,access.permissions)) throw new StaffAccessDeniedError('无每日盈亏查看权限')
+    }
+    await authorize()
+    const month = readString(readObject(request.query).month,'month',7,7)
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month<firstProfitMonth || month>context.businessDate.slice(0,7)) {
+      throw new CommercialApiRequestError('月份超出每日盈亏查询范围')
+    }
+    const data = await options.transactions.run(context.scope,
+      tx => readDailyProfit(tx,month,context.businessDate), {readOnly:true,isolation:'repeatable-read'})
+    await authorize()
+    return reply.send({data})
+  }))
 
   app.get('/commercial-ops/menu-insights', async (request, reply) => handleRoute(reply, async () => {
     const context = await options.resolveContext(request)

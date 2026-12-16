@@ -1,3 +1,5 @@
+import { DailyProfit } from './DailyProfit'
+import { canReadDailyProfit } from '../shared/daily-profit'
 import { MenuInsights } from './MenuInsights'
 import { OperatingSources } from './OperatingSources'
 import { BarChart3, UsersRound } from 'lucide-react'
@@ -122,12 +124,15 @@ export function OperatingDashboardPanel({ api, auth, revision = 0, onNavigate, o
         <div className="operating-section-head"><h2 className="staff-phone-label">经营概览</h2>
           {auth.permissions.includes('order.bill.print') && bootstrap?.store.id && anchor && <OperatingDashboardPrintButton api={api} period={selection.period} anchor={anchor} reportAsOf={report?.asOf} employeeId={auth.employee.id} scopeKey={bootstrap.store.id} allowNew={!loading && !error && report?.printAccess?.allowed === true} blockedReason={loading || error || !report ? '所选期间尚未成功读取，暂不能生成新票据。' : report.printAccess?.reason ?? '打印权限尚未核对，请刷新经营数据。'}/>}
         </div>
-        {report && <OperatingDashboardSummary report={report} afterMetrics={bootstrap && <div className="operating-current-todos">
+        {report && <OperatingDashboardSummary report={report} afterMetrics={<>
+          {bootstrap && !error && canReadDailyProfit(auth.employee.roleCodes,auth.permissions) &&
+            <DailyProfit key={authKey+bootstrap.store.id+rangeKey} api={api} current={current} anchor={report.effectiveEndDate} onLoginRequired={onLoginRequired}/>}
+          {bootstrap && <div className="operating-current-todos">
           <div ref={setTodoShortcut} className="operating-todo-shortcut" />
           <button type="button" className="operating-current-todos-link" onClick={()=>{todoRegion.current?.focus();todoRegion.current?.scrollIntoView({block:'start'})}}>
             <span>查看当前待办</span><small>含跨营业日事项 ›</small>
           </button>
-        </div>} />}
+        </div>}</>} />}
       </div>}
 
     </section> : <p>当前账号没有全店经营利润查看权限；下方仅显示已授权的费用或销售内容。</p>}

@@ -3,7 +3,32 @@
 <block wx:if="{{uiLanguage && uiLanguage !== 'zh'}}"><include src="./localized.wxml"/></block>
 <block wx:else>
 <!-- Default language -->
-<view class="page channel-page">
+<view class="page channel-page gift-page" wx:if="{{pointsEntry}}">
+  <view class="card featured">
+    <text class="gift-eyebrow">M-BOX</text>
+    <text wx:if="{{loading}}">正在读取活动…</text>
+    <text wx:elif="{{gift && gift.state === 'closed'}}" class="title">活动暂未开放</text>
+    <block wx:elif="{{gift}}">
+      <text class="title">{{gift.title}}</text>
+      <view class="gift-amount"><text>{{gift.points}}</text> 积分</view>
+      <block wx:if="{{gift.state === 'claimed'}}">
+        <text class="gift-receipt">本场已领取</text>
+        <text wx:if="{{gift.recovered}}">抵扣待回收积分 {{gift.recovered}} · 新增可用积分 {{gift.credited}}</text>
+        <button class="primary-button" bindtap="pointsProfile">查看我的积分</button>
+      </block>
+      <text wx:elif="{{gift.state === 'full'}}" class="title">本场已领完</text>
+      <button wx:elif="{{needsLogin}}" class="primary-button" bindtap="login">登录会员后领取</button>
+      <button wx:else class="primary-button" bindtap="receivePoints" loading="{{busy}}" disabled="{{busy}}">{{busy ? '领取中…' : '立即领取积分'}}</button>
+      <text wx:if="{{gift.expiry && (gift.state !== 'claimed' || gift.credited)}}">积分到期（北京） {{gift.expiry}}</text>
+      <text wx:elif="{{gift.state !== 'claimed'}}">领取后 {{gift.validDays}} 天有效</text>
+      <text wx:if="{{gift.state === 'open'}}">领取截止（北京） {{gift.ends}}</text>
+      <text>每位会员每场限领一次</text>
+    </block>
+    <text wx:if="{{error}}" class="error">{{error}}</text>
+    <button class="wallet-link" bindtap="load" disabled="{{busy || loading}}">刷新</button>
+  </view>
+</view>
+<view class="page channel-page" wx:else>
   <view wx:if="{{selectedCoupon}}" class="card featured selected-coupon">
     <text class="title">{{selectedCoupon.title}}</text><text class="offer">{{selectedCoupon.offerText}}</text>
     <text>{{selectedCoupon.stateText}} · {{selectedCoupon.timeText}}（北京时间）</text>

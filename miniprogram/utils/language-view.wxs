@@ -31,6 +31,12 @@ function choices(names, text) {
   for (var j = 0; j < items.length; j++) items[j] = names[items[j]] || items[j]
   return items.join(' · ')
 }
+function fill(pattern, first, second) {
+  if (!pattern) return ''
+  if (first != null) pattern = pattern.split('%1').join('' + first)
+  if (second != null) pattern = pattern.split('%2').join('' + second)
+  return pattern
+}
 function savings(text, saving, minimum) {
   if (!text) return text
   if (saving && text.indexOf('组合省 ') === 0) return saving + text.slice(3)
@@ -41,4 +47,4 @@ function hours(text, nextDay) {
   if (!text || !nextDay || text.indexOf('次日') === -1) return text
   return text.split('次日').join(nextDay + ' ')
 }
-module.exports = {savings: savings, hours: hours, label: label, menuName: menuName, t: t, product: product, parts: parts, choices: choices}
+module.exports = {fill: fill, savings: savings, hours: hours, label: label, menuName: menuName, t: t, product: product, parts: parts, choices: choices}

@@ -15,6 +15,35 @@ const catalog = loadActualDateModule(new URL('../miniprogram/pages/order/menu-ca
 })
 const search = loadActualDateModule(new URL('../miniprogram/pages/order/menu-search.js', import.meta.url))
 
+test('WeChat bundle cards describe actual choices and distinguish minimum prices from exact totals', async () => {
+  const view = vm.runInNewContext(await read('miniprogram/utils/language-view.wxs') + '\nmodule.exports', {module:{}})
+  const tea = {name:'饮品五选二',selectionCount:2,options:Array.from({length:5}, () => ({available:true}))}
+  const item = {productKind:'bundle',amountMinor:8600,available:true,separateAmountFromMinor:18400,savingsFromMinor:9800}
+  const menu = (groups, changes = {}) => catalog.menuProducts([{...item,bundleChoiceGroups:groups,...changes}])[0]
+  const choice = ({bundleCard:card}) => view.fill(card.choice, card.total, card.count)
+  const comparison = product => view.fill(product.bundleCard.comparison, product.separatePriceText)
+  const product = menu([tea])
+  assert.equal(choice(product), '饮品 5 选 2')
+  assert.equal(comparison(product), '单点 ¥184 起')
+  assert.equal(product.savingsText, '至少省 ¥98')
+  assert.equal(product.bundleCard.price, '¥86')
+  assert.equal(product.priceText, '¥86.00')
+  assert.equal(menu([tea], {savingsFromMinor:9900}).discountVisible, false)
+  assert.equal(choice(menu([{...tea,name:'任选一款',selectionCount:3,options:tea.options.slice(1)}])), '4 选 3')
+  const sold = {...tea,options:tea.options.map((_,i) => ({available:i>0}))}
+  assert.equal(choice(menu([sold])), '饮品 4 选 2')
+  assert.equal(choice(menu([sold], {available:false,availabilityStatus:'scheduled'})), '饮品 5 选 2')
+  for (const groups of [[tea,tea],[{...tea,selectionCount:6}],[{...tea,options:[]}]]) {
+    assert.equal(choice(menu(groups)), '套餐组合 · 需选款')
+  }
+  const fixed = menu([], {amountMinor:8650,separateAmountMinor:18400,savingsAmountMinor:9750})
+  assert.equal(choice(fixed), '套餐组合 · 固定搭配')
+  assert.equal(comparison(fixed), '单点合计 ¥184')
+  assert.equal(fixed.bundleCard.price, '¥86.50')
+  assert.equal(fixed.savingsText, '组合省 ¥97.50')
+  assert.equal(menu([], {productKind:'single'}).bundleCard, undefined)
+})
+
 test('customer navigation promotes familiar choices without mutating custom or operational categories', async () => {
   for (const platform of ['miniprogram', 'alipay-miniprogram']) {
     const source = await read(`${platform}/pages/order/index.js`)
@@ -600,7 +629,10 @@ test('tonight ordering keeps live service separate from recommendation and deleg
   assert.match(orderView, /aria-label="查看\{\{item\.name\}\}大图和详情"[^>]*bindtap="openProductDetail"/)
   assert.match(orderView, /class="product-detail-mask sheet-mask"[\s\S]*?catchtap="previewProductImage"/)
   assert.match(orderView, /class="product-media__saving">\{\{item\.savingsText\}\}/)
-  assert.match(orderView, /class="product-saving">单点合计 \{\{item\.separatePriceText\}\}/)
+  for (const binding of ['i.fill(item.bundleCard.choice, item.bundleCard.total, item.bundleCard.count)',
+    'i.fill(item.bundleCard.comparison, item.separatePriceText)', 'item.bundleCard ? item.bundleCard.price : item.priceText']) {
+    assert.equal(orderView.split('{{' + binding + '}}').length - 1, 2, 'same card in browsing and table menus')
+  }
   assert.match(orderView, /class="product-detail-saving"[\s\S]*?单点合计[\s\S]*?\{\{detailProduct\.savingsText\}\}/)
   assert.match(menuSource, /function bundleValuePresentation\(item\)[\s\S]*?savingsAmountMinor === separateAmountMinor - amountMinor/)
   assert.match(orderLogic, /previewProductImage\(\)[\s\S]*?wx\.previewImage\(\{ current: imageUrl, urls: \[imageUrl\] \}\)/)

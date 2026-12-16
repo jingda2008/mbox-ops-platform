@@ -1,3 +1,5 @@
+import {ScanPointsPanel} from './ScanPointsPanel'
+import {scanPointsRoles} from '../shared/scan-points'
 import { DuplicateMembershipPanel } from './DuplicateMembershipPanel'
 import {ManualPointsPanel} from './ManualPointsPanel'
 import {OrderFinancialRecoveryPanel} from './OrderFinancialRecoveryPanel'
@@ -268,6 +270,7 @@ export function CustomerExperienceManagementPanel({ api, auth, dashboard, dashbo
   return <div className="staff-module-body customer-experience-management">
     <TaskSections label="客户运营工作" sections={[
       {id:'activities',label:'活动报名',visible:auth.permissions.some(p=>p.startsWith('community.activity.')),content:<ActivityOperationsPanel api={api} auth={auth} />},
+      {id:'scan-points',label:'扫码领积分',visible:scanPointsRoles(auth.employee.roleCodes,auth.permissions).length>0,content:<ScanPointsPanel key={auth.session.id} api={api} auth={auth}/>},
       {id:'home-content',label:'首页内容',visible:auth.permissions.some(p=>p.startsWith('community.activity.')||p==='customer.experience.feature.manage'),content:<HomeContentManagementPanel api={api} auth={auth} />},
       {id:'experience-analysis',label:'体验分析',visible:auth.permissions.some(p=>p.includes('analytics.')||p==='observation.view.raw'),content:<>{dashboardState === 'loading' && <p role="status">正在读取体验统计…</p>}{dashboardState === 'error' && <p role="status">体验统计暂未读到。{onRefreshDashboard && <button type="button" onClick={onRefreshDashboard}>重新读取统计</button>}</p>}{dashboard && <p className="member-page-context">进行中的桌台体验 {dashboard.activePlanCount} · 待执行节点 {dashboard.cueQueue.length} · 待跟进 {dashboard.followups.length}</p>}<CustomerExperienceAnalyticsPanel api={api} auth={auth} /></>},
       {id:'experience-rules',label:'推荐与升级规则',visible:auth.permissions.some(p=>p.startsWith('recommendation.rule.')||p.startsWith('checkout.upgrade.')||p.startsWith('fulfillment.capacity.')),content:<><CheckoutUpgradeManagementPanel api={api} auth={auth} /><RecommendationPolicyManagementPanel api={api} auth={auth} /></>},

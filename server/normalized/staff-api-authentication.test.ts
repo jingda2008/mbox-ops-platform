@@ -28,6 +28,7 @@ describe('staff API authentication classification', () => {
       if (source.includes('isStaffAuthenticationRequiredError')
         || source.includes('NormalizedAuthenticationRequiredError')) continue
       const channelDelegates:Record<string,string>={
+        'scan-points-api.ts':'registerScanPoints',
         'channel-finance-api.ts':'registerChannelFinanceRoutes',
         'channel-operations-api.ts':'registerChannelOperationsRoutes',
         'channel-partner-api.ts':'registerChannelPartnerRoutes',

@@ -20,6 +20,31 @@ const apps: FastifyInstance[] = []
 afterEach(async () => Promise.all(apps.splice(0).map((app) => app.close())))
 
 describe('commercialOpsApiPlugin', () => {
+  it('requires owner and all three finance permissions before and after the daily read', async () => {
+    const permissions = ['commercial.profit.view','commercial.cost.view','commercial.payroll.view']
+    const access = effectiveAccess({roleCodes:['OWNER'],permissions})
+    const url = '/api/commercial-ops/daily-profit?month=2026-10'
+    for (const denied of [effectiveAccess({permissions}),...permissions.map(code=>({...access,permissions:permissions.filter(p=>p!==code)}))]) {
+      const fixture = buildFixture({access:denied,businessDate:'2026-10-12'})
+      expect((await fixture.app.inject(url)).statusCode).toBe(403)
+      expect(fixture.transaction.query).not.toHaveBeenCalled()
+    }
+    const fixture = buildFixture({access,businessDate:'2026-10-12'})
+    for (const month of ['2026-08','2026-11','2026-00','2026-9','invalid']) {
+      expect((await fixture.app.inject('/api/commercial-ops/daily-profit?month='+month)).statusCode).toBe(400)
+    }
+    const response = await fixture.app.inject(url)
+    expect(response.statusCode,response.body).toBe(200)
+    expect(response.headers['cache-control']).toBe('private, no-store')
+    expect(response.json().data.days).toHaveLength(12)
+    expect(response.json().data.days[0].profit).toBeNull()
+    expect(fixture.transactions.run).toHaveBeenCalledWith({tenantId,storeId},expect.any(Function),{readOnly:true,isolation:'repeatable-read'})
+    fixture.resolve.mockResolvedValueOnce(access).mockResolvedValueOnce(effectiveAccess())
+    const revoked = await fixture.app.inject(url)
+    expect(revoked.statusCode).toBe(403)
+    expect(revoked.body).not.toContain('salaryMonth')
+  })
+
   it('protects menu metrics before and after reading', async () => {
     const fixture=buildFixture()
     const url='/api/commercial-ops/menu-insights'
@@ -258,6 +283,7 @@ describe('commercialOpsApiPlugin', () => {
 
 function buildFixture(overrides: {
   access?: EffectiveStaffAccess
+  businessDate?: string
   denyPermission?: boolean
   voucherVerification?: CommercialOpsApiOptions['voucherVerification']
 } = {}) {
@@ -322,7 +348,7 @@ function buildFixture(overrides: {
   app.register(commercialOpsApiPlugin, {
     prefix: '/api', transactions, commandExecutor, queryService,
     resolveContext: () => ({
-      scope: { tenantId, storeId }, employeeId, businessDate: '2026-08-11',
+      scope: { tenantId, storeId }, employeeId, businessDate: overrides.businessDate ?? '2026-08-11',
       capabilities: ['commercial.cost.manage', 'commercial.sales.view_all'],
     }),
     createStaffAccessRepository: () => ({ assertPermission, resolve } as never),
@@ -340,7 +366,7 @@ function buildFixture(overrides: {
     }} as Pick<import('./voucher-operation-service.js').VoucherOperationService,'list'|'find'|'redeem'|'recover'|'review'|'approve'|'reject'>):undefined,
     voucherVerification: overrides.voucherVerification,
   })
-  return { app, commands, outcomes, assertPermission, createCost, getProfitReport, listEmployeeSales, recordAttempt: recordVoucherVerificationAttempt }
+  return { app, commands, outcomes, resolve, transaction, transactions, assertPermission, createCost, getProfitReport, listEmployeeSales, recordAttempt: recordVoucherVerificationAttempt }
 }
 
 function simulationVerification(): NonNullable<CommercialOpsApiOptions['voucherVerification']> {

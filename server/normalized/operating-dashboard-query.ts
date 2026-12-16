@@ -261,3 +261,15 @@ export async function readOperatingSourcePage(tx: ScopedTransaction, range: Dash
   const total = result.rows[0]?.total ?? 0
   return {rows: result.rows.filter(row => row.id !== null).map(mapSource), page, pageSize, total, hasMore: offset + pageSize < total}
 }
+
+// Reuse the dashboard's activity, waste and manual-entry rules. Ordinary goods,
+// bills and fees use the daily estimate's own quantity and allocation rules.
+export async function dailySupplementalCosts(tx: ScopedTransaction, start:string, end:string) {
+  const result = await tx.query<{date:string; amount:string; missing:number}>(`
+    ${sourceCtes}
+    SELECT business_date::text AS date,coalesce(sum(amount),0)::text AS amount,sum(missing)::int AS missing
+    FROM rows WHERE kind='cost' AND category IN ('activity_goods','inventory_loss','activity_remake','manual_cost')
+    GROUP BY business_date
+  `, [tx.scope.tenantId,tx.scope.storeId,start,end,'CNY'])
+  return new Map(result.rows.map(row => [row.date,row]))
+}

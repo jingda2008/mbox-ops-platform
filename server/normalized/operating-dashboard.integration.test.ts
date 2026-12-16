@@ -1,3 +1,4 @@
+import { readDailyProfit } from './daily-profit.js'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { beforeAll, afterAll, describe, expect, it } from 'vitest'
@@ -48,6 +49,16 @@ const database=process.env.TEST_NORMALIZED_DATABASE_URL
     }
   })
 
+  it('reads the daily estimate under restricted LOGIN and keeps missing days unknown',async()=>{
+    const ticket=await purchase('2026-09-14',[{productId:await product(134),quantity:2}])
+    await payment(ticket,'2026-09-14')
+    const report=await runner.run(scope,tx=>readDailyProfit(tx,'2026-09','2026-09-16'),
+      {readOnly:true,isolation:'repeatable-read'})
+    expect(report.days).toHaveLength(16)
+    expect(report.days[13]).toMatchObject({net:5000,other:268,band:0,profit:null})
+    expect(report.days[13]!.missing).toContain('房租')
+    expect(report.days[14]).toMatchObject({net:null,profit:null})
+  })
   it('runs reporting and new evidence capture with the restricted runtime role',async()=>{
     if(process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL)expect((await runtime.query('SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user')).rows[0]).toEqual({rolsuper:false,rolbypassrls:false})
     const p=await product(123),r=await purchase('2026-07-01',[{productId:p,quantity:2}]);await payment(r,'2026-07-01')

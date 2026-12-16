@@ -971,7 +971,7 @@ verify_release_store_activity() {
   if ! jq -e '.status == "pass" and .blockers == [] and
     .snapshot.recentPayments == 0 and .snapshot.processingRefunds == 0 and
     (.mode == "rolling" or .snapshot.olderPayments == 0 or
-      (.mode == "analytics" and .snapshot.olderPayments == .snapshot.releasedFollowups)) and
+      ((.mode == "analytics" or .mode == "scan-points-397") and .snapshot.olderPayments == .snapshot.releasedFollowups)) and
     (.mode != "maintenance" or .snapshot.activeTables == 0)' "${file}" >/dev/null; then
     echo "暂停上线：请核对未完成交易。维护升级需等待在用桌次自然结束，再重新验证。" >&2
     return 1
@@ -1089,7 +1089,7 @@ relay_backup_preparation=${relay_backup_stage}/backup-preparation.json
 relay_backup_report=${release_dir}/preverified-backup-upload.json
 release_state_require "${state_file}" migration_compatible
 # No environment override. Require the unchanged previous lineage plus only the
-# reviewed menu-events table. Any other change retains the strict schema gate.
+# reviewed addition. All other changes retain the strict schema gate.
 activity_mode=rolling
 if [ "${migration_changed}" = 1 ]; then
   activity_mode=schema
@@ -1100,6 +1100,16 @@ if [ "${migration_changed}" = 1 ]; then
       {filename:"396_wechat_menu_insights.sql",sha256:"973723a7677eeab85f5cc7c52a6d27d39aa0b34a3be3625afa67832fab9f44d5"}
     ])' "${manifest}" >/dev/null; then
     activity_mode=analytics
+  elif jq -se --slurpfile prior "${previous_release_dir}/release-manifest.json" '
+    length == 1 and ($prior|length) == 1 and
+    $prior[0].releaseSha == "1ecba9d7aa7b838341228437eff5f267f50f7e16" and
+    $prior[0].releaseVersion == "1.0.0-rc.351" and .[0].releaseVersion == "1.0.0-rc.352" and
+    $prior[0].migration.digest == "sha256:44ffc319b75fb39dcb5f4c6d436bcd7d8c474d3a9ac8a911aa231dd00d8b33ff" and
+    $prior[0].migration.count == 396 and ($prior[0].migration.files|length) == 396 and
+    .[0].migration.count == 397 and .[0].migration.files == ($prior[0].migration.files + [
+      {filename:"397_scan_points.sql",sha256:"ba5bd363a89308f675dc5973f2cea483097c5679b4bcd459261914027ee6683e"}
+    ])' "${manifest}" >/dev/null; then
+    activity_mode=scan-points-397
   fi
 fi
 if [ "${contract_migration}" = 1 ]; then activity_mode=maintenance; fi

@@ -10,7 +10,7 @@ function harness(name: string) {
   const pending = new Set<string>()
   const table: { tableToken?: string; scanNonce?: string; cartScope?: string } = {}
   const timers = new Map<number, () => void>(); let timerId = 0
-  const api = { getGuestSession:vi.fn(async () => ({data:{status:"active",table:{code:"A01"}}})), recoverChannelClaim:vi.fn(async (_code:string)=>({claimId:'claim-a'})), recoverChannelCoupon:vi.fn(async (_id:string)=>({activationId:'active-a'})), getChannelStatement:vi.fn(async (_id:string)=>({statement:{id:_id},lines:[]})), respondChannelStatement:vi.fn(async (_id:string,_dispute:boolean,_reason:string)=>({})), getChannelWalletPage:vi.fn(async (_options?:unknown)=>({items:[] as any[],nextCursor:null as string|null})), getChannelHistory:vi.fn(async (_kind:string,_cursor?:string)=>({items:[] as any[],nextCursor:null as string|null})), getChannelOffer: vi.fn(async (_code: string) => ({ title: '餐后小聚', offer: {kind: 'credit', amountMinor: 1000}, minimumMinor:10000, useFrom:'2026-11-12T00:00:00Z', useUntil:'2026-11-13T00:00:00Z', claimedCount:0, unavailable:null })), getChannelWallet: vi.fn(async () => []), claimChannelCoupon: vi.fn(async (_code: string) => ({ claimId: 'claim-a' })),
+  const api = { getScanPoints:vi.fn(), claimScanPoints:vi.fn(), getGuestSession:vi.fn(async () => ({data:{status:"active",table:{code:"A01"}}})), recoverChannelClaim:vi.fn(async (_code:string)=>({claimId:'claim-a'})), recoverChannelCoupon:vi.fn(async (_id:string)=>({activationId:'active-a'})), getChannelStatement:vi.fn(async (_id:string)=>({statement:{id:_id},lines:[]})), respondChannelStatement:vi.fn(async (_id:string,_dispute:boolean,_reason:string)=>({})), getChannelWalletPage:vi.fn(async (_options?:unknown)=>({items:[] as any[],nextCursor:null as string|null})), getChannelHistory:vi.fn(async (_kind:string,_cursor?:string)=>({items:[] as any[],nextCursor:null as string|null})), getChannelOffer: vi.fn(async (_code: string) => ({ title: '餐后小聚', offer: {kind: 'credit', amountMinor: 1000}, minimumMinor:10000, useFrom:'2026-11-12T00:00:00Z', useUntil:'2026-11-13T00:00:00Z', claimedCount:0, unavailable:null })), getChannelWallet: vi.fn(async () => []), claimChannelCoupon: vi.fn(async (_code: string) => ({ claimId: 'claim-a' })),
     activateChannelCoupon: vi.fn(async (_id: string) => ({ activationId: 'active-a' })), getChannelPartner: vi.fn(async () => ({ promoter: { name: '店长' }, batches: [], visits: [] })),
     acceptChannelInvitation: vi.fn(async (_token: string) => ({})), getChannelPoster: vi.fn(async (_id: string) => ({ filename: 'poster.png', base64: 'PNG' })) }
   api.getChannelWalletPage.mockImplementation(async()=>({items:await api.getChannelWallet(),nextCursor:null}))
@@ -428,5 +428,57 @@ describe('channel login destination whitelist', () => {
   })
   it.each(['https://evil.invalid','/pages/order/index?tableToken=forged','/pages/channel-coupons/index?code=ABCDEFGH2345&customerId=other'])('rejects a forged login destination %s',destination=>{
     const helper=gate(); helper.redirectToMembershipLogin(destination); expect(helper.consumeMembershipLoginDestination()).toBeNull()
+  })
+})
+
+describe('fixed Mini Code for promotional points',()=>{
+  const entry={scene:'CH_MBOXPOINTS'}
+  const offer={state:'open',roundId:'one',revision:4,title:'积分礼',points:65,validDays:3,endsAt:'2030-12-31T15:00:00Z'}
+  it('shows the closed message without an identity or a table and returns from membership login',async()=>{
+    const {page,api,auth,logout,gate}=harness('channel-coupons')
+    logout();page.onLoad(entry)
+    api.getScanPoints.mockResolvedValueOnce({state:'closed'}).mockResolvedValueOnce(offer)
+    await page.onShow()
+    expect(page.data.gift.state).toBe('closed')
+    expect(auth.ensureCustomerSession).not.toHaveBeenCalled()
+    await page.receivePoints();expect(api.claimScanPoints).not.toHaveBeenCalled()
+    await page.load();await page.receivePoints()
+    expect(gate.redirectToMembershipLogin).toHaveBeenCalledWith('/pages/channel-coupons/index?code=MBOXPOINTS')
+    expect(api.getChannelWalletPage).not.toHaveBeenCalled()
+  })
+  it('claims only by tap, blocks double taps and rereads the original receipt on timeout',async()=>{
+    const {page,api,app}=harness('channel-coupons')
+    app.globalData.channelOfferLaunch=entry
+    api.getScanPoints.mockResolvedValueOnce(offer).mockResolvedValueOnce({...offer,state:'claimed',credited:65,expiresAt:'2030-12-31T15:00:00Z'})
+    api.claimScanPoints.mockRejectedValueOnce(Error('timeout'))
+    await page.onShow();expect(api.claimScanPoints).not.toHaveBeenCalled()
+    await Promise.all([page.receivePoints(),page.receivePoints()])
+    expect(api.claimScanPoints).toHaveBeenCalledTimes(1)
+    expect(api.claimScanPoints).toHaveBeenCalledWith('one',4)
+    expect(page.data.gift).toMatchObject({state:'claimed',points:65})
+    expect(api.claimChannelCoupon).not.toHaveBeenCalled()
+    expect(api.getGuestSession).not.toHaveBeenCalled()
+  })
+  it('disables another claim until prior gift points are used or expire, then rechecks without claiming',async()=>{
+    const {page,api,timers}=harness('channel-coupons')
+    api.getScanPoints.mockResolvedValueOnce({...offer,state:'unused',retryAt:'2030-01-01T00:00:00Z'}).mockResolvedValueOnce(offer)
+    page.onLoad(entry);await page.onShow();await page.receivePoints()
+    expect(page.data.gift.state).toBe('unused')
+    expect(page.data.gift.retry).toContain('2030')
+    expect(timers.size).toBe(1)
+    await [...timers.values()][0]!()
+    expect(page.data.gift.state).toBe('open')
+    expect(api.claimScanPoints).not.toHaveBeenCalled()
+  })
+  it('will not silently take a different round or claim with an old identity',async()=>{
+    const {page,api,changeOwner}=harness('channel-coupons')
+    api.getScanPoints.mockResolvedValueOnce(offer).mockResolvedValueOnce({...offer,roundId:'two'}).mockResolvedValueOnce({state:'closed'})
+    api.claimScanPoints.mockRejectedValueOnce(Error('replaced'))
+    page.onLoad({code:'MBOXPOINTS'});await page.onShow()
+    await page.receivePoints()
+    expect(page.data.gift.roundId).toBe('two')
+    changeOwner();await page.receivePoints()
+    expect(page.data.gift.state).toBe('closed')
+    expect(api.claimScanPoints).toHaveBeenCalledTimes(1)
   })
 })

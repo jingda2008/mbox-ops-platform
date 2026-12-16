@@ -675,6 +675,9 @@
   font-size: 12px;
   line-height: 1.45;
 }
+.product-main .product-copy--translated-choices {
+  -webkit-line-clamp: 3;
+}
 .product-saving {
   color: #706a60;
   text-decoration: line-through;

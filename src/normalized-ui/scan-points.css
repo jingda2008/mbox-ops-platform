@@ -1,0 +1,158 @@
+.sg-panel,
+.sg-panel article,
+.sg-form {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sg-panel {
+  max-width: 700px;
+  color: var(--mbox-ink);
+  font-size: 15px;
+  line-height: 1.45;
+}
+.sg-panel article,
+.sg-form {
+  padding: 14px;
+  border: 1px solid #d4ddd5;
+  border-radius: 14px;
+  background: white;
+}
+.sg-panel header,
+.sg-panel .sg-row,
+.sg-panel .sg-actions,
+.sg-panel header strong,
+.sg-panel button,
+.sg-form label.sg-enable {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sg-panel header,
+.sg-panel .sg-row {
+  justify-content: space-between;
+}
+.sg-panel header strong {
+  font-size: 18px;
+}
+.sg-panel p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #505e55;
+}
+.sg-panel p[role='alert'] {
+  color: #a82f23;
+}
+.sg-panel .sg-row span {
+  flex: none;
+  border-radius: 24px;
+  padding: 4px 10px;
+  background: #e8efe9;
+  color: #24543f;
+  font-size: 13px;
+}
+.sg-panel .sg-actions {
+  flex-wrap: wrap;
+}
+.sg-panel button,
+.sg-form input,
+.sg-form select {
+  max-width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 46px;
+  padding: 8px 12px;
+  border: 1px solid #afc1b7;
+  border-radius: 10px;
+  font: inherit;
+  color: #1b493a;
+  background: #fff;
+}
+.sg-panel button {
+  justify-content: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+.sg-panel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.sg-panel button.sg-primary {
+  background: var(--mbox-button-sheen, #164431);
+  color: white;
+  border-color: #17432f;
+}
+.sg-panel article.sg-request {
+  background: #fffcf2;
+  border-color: #d6c18f;
+}
+.sg-form label:not([hidden]) {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  font-size: 14px;
+}
+.sg-form label.sg-enable:not([hidden]) {
+  display: flex;
+  min-height: 44px;
+}
+.sg-form input,
+.sg-form select {
+  width: 100%;
+  font-size: 16px;
+}
+.sg-form input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  flex: none;
+  accent-color: #17432f;
+}
+.sg-dates,
+.sg-pair,
+.sg-numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.sg-numbers {
+  grid-template-columns: 2fr 3fr;
+  color: #526456;
+  font-size: 13px;
+}
+.sg-numbers b {
+  display: block;
+  font-size: 21px;
+  color: #173f30;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 610px) {
+  .sg-dates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sg-panel article,
+  .sg-form {
+    padding: 12px;
+  }
+  .sg-panel .sg-actions button {
+    flex: auto;
+  }
+}
+@media (max-width: 720px) {
+  .customer-experience-management .staff-task-section-nav[aria-label='客户运营工作'] {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    position: static;
+  }
+  .normalized-staff-action-shell
+    .customer-experience-management
+    .staff-task-section-nav[aria-label='客户运营工作']
+    > button {
+    flex: 1 0 auto;
+    white-space: nowrap;
+    min-height: 44px;
+  }
+}

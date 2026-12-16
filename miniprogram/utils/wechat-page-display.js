@@ -67,6 +67,8 @@ function show(page, config, lang, defaultTitle) {
   }
   function apply() {
     if (!active()) return
+    // The fixed gift code shares the coupon route but owns its navigation title.
+    if (match[1] === 'channel-coupons' && page.data.pointsEntry) return
     const settings = store.pages[match[1]] || {}
     const title = settings.titles && settings.titles[lang]
     if ((title || page._operatingTitle) && title !== page._operatingTitle) {

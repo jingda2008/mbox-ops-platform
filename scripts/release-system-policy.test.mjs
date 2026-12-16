@@ -560,6 +560,12 @@ test('release requires a fresh single store report, and a late hold stops only t
     { newOrders: -1 }, { activeTables: null }, { olderPayments: 0.5 }]) reject({ ...report, snapshot: { ...snapshot, ...change } })
   reject({ ...report, mode: 'analytics', snapshot: { ...snapshot, olderPayments: 2, releasedFollowups: 1 } }, 'analytics')
   assert.equal(run({ ...report, mode: 'analytics', snapshot: { ...snapshot, olderPayments: 2, releasedFollowups: 2 } }, 'analytics').status, 0)
+  const mode = 'scan-points-397'
+  const released = { ...snapshot, olderPayments: 515, releasedFollowups: 515 }
+  assert.equal(run({ ...report, mode, snapshot: released }, mode).status, 0)
+  for (const change of [{recentPayments:1},{processingRefunds:1},{releasedFollowups:514}]) {
+    reject({ ...report, mode, snapshot: { ...released, ...change } }, mode)
+  }
   reject({ ...report, mode: 'schema', snapshot: { ...snapshot, olderPayments: 1 } }, 'schema')
   reject({ ...report, mode: 'maintenance' }, 'maintenance')
   assert.equal(run({ ...report, mode: 'maintenance', snapshot: { ...snapshot, activeTables: 0 } }, 'maintenance').status, 0)
@@ -576,7 +582,7 @@ test('maintenance rechecks before closing ingress, after draining writes and bef
   }
 })
 
-test('only the reviewed isolated analytics migration may distinguish historical reconciliation work', t => {
+test('the reviewed analytics migration cannot authorize other additions', t => {
   const source = readFileSync('deploy/aliyun/activate-release.sh','utf8')
   const gate = source.slice(source.indexOf('activity_mode=rolling'),source.indexOf('verify_release_store_activity preflight'))
   const dir = mkdtempSync(join(tmpdir(),'release-analytics-'))
@@ -596,4 +602,32 @@ test('only the reviewed isolated analytics migration may distinguish historical 
   assert.equal(run([...prior,{...addition,sha256:'b'.repeat(64)}]),'schema')
   assert.equal(run([...prior,addition,addition]),'schema')
   assert.equal(run([...prior].reverse().concat(addition)),'schema')
+})
+
+test('only rc.351 to rc.352 with the exact scan points migration can use the 397 review', t => {
+  const source = readFileSync('deploy/aliyun/activate-release.sh','utf8')
+  const gate = source.slice(source.indexOf('activity_mode=rolling'),source.indexOf('verify_release_store_activity preflight'))
+  const dir = mkdtempSync(join(tmpdir(),'release-points-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const files = Array.from({length:396},(_,i)=>({filename:String(i+1),sha256:'a'.repeat(64)}))
+  const addition = {filename:'397_scan_points.sql',sha256:'ba5bd363a89308f675dc5973f2cea483097c5679b4bcd459261914027ee6683e'}
+  const old = {releaseVersion:'1.0.0-rc.351',releaseSha:'1ecba9d7aa7b838341228437eff5f267f50f7e16',
+    migration:{count:396,files,digest:'sha256:44ffc319b75fb39dcb5f4c6d436bcd7d8c474d3a9ac8a911aa231dd00d8b33ff'}}
+  const run = (next,version='1.0.0-rc.352',previous=old,contract=0) => {
+    writeFileSync(join(dir,'release-manifest.json'),JSON.stringify(previous))
+    writeFileSync(join(dir,'next.json'),JSON.stringify({releaseVersion:version,migration:{count:next.length,files:next}}))
+    return execFileSync('bash',['-ec',gate+'\necho "$activity_mode"'],{cwd:dir,encoding:'utf8',env:{
+      PATH:process.env.PATH,previous_release_dir:dir,manifest:'next.json',migration_changed:'1',contract_migration:String(contract)
+    }}).trim()
+  }
+  const next = [...files,addition]
+  assert.equal(run(next),'scan-points-397')
+  assert.equal(run(next,undefined,old,1),'maintenance')
+  assert.equal(run(next,'1.0.0-rc.353'),'schema')
+  assert.equal(run(next,undefined,{...old,releaseSha:'0'.repeat(40)}),'schema')
+  assert.equal(run(next,undefined,{...old,migration:{...old.migration,digest:'other'}}),'schema')
+  assert.equal(run([...files,{...addition,sha256:'b'.repeat(64)}]),'schema')
+  assert.equal(run([...files,{...addition,filename:'397_other.sql'}]),'schema')
+  assert.equal(run([...next,addition]),'schema')
+  assert.equal(run([...files].reverse().concat(addition)),'schema')
 })

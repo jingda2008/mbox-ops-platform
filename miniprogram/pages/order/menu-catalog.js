@@ -41,6 +41,29 @@ function bundleValuePresentation(item) {
   }
 }
 
+// A merchant's group name can contain an outdated count. Only use it to
+// identify the subject. The selectable options and selectionCount set the rule.
+function bundleCard(item) {
+  const groups = item.bundleChoiceGroups || []
+  const card = {
+    price: compactMoney(item.amountMinor),
+    choice: groups.length ? '套餐组合 · 需选款' : '套餐组合 · 固定搭配',
+    comparison: groups.length ? '单点 %1 起' : '单点合计 %1',
+  }
+  if (groups.length !== 1) return card
+  const { name, options, selectionCount } = groups[0]
+  if (!Array.isArray(options) || !Number.isInteger(selectionCount) || selectionCount < 1) return card
+  // Outside service hours show the configured set. During service don't
+  // advertise sold-out options as choices.
+  const total = item.available ? options.filter(option => option.available !== false).length : options.length
+  if (total < selectionCount) return card
+  card.choice = /^饮品(?:[一二三四五六七八九十0-9]+选[一二三四五六七八九十0-9]+)?$/.test(String(name || '').replace(/\s/g, ''))
+    ? '饮品 %1 选 %2' : '%1 选 %2'
+  card.total = total
+  card.count = selectionCount
+  return card
+}
+
 function salesTimeText(item) {
   const source = String(item.supplyDescription || item.availabilityDetail || '').trim()
   const description = source.match(/供应条件（([^）]+)）：([^。]+)/)
@@ -100,9 +123,7 @@ function menuProducts(items, firstPageProducts, prioritizeAvailable = false) {
           .map(key => `${key==='acidity'?'酸度':'甜度'} ${item.tasteProfile[key]}/5`)),
       priceText: money(item.amountMinor),
       selectionActionText: (item.bundleChoiceGroups || []).length ? '选款并加入' : '加入购物车',
-      bundleSelectionText: (item.bundleChoiceGroups || []).length
-        ? '需要选款：' + item.bundleChoiceGroups.map(group => `${group.name || '可选内容'}选${group.selectionCount}款`).join(' · ')
-        : '',
+      ...(item.productKind === 'bundle' ? { bundleCard: bundleCard(item) } : {}),
       includedText: (item.bundleComponents || []).map((line) => `${line.name || '组合内容'}×${line.quantity || 1}`).join(' · '),
       imageUrl: publicImageUrl(item.imageUrl, undefined, apiBaseUrl),
       listImageUrl: publicImageUrl(item.imageUrl, 'menu', apiBaseUrl),

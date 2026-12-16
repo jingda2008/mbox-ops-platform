@@ -148,6 +148,25 @@ test('six languages render the current recipe, both taste scores and staff copy 
   assert.ok(view.includes('uiMenuDescriptions[detailProduct.productId]'))
 })
 
+test('localized menu cards preserve the choice ratio and amount in each language', () => {
+  const view = vm.runInNewContext(fs.readFileSync(path.join(root, 'utils/language-view.wxs'), 'utf8') + '\nmodule.exports', {module:{}})
+  const page = fs.readFileSync(path.join(root, 'pages/order/localized.wxml'), 'utf8')
+  for (const field of ['choice','comparison']) {
+    assert.equal(page.split('i.fill(i.label(uiLabels[item.bundleCard.' + field + ']').length - 1, 2)
+  }
+  for (const [code, {labels}] of Object.entries(packs)) {
+    for (const key of ['饮品 %1 选 %2','%1 选 %2']) {
+      const text = view.fill(labels[key], 5, 2)
+      assert.doesNotMatch(text, /[%选]/)
+      assert.deepEqual(text.match(/\d+/g), ['ko','ja'].includes(code) ? ['5','2'] : ['2','5'], code)
+    }
+    for (const key of ['单点 %1 起','单点合计 %1']) {
+      const text = view.fill(labels[key], '¥1,280.50')
+      assert.ok(text.includes('¥1,280.50') && !text.includes('%'), code)
+    }
+  }
+})
+
 test('bundle savings, next-day hours and new menu names survive all six translations', () => {
   const view = vm.runInNewContext(fs.readFileSync(path.join(root, 'utils/language-view.wxs'), 'utf8') + '\nmodule.exports', { module: {} })
   for (const [code, { products, labels }] of Object.entries(packs)) {

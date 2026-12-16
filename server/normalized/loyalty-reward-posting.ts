@@ -66,7 +66,7 @@ export class LoyaltyRewardPosting {
     membershipId: string
     customerId: string
     sourceLedgerEntryId: string
-    sourceType: 'order' | 'supplement' | 'adjust' | 'restore'
+    sourceType: 'order' | 'supplement' | 'adjust' | 'restore' | 'promotion'
     sourceId: string
     points: number
     availableAt: string

@@ -19,3 +19,9 @@
 
 .channel-page .coupon-entry { border: 1rpx solid #d6dfce; background: linear-gradient(120deg, #edf3e6, #fffdf6 74%); }
 .coupon-entry .title { color: #294735; font-family: "Songti SC", "STSong", serif; }
+.gift-page .featured { padding: 44rpx 32rpx; gap: 22rpx; border-radius: 24rpx; }
+.gift-page .gift-eyebrow { letter-spacing: 5rpx; font-weight: 700; color: #436853; }
+.gift-page .gift-amount { color: #174536; line-height: 1.15; font-weight: 700; }
+.gift-page .gift-amount text { font-size: 84rpx; padding-right: 10rpx; }
+.gift-page .gift-receipt { color: #19593e; font-size: 34rpx; font-weight: 700; }
+.gift-page button { width: 100%; min-height: 48px; }

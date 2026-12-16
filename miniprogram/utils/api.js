@@ -1035,6 +1035,14 @@ async function getChannelWalletPage(options) {
 }
 async function getChannelWallet() { return (await getChannelWalletPage()).items }
 
+async function getScanPoints(loggedOut) {
+  if (loggedOut) return (await request('/api/public/mini/scan-points/status', { requireTableSession: false, credentialDomain: 'none' })).data
+  return (await publicRequest('/api/public/mini/channel/scan-points')).data
+}
+async function claimScanPoints(roundId, revision) {
+  return recoverableMemberWrite('scan-points:' + roundId + ':' + revision, '/api/public/mini/channel/scan-points', 'POST',
+    { roundId, revision }, [], { initialKey: randomId('scan-points'), clearOnNotCommitted: true })
+}
 async function getChannelOffer(code) { return (await publicRequest('/api/public/mini/channel/offer?code=' + encodeURIComponent(code))).data }
 
 // Validate before the durable command clears its journal. An HTTP 200 alone
@@ -1178,6 +1186,7 @@ module.exports = {
   revokeTablePrepayment, prepayTable, queryPrepayment, checkout, getSharedCart, getCheckoutStatus, addIssuedCouponProduct, adjustSharedCart, replaceSharedCartBundleSelection, removeSharedCartLine, clearSharedCart, checkoutSharedCart, getCheckoutPoints, quoteSharedCartPoints, checkCheckoutCouponAvailability, quoteSharedCartCoupons, quoteSharedCartChannel, prepareSharedCartUpgrade, decideSharedCartUpgrade, getTableOrders, payTableOrders, retryOrderPayment,
   createServiceTask, getServiceRequests, actOnServiceTask,
   getCustomerBenefits, getCustomerBenefitWallet, getCustomerProfile, reserveCustomerBenefit, claimAnnualDailySnack, submitSongRequest, getTodayPerformances,
+  getScanPoints, claimScanPoints,
   getChannelWallet, getChannelWalletPage, getChannelOffer, claimChannelCoupon, activateChannelCoupon, recoverChannelClaim, recoverChannelCoupon,
   logoutWechatIdentity,
 }

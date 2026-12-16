@@ -1,3 +1,4 @@
+import { registerScanPoints } from './scan-points-api.js'
 import { registerChannelWebAuth } from './channel-web-auth.js'
 import { channelManagementSchemas } from '../../src/shared/channel-distribution.js'
 import { createHash } from 'node:crypto'
@@ -45,6 +46,7 @@ const schemas = {
 export const channelDistributionApiPlugin: FastifyPluginAsync<ChannelApiOptions> = async (app, options) => {
   registerChannelWebAuth(app, options)
   registerChannelPartnerRoutes(app, options)
+  registerScanPoints(app, options)
   registerChannelFinanceRoutes(app, options)
   registerChannelOperationsRoutes(app, options)
   app.addHook('preHandler',async request=>{

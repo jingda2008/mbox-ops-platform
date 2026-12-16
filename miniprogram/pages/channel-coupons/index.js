@@ -1,5 +1,5 @@
 const { beijingDateTime, parseInstant } = require('../../utils/format')
-const { getGuestSession, getChannelWalletPage, getChannelOffer, claimChannelCoupon, activateChannelCoupon, recoverChannelClaim, recoverChannelCoupon } = require('../../utils/api')
+const { getScanPoints, claimScanPoints, getGuestSession, getChannelWalletPage, getChannelOffer, claimChannelCoupon, activateChannelCoupon, recoverChannelClaim, recoverChannelCoupon } = require('../../utils/api')
 const { ensureCustomerSession, isMembershipLoggedOut } = require('../../utils/auth')
 const { redirectToMembershipLogin } = require('../../utils/membership-gate')
 const { channelCode, channelScanCode } = require('../../utils/channel-entry')
@@ -20,7 +20,7 @@ function present(item) {
   })
 }
 Page({
-  data: { selectedClaimId:'', selectedCoupon:null, orderAfterUse:false, canGoToOrder:false, hasTable:false, tableRetryId:null, checkingTable:false, manualEntry:false, expandedRules:'', pendingClaim:false, filters:FILTERS, filterIndex:0, nextCursor:null, loadingMore:false, code: '', coupons: [], offer: null, loading: false, busy: false, needsLogin: false, error: '', notice: '' },
+  data: { pointsEntry:false, gift:null, selectedClaimId:'', selectedCoupon:null, orderAfterUse:false, canGoToOrder:false, hasTable:false, tableRetryId:null, checkingTable:false, manualEntry:false, expandedRules:'', pendingClaim:false, filters:FILTERS, filterIndex:0, nextCursor:null, loadingMore:false, code: '', coupons: [], offer: null, loading: false, busy: false, needsLogin: false, error: '', notice: '' },
   onLoad(options) {
     this.setData({selectedClaimId: options && /^[a-zA-Z0-9-]{1,80}$/.test(options.claimId || '') ? options.claimId : '', selectedCoupon:null, orderAfterUse: !!(options && options.order === '1'), canGoToOrder:false})
     if (options && (options.scene || options.code)) {
@@ -89,11 +89,70 @@ Page({
     redirectToMembershipLogin(destination)
   },
   presentCoupon(item) { return Object.assign(present(item), { canRecover: pendingGuestCommandMatches('channel.activate', { claimId:item.id }) }) },
+  async loadGift(generation) {
+    const loggedOut = isMembershipLoggedOut()
+    let owner
+    try {
+      if (!loggedOut) await ensureCustomerSession(false)
+      if (generation !== this.generation) return
+      owner = commandIdentityScope()
+      const gift = await getScanPoints(loggedOut)
+      if (generation !== this.generation || owner !== commandIdentityScope()) return
+      if (!gift || !['closed','open','claimed','full','unused'].includes(gift.state)) throw Error('活动状态待核对')
+      this.walletOwner = owner
+      this.setData({gift: Object.assign({}, gift, {
+        expiry: gift.expiresAt ? time(gift.expiresAt) : '',
+        retry: gift.retryAt ? time(gift.retryAt) : '',
+        ends: gift.endsAt ? time(gift.endsAt) : '',
+        recovered: gift.state === 'claimed' ? gift.points - gift.credited : 0,
+      }), needsLogin: loggedOut || !!gift.needsMember, error:''})
+      const boundaries = [gift.opensAt, gift.endsAt, gift.retryAt].filter(Boolean).map(value => parseInstant(value))
+      const next = boundaries.length ? Math.min(...boundaries) - Date.now() : 0
+      if (next > 0 && this.visible !== false) this.validityTimer = setTimeout(() => this.load(), Math.min(2147483647,next+1))
+    } catch (_) {
+      if (generation === this.generation) this.setData({error:'活动暂时无法读取，请刷新重试'})
+    } finally {
+      if (generation === this.generation) this.setData({loading:false})
+    }
+  },
+  async receivePoints() {
+    const gift=this.data.gift
+    if (this.data.loading || this.data.busy || !gift || gift.state !== 'open' || !this.data.pointsEntry) return
+    if (this.data.needsLogin) { this.login(); return }
+    const owner=commandIdentityScope(), generation=this.generation
+    if (owner !== this.walletOwner) return this.load()
+    this.clearValidityRefresh()
+    this.setData({busy:true,error:''})
+    let receipt
+    try {
+      receipt = await claimScanPoints(gift.roundId,gift.revision)
+    } catch (_) { /* A lost response must be checked against the account, never posted to another round. */ }
+    try {
+      if (this.visible === false || !this.data.pointsEntry) return
+      if (owner !== commandIdentityScope() || generation !== this.generation) { await this.load(); return }
+      if (receipt && receipt.points > 0 && Number.isInteger(receipt.credited) && receipt.expiresAt) {
+        this.setData({gift:Object.assign({},gift,receipt,{state:'claimed',expiry:time(receipt.expiresAt),recovered:receipt.points-receipt.credited})})
+      } else {
+        await this.load()
+        if (owner === commandIdentityScope() && this.data.gift?.state === 'open' && this.data.gift.roundId === gift.roundId) {
+          this.setData({error:'请核对当前活动及积分明细，同一场不会重复发放'})
+        }
+      }
+    } finally { this.setData({busy:false}) }
+  },
+  pointsProfile() { wx.switchTab({url:'/pages/profile/index'}) },
   async load() {
     this.clearValidityRefresh()
     const generation = this.generation = (this.generation || 0) + 1
     this.walletOwner=null
-    this.setData({ loading: true, loadingMore:false, nextCursor:null, coupons: [], offer: null, selectedCoupon:null, pendingClaim:false, needsLogin: false })
+    const pointsEntry = this.data.code === 'MBOXPOINTS'
+    if (pointsEntry || this.data.pointsEntry) {
+      const title=pointsEntry?'扫码领积分':'领取优惠券'
+      const language = typeof getApp === 'function' && getApp()?.language
+      if (wx.setNavigationBarTitle) wx.setNavigationBarTitle({title: language?.text ? language.text(title) : title})
+    }
+    this.setData({pointsEntry, gift:null, error:'', loading: true, loadingMore:false, nextCursor:null, coupons: [], offer: null, selectedCoupon:null, pendingClaim:false, needsLogin: false })
+    if (pointsEntry) return this.loadGift(generation)
     let owner
     try {
       if (isMembershipLoggedOut()) { this.setData({ needsLogin: true }); return }

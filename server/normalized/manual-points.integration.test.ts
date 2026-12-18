@@ -1,3 +1,5 @@
+import {ScryptCredentialHasher} from './staff-auth-command-service.js'
+import {PostgresStaffLoginRateLimiter} from './staff-login-rate-limiter.js'
 import {randomUUID} from 'node:crypto'
 import Fastify from 'fastify'
 import {Pool} from 'pg'
@@ -7,6 +9,7 @@ import {ScopedPostgresTransactionRunner} from './transaction-runner.js'
 import {registerManualPointsRoutes} from './manual-points-api.js'
 import {ManualPointsService} from './manual-points-service.js'
 import {NormalizedCommandExecutor} from './command-executor.js'
+import {LoyaltyOperationalControlRepository} from './loyalty-operational-control-repository.js'
 import {LoyaltyOperationalControlService} from './loyalty-operational-control-service.js'
 const adminUrl=process.env.TEST_NORMALIZED_DATABASE_URL,runtimeUrl=process.env.TEST_NORMALIZED_RUNTIME_DATABASE_URL
 const integration=adminUrl&&runtimeUrl?describe:describe.skip
@@ -14,9 +17,12 @@ const id={tenant:randomUUID(),store:randomUUID(),requester:randomUUID(),reviewer
 const scope={tenantId:id.tenant,storeId:id.store}
 integration('manual points independent review with real restricted PostgreSQL LOGIN',()=>{
  let pool:Pool,runtime:Pool,runner:ScopedPostgresTransactionRunner,service:ManualPointsService,actor=id.requester
+ const testPassword='0123456'
+ let ownerGiftAuth:import('./manual-points-service.js').OwnerGiftAuth
  const app=Fastify(),ctx=(employeeId=actor)=>({scope,employeeId,actorRef:`employee:${employeeId}`,businessDate:'2026-10-15'})
  beforeAll(async()=>{
-  await runNormalizedMigrations(adminUrl!);pool=new Pool({connectionString:adminUrl});runtime=new Pool({connectionString:runtimeUrl});runner=new ScopedPostgresTransactionRunner(runtime);service=new ManualPointsService(runner)
+  await runNormalizedMigrations(adminUrl!);pool=new Pool({connectionString:adminUrl});runtime=new Pool({connectionString:runtimeUrl});runner=new ScopedPostgresTransactionRunner(runtime);ownerGiftAuth={hash:await new ScryptCredentialHasher().hash(testPassword),limiter:new PostgresStaffLoginRateLimiter(runner,randomUUID())}
+  service=new ManualPointsService(runner,ownerGiftAuth)
   expect((await runtime.query('SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=session_user')).rows[0]).toEqual({rolsuper:false,rolbypassrls:false})
   await pool.query("INSERT INTO mbox.tenants(id,code,name) VALUES($1,$2,'Manual points test')",[id.tenant,'manual-'+id.tenant])
   await pool.query("INSERT INTO mbox.stores(id,tenant_id,code,name) VALUES($1,$2,'manual-store','Manual points store')",[id.store,id.tenant])
@@ -29,7 +35,7 @@ integration('manual points independent review with real restricted PostgreSQL LO
   }
   await pool.query("INSERT INTO mbox.role_approval_limits(tenant_id,store_id,role_id,approval_code,amount_minor,currency) VALUES($1,$2,$3,'loyalty.adjust.manual',10000,'CNY')",[id.tenant,id.store,id.role])
   await pool.query(`INSERT INTO mbox.loyalty_policy_versions(id,tenant_id,store_id,policy_code,version,status,points_numerator,points_denominator_minor,growth_numerator,growth_denominator_minor,rounding_mode,points_validity_months,effective_from,drafted_by_employee_id,approved_by_employee_id,approved_at,published_by_employee_id,published_at,publication_mode,reason) VALUES($1,$2,$3,'BASE',1,'published',1,1000,1,100,'floor',18,'2026-08-01',$4,$5,'2026-08-01',$6,'2026-08-02','separated','人工积分审核测试规则')`,[id.policy,id.tenant,id.store,id.requester,id.reviewer,id.third])
-  await app.register(async a=>registerManualPointsRoutes(a,{transactions:runner,resolveStaffContext:()=>ctx()}),{prefix:'/api'});await app.ready()
+  await app.register(async a=>registerManualPointsRoutes(a,{transactions:runner,ownerGiftAuth,resolveStaffContext:()=>ctx()}),{prefix:'/api'});await app.ready()
  })
  afterAll(async()=>{await app.close();await runtime?.end();await pool?.end()})
  const post=(kind:string,payload:object,key=randomUUID())=>app.inject({method:'POST',url:'/api/staff/loyalty/manual-points/'+kind,headers:{'idempotency-key':key},payload})
@@ -122,6 +128,71 @@ integration('manual points independent review with real restricted PostgreSQL LO
   }catch(e){await publisher.query('ROLLBACK');throw e}finally{publisher.release()}
   actor=id.reviewer;const rejected=await post('decisions',decision(requestId))
   expect(rejected.json().error).toMatchObject({code:'MANUAL_POINTS_POLICY_CHANGED',commitDisposition:'not_committed'})
+  expect((await pool.query('SELECT available_points FROM mbox.loyalty_accounts WHERE id=$1',[m.account])).rows[0].available_points).toBe(0)
+ })
+ const giftPost=(input:object,key=randomUUID())=>post('owner-gifts',{password:testPassword,...input},key)
+ const ownerRole=randomUUID()
+ async function assignOwner(){
+  await pool.query("INSERT INTO mbox.roles(id,tenant_id,store_id,code,name) VALUES($1,$2,$3,'OWNER','Test owner') ON CONFLICT DO NOTHING",[ownerRole,id.tenant,id.store])
+  await pool.query("INSERT INTO mbox.employee_roles(tenant_id,store_id,employee_id,role_id,starts_at) VALUES($1,$2,$3,$4,clock_timestamp()-interval '1 hour') ON CONFLICT DO NOTHING",[id.tenant,id.store,id.third,ownerRole])
+  actor=id.third
+ }
+ it('issues one owner gift under concurrent retries, with an immutable receipt, audit, expiry and no approval',async()=>{
+  await assignOwner()
+  const m=await member(),key=randomUUID(),input={memberNo:m.memberNo,pointsDelta:500,reason:'会员关怀赠分'}
+  expect((await post('owner-gifts',input,key)).statusCode).toBe(400)
+  expect((await giftPost({...input,password:'9999999'},key)).json().error.code).toBe('MANUAL_POINTS_GIFT_PASSWORD')
+  await expect(new ManualPointsService(runner).gift(ctx(),input,key,testPassword)).rejects.toMatchObject({code:'MANUAL_POINTS_GIFT_DISABLED'})
+  const responses=await Promise.all([giftPost(input,key),giftPost(input,key)])
+  expect(responses.map(r=>r.statusCode)).toEqual([200,200])
+  expect(responses.map(r=>r.json().meta.replayed).sort()).toEqual([false,true])
+  expect((await giftPost({...input,password:'9999999'},key)).json().error.code).toBe('MANUAL_POINTS_GIFT_PASSWORD')
+  expect(JSON.stringify(responses[0].json())).not.toContain(testPassword)
+  const gift=responses[0].json().data
+  expect(gift).toMatchObject({status:'gifted',pointsDelta:500,availableDelta:500,balance:500,pendingRecoveryPoints:0})
+  expect((await post('requests',input,key)).statusCode).toBe(409)
+  expect((await giftPost({...input,pointsDelta:499},key)).statusCode).toBe(409)
+  expect((await pool.query('SELECT available_points,growth_value FROM mbox.loyalty_accounts WHERE id=$1',[m.account])).rows).toEqual([{available_points:500,growth_value:0}])
+  expect((await pool.query('SELECT remaining_points,expires_at IS NOT NULL AS expires FROM mbox.loyalty_point_lots WHERE membership_id=$1',[m.membership])).rows).toEqual([{remaining_points:500,expires:true}])
+  expect((await pool.query('SELECT id,reason,created_by_employee_id FROM mbox.loyalty_point_ledger WHERE membership_id=$1',[m.membership])).rows).toEqual([{id:gift.requestId,reason:input.reason,created_by_employee_id:id.third}])
+  expect((await pool.query("SELECT actor_employee_id,reason FROM mbox.audit_events WHERE action='loyalty.manual.gifted' AND object_id=$1",[gift.requestId])).rows).toEqual([{actor_employee_id:id.third,reason:input.reason}])
+  expect((await pool.query('SELECT 1 FROM mbox.loyalty_manual_requests WHERE membership_id=$1',[m.membership])).rows).toHaveLength(0)
+  const history=await service.list(ctx())
+  expect(history.items.filter(r=>r.memberNo===m.memberNo)).toEqual([expect.objectContaining({id:gift.requestId,status:'gifted',requestedBy:id.third,availableDelta:500,deciderName:null})])
+  actor=id.reviewer
+  expect((await post('decisions',decision(gift.requestId))).json().error.code).toBe('MANUAL_POINTS_NOT_FOUND')
+  expect((await giftPost(input)).statusCode).toBe(403)
+  expect((await giftPost({...input,roleCodes:['OWNER']})).statusCode).toBe(400)
+  await pool.query("UPDATE mbox.employee_roles SET ends_at=clock_timestamp()-interval '1 second' WHERE employee_id=$1 AND role_id=$2",[id.third,ownerRole])
+  actor=id.third
+  expect((await giftPost(input,key)).statusCode).toBe(403)
+  await pool.query('UPDATE mbox.employee_roles SET ends_at=NULL WHERE employee_id=$1 AND role_id=$2',[id.third,ownerRole])
+ })
+ it('only allows positive owner gifts within the limit, honors pause, debt and membership status and rolls back failed receipts',async()=>{
+  await assignOwner()
+  const m=await member(4),input={memberNo:m.memberNo,pointsDelta:10,reason:'会员关怀赠分'}
+  for(const pointsDelta of [0,-1,1.5,501])expect((await giftPost({...input,pointsDelta})).statusCode).toBe(400)
+  expect((await giftPost({...input,reason:' '})).statusCode).toBe(400)
+  expect((await giftPost({...input,memberNo:'missing'})).json().error.code).toBe('MANUAL_POINTS_MEMBER')
+  const controls=new LoyaltyOperationalControlService(runner,new NormalizedCommandExecutor(runner))
+  const state=await runner.run(scope,tx=>new LoyaltyOperationalControlRepository(tx).state('points_accrual'))
+  await controls.set(ctx(),{capability:'points_accrual',operation:'pause',reason:'隔离赠分暂停测试',reviewAt:null,expectedVersion:state.version,idempotencyKey:randomUUID()})
+  expect((await giftPost(input)).json().error.code).toBe('MANUAL_POINTS_PAUSED')
+  await controls.set(ctx(id.reviewer),{capability:'points_accrual',operation:'resume',reason:'隔离赠分恢复测试',reviewAt:null,expectedVersion:state.version+1,idempotencyKey:randomUUID()})
+  const faulty=new ManualPointsService({run:(s,work,options)=>runner.run(s,tx=>work({...tx,query:(sql,values)=>{if(sql.startsWith('INSERT INTO mbox.loyalty_manual_receipts'))throw new Error('gift receipt failure');return tx.query(sql,values)}}),options)},ownerGiftAuth)
+  await expect(faulty.gift(ctx(),input,randomUUID(),testPassword)).rejects.toThrow('gift receipt failure')
+  expect((await pool.query('SELECT 1 FROM mbox.loyalty_point_ledger WHERE membership_id=$1',[m.membership])).rows).toHaveLength(0)
+  expect((await giftPost(input)).json().data).toMatchObject({status:'gifted',availableDelta:6,balance:6,pendingRecoveryPoints:0})
+  await pool.query("UPDATE mbox.customer_memberships SET status='suspended' WHERE id=$1",[m.membership])
+  expect((await giftPost(input)).json().error.code).toBe('MANUAL_POINTS_MEMBER')
+ })
+ it('rate limits incorrect passwords without crediting a member',async()=>{
+  await assignOwner()
+  const m=await member(),body={memberNo:m.memberNo,pointsDelta:1,reason:'测试密码限速'}
+  const limiter=new PostgresStaffLoginRateLimiter(runner,randomUUID())
+  const isolated=new ManualPointsService(runner,{...ownerGiftAuth,limiter})
+  for(let i=0;i<8;i++)await expect(isolated.gift(ctx(),body,randomUUID(),'9999999')).rejects.toMatchObject({code:'MANUAL_POINTS_GIFT_PASSWORD'})
+  await expect(isolated.gift(ctx(),body,randomUUID(),testPassword)).rejects.toMatchObject({name:'StaffLoginRateLimitError'})
   expect((await pool.query('SELECT available_points FROM mbox.loyalty_accounts WHERE id=$1',[m.account])).rows[0].available_points).toBe(0)
  })
 })

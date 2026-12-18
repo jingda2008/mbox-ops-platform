@@ -228,6 +228,8 @@ export const NORMALIZED_LOG_REDACTION_PATHS = Object.freeze([
   'req.headers.cookie',
   'headers.authorization',
   'headers.cookie',
+  'ownerGiftPasswordHash',
+  'ownerGiftAuth.hash',
   'body.password',
   'req.body.password',
   'res.headers.set-cookie',
@@ -1137,6 +1139,11 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
         },
       })
       await reservationApp.register(customerExperienceApiPlugin, {
+        // Separate buckets so a locked gift password cannot block employee login.
+        ownerGiftAuth: options.config.ownerGiftPasswordHash ? {
+          hash: options.config.ownerGiftPasswordHash,
+          limiter: new PostgresStaffLoginRateLimiter(transactions, 'owner-gift:' + options.config.secret),
+        } : undefined,
         publishedContentScope: scope,
         transactions,
         service: customerExperience,

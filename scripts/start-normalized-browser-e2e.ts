@@ -65,6 +65,7 @@ try {
   const secret = 'normalized-browser-e2e-secret-0123456789abcdef'
   const config = loadNormalizedRuntimeConfig({
     NODE_ENV: 'test',
+    MBOX_OWNER_GIFT_PASSWORD_HASH: await new ScryptCredentialHasher().hash('0123456'),
     DATABASE_URL: testUrl,
     MBOX_TENANT_ID: store.tenant.id,
     MBOX_STORE_ID: store.store.id,

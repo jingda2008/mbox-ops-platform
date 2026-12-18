@@ -10,3 +10,14 @@ it('provides order supplement and manual review entry to authorized staff withou
  expect(html).toContain('积分对账与漏发');expect(html).toContain('人工积分申请与审核');expect(html).toContain('积分数据尚未确认');expect(html).not.toContain('当前没有待补发差异')
 })
 it('does not expose manual adjustment controls to employees without that permission',()=>{expect(render(['loyalty.accrual.exception.view'])).not.toContain('人工积分申请与审核')})
+it('shows the separate gift action only to an owner with manual points permission',()=>{
+ function view(roleCodes:string[],permissions:string[]){
+  const auth={employee:{id:'test',roleCodes},session:{id:'test'},permissions} as StaffAuthView
+  return renderToStaticMarkup(createElement(ConfirmationDialogProvider,{children:createElement(CustomerExperienceManagementPanel,{api:new NormalizedApiClient(),auth,dashboard:null,mode:'member-exceptions'})}))
+ }
+ expect(view(['ADMIN'],['loyalty.adjust.manual','loyalty.accrual.approve'])).not.toContain('直接赠分')
+ expect(view(['OWNER'],[])).not.toContain('直接赠分')
+ const owner=view(['OWNER'],['loyalty.adjust.manual'])
+ expect(owner).toContain('直接赠分')
+ expect(owner).toContain('提交申请，不立即入账')
+})

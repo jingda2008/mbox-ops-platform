@@ -1,31 +1,86 @@
+import {ScryptCredentialHasher,type StaffLoginRateLimiter,type StaffLoginRateLimitAttempt} from './staff-auth-command-service.js'
+import {ownerGiftMaxPoints} from '../../src/shared/manual-points.js'
 import {createHash,randomUUID} from 'node:crypto'
 import type {ManualPointsRequest,ManualPointsDecision,ManualPointsResult,ManualPointsBoard} from '../../src/shared/manual-points.js'
 import {appendAuditEvent,IdempotencyConflictError} from './command-executor.js'
 import {LoyaltyAccrualRepository} from './loyalty-accrual-repository.js'
 import {LoyaltyOperationalControlRepository,LoyaltyPositiveAccrualPausedError} from './loyalty-operational-control-repository.js'
 import {lockStaffAccessConfiguration} from './staff-access-version.js'
-import {StaffAccessRepository} from './staff-access-repository.js'
+import {StaffAccessRepository,StaffAccessDeniedError} from './staff-access-repository.js'
 import type {StaffCustomerExperienceContext} from './customer-experience-service.js'
 import type {ScopedPostgresTransactionRunner,ScopedTransaction} from './transaction-runner.js'
 export class ManualPointsError extends Error {readonly statusCode=409;commitDisposition:'not_committed'|undefined;constructor(readonly code:string,message:string){super(message)}}
 function fail(code:string,message:string):never{throw new ManualPointsError(`MANUAL_POINTS_${code}`,message)}
 const scope=(tx:ScopedTransaction)=>[tx.scope.tenantId,tx.scope.storeId]
 interface Member extends Record<string,unknown> {id:string;customer_id:string;available_points:number;pending_recovery_points:number}
+export interface OwnerGiftAuth {
+ readonly hash:string
+ readonly limiter:StaffLoginRateLimiter
+}
 export class ManualPointsService {
- constructor(private readonly transactions:Pick<ScopedPostgresTransactionRunner,'run'>){}
+ constructor(private readonly transactions:Pick<ScopedPostgresTransactionRunner,'run'>,private readonly ownerGiftAuth?:OwnerGiftAuth){}
  async list(ctx:StaffCustomerExperienceContext,page=0):Promise<ManualPointsBoard>{
   return this.transactions.run(ctx.scope,async tx=>{
    await this.permission(tx,ctx.employeeId,'view')
-   const result=await tx.query<ManualPointsBoard['items'][number]&Record<string,unknown>>(`SELECT r.id,m.member_no AS "memberNo",r.points_delta AS "pointsDelta",r.reason,r.requested_by_employee_id AS "requestedBy",e.display_name AS "requesterName",r.created_at::text AS "createdAt",COALESCE(d.decision,'requested') AS status,d.reason AS "decisionReason",a.display_name AS "deciderName",l.expires_at::text AS "expiresAt",receipt.result->>'availableDelta' AS "availableDelta"
+   const result=await tx.query<ManualPointsBoard['items'][number]&Record<string,unknown>>(`SELECT * FROM (SELECT r.id,m.member_no AS "memberNo",r.points_delta AS "pointsDelta",r.reason,r.requested_by_employee_id AS "requestedBy",e.display_name AS "requesterName",r.created_at AS "createdAt",COALESCE(d.decision,'requested') AS status,d.reason AS "decisionReason",a.display_name AS "deciderName",l.expires_at::text AS "expiresAt",receipt.result->>'availableDelta' AS "availableDelta"
     FROM mbox.loyalty_manual_requests r JOIN mbox.customer_memberships m ON (m.tenant_id,m.store_id,m.id)=(r.tenant_id,r.store_id,r.membership_id)
     JOIN mbox.employees e ON (e.tenant_id,e.store_id,e.id)=(r.tenant_id,r.store_id,r.requested_by_employee_id)
     LEFT JOIN mbox.loyalty_manual_decisions d ON (d.tenant_id,d.store_id,d.request_id)=(r.tenant_id,r.store_id,r.id)
     LEFT JOIN mbox.employees a ON (a.tenant_id,a.store_id,a.id)=(d.tenant_id,d.store_id,d.decided_by_employee_id)
     LEFT JOIN mbox.loyalty_point_ledger l ON (l.tenant_id,l.store_id,l.id)=(d.tenant_id,d.store_id,d.ledger_entry_id)
     LEFT JOIN LATERAL(SELECT result FROM mbox.loyalty_manual_receipts c WHERE c.tenant_id=r.tenant_id AND c.store_id=r.store_id AND c.operation='decision' AND c.result->>'requestId'=r.id::text LIMIT 1)receipt ON true
-    WHERE r.tenant_id=$1 AND r.store_id=$2 ORDER BY (d.request_id IS NULL) DESC,r.created_at DESC,r.id LIMIT 51 OFFSET $3`,[...scope(tx),page*50])
-   return {scopeKey:scope(tx).join(':'),employeeId:ctx.employeeId,items:result.rows.slice(0,50).map(r=>({...r,availableDelta:r.availableDelta===null?null:Number(r.availableDelta)})),page,hasMore:result.rows.length>50}
+    WHERE r.tenant_id=$1 AND r.store_id=$2
+    UNION ALL
+    SELECT l.id,m.member_no,l.points_delta,l.reason,l.created_by_employee_id,e.display_name,l.occurred_at,
+           'gifted',NULL,NULL,l.expires_at::text,c.result->>'availableDelta'
+    FROM mbox.loyalty_manual_receipts c
+    JOIN mbox.loyalty_point_ledger l ON (l.tenant_id,l.store_id,l.id)=(c.tenant_id,c.store_id,(c.result->>'requestId')::uuid)
+    JOIN mbox.customer_memberships m ON (m.tenant_id,m.store_id,m.id)=(l.tenant_id,l.store_id,l.membership_id)
+    JOIN mbox.employees e ON (e.tenant_id,e.store_id,e.id)=(l.tenant_id,l.store_id,l.created_by_employee_id)
+    WHERE c.tenant_id=$1 AND c.store_id=$2 AND c.operation='request' AND c.result->>'status'='gifted'
+      AND l.entry_type='adjust' AND l.source_type='manual' AND l.points_delta>0
+    ) history ORDER BY (status='requested') DESC,"createdAt" DESC,id LIMIT 51 OFFSET $3`,[...scope(tx),page*50])
+   return {ownerGiftEnabled:!!this.ownerGiftAuth,scopeKey:scope(tx).join(':'),employeeId:ctx.employeeId,items:result.rows.slice(0,50).map(r=>({...r,availableDelta:r.availableDelta===null?null:Number(r.availableDelta)})),page,hasMore:result.rows.length>50}
   },{readOnly:true})
+ }
+ // A gift is an immediately fulfilled request. Its permanent receipt identifies
+ // the ledger entry, never a pending request or a self-approved decision.
+ async gift(ctx:StaffCustomerExperienceContext,input:ManualPointsRequest,key:string,password:string){
+  // Verify before every attempt, including replay. No cleartext in the stored
+  // intent, fingerprint, receipt or audit. Recheck the role inside the write.
+  await this.transactions.run(ctx.scope,tx=>this.permission(tx,ctx.employeeId,'gift'),{readOnly:true})
+  const auth=this.ownerGiftAuth
+  if(!auth?.hash)fail('GIFT_DISABLED','门店尚未配置赠分密码，暂不能直接赠分')
+  const attempt:StaffLoginRateLimitAttempt={
+   kind:'employee_pin',scope:ctx.scope,principalKey:'owner-gift:'+ctx.employeeId,
+   deviceKeyHash:createHash('sha256').update('owner-gift:'+ctx.employeeId).digest('hex'),
+  }
+  await auth.limiter.consume(attempt)
+  const verified=typeof password==='string'&&/^[0-9]{7}$/.test(password)&&
+   await new ScryptCredentialHasher().verify(password,auth.hash)
+  await auth.limiter.recordResult?.(attempt,verified)
+  if(!verified)fail('GIFT_PASSWORD','赠分密码错误，请重新输入')
+  const grant={memberNo:input.memberNo,pointsDelta:input.pointsDelta,reason:input.reason}
+
+  return this.execute(ctx,'gift',grant,key,async tx=>{
+   if(!Number.isSafeInteger(input.pointsDelta)||input.pointsDelta<1||input.pointsDelta>ownerGiftMaxPoints)
+    fail('INVALID',`直接赠分须为 1 至 ${ownerGiftMaxPoints} 的整数`)
+   const member=await this.member(tx,input.memberNo)
+   const policy=await this.policy(tx)
+   const sourceId=randomUUID()
+   const applied=await new LoyaltyAccrualRepository(tx).adjustPoints({
+    customerId:member.customer_id,pointsDelta:input.pointsDelta,sourceType:'manual',sourceId,
+    reason:input.reason.trim(),employeeId:ctx.employeeId,idempotencyKey:`owner-gift:${sourceId}`,
+    occurredAt:new Date().toISOString(),
+   })
+   if(applied.membershipId!==member.id)fail('MEMBER_CHANGED','会员归属已变化，请核对会员号')
+   const evidence=await tx.query(`SELECT 1 FROM mbox.loyalty_point_ledger
+    WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND policy_version_id=$4 AND expires_at IS NOT NULL`,
+    [...scope(tx),applied.ledgerEntryId,policy])
+   if(!evidence.rowCount)fail('POLICY_CHANGED','积分规则已变化，请重新核对')
+   return {requestId:applied.ledgerEntryId,status:'gifted',pointsDelta:input.pointsDelta,
+    availableDelta:applied.delta,balance:applied.balance,pendingRecoveryPoints:applied.pendingRecoveryPoints}
+  })
  }
  request(ctx:StaffCustomerExperienceContext,input:ManualPointsRequest,key:string){return this.execute(ctx,'request',input,key,async tx=>{
   if(!Number.isSafeInteger(input.pointsDelta)||input.pointsDelta===0||Math.abs(input.pointsDelta)>1000000)fail('INVALID','积分必须为非零整数，绝对值不超过100万')
@@ -57,9 +112,10 @@ export class ManualPointsService {
   await tx.query(`INSERT INTO mbox.loyalty_manual_decisions(tenant_id,store_id,request_id,decision,decided_by_employee_id,reason,ledger_entry_id) VALUES($1,$2,$3,$4,$5,$6,$7)`,[...scope(tx),r.id,result.status,ctx.employeeId,input.reason.trim(),ledger])
   return result
  })}
- private async permission(tx:ScopedTransaction,employeeId:string,op:'view'|'request'|'decision'){
+ private async permission(tx:ScopedTransaction,employeeId:string,op:'view'|'request'|'decision'|'gift'){
   const access=new StaffAccessRepository(tx)
-  await access.assertPermission(employeeId,'loyalty.adjust.manual')
+  const staff=await access.assertPermission(employeeId,'loyalty.adjust.manual')
+  if(op==='gift'&&!staff.roleCodes.includes('OWNER'))throw new StaffAccessDeniedError('仅老板账号可直接赠分')
   if(op==='decision')await access.assertPermission(employeeId,'loyalty.accrual.approve')
  }
  private async member(tx:ScopedTransaction,memberNo:string){
@@ -72,14 +128,17 @@ export class ManualPointsService {
   if(!row)fail('POLICY','请先发布有效的积分规则，不能使用默认有效期发放')
   return row.id
  }
- private execute(ctx:StaffCustomerExperienceContext,op:'request'|'decision',input:ManualPointsRequest|ManualPointsDecision,key:string,work:(tx:ScopedTransaction)=>Promise<ManualPointsResult>){
+ private execute(ctx:StaffCustomerExperienceContext,op:'request'|'decision'|'gift',input:ManualPointsRequest|ManualPointsDecision,key:string,work:(tx:ScopedTransaction)=>Promise<ManualPointsResult>){
   if(!/^[A-Za-z0-9_.:-]{8,128}$/.test(key))fail('INVALID','请求编号无效')
-  const fingerprint=createHash('sha256').update(JSON.stringify({employeeId:ctx.employeeId,...input})).digest('hex')
+  // Use the existing immutable request receipt. Bind the intent to the action
+  // so switching from a review request to a gift cannot reuse its key.
+  const operation=op==='gift'?'request':op
+  const fingerprint=createHash('sha256').update(JSON.stringify({employeeId:ctx.employeeId,...input,...(op==='gift'?{action:'owner-gift'}:{})})).digest('hex')
   return this.transactions.run(ctx.scope,async tx=>{
    await lockStaffAccessConfiguration(tx)
    await this.permission(tx,ctx.employeeId,op)
-   await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`manual-points:${scope(tx).join(':')}:${op}:${key}`])
-   const prior=(await tx.query<{fingerprint:string;result:ManualPointsResult}>('SELECT fingerprint,result FROM mbox.loyalty_manual_receipts WHERE tenant_id=$1 AND store_id=$2 AND operation=$3 AND idempotency_key=$4',[...scope(tx),op,key])).rows[0]
+   await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`manual-points:${scope(tx).join(':')}:${operation}:${key}`])
+   const prior=(await tx.query<{fingerprint:string;result:ManualPointsResult}>('SELECT fingerprint,result FROM mbox.loyalty_manual_receipts WHERE tenant_id=$1 AND store_id=$2 AND operation=$3 AND idempotency_key=$4',[...scope(tx),operation,key])).rows[0]
    if(prior){if(prior.fingerprint!==fingerprint)throw new IdempotencyConflictError('loyalty.manual',key);return {value:prior.result,replayed:true}}
    let value:ManualPointsResult
    try{
@@ -91,8 +150,8 @@ export class ManualPointsService {
     if(error instanceof ManualPointsError)error.commitDisposition='not_committed'
     throw error
    }
-   await appendAuditEvent(tx,{actor:{type:'employee',employeeId:ctx.employeeId},action:`loyalty.manual.${value.status}`,objectType:'loyalty_manual_request',objectId:value.requestId,businessDate:ctx.businessDate,reason:input.reason.trim(),afterData:{...value}})
-   await tx.query('INSERT INTO mbox.loyalty_manual_receipts(tenant_id,store_id,operation,idempotency_key,fingerprint,result) VALUES($1,$2,$3,$4,$5,$6::jsonb)',[...scope(tx),op,key,fingerprint,JSON.stringify(value)])
+   await appendAuditEvent(tx,{actor:{type:'employee',employeeId:ctx.employeeId},action:`loyalty.manual.${value.status}`,objectType:op==='gift'?'loyalty_point_ledger':'loyalty_manual_request',objectId:value.requestId,businessDate:ctx.businessDate,reason:input.reason.trim(),afterData:{...value}})
+   await tx.query('INSERT INTO mbox.loyalty_manual_receipts(tenant_id,store_id,operation,idempotency_key,fingerprint,result) VALUES($1,$2,$3,$4,$5,$6::jsonb)',[...scope(tx),operation,key,fingerprint,JSON.stringify(value)])
    return {value,replayed:false}
   })
  }

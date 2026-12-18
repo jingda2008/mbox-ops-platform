@@ -31,7 +31,7 @@ export type InputPromptRequest = Readonly<{
   confirmLabel?: string
   cancelLabel?: string
   multiline?: boolean
-  inputType?: 'text' | 'datetime-local'
+  inputType?: 'text' | 'datetime-local' | 'password'
 }>
 
 type PendingConfirmation = Readonly<{
@@ -145,7 +145,7 @@ function InputPromptDialog({
   return (
     <div className="normalized-confirmation-mask" role="presentation" onMouseDown={() => onResolve(null)}>
       <section
-        className="normalized-confirmation-dialog normalized-input-dialog"
+        className={request.inputType==='password'?'normalized-confirmation-dialog normalized-input-dialog normalized-password-dialog':'normalized-confirmation-dialog normalized-input-dialog'}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -156,13 +156,24 @@ function InputPromptDialog({
         {request.description && <p id={descriptionId}>{request.description}</p>}
         <label htmlFor={inputId}>
           <span>{request.label}</span>
-          {request.multiline
+          {request.inputType==='password'
+            ? <input type="password" inputMode="numeric" autoComplete="off" required pattern="[0-9]{7}" maxLength={7}
+                id={inputId} ref={node=>{input.current=node}} />
+            : request.multiline
             ? <textarea id={inputId} ref={(node) => { input.current = node }} value={value} onChange={(event) => setValue(event.target.value)} />
             : <input type={request.inputType??'text'} id={inputId} ref={(node) => { input.current = node }} value={value} onChange={(event) => {event.target.setCustomValidity('');setValue(event.target.value)}} />}
         </label>
         <footer>
           <button type="button" className="normalized-confirmation-cancel" onClick={() => onResolve(null)}>{request.cancelLabel}</button>
-          <button type="button" className="normalized-confirmation-primary" onClick={() => {if(request.inputType==='datetime-local'&&value){try{onResolve(beijingDateTimeIso(value))}catch(error){input.current?.setCustomValidity(error instanceof Error?error.message:'日期无效');input.current?.reportValidity()}}else onResolve(value)}}>{request.confirmLabel}</button>
+          <button type="button" className="normalized-confirmation-primary" onClick={() => {
+            if(request.inputType==='password'){
+              if(!input.current?.reportValidity())return
+              const password=input.current.value
+              input.current.value=''
+              onResolve(password)
+              return
+            }
+            if(request.inputType==='datetime-local'&&value){try{onResolve(beijingDateTimeIso(value))}catch(error){input.current?.setCustomValidity(error instanceof Error?error.message:'日期无效');input.current?.reportValidity()}}else onResolve(value)}}>{request.confirmLabel}</button>
         </footer>
       </section>
     </div>

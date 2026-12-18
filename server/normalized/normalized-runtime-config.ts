@@ -78,6 +78,7 @@ export interface NormalizedRuntimeConfig {
   wechatServiceAccountCallback?: NormalizedWechatServiceAccountCallbackRuntimeConfig | null
   alipayPhone: NormalizedAlipayPhoneRuntimeConfig | null
   duplicateMembershipReviewPair?: readonly [string,string]
+  ownerGiftPasswordHash?: string | null
   personalContactProtection?: NormalizedPersonalContactRuntimeConfig | null
   voucher?: GroupVoucherRuntimeConfig
   guestPaymentMode: GuestCheckoutPaymentMode
@@ -276,6 +277,7 @@ export function loadNormalizedRuntimeConfig(
     alipayPhone,
     voucher,
     ...(duplicateMembershipReviewPair ? { duplicateMembershipReviewPair } : {}),
+    ownerGiftPasswordHash: optional(environment.MBOX_OWNER_GIFT_PASSWORD_HASH),
     personalContactProtection,
     guestPaymentMode,
     inventoryEnforcementMode,

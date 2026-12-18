@@ -111,3 +111,11 @@
   .normalized-input-dialog > label { padding: 0 20px 18px; }
   .normalized-confirmation-dialog footer { padding: 12px 16px 16px; }
 }
+
+.normalized-password-dialog {
+  min-width: 0;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  overflow-y: auto;
+}
+.normalized-password-dialog p { overflow-wrap: anywhere; }
+.normalized-password-dialog input { min-width: 0; font-size: 16px; }

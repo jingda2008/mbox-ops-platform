@@ -6,3 +6,11 @@
 .manual-points-panel article { margin: 12px 0; padding: 12px 0; border-top: 1px solid #d4d1c7; overflow-wrap: anywhere; }
 .manual-points-panel article button { margin: 4px 8px 4px 0; }
 .manual-points-panel p { overflow-wrap: anywhere; }
+.manual-points-panel fieldset.owner-points-form { gap: 9px; margin-top: 10px; padding: 10px; }
+.manual-points-panel .owner-points-form textarea { min-height: 62px; }
+.manual-points-panel .owner-points-form button.owner-points-gift {
+  background: var(--mbox-button-sheen, none), var(--mbox-metal-green, #143d32);
+  color: #fffefa;
+  border-color: var(--mbox-metal-green, #143d32);
+  font-weight: 650;
+}

@@ -33,3 +33,31 @@ it('keeps committed receipt after failed readback, deduplicates in-flight recove
  let finish!:(v:ManualPointsResult)=>void;const send=vi.fn(()=>new Promise<ManualPointsResult>(resolve=>{finish=resolve})),read=vi.fn(async()=>{})
  const a=r.execute(null,rights,send,read),b=r.execute(null,rights,send,read);await Promise.resolve();expect(send).toHaveBeenCalledTimes(1);finish(receipt);await Promise.all([a,b]);expect(read).toHaveBeenCalledTimes(1);expect(r.pending()).toBeNull()
 })
+it('recovers a direct owner gift with its original key and rejects wrong receipts or lost owner access',async()=>{
+ const saved=storage(),r=new ManualPointsRecovery('store','employee',saved,true)
+ const gift={kind:'gift' as const,body:{memberNo:'TEST-1',pointsDelta:500,reason:'会员关怀赠分'}}
+ const result={...receipt,pointsDelta:500,availableDelta:500,balance:500,status:'gifted' as const}
+ const read=vi.fn(async()=>{})
+ await expect(r.execute(gift,rights,async()=>({...result,status:'approved'}),read)).rejects.toThrow('回执不完整')
+ const original=r.pending()
+ expect(original?.kind).toBe('gift')
+ const send=vi.fn(async()=>result)
+ await expect(new ManualPointsRecovery('store','employee',saved).execute(null,rights,send,read)).rejects.toThrow('老板')
+ expect(send).not.toHaveBeenCalled()
+ await expect(r.execute(null,rights,send,async()=>{throw Error('读取失败')})).rejects.toThrow('读取失败')
+ expect(r.pending()).toEqual(original)
+ await expect(r.execute(null,rights,send,read)).resolves.toEqual(result)
+ expect(send).toHaveBeenCalledWith(original)
+ expect(r.pending()).toBeNull()
+})
+it('never sends direct gifts without both permissions or with a non-positive or oversized amount',async()=>{
+ const saved=storage(),r=new ManualPointsRecovery('store','employee',saved,true)
+ const send=vi.fn(async()=>receipt),read=async()=>{}
+ const gift={kind:'gift' as const,body:{memberNo:'TEST-2',pointsDelta:1,reason:'会员关怀赠分'}}
+ await expect(r.execute(gift,[],send,read)).rejects.toThrow('无权')
+ for(const pointsDelta of [-1,0,1.5,501]){
+  await expect(r.execute({...gift,body:{...gift.body,pointsDelta}},rights,send,read)).rejects.toThrow('积分数量')
+ }
+ expect(send).not.toHaveBeenCalled()
+ expect(r.pending()).toBeNull()
+})

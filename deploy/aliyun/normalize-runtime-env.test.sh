@@ -16,6 +16,8 @@ MBOX_CONTACT_LOOKUP_KEY_BASE64=DAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw=
 MBOX_CONTACT_LEGACY_PHONE_LOOKUP_KEY_BASE64=DQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0=
 MBOX_CONTACT_PREVIOUS_KEYS=normalized-contact-v1=Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4=;normalized-phone-v1=Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8=
 MBOX_METRICS_TOKEN=0123456789abcdef0123456789abcdef
+MBOX_OWNER_GIFT_PASSWORD_HASH=scrypt$16384$8$1$example$verifier
+MBOX_OWNER_GIFT_PASSWORD=discard-this-field
 MBOX_POSTAR_ENABLED=false
 MBOX_POSTAR_MERCHANT_ID=inactive
 MBOX_ASSISTANT_PROVIDER=disabled
@@ -35,6 +37,11 @@ chmod 0600 "${env_file}"
 "${root}/deploy/aliyun/normalize-runtime-env.sh" "${env_file}" validation
 grep -qx 'MBOX_RUNTIME_CONFIG_VERSION=normalized-runtime-config/v1' "${env_file}"
 grep -qx 'MBOX_NATIVE_UPDATES_DIR=/run/mbox-native-updates' "${env_file}"
+grep -Fqx 'MBOX_OWNER_GIFT_PASSWORD_HASH=scrypt$16384$8$1$example$verifier' "${env_file}"
+if grep -q '^MBOX_OWNER_GIFT_PASSWORD=' "${env_file}"; then
+  echo 'unexpected owner gift plaintext field' >&2
+  exit 1
+fi
 grep -qx 'MBOX_TRUST_PROXY_HOPS=1' "${env_file}"
 grep -qx 'MBOX_PAYMENT_MODE=disabled' "${env_file}"
 grep -qx 'MBOX_AI_MODE=disabled' "${env_file}"

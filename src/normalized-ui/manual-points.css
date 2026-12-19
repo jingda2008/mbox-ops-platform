@@ -14,3 +14,29 @@
   border-color: var(--mbox-metal-green, #143d32);
   font-weight: 650;
 }
+.manual-points-panel .owner-points-amount {
+  display: grid;
+  grid-template-columns: minmax(112px, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.manual-points-panel .owner-points-direction {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.manual-points-panel .owner-points-direction button {
+  min-width: 0;
+  padding: 4px;
+  border-radius: 8px 0 0 8px;
+}
+.manual-points-panel .owner-points-direction button + button { border-radius: 0 8px 8px 0; }
+.manual-points-panel .owner-points-direction button:first-child[aria-pressed="true"] {
+  background: var(--mbox-metal-green, #143d32);
+  color: #fffefa;
+}
+.manual-points-panel .owner-points-direction button:last-child[aria-pressed="true"],
+.manual-points-panel .owner-points-form button.owner-points-deduct {
+  background: #873f2e;
+  border-color: #873f2e;
+  color: #fffefa;
+  font-weight: 650;
+}

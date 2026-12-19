@@ -1,5 +1,5 @@
 import {StaffLoginRateLimitError} from './staff-login-rate-limiter.js'
-import {ownerGiftMaxPoints} from '../../src/shared/manual-points.js'
+import {validOwnerPoints} from '../../src/shared/manual-points.js'
 import {z} from 'zod'
 import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify'
 import type {StaffCustomerExperienceContext} from './customer-experience-service.js'
@@ -20,17 +20,20 @@ export function registerManualPointsRoutes(app:FastifyInstance,options:{ownerGif
   const ctx=await options.resolveStaffContext(request),input=z.object({memberNo:z.string().trim().min(1).max(64),pointsDelta:z.number().int().min(-1000000).max(1000000).refine(v=>v!==0),reason}).strict().parse(request.body)
   const result=await service.request(ctx,input,key(request));return reply.send({data:result.value,meta:{replayed:result.replayed}})
  }))
- app.post('/staff/loyalty/manual-points/owner-gifts',async(request,reply)=>handle(reply,async()=>{
-  const ctx=await options.resolveStaffContext(request)
-  const {password,...input}=z.object({
+ for(const [path,action] of [['owner-gifts','gift'],['owner-deductions','deduct']] as const){
+  const body=z.object({
    password:z.string().regex(/^[0-9]{7}$/),
    memberNo:z.string().trim().min(1).max(64),
-   pointsDelta:z.number().int().positive().max(ownerGiftMaxPoints),
+   pointsDelta:z.number().int().refine(delta=>validOwnerPoints(action,delta)),
    reason,
-  }).strict().parse(request.body)
-  const result=await service.gift(ctx,input,key(request),password)
-  return reply.send({data:result.value,meta:{replayed:result.replayed}})
- }))
+  }).strict()
+  app.post(`/staff/loyalty/manual-points/${path}`,async(request,reply)=>handle(reply,async()=>{
+   const ctx=await options.resolveStaffContext(request)
+   const {password,...input}=body.parse(request.body)
+   const result=await service[action](ctx,input,key(request),password)
+   return reply.send({data:result.value,meta:{replayed:result.replayed}})
+  }))
+ }
  app.post('/staff/loyalty/manual-points/decisions',async(request,reply)=>handle(reply,async()=>{
   const ctx=await options.resolveStaffContext(request),input=z.object({requestId:z.string().uuid(),decision:z.enum(['approve','reject']),reason}).strict().parse(request.body)
   const result=await service.decide(ctx,input,key(request));return reply.send({data:result.value,meta:{replayed:result.replayed}})
@@ -38,7 +41,7 @@ export function registerManualPointsRoutes(app:FastifyInstance,options:{ownerGif
 }
 function key(request:FastifyRequest){return z.string().regex(/^[A-Za-z0-9_.:-]{8,128}$/).parse(request.headers['idempotency-key'])}
 async function handle(reply:FastifyReply,work:()=>Promise<unknown>){try{return await work()}catch(e){
- if(e instanceof StaffLoginRateLimitError)return reply.code(429).send({error:{code:'MANUAL_POINTS_GIFT_LIMIT',message:'赠分密码尝试过多，请稍后再试'}})
+ if(e instanceof StaffLoginRateLimitError)return reply.code(429).send({error:{code:'MANUAL_POINTS_GIFT_LIMIT',message:'积分操作密码尝试过多，请稍后再试'}})
  if(e instanceof z.ZodError)return reply.code(400).send({error:{code:'MANUAL_POINTS_INVALID',message:'请核对会员、整数积分、原申请和实际依据'}})
  if(e instanceof ManualPointsError)return reply.code(e.statusCode).send({error:{code:e.code,message:e.message,...(e.commitDisposition?{commitDisposition:e.commitDisposition}:{})}})
  if(e instanceof IdempotencyConflictError)return reply.code(409).send({error:{code:'IDEMPOTENCY_CONFLICT',message:'原请求绑定了其他内容，请恢复原操作'}})

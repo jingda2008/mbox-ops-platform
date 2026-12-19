@@ -1,4 +1,4 @@
-import {ownerGiftMaxPoints} from '../shared/manual-points'
+import {ownerDirectPointsLimit,validOwnerPoints,type OwnerPointsAction} from '../shared/manual-points'
 import {useEffect,useRef,useState} from 'react'
 import type {NormalizedApiClient,StaffAuthView} from '../normalized-api'
 import type {ManualPointsBoard,ManualPointsResult} from '../shared/manual-points'
@@ -13,6 +13,9 @@ function Workspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
  const {confirmAction,promptAction}=useConfirmationDialog()
  const [board,setBoard]=useState<ManualPointsBoard|null>(null),[pending,setPending]=useState<ManualPointsIntent|null>(null),[notice,setNotice]=useState(''),[storageError,setStorageError]=useState(''),[busy,setBusy]=useState(false),[ready,setReady]=useState(false)
  const [memberNo,setMemberNo]=useState(''),[points,setPoints]=useState(''),[reason,setReason]=useState('')
+ const [direction,setDirection]=useState<OwnerPointsAction>('gift')
+ const deducting=owner&&direction==='deduct'
+ const directEnabled=deducting?board?.ownerDeductionEnabled:board?.ownerGiftEnabled
  const alive=useRef(true),revision=useRef(0),flight=useRef(false),current=useRef(auth);current.current=auth
  async function load(page=0,expectedScope?:string){
   const turn=++revision.current;setReady(false)
@@ -30,46 +33,69 @@ function Workspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
   try{
    const selected=command??pending
    let password:string|null=null
-   if(selected?.kind==='gift'){
-    if(!owner||!board.ownerGiftEnabled){setNotice('直接赠分暂不可用，请核对老板权限及赠分密码配置。');return}
+   if(selected?.kind==='gift'||selected?.kind==='deduct'){
+    const debit=selected.kind==='deduct'
+    const label=debit?'扣分':'赠分'
+    if(!owner||!(debit?board.ownerDeductionEnabled:board.ownerGiftEnabled)){
+     setNotice(`直接${label}暂不可用，请核对老板权限及密码配置。`);return
+    }
     const {memberNo,pointsDelta,reason}=selected.body
+    const effect=debit?'确认后立即扣减。':'确认后立即入账，有欠分时先抵欠分。'
     password=await promptAction({
-     title:command?'确认直接赠分':'核对原赠分',
-     description:`会员 ${memberNo} · 赠送 ${pointsDelta} 分。\n${command?'确认后立即入账，有欠分时先抵欠分。':'按原请求核对，已入账的赠分不会重复发放。'}\n赠分原因　${reason}`,
-     label:'7 位赠分密码',inputType:'password',multiline:false,confirmLabel:command?'确认赠送':'核对原操作',
+     title:command?`确认直接${label}`:`核对原${label}`,
+     description:`会员 ${memberNo}\n${debit?'扣减':'赠送'} ${Math.abs(pointsDelta)} 分。${command?effect:'按原请求核对，不会重复入账。'}\n${label}原因　${reason}`,
+     label:debit?'7 位积分密码（与赠分相同）':'7 位赠分密码',inputType:'password',multiline:false,
+     confirmLabel:command?(debit?'确认扣减':'确认赠送'):'核对原操作',
     })
     if(password===null||!alive.current)return
-   }else if(command&&command.kind!=='gift'){
+   }else if(command&&(command.kind==='request'||command.kind==='decision')){
     const row=command.kind==='decision'?board.items.find(r=>r.id===command.body.requestId):null
     const description=command.kind==='request'?`会员 ${command.body.memberNo}，申请变动 ${command.body.pointsDelta} 分。仅保存申请，审核后才改变余额。依据：${command.body.reason}`:`会员 ${row?.memberNo??'无法确认'}，申请变动 ${row?.pointsDelta??'无法确认'} 分，${command.body.decision==='approve'?'通过后立即调整积分':'驳回后不调整积分'}。依据：${command.body.reason}`
     if(!await confirmAction({title:'核对人工积分操作',description,confirmLabel:'确认执行'})||!alive.current)return
    }
    const result=await recovery.execute(command,current.current.permissions,async intent=>{
     if(!alive.current||current.current.employee.id!==intent.employeeId||!current.current.permissions.includes('loyalty.adjust.manual'))throw new Error('原员工授权已变化，未发起新请求')
-    if(intent.kind==='gift'&&!current.current.employee.roleCodes?.includes('OWNER'))throw new Error('老板权限已变化，请重新登录核对')
-    if(intent.kind==='gift'&&(!password||selected?.kind!=='gift'||(!command&&(pending?.key!==intent.key||selected.body.memberNo!==intent.body.memberNo||selected.body.pointsDelta!==intent.body.pointsDelta||selected.body.reason!==intent.body.reason))))throw new Error('原赠分已变化，请重新核对')
+    if(!selected||selected.kind!==intent.kind||(!command&&pending?.key!==intent.key))throw new Error('原积分操作已变化，请重新核对')
+    const direct=intent.kind==='gift'||intent.kind==='deduct'
+    if(direct){
+     if(!current.current.employee.roleCodes?.includes('OWNER'))throw new Error('老板权限已变化，请重新登录核对')
+     if(!password||(selected.kind!=='gift'&&selected.kind!=='deduct')||selected.body.memberNo!==intent.body.memberNo||
+       selected.body.pointsDelta!==intent.body.pointsDelta||selected.body.reason!==intent.body.reason)throw new Error('原积分操作已变化，请重新核对')
+    }
     setPending(intent)
-    const r=await api.postEndpoint<ManualPointsResult>(`/api/staff/loyalty/manual-points/${intent.kind==='gift'?'owner-gifts':intent.kind==='request'?'requests':'decisions'}`,intent.kind==='gift'?{...intent.body,password}:intent.body,{idempotencyKey:intent.key,timeoutMs:20000})
-    return r
-   },()=>load((command??pending)?.kind==='gift'?0:board.page,board.scopeKey))
-   if(alive.current&&result.status==='gifted'){
-    const gift=command??pending
+    const path={gift:'owner-gifts',deduct:'owner-deductions',request:'requests',decision:'decisions'}[intent.kind]
+    return api.postEndpoint<ManualPointsResult>(`/api/staff/loyalty/manual-points/${path}`,
+     direct?{...intent.body,password}:intent.body,{idempotencyKey:intent.key,timeoutMs:20000})
+   },()=>load(selected?.kind==='gift'||selected?.kind==='deduct'?0:board.page,board.scopeKey))
+   if(alive.current&&(result.status==='gifted'||result.status==='deducted')){
+    const number=selected&&selected.kind!=='decision'?selected.body.memberNo:''
     setReason('');setPoints('');setMemberNo('')
-    setNotice(`会员 ${gift?.kind==='gift'?gift.body.memberNo:''} 已赠 ${result.pointsDelta} 分，可用增加 ${result.availableDelta} 分，本次入账后可用 ${result.balance} 分，待回收 ${result.pendingRecoveryPoints} 分。`)
+    setNotice(result.status==='deducted'
+     ?`会员 ${number} 已扣减 ${-result.pointsDelta} 分，本次扣减后可用 ${result.balance} 分。`
+     :`会员 ${number} 已赠 ${result.pointsDelta} 分，可用增加 ${result.availableDelta} 分，本次入账后可用 ${result.balance} 分，待回收 ${result.pendingRecoveryPoints} 分。`)
     return
    }
    if(alive.current){setReason('');setNotice(result.status==='requested'?'申请已保存，等待另一名授权员工复核；尚未改变余额。':result.status==='rejected'?'已驳回，余额未改变。':`已审核入账：申请变动 ${result.pointsDelta} 分，可用余额变动 ${result.availableDelta} 分，该次入账后可用 ${result.balance} 分，待回收 ${result.pendingRecoveryPoints} 分；最新余额请查看会员账户。`)}
-  }catch(e){if(alive.current){setNotice((e as {code?:string}).code?.startsWith('MANUAL_POINTS_GIFT_')?message(e):`${message(e)}；结果未知时请恢复原操作。`);if([401,403].includes((e as {status?:number}).status??0)){setBoard(null);setReady(false)}}}
+  }catch(e){
+   if(alive.current){
+    const failure=e as {code?:string;commitDisposition?:string;status?:number}
+    const known=failure.code?.startsWith('MANUAL_POINTS_GIFT_')||failure.commitDisposition==='not_committed'
+    setNotice(known?message(e):`${message(e)}。结果未知时请恢复原操作。`)
+    if([401,403].includes(failure.status??0)){setBoard(null);setReady(false)}
+   }
+  }
   finally{flight.current=false;if(alive.current){setBusy(false);try{setPending(recovery.pending())}catch(e){setStorageError(message(e))}}}
  }
- function submit(kind:'gift'|'request'){
+ function submit(kind:OwnerPointsAction|'request'){
   if(!memberNo.trim()){setNotice('请填写会员号');return}
-  if(kind==='gift'&&(!/^[1-9]\d*$/.test(points)||Number(points)>ownerGiftMaxPoints)){
-   setNotice(`直接赠分限 1 至 ${ownerGiftMaxPoints} 分，超出或扣分请提交申请。`);return
+  if(owner&&!/^[1-9]\d*$/.test(points)){setNotice('请选择增加或扣减，积分填写正整数');return}
+  const pointsDelta=deducting?-Number(points):Number(points)
+  if(kind!=='request'&&!validOwnerPoints(kind,pointsDelta)){
+   setNotice(`直接${deducting?'扣分':'赠分'}限 1 至 ${ownerDirectPointsLimit} 分，超出请提交申请。`);return
   }
-  if(!/^-?[1-9]\d*$/.test(points)||Number(points)>1000000||Number(points)<-1000000){setNotice('积分须填写非零整数，最多 100 万分');return}
+  if(!/^-?[1-9]\d*$/.test(points)||Math.abs(pointsDelta)>1000000){setNotice('积分须填写非零整数，最多 100 万分');return}
   if(reason.trim().length<3){setNotice('请填写至少 3 个字的依据');return}
-  void execute({kind,body:{memberNo:memberNo.trim(),pointsDelta:Number(points),reason:reason.trim()}})
+  void execute({kind,body:{memberNo:memberNo.trim(),pointsDelta,reason:reason.trim()}})
  }
  const disabled=busy||!ready||!!pending||!!storageError
  return <section className="staff-module-summary loyalty-policy-panel manual-points-panel" aria-label="人工积分申请与审核"><div>
@@ -77,23 +103,33 @@ function Workspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
     <h3>人工积分申请与审核</h3>
     <button type="button" aria-label="重新读取" disabled={busy} onClick={()=>void load(board?.page??0).catch(e=>setNotice(message(e)))}>刷新</button>
   </header>
-  <p>{owner?`老板可直接赠送 1 至 ${ownerGiftMaxPoints} 分。扣分或超额请提交申请。`:'关怀补发或余额纠错从这里申请，原消费漏发请走订单对账。'}</p>
+  <p>{owner?`每笔 1 至 ${ownerDirectPointsLimit} 分，超出请提交申请。`:'关怀补发或余额纠错从这里申请，原消费漏发请走订单对账。'}</p>
   <details className="staff-control-notes"><summary>积分及审核规则</summary>
     <p>提交申请后，每积分按1元核对审批额度，申请人与审核人必须不同。正数补发优先抵扣历史欠分，有效期沿当前已发布规则；不增加成长值。</p>
     <p>审核需人工积分权限、积分复核权限，以及管理员在权限管理中明确配置的“人工积分调整审批”人民币额度。</p>
   </details>
   {notice&&(!owner||!!pending)&&<p role="status">{notice}</p>}{storageError&&<p role="alert">{storageError}</p>}
-  {pending&&<div><p>原{pending.kind!=='decision'?`会员 ${pending.body.memberNo} 的 ${pending.body.pointsDelta} 分${pending.kind==='gift'?'直接赠分':'申请'}`:'审核操作'}等待核对，不能另建请求。</p><button type="button" disabled={busy||!ready||!!storageError} onClick={()=>void execute(null)}>恢复原积分操作</button></div>}
+  {pending&&<div><p>原{pending.kind!=='decision'?`会员 ${pending.body.memberNo} 的 ${pending.body.pointsDelta} 分${pending.kind==='gift'?'直接赠分':pending.kind==='deduct'?'直接扣分':'申请'}`:'审核操作'}等待核对，不能另建请求。</p><button type="button" disabled={busy||!ready||!!storageError} onClick={()=>void execute(null)}>恢复原积分操作</button></div>}
   <fieldset onChange={()=>{if(owner&&!pending)setNotice('')}} className={owner?'owner-points-form':undefined} disabled={disabled}><legend>{owner?'按会员号办理':'按会员号申请'}</legend>
    <label>会员号<input value={memberNo} maxLength={64} onChange={e=>setMemberNo(e.target.value)}/></label>
-   <label>{owner?'变动积分（正数赠送，负数扣减）':'变动积分（正数补发，负数纠错扣减）'}<input value={points} inputMode="text" onChange={e=>setPoints(e.target.value)}/></label>
-   <label>{owner?'赠分或调整依据':'申请或复核依据'}<textarea placeholder={owner?'填写赠分或调整原因，至少 3 个字':undefined} value={reason} maxLength={240} onChange={e=>setReason(e.target.value)}/></label>
+   {owner?<div className="owner-points-amount">
+    <div className="owner-points-direction" role="group" aria-label="积分变动方向">
+     <button type="button" aria-pressed={!deducting} onClick={()=>{setDirection('gift');setNotice('')}}>增加</button>
+     <button type="button" aria-pressed={deducting} onClick={()=>{setDirection('deduct');setNotice('')}}>扣减</button>
+    </div>
+    <input aria-label="变动积分" inputMode="numeric" placeholder="积分数" value={points} onChange={e=>{
+     const value=e.target.value
+     if(value.startsWith('-')){setDirection('deduct');setPoints(value.slice(1))}
+     else setPoints(value)
+    }}/>
+   </div>:<label>变动积分（正数补发，负数纠错扣减）<input value={points} inputMode="text" onChange={e=>setPoints(e.target.value)}/></label>}
+   <label>{owner?'调整原因':'申请或复核依据'}<textarea placeholder={owner?'至少填写 3 个字':undefined} value={reason} maxLength={240} onChange={e=>setReason(e.target.value)}/></label>
    {notice&&owner&&!pending&&<p role="status">{notice}</p>}
-   {owner&&board&&!board.ownerGiftEnabled&&<p>门店尚未配置赠分密码，直接赠分暂不可用。</p>}
-   {owner&&<button className="owner-points-gift" disabled={!board?.ownerGiftEnabled} type="button" onClick={()=>submit('gift')}>直接赠分</button>}
+   {owner&&board&&!directEnabled&&<p>直接{deducting?'扣分':'赠分'}暂不可用，请核对权限与密码配置。</p>}
+   {owner&&<button className={deducting?'owner-points-deduct':'owner-points-gift'} disabled={!directEnabled} type="button" onClick={()=>submit(direction)}>{deducting?'直接扣分':'直接赠分'}</button>}
    <button type="button" onClick={()=>submit('request')}>提交申请，不立即入账</button>
   </fieldset>
-  {board?.items.map(r=><article key={r.id}><strong>会员 {r.memberNo} · {r.pointsDelta>0?'+':''}{r.pointsDelta} 分 · {({gifted:'老板直接赠分 · 已入账',requested:'待复核',approved:'已入账',rejected:'已驳回'})[r.status]}</strong><p>{r.requesterName}：{r.reason}</p>{r.status==='gifted'&&<p>{new Date(r.createdAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})} · 可用增加 {r.availableDelta} 分 · {r.expiresAt?new Date(r.expiresAt).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'})+' 到期':'有效期请查流水'}</p>}{r.decisionReason&&<p>{r.deciderName}：{r.decisionReason}；可用积分变动 {r.availableDelta??'—'}；有效期 {r.expiresAt??'不适用'}</p>}{r.status==='requested'&&r.requestedBy===auth.employee.id&&<p>本人申请，请由其他授权员工复核。</p>}{r.status==='requested'&&r.requestedBy!==auth.employee.id&&auth.permissions.includes('loyalty.accrual.approve')&&<><button type="button" disabled={disabled} onClick={()=>void execute({kind:'decision',requestedBy:r.requestedBy,body:{requestId:r.id,decision:'approve',reason:reason.trim()}})}>复核通过并入账</button><button type="button" disabled={disabled} onClick={()=>void execute({kind:'decision',requestedBy:r.requestedBy,body:{requestId:r.id,decision:'reject',reason:reason.trim()}})}>驳回申请</button></>}</article>)}
+  {board?.items.map(r=><article key={r.id}><strong>会员 {r.memberNo} · {r.pointsDelta>0?'+':''}{r.pointsDelta} 分 · {({gifted:'老板直接赠分 · 已入账',deducted:'老板直接扣分 · 已扣减',requested:'待复核',approved:'已入账',rejected:'已驳回'})[r.status]}</strong><p>{r.requesterName}：{r.reason}</p>{r.status==='gifted'&&<p>{new Date(r.createdAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})} · 可用增加 {r.availableDelta} 分 · {r.expiresAt?new Date(r.expiresAt).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'})+' 到期':'有效期请查流水'}</p>}{r.status==='deducted'&&<p>{new Date(r.createdAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})} · 可用减少 {Math.abs(r.availableDelta??r.pointsDelta)} 分</p>}{r.decisionReason&&<p>{r.deciderName}：{r.decisionReason}；可用积分变动 {r.availableDelta??'—'}；有效期 {r.expiresAt??'不适用'}</p>}{r.status==='requested'&&r.requestedBy===auth.employee.id&&<p>本人申请，请由其他授权员工复核。</p>}{r.status==='requested'&&r.requestedBy!==auth.employee.id&&auth.permissions.includes('loyalty.accrual.approve')&&<><button type="button" disabled={disabled} onClick={()=>void execute({kind:'decision',requestedBy:r.requestedBy,body:{requestId:r.id,decision:'approve',reason:reason.trim()}})}>复核通过并入账</button><button type="button" disabled={disabled} onClick={()=>void execute({kind:'decision',requestedBy:r.requestedBy,body:{requestId:r.id,decision:'reject',reason:reason.trim()}})}>驳回申请</button></>}</article>)}
   {board&&<div><button type="button" disabled={busy||board.page===0} onClick={()=>void load(board.page-1).catch(e=>setNotice(message(e)))}>上一页</button><span>第 {board.page+1} 页</span><button type="button" disabled={busy||!board.hasMore} onClick={()=>void load(board.page+1).catch(e=>setNotice(message(e)))}>下一页</button></div>}
  </div></section>
 }

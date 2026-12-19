@@ -61,3 +61,32 @@ it('never sends direct gifts without both permissions or with a non-positive or 
  expect(send).not.toHaveBeenCalled()
  expect(r.pending()).toBeNull()
 })
+it('requires a signed debit and an exact receipt, and never persists the owner password',async()=>{
+ const saved=storage(),recovery=new ManualPointsRecovery('store','owner',saved,true)
+ const debit={kind:'deduct' as const,body:{memberNo:'TEST-3',pointsDelta:-40,reason:'核对重复积分'}}
+ const result={...receipt,status:'deducted' as const,pointsDelta:-40,availableDelta:-40,balance:60}
+ const send=vi.fn(async()=>result),read=vi.fn(async()=>{})
+ for(const pointsDelta of [0,1,-1.5,-501]){
+  await expect(recovery.execute({...debit,body:{...debit.body,pointsDelta}},rights,send,read)).rejects.toThrow('积分数量')
+ }
+ const extra={...debit,body:{...debit.body,password:'do-not-save'}}
+ await expect(recovery.execute(extra,rights,send,read)).rejects.toThrow('积分数量')
+ await expect(recovery.execute(debit,[],send,read)).rejects.toThrow('无权')
+ await expect(new ManualPointsRecovery('store','owner',saved).execute(debit,rights,send,read)).rejects.toThrow('老板')
+ expect(send).not.toHaveBeenCalled()
+ expect(recovery.pending()).toBeNull()
+ const wrongPassword=Object.assign(Error('密码错误'),{status:409,code:'MANUAL_POINTS_GIFT_PASSWORD'})
+ await expect(recovery.execute(debit,rights,async()=>{throw wrongPassword},read)).rejects.toThrow('密码错误')
+ expect(recovery.pending()).toBeNull()
+ await expect(recovery.execute(debit,rights,async()=>({...result,availableDelta:-39}),read)).rejects.toThrow('回执不完整')
+ const original=recovery.pending()
+ expect(original?.kind).toBe('deduct')
+ await expect(recovery.execute(null,rights,async()=>{throw wrongPassword},read)).rejects.toThrow('密码错误')
+ await expect(recovery.execute(null,rights,async()=>({...result,status:'gifted'}),read)).rejects.toThrow('回执不完整')
+ await expect(new ManualPointsRecovery('store','owner',saved).execute(null,rights,send,read)).rejects.toThrow('老板')
+ expect(recovery.pending()).toEqual(original)
+ expect(read).not.toHaveBeenCalled()
+ await expect(recovery.execute(null,rights,send,read)).resolves.toEqual(result)
+ expect(send).toHaveBeenCalledWith(original)
+ expect(recovery.pending()).toBeNull()
+})

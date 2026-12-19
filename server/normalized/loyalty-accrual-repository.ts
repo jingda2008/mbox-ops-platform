@@ -1198,7 +1198,7 @@ export class LoyaltyAccrualRepository {
         `lot:adjust:${input.idempotencyKey}`,
         input.occurredAt,
       )
-      if (consumed !== requested) throw new Error('Loyalty point lots do not match the account balance')
+      if (consumed !== requested) throw new RangeError('Insufficient eligible loyalty points for adjustment')
       balance -= requested
     }
     await this.transaction.query(`

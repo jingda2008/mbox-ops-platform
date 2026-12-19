@@ -9,7 +9,7 @@ export async function seedManualPointsBrowserFixture(tx:ScopedTransaction,reques
  await tx.query(`INSERT INTO mbox.loyalty_policy_versions(tenant_id,store_id,policy_code,version,status,points_numerator,points_denominator_minor,growth_numerator,growth_denominator_minor,rounding_mode,points_validity_months,effective_from,drafted_by_employee_id,approved_by_employee_id,approved_at,published_by_employee_id,published_at,publication_mode,reason)
   SELECT $1,$2,'BASE',COALESCE(MAX(version),0)+1,'published',1,1000,1,100,'floor',18,clock_timestamp()-interval '1 day',$3,$4,clock_timestamp()-interval '1 day',$5,clock_timestamp()-interval '1 day','separated','隔离人工积分审核规则'
   FROM mbox.loyalty_policy_versions WHERE tenant_id=$1 AND store_id=$2 AND policy_code='BASE'`,[...scope,requester,reviewer,publisher])
- for(const width of [320,360]){
+ for(const width of [320,360,'D320','D390']){
   const customer=(await tx.query<{id:string}>("INSERT INTO mbox.customers(tenant_id,store_id,public_id) VALUES($1,$2,$3) RETURNING id",[...scope,`manual-browser-${width}`])).rows[0]!.id
   const member=(await tx.query<{id:string}>("INSERT INTO mbox.customer_memberships(tenant_id,store_id,customer_id,member_no,level) VALUES($1,$2,$3,$4,'member') RETURNING id",[...scope,customer,`MBX-MANUAL${width}`])).rows[0]!.id
   await tx.query('INSERT INTO mbox.loyalty_accounts(tenant_id,store_id,membership_id,customer_id) VALUES($1,$2,$3,$4)',[...scope,member,customer])

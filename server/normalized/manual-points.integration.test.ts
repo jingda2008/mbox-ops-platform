@@ -3,7 +3,7 @@ import {PostgresStaffLoginRateLimiter} from './staff-login-rate-limiter.js'
 import {randomUUID} from 'node:crypto'
 import Fastify from 'fastify'
 import {Pool} from 'pg'
-import {beforeAll,afterAll,describe,it,expect} from 'vitest'
+import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest'
 import {runNormalizedMigrations} from '../migrate-normalized.js'
 import {ScopedPostgresTransactionRunner} from './transaction-runner.js'
 import {registerManualPointsRoutes} from './manual-points-api.js'
@@ -265,5 +265,79 @@ integration('manual points independent review with real restricted PostgreSQL LO
   await expect(isolated.deduct(ctx(),{...body,pointsDelta:-1},randomUUID(),testPassword)).rejects.toMatchObject({name:'StaffLoginRateLimitError'})
   await expect(isolated.gift(ctx(),body,randomUUID(),testPassword)).rejects.toMatchObject({name:'StaffLoginRateLimitError'})
   expect((await pool.query('SELECT available_points FROM mbox.loyalty_accounts WHERE id=$1',[m.account])).rows[0].available_points).toBe(0)
+ })
+ it('shows repeated direct adjustments without automatically changing the per-request threshold',async()=>{
+  const m=await member()
+  await assignOwner()
+  for(const pointsDelta of [1,499,500])expect((await giftPost({memberNo:m.memberNo,pointsDelta,reason:'多笔同向调整核对'})).statusCode).toBe(200)
+  const rows=(await service.list(ctx())).items.filter(r=>r.memberNo===m.memberNo)
+  expect(rows[0]).toMatchObject({recentDirectPoints:1000,status:'gifted'})
+  expect(rows[0]?.ledgerEntryId).toBe(rows[0]?.id)
+ })
+ it('blocks owner requests instead of falling back when the review gate or definition is missing',async()=>{
+  const m=await member()
+  await assignOwner()
+  const body={memberNo:m.memberNo,pointsDelta:501,reason:'缺少收银复核配置'}
+  vi.stubEnv('MBOX_OWNER_CASHIER_REVIEW','0')
+  expect((await post('requests',body)).json().error.code).toBe('MANUAL_POINTS_REVIEW_DISABLED')
+  vi.stubEnv('MBOX_OWNER_CASHIER_REVIEW','1')
+  expect((await post('requests',body)).json().error.code).toBe('MANUAL_POINTS_REVIEW_CONFIGURATION')
+  expect((await pool.query('SELECT id FROM mbox.loyalty_manual_requests WHERE membership_id=$1',[m.membership])).rowCount).toBe(0)
+  vi.unstubAllEnvs()
+ })
+ it('scopes 501..1,000,000 owner adjustments to an independent cashier, including deductions and retries',async()=>{
+  vi.stubEnv('MBOX_OWNER_CASHIER_REVIEW','1')
+  const cashier=randomUUID(),role=randomUUID(),m=await member()
+  await pool.query("INSERT INTO mbox.employees(id,tenant_id,store_id,employee_code,display_name,status) VALUES($1::uuid,$2,$3,$1::text,'Synthetic cashier','active')",[cashier,id.tenant,id.store])
+  await pool.query("INSERT INTO mbox.roles(id,tenant_id,store_id,code,name) VALUES($1,$2,$3,'CASHIER','Cashier')",[role,id.tenant,id.store])
+  await pool.query("INSERT INTO mbox.employee_roles(tenant_id,store_id,employee_id,role_id,starts_at) VALUES($1,$2,$3,$4,clock_timestamp()-interval '1 hour')",[id.tenant,id.store,cashier,role])
+  await pool.query("INSERT INTO mbox.staff_permission_definitions(tenant_id,store_id,code,name,category) VALUES($1,$2,'loyalty.owner.review','Owner review','finance')",[id.tenant,id.store])
+  await pool.query("INSERT INTO mbox.role_permission_assignments(tenant_id,store_id,role_id,permission_id) SELECT $1,$2,$3,id FROM mbox.staff_permission_definitions WHERE tenant_id=$1 AND store_id=$2 AND code='loyalty.owner.review'",[id.tenant,id.store,role])
+  const other=await request(m.memberNo,501)
+  await assignOwner()
+  const submit=async(pointsDelta:number)=>post('requests',{memberNo:m.memberNo,pointsDelta,reason:'现场核对会员凭证'})
+  for(const invalid of [1000001,-1000001,0,1.5])expect((await submit(invalid)).statusCode).toBe(400)
+  await pool.query("UPDATE mbox.roles SET status='inactive' WHERE id=$1",[role])
+  expect((await submit(501)).json().error.code).toBe('MANUAL_POINTS_REVIEW_CONFIGURATION')
+  await pool.query("UPDATE mbox.roles SET status='active' WHERE id=$1",[role])
+  const small=(await submit(500)).json().data.requestId
+  const add=(await submit(1000000)).json().data.requestId
+  expect((await post('decisions',decision(add))).json().error.code).toBe('MANUAL_POINTS_SELF_APPROVAL')
+  actor=id.reviewer
+  expect((await post('decisions',decision(add,'reject'))).statusCode).toBe(403)
+  actor=cashier
+  expect((await submit(501)).statusCode).toBe(403)
+  const board=await service.list(ctx())
+  expect(board.items.map(r=>r.id)).toContain(add)
+  expect(board.items.every(r=>r.ownerReview)).toBe(true)
+  for(const key of [small,other])expect((await post('decisions',decision(key))).statusCode).toBe(403)
+  const retry=randomUUID(),pair=await Promise.all([post('decisions',decision(add),retry),post('decisions',decision(add),retry)])
+  for(const res of pair)expect(res.json().data).toMatchObject({balance:1000000,status:'approved'})
+  actor=id.third
+  const full=(await submit(-1000000)).json().data.requestId
+  const minus=(await submit(-501)).json().data.requestId
+  const reject=(await submit(-700)).json().data.requestId
+  actor=cashier
+  expect((await post('decisions',decision(full,'reject'))).json().data.status).toBe('rejected')
+  expect((await post('decisions',decision(reject,'reject'))).json().data.status).toBe('rejected')
+  expect((await post('decisions',decision(minus))).json().data).toMatchObject({balance:999499,status:'approved'})
+  expect((await pool.query('SELECT points_delta FROM mbox.loyalty_point_ledger WHERE membership_id=$1 ORDER BY points_delta',[m.membership])).rows).toEqual([{points_delta:-501},{points_delta:1000000}])
+  actor=id.third
+  const overdraw=(await submit(-1000000)).json().data.requestId
+  await expect(service.decide(ctx(cashier),decision(overdraw),randomUUID())).rejects.toMatchObject({code:'MANUAL_POINTS_BALANCE'})
+  expect((await service.list(ctx(cashier))).items.find(x=>x.id===overdraw)?.status).toBe('requested')
+  const compete=(await submit(501)).json().data.requestId
+  await pool.query("INSERT INTO mbox.employee_roles(tenant_id,store_id,employee_id,role_id,starts_at) VALUES($1,$2,$3,$4,clock_timestamp()-interval '1 hour')",[id.tenant,id.store,id.reviewer,role])
+  const competing=await Promise.allSettled([service.decide(ctx(cashier),decision(compete),randomUUID()),
+     service.decide(ctx(id.reviewer),decision(compete,'reject'),randomUUID())])
+  expect(competing.filter(x=>x.status==='fulfilled')).toHaveLength(1)
+  expect((await pool.query('SELECT 1 FROM mbox.loyalty_manual_decisions WHERE request_id=$1',[compete])).rowCount).toBe(1)
+  await pool.query("UPDATE mbox.employee_roles SET ends_at=clock_timestamp()-interval '1 second' WHERE employee_id=$1 AND role_id=$2",[cashier,role])
+  await expect(service.decide(ctx(cashier),decision(add),retry)).rejects.toThrow()
+  vi.stubEnv('MBOX_OWNER_CASHIER_REVIEW','0')
+  expect((await submit(501)).json().error.code).toBe('MANUAL_POINTS_REVIEW_DISABLED')
+  await expect(service.decide(ctx(cashier),decision(overdraw,'reject'),randomUUID())).rejects.toThrow()
+  expect((await service.decide(ctx(id.reviewer),decision(overdraw,'reject'),randomUUID())).value.status).toBe('rejected')
+  vi.unstubAllEnvs()
  })
 })

@@ -105,6 +105,7 @@ export interface NormalizedWorkerRuntimeOptions {
   }> | null
   staleGuestImmediatePaymentReconciliation?: Readonly<StaleGuestImmediatePaymentWorkerDeps> | null
   pointsOwnerPilotOnly?: boolean
+  socialCallbackEnabled?:boolean
   officialPointsProtection?: ActivityContactProtectionKeyring
   officialPointsMiniProgramAppId?: string
   marketingDelivery?: MarketingDeliveryAdapter | null
@@ -167,7 +168,7 @@ export function createNormalizedWorkerRuntime(
     loyaltyAnnualBenefitGrant: new LoyaltyAnnualBenefitGrantWorker(transactions),
     memberGiftDelivery: new MemberGiftDeliveryWorker(transactions),
     checkoutCouponRecovery:new CheckoutCouponRecoveryWorker(transactions),
-    ...(options.officialPointsProtection ? {socialCallbacks:new SocialCallbackWorker(transactions,options.officialPointsProtection)} : {}),
+    ...(options.officialPointsProtection && options.socialCallbackEnabled===true ? {socialCallbacks:new SocialCallbackWorker(transactions,options.officialPointsProtection)} : {}),
     ...(options.officialPointsProtection && !options.pointsOwnerPilotOnly ? {officialPointsNotifications:new OfficialPointsNotificationWorker(transactions,options.officialPointsProtection,undefined,options.officialPointsMiniProgramAppId)} : {}),
     marketingDelivery: new MarketingDeliveryWorker(transactions,options.marketingDelivery??null),
     printSource: new PrintSourceWorker(transactions,options.officialPointsProtection),

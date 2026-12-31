@@ -1,13 +1,17 @@
 import {saveMenuInsights,readMenuInsights} from './menu-insights.js'
 import {GuestSessionService,hashTableQrCredential} from './guest-session-repository.js'
 import {hardwareApiPlugin} from './hardware-api.js'
+import {HardwareRepository} from './hardware-repository.js'
+import {readCheckoutPrintSummary} from './checkout-print-summary.js'
 import {PrintTicketSourceRepository} from './print-ticket-source.js'
 import {readTables} from './operations-query-service.js'
 import {listTableOrderDetailsForSession} from './commerce-kds-api.js'
 import {hasCheckoutTicket,recognizeDiningTicket} from './ticket-dining-session.js'
 import {ActivityOperationsRepository} from './activity-operations-repository.js'
 import {customerTicketDining} from './customer-ticket-dining.js'
-import {loadGuestTableOrders} from './guest-table-orders-query.js'
+import {authorizeSponsor,identifySponsor,revokeSponsor,sponsorshipBoard,sponsorOrderReceipt} from './points-sponsorship.js'
+import {findCallableGuestOrder} from './guest-order-call-contact.js'
+import {loadGuestTableOrders,loadGuestCustomerOrderHistory} from './guest-table-orders-query.js'
 import {readDraftRoster,saveDraftRoster} from './ticket-draft-roster.js'
 import {ScopedTicketHoldRepository} from './scoped-ticket-hold-repository.js'
 import {planTicketCashRefund,processTicketRefundReviews} from './table-ticket-auto-review.js'
@@ -32,8 +36,11 @@ import {ItemAfterSalesCommandService} from './item-after-sales-command-service.j
 import {ItemAfterSalesOperatingEffects} from './item-after-sales-operating-effects.js'
 import {ActivityOperationsService} from './activity-operations-service.js'
 import {AssistedOrderContextRepository} from './assisted-order-context.js'
+import {sponsorList,sponsorDetails,settleSponsorBatch} from './sponsor-cashier.js'
 import {offerTabPoints,confirmTabPoints} from './existing-tab-points.js'
 import {proposeMove,decideMove} from './table-ticket-reschedule.js'
+import {GuestServiceRepository,GuestServiceRequestNotFoundError} from './guest-service-repository.js'
+import {GuestOrderSafetyRepository} from './guest-order-safety.js'
 import {guestCommerceServiceApiPlugin} from './guest-commerce-service-api.js'
 import {OnlinePaymentService} from './online-payment-service.js'
 import Fastify from 'fastify'
@@ -46,7 +53,7 @@ import {grantFixtureStaffPermissions} from './staff-permission.test-helper.js'
 import {seedActiveGuestTableAuthority} from './guest-table-authority.test-helper.js'
 import {CommerceCommandService} from './commerce-command-service.js'
 import {PostgresPricingAuthority} from './postgres-pricing-authority.js'
-import {NativeCommandNotCommittedError,NormalizedCommandExecutor} from './command-executor.js'
+import {appendOutboxMessage,NativeCommandNotCommittedError,NormalizedCommandExecutor} from './command-executor.js'
 import {staffPointsProposal,adoptAssistedPoints} from './assisted-points-proposal.js'
 import {CheckoutPointsRepository} from './checkout-points-repository.js'
 import {GuestSharedCartRepository} from './guest-shared-cart-repository.js'
@@ -60,7 +67,7 @@ import {ticketReception,ticketFinanceDay,ticketStatement,admitTicketBatch,update
 import {createActivityContactProtectionKeyring} from './personal-contact-protection.js'
 import {createHash,randomUUID} from 'node:crypto'
 import {Pool} from 'pg'
-import {describe,it,expect,beforeAll,afterAll} from 'vitest'
+import {describe,it,expect,beforeAll,afterAll,vi} from 'vitest'
 import {runNormalizedMigrations} from '../migrate-normalized.js'
 import {ScopedPostgresTransactionRunner,type ScopedTransaction} from './transaction-runner.js'
 import {buyTableTickets,memberTicketProposals,publicTableTickets} from './table-ticket-purchase.js'
@@ -1434,6 +1441,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     const offer=await run(tx=>saveTicketOffer(tx,activity,employee,{...offerInput,areaId:extra}))
     const terms=(await run(publicTableTickets)).find(row=>row.id===offer.id)!
     const sale=await run(tx=>buyTableTickets(tx,buyer,{offerId:offer.id,quantity:2,safetyVersion:'activity-safety-v1',refundVersion:terms.refundVersion},randomUUID(),randomUUID(),randomUUID(),protection))
+    expect((await run(tx=>new CheckoutPointsRepository(tx).available(buyer))).availablePoints).toBe(0)
     const pay=(await admin.query("UPDATE mbox.payments SET status='succeeded',provider_transaction_id='twotix-'||id,succeeded_at=clock_timestamp() WHERE activity_registration_id=$1 RETURNING id,succeeded_at",[sale.id])).rows[0]
     await run(tx=>new PaymentRepository(tx).syncActivityRegistrationPaymentStatus({id:pay.id,activityRegistrationId:sale.id,payableKind:'activity_registration',amountMinor:100000,succeededAt:pay.succeeded_at.toISOString(),status:'succeeded'}))
     const tickets=(await admin.query('SELECT id,point_lot_id FROM mbox.table_tickets WHERE registration_id=$1 ORDER BY ordinal',[sale.id])).rows
@@ -1658,11 +1666,332 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     await admin.query("INSERT INTO mbox.staff_sessions(id,tenant_id,store_id,employee_id,device_access_lease_id,session_token_hash,issued_at,expires_at,online_lease_until) VALUES($1,$2,$3,$4,$5,$6,statement_timestamp(),statement_timestamp()+interval '6 hours',statement_timestamp()+interval '30 minutes')",[staffSessionId,...args,employee,leaseId,createHash('sha256').update(randomUUID()).digest('hex')])
     const binding={employeeId:employee,staffSessionId,deviceAccessLeaseId:leaseId}
     const inventory=randomUUID(),recipe=randomUUID()
+    vi.stubEnv('MBOX_SPONSOR_AUTHORIZE','1')
+    vi.stubEnv('MBOX_SPONSOR_PAY','1')
+    await grantFixtureStaffPermissions(admin,scope,[employee],['loyalty.sponsor.authorize'])
+    await admin.query("INSERT INTO mbox.roles(tenant_id,store_id,code,name) VALUES($1,$2,'MANAGER','测试领班') ON CONFLICT DO NOTHING",args)
+    await admin.query("INSERT INTO mbox.employee_roles(tenant_id,store_id,employee_id,role_id,starts_at) SELECT $1,$2,$3,id,clock_timestamp()-interval '1 hour' FROM mbox.roles WHERE tenant_id=$1 AND store_id=$2 AND code='MANAGER' ON CONFLICT DO NOTHING",[...args,employee])
     await admin.query("INSERT INTO mbox.inventory_items(id,tenant_id,store_id,sku,name,item_type,base_unit) VALUES($1::uuid,$2,$3,$1::text,'挂桌食材','ingredient','g')",[inventory,...args])
     await admin.query('INSERT INTO mbox.inventory_balances(tenant_id,store_id,inventory_item_id,on_hand_quantity) VALUES($1,$2,$3,100)',[...args,inventory])
     await admin.query("INSERT INTO mbox.recipes(id,tenant_id,store_id,product_id,version,status,effective_at) VALUES($1,$2,$3,$4,1,'active',clock_timestamp()-interval '1 hour')",[recipe,...args,product])
     await admin.query('INSERT INTO mbox.recipe_items(tenant_id,store_id,recipe_id,inventory_item_id,quantity) VALUES($1,$2,$3,$4,1)',[...args,recipe,inventory])
+    const sponsorApprover=(await admin.query("SELECT id FROM mbox.employees WHERE tenant_id=$1 AND employee_code='AUD'",[scope.tenantId])).rows[0].id
+    await grantFixtureStaffPermissions(admin,scope,[employee,sponsorApprover],['refund.request','refund.approve','refund.execute'])
+    await admin.query("INSERT INTO mbox.role_approval_limits(tenant_id,store_id,role_id,approval_code,amount_minor,currency) SELECT tenant_id,store_id,role_id,'refund.approve',100000,'CNY' FROM mbox.employee_roles WHERE employee_id=$1 ON CONFLICT DO NOTHING",[sponsorApprover])
     await run(async tx=>{
+      await tx.query('SAVEPOINT sponsored_case')
+      const away=(await tx.query(`INSERT INTO mbox.table_sessions(tenant_id,store_id,table_id,public_id,business_date,guest_count,capacity_at_open,status,opened_by_employee_id,primary_service_employee_id)
+        SELECT $1,$2,id,$3,current_date,1,6,'open',$4,$4 FROM mbox.tables WHERE tenant_id=$1 AND store_id=$2 AND code='BOX2' RETURNING id`,[...args,randomUUID(),employee])).rows[0]!.id
+      const ctx={employeeId:employee,businessDate:new Date().toISOString().slice(0,10)}
+      const board=await sponsorshipBoard(tx,employee,session)
+      expect(board.manage).toBe(true)
+      for(const number of ['13800000001','+8613800000001','8613800000001','MBX-TWO-TABLES'])
+        expect(await identifySponsor(tx,employee,session,number,protection)).toMatchObject({memberNo:'MBX-TWO-TABLES',phoneTail:'0001'})
+      await expect(identifySponsor(tx,employee,session,'0001',protection)).rejects.toThrow(/有效会员/)
+      await expect(staffPointsProposal(tx,employee,away,'13800000001',[{productId:product,quantity:1}],null,undefined,protection)).rejects.toThrow(/会员代付/)
+      expect((await staffPointsProposal(tx,employee,session,'13800000001',[{productId:product,quantity:1}],null,undefined,protection)).maximumPoints).toBe(260)
+      const input={number:'13800000001',memberNo:'MBX-TWO-TABLES',who:'本次同行客人',cap:550,hours:4,consent:true,tables:board.choices.filter(t=>[session,away].includes(t.id))}
+      expect(input.tables).toHaveLength(2)
+      const alternate='MBX-NOT-CREDITED'
+      await tx.query('RESET ROLE')
+      await tx.query(`WITH c AS (INSERT INTO mbox.customers(tenant_id,store_id,public_id) VALUES($1,$2,$3) RETURNING id),
+        m AS (INSERT INTO mbox.customer_memberships(tenant_id,store_id,customer_id,member_no) SELECT $1,$2,id,$4 FROM c RETURNING id,customer_id)
+        INSERT INTO mbox.loyalty_accounts(tenant_id,store_id,membership_id,customer_id) SELECT $1,$2,id,customer_id FROM m`,[...args,randomUUID(),alternate])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      expect((await identifySponsor(tx,employee,session,alternate,protection)).available).toBe(0)
+      await expect(authorizeSponsor(tx,ctx,session,{...input,memberNo:alternate,number:alternate},protection)).rejects.toThrow(/超过当前可用积分/)
+      await expect(authorizeSponsor(tx,ctx,session,{...input,consent:false},protection)).rejects.toThrow(/本人授权/)
+      await expect(authorizeSponsor(tx,ctx,session,{...input,memberNo:'MBX-SERVICE-TEST'},protection)).rejects.toThrow(/绑定有变化/)
+      await expect(identifySponsor(tx,employee,session,'13800000001')).rejects.toThrow(/验证服务/)
+      await expect(authorizeSponsor(tx,ctx,session,{...input,cap:999999},protection)).rejects.toThrow(/超过当前可用积分/)
+      await expect(authorizeSponsor(tx,ctx,session,{...input,hours:25},protection)).rejects.toThrow(/时长/)
+      await expect(authorizeSponsor(tx,ctx,session,{...input,tables:input.tables.map(t=>({...t,version:'99999'}))},protection)).rejects.toThrow(/桌次/)
+      await tx.query('SAVEPOINT prepaid_sponsor')
+      await tx.query('RESET ROLE')
+      await tx.query("UPDATE mbox.table_sessions SET minimum_spend_mode='prepaid' WHERE id=$1",[away])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      expect((await sponsorshipBoard(tx,employee,session)).choices.some(t=>t.id===away)).toBe(false)
+      await expect(authorizeSponsor(tx,ctx,session,input,protection)).rejects.toThrow(/预收桌/)
+      await tx.query('ROLLBACK TO SAVEPOINT prepaid_sponsor')
+      const registrationKey=randomUUID()
+      const auth=await authorizeSponsor(tx,ctx,session,input,protection,registrationKey)
+      expect(await authorizeSponsor(tx,ctx,session,input,protection,registrationKey)).toEqual(auth)
+      await expect(authorizeSponsor(tx,ctx,session,{...input,cap:80},protection,registrationKey)).rejects.toThrow(/原请求/)
+      await expect(authorizeSponsor(tx,ctx,session,input,protection)).rejects.toThrow(/已有代付/)
+      const executor=new NormalizedCommandExecutor({run:async(_scope,work)=>work(tx)})
+      const charged=new CommerceCommandService(executor,new PostgresPricingAuthority())
+      const submit=async(points:number,quantity=1,key=randomUUID(),service=charged)=>{
+        const context=await new AssistedOrderContextRepository(tx).issue({...binding,tableSessionId:away})
+        const input={
+          scope,actor:{type:'employee',employeeId:employee},createdByEmployeeId:employee,assistedOrderContext:{...binding,token:context.token},
+          businessDate:ctx.businessDate,idempotencyKey:key,publicId:'O'+randomUUID().replaceAll('-',''),sponsorship:{id:auth.id,points,reviewed:[{productId:product,quantity,unitPriceMinor:26000,name:'菜品',specification:''}]},
+          tableSessionId:away,channel:'staff_assisted',settlementMode:'table_tab',lines:[{productId:product,quantity}]} as const
+        const first=await service.submitOrder(input)
+        const replay=await service.submitOrder(input)
+        expect(replay.replayed).toBe(true)
+        expect(replay.value.order.id).toBe(first.value.order.id)
+        expect(replay.value.paymentNextStep).toMatchObject({status:'settled',amountMinor:0})
+        return first.value.order
+      }
+      await tx.query("UPDATE mbox.products SET fulfillment_station='kitchen' WHERE id=$1",[product])
+      const state=async()=> (await tx.query(`SELECT
+        (SELECT count(*) FROM mbox.orders WHERE table_session_id=$1) orders,
+        (SELECT available_points FROM mbox.loyalty_accounts WHERE membership_id=$2) balance,
+        (SELECT on_hand_quantity FROM mbox.inventory_balances WHERE inventory_item_id=$3) stock,
+        (SELECT count(*) FROM mbox.sponsored_orders WHERE sponsor_id=$4) paid,
+        (SELECT count(*) FROM mbox.checkout_point_holds WHERE membership_id=$2) holds,
+        (SELECT count(*) FROM mbox.loyalty_point_ledger WHERE membership_id=$2) entries,
+        (SELECT count(*) FROM mbox.kds_tasks WHERE tenant_id=$5) tasks,
+        (SELECT count(*) FROM mbox.outbox_messages WHERE tenant_id=$5) events,
+        (SELECT count(*) FROM mbox.points_sponsor_receipts WHERE sponsor_id=$4) receipts`,[away,member,inventory,auth.id,scope.tenantId])).rows[0]
+      const baseline=await state()
+      for (const stage of ['INSERT INTO mbox.orders (','INSERT INTO mbox.checkout_point_holds','UPDATE mbox.checkout_point_holds h SET status=',
+        'INSERT INTO mbox.sponsored_orders','INSERT INTO mbox.points_sponsor_receipts','INSERT INTO mbox.inventory_movements','INSERT INTO mbox.kds_tasks','INSERT INTO mbox.outbox_messages']){
+        await tx.query('SAVEPOINT inject_error')
+        const failing:ScopedTransaction={...tx,query:async(sql,values)=>{
+          const result=await tx.query(sql,values)
+          if(sql.includes(stage))throw new Error('injected: '+stage)
+          return result as never
+        }}
+        const service=new CommerceCommandService(new NormalizedCommandExecutor({run:async(_scope,fn)=>fn(failing)}),new PostgresPricingAuthority())
+        await expect(submit(260,1,randomUUID(),service),stage).rejects.toThrow('injected: '+stage)
+        await tx.query('ROLLBACK TO SAVEPOINT inject_error')
+        expect(await state(),stage).toEqual(baseline)
+      }
+      await tx.query('SAVEPOINT price_check')
+      await expect(submit(1)).rejects.toThrow(/应付金额/)
+      await tx.query('ROLLBACK TO SAVEPOINT price_check')
+      await tx.query('SAVEPOINT mixed_ticket')
+      const drink=randomUUID()
+      await tx.query('RESET ROLE')
+      await tx.query(`WITH dish AS (
+        INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station,inventory_control_mode)
+        VALUES($3,$1,$2,'VIPBAR','饮料','water','bar','not_managed') RETURNING id,tenant_id,store_id
+      ) INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,price_type,amount_minor,currency,valid_from)
+        SELECT tenant_id,store_id,id,'standard',7800,'CNY','2020-01-01' FROM dish`,[...args,drink])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      const hardware=new HardwareRepository(tx)
+      for(const station of ['bar','kitchen'] as const){
+        const printer=await hardware.createDevice({code:'vip-'+station,name:station,deviceType:'printer',stationCode:station})
+        await hardware.upsertPrinterRoute({code:'vip-'+station,name:station,stationCode:station,printerDeviceId:printer.id})
+      }
+      const proof=await new AssistedOrderContextRepository(tx).issue({...binding,tableSessionId:away})
+      const mixed=(await charged.submitOrder({scope,actor:{type:'employee',employeeId:employee},createdByEmployeeId:employee,
+        assistedOrderContext:{...binding,token:proof.token},businessDate:ctx.businessDate,idempotencyKey:randomUUID(),publicId:'O'+randomUUID().replaceAll('-',''),
+        tableSessionId:away,channel:'staff_assisted',settlementMode:'table_tab',lines:[{productId:product,quantity:1},{productId:drink,quantity:1}],
+        sponsorship:{id:auth.id,points:338,reviewed:[{productId:product,quantity:1,unitPriceMinor:26000,name:'菜品',specification:''},
+           {productId:drink,quantity:1,unitPriceMinor:7800,name:'饮料',specification:''}]}})).value
+      expect(mixed.kdsTasks).toHaveLength(2)
+      const source=(await tx.query("SELECT id FROM mbox.outbox_messages WHERE aggregate_id=$1 AND message_type='order.submitted.v1'",[mixed.order.id])).rows[0].id
+      const jobs=await new PrintTicketSourceRepository(tx).materializeOrderProduction(source,mixed.order.id)
+      expect(jobs.map(j=>j.stationCode).sort()).toEqual(['bar','kitchen'])
+      for(const job of jobs){
+        expect(job.printSnapshot.tableCode).toBe('BOX2')
+        expect(JSON.stringify(job.printSnapshot)).not.toMatch(/MBX-TWO-TABLES|1380000|会员尾号/)
+      }
+      const kitchenJob=jobs.find(j=>j.stationCode==='kitchen')!
+      const posted=await state()
+      await tx.query('RESET ROLE')
+      await tx.query("UPDATE mbox.print_jobs SET status='dead',dead_at=clock_timestamp(),last_error_code='offline' WHERE id=$1",[kitchenJob.id])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      const duplicate=await hardware.reprintPrintJob(kitchenJob.id,employee,'离线未出纸，复核补打',randomUUID())
+      expect(duplicate.reprintOfJobId).toBe(kitchenJob.id)
+      expect(JSON.stringify(duplicate.printSnapshot)).toContain('补打')
+      expect(duplicate.printSnapshot.tableCode).toBe('BOX2')
+      expect(await state()).toEqual(posted)
+      await tx.query('ROLLBACK TO SAVEPOINT mixed_ticket')
+      await tx.query('SAVEPOINT original_batch')
+      await expect(sponsorList(tx,ctx)).rejects.toThrow(/收银/)
+      await tx.query('RESET ROLE')
+      await tx.query("INSERT INTO mbox.roles(tenant_id,store_id,code,name) VALUES($1,$2,'CASHIER','测试收银') ON CONFLICT DO NOTHING",args)
+      await tx.query("INSERT INTO mbox.employee_roles(tenant_id,store_id,employee_id,role_id,starts_at) SELECT $1,$2,$3,id,clock_timestamp()-interval '1 hour' FROM mbox.roles WHERE tenant_id=$1 AND store_id=$2 AND code='CASHIER' ON CONFLICT DO NOTHING",[...args,employee])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      const openTab=async(tableSessionId:string,quantity=1)=>{
+        const context=await new AssistedOrderContextRepository(tx).issue({...binding,tableSessionId})
+        return (await charged.submitOrderInTransaction(tx,{scope,actor:{type:'employee',employeeId:employee},createdByEmployeeId:employee,
+          assistedOrderContext:{...binding,token:context.token},businessDate:ctx.businessDate,idempotencyKey:randomUUID(),publicId:'O'+randomUUID().replaceAll('-',''),
+          tableSessionId,channel:'staff_assisted',settlementMode:'table_tab',lines:[{productId:product,quantity}]})).result.order
+      }
+      const originalOne=await openTab(session),originalTwo=await openTab(away)
+      const batchTasks=()=>tx.query('SELECT k.id FROM mbox.kds_tasks k JOIN mbox.order_items i ON i.id=k.order_item_id WHERE i.order_id=ANY($1::uuid[]) ORDER BY k.id',[[originalOne.id,originalTwo.id]])
+      const beforeBatch=(await batchTasks()).rows
+      expect(beforeBatch.length).toBeGreaterThan(0)
+      vi.stubEnv('MBOX_SPONSOR_BATCH','0')
+      expect((await sponsorDetails(tx,ctx,auth.id)).orders).toHaveLength(0)
+      vi.stubEnv('MBOX_SPONSOR_BATCH','1')
+      expect((await sponsorList(tx,ctx)).groups).toContainEqual(expect.objectContaining({id:auth.id,active:true}))
+      const list=(await sponsorDetails(tx,ctx,auth.id)).orders
+      const selected=list.filter(row=>[originalOne.publicId,originalTwo.publicId].includes(row.orderNo)).map(({orderNo,version})=>({orderNo,version}))
+      expect(selected).toHaveLength(2)
+      const batchKey=randomUUID()
+      const uncommitted=randomUUID()
+      expect((await settleSponsorBatch(tx,ctx,auth.id,selected,true,uncommitted,true)).batch).toBeNull()
+      expect((await settleSponsorBatch(tx,ctx,auth.id,selected,true,uncommitted)).batch).toBeNull()
+      await expect(settleSponsorBatch(tx,ctx,auth.id,selected,false,batchKey)).rejects.toThrow(/核实/)
+      await expect(settleSponsorBatch(tx,ctx,auth.id,[selected[0]!,selected[0]!],true,batchKey)).rejects.toThrow(/核实/)
+      await expect(settleSponsorBatch(tx,ctx,auth.id,[selected[0]!,{...selected[1]!,version:'changed'}],true,batchKey)).rejects.toThrow(/整批/)
+      await tx.query('SAVEPOINT scope_change')
+      await collectDining(originalTwo.id,tx)
+      await expect(settleSponsorBatch(tx,ctx,auth.id,selected,true,batchKey)).rejects.toThrow(/整批/)
+      expect((await tx.query('SELECT payment_status FROM mbox.orders WHERE id=$1',[originalOne.id])).rows[0]?.payment_status).toBe('unpaid')
+      await tx.query('ROLLBACK TO SAVEPOINT scope_change')
+      await tx.query('SAVEPOINT batch_failure')
+      let debits=0
+      const fault:ScopedTransaction={...tx,query:(sql,values)=>{
+        if(sql.includes('INSERT INTO mbox.sponsored_orders')&&++debits===2)throw new Error('模拟第二张订单写入失败')
+        return tx.query(sql,values)
+      }}
+      await expect(settleSponsorBatch(fault,ctx,auth.id,selected,true,batchKey)).rejects.toThrow(/第二张订单/)
+      await tx.query('ROLLBACK TO SAVEPOINT batch_failure')
+      expect((await tx.query("SELECT 1 FROM mbox.orders WHERE id=ANY($1::uuid[]) AND payment_status='unpaid'",[[originalOne.id,originalTwo.id]])).rowCount).toBe(2)
+      expect((await sponsorshipBoard(tx,employee,session)).grants[0]?.remaining).toBe(550)
+      const settled=await settleSponsorBatch(tx,ctx,auth.id,selected,true,batchKey)
+      expect(settled).toMatchObject({total:520,remaining:30})
+      vi.stubEnv('MBOX_SPONSOR_BATCH','0')
+      expect(await settleSponsorBatch(tx,ctx,auth.id,selected,true,batchKey)).toEqual(settled)
+      expect((await sponsorDetails(tx,ctx,auth.id)).paid.filter(o=>o.batch===settled.batch)).toHaveLength(2)
+      expect((await batchTasks()).rows).toEqual(beforeBatch)
+      const batchHistory=await loadGuestCustomerOrderHistory(tx,buyer)
+      for(const original of [originalOne,originalTwo])expect(batchHistory.find(h=>h.publicId===original.publicId)).toMatchObject({paymentStatus:'paid',points:{used:260}})
+      const afterSales=new ItemAfterSalesCommandService(executor,new ItemAfterSalesOperatingEffects())
+      const returnOne=async(orderItemId:string)=>{
+        const data={scope,employeeId:employee,businessDate:ctx.businessDate,reason:'代付原单退回一份'}
+        const asked=await afterSales.request({...data,orderItemId,quantity:1,idempotencyKey:randomUUID()})
+        const answer=await afterSales.decide({...data,employeeId:sponsorApprover,caseId:asked.value.caseId,idempotencyKey:randomUUID(),decision:'approved'})
+        expect(answer.value.stoppedQuantity).toBe(1)
+        expect(await new CheckoutPointsRepository(tx).restoreStoppedCase(asked.value.caseId)).toBe(0)
+      }
+      await returnOne(originalOne.items[0]!.id)
+      const nextDate=new Date(Date.now()+86400000).toISOString().slice(0,10)
+      const nextActor={...ctx,businessDate:nextDate}
+      const updated=(await sponsorDetails(tx,nextActor,auth.id)).paid
+      expect((await settleSponsorBatch(tx,nextActor,auth.id,selected,true,batchKey,true))).toEqual(settled)
+      expect((await sponsorList(tx,nextActor,originalOne.publicId)).groups).toHaveLength(1)
+      expect(updated.find(o=>o.orderNo===originalTwo.publicId)?.businessDate).not.toBe(nextDate)
+      expect(await readCheckoutPrintSummary(tx,[originalTwo.id])).toMatchObject({received:0,due:0,state:'paid'})
+      expect(updated.find(o=>o.orderNo===originalOne.publicId)?.receipt).toMatchObject({used:260,restored:260,credited:260})
+      expect(updated.find(o=>o.orderNo===originalTwo.publicId)?.receipt).toMatchObject({used:260,restored:0})
+      await tx.query('ROLLBACK TO SAVEPOINT batch_failure')
+      await tx.query('RESET ROLE')
+      await tx.query('UPDATE mbox.points_sponsorships SET cap=1100 WHERE id=$1',[auth.id])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      vi.stubEnv('MBOX_SPONSOR_BATCH','1')
+      const larger=await openTab(session,2)
+      const refundPair=(await sponsorDetails(tx,ctx,auth.id)).orders.filter(o=>[larger.publicId,originalTwo.publicId].includes(o.orderNo)).map(({orderNo,version})=>({orderNo,version}))
+      expect(await settleSponsorBatch(tx,ctx,auth.id,refundPair,true,randomUUID())).toMatchObject({total:780,remaining:320})
+      vi.stubEnv('MBOX_SPONSOR_BATCH','0')
+      await returnOne(larger.items[0]!.id)
+      const partialGroup=(await sponsorDetails(tx,nextActor,auth.id)).paid
+      expect(partialGroup.find(o=>o.orderNo===larger.publicId)?.receipt).toMatchObject({used:520,restored:260,credited:260})
+      expect(partialGroup.find(o=>o.orderNo===originalTwo.publicId)?.receipt).toMatchObject({used:260,restored:0})
+      expect((await tx.query('SELECT payment_status FROM mbox.orders WHERE id=$1',[originalOne.id])).rows[0].payment_status).toBe('unpaid')
+      const cashierDevice=await hardware.createDevice({code:'vip-cash',name:'结账',deviceType:'printer',stationCode:'bar'})
+      await hardware.upsertPrinterRoute({code:'vip-cash',name:'结账',stationCode:'cashier',printerDeviceId:cashierDevice.id})
+      const billSource=await appendOutboxMessage(tx,{aggregateType:'manual_print_request',aggregateId:randomUUID(),aggregateVersion:1,eventType:'manual.order-bill.requested.v1',payload:{orderId:larger.id}})
+      const snapshot=(await new PrintTicketSourceRepository(tx,true).materializeManualOrderBill(billSource,larger.id,'收银'))[0]!.printSnapshot
+      expect(snapshot.lines).toContainEqual(expect.objectContaining({name:'积分抵扣 520 分（已扣除）',totalAmountMinor:52000}))
+      expect(snapshot.lines).toContainEqual(expect.objectContaining({name:'原抵扣积分累计返还',quantity:260}))
+      expect(snapshot.lines).toContainEqual(expect.objectContaining({name:'尚未收款',totalAmountMinor:0}))
+      await tx.query('ROLLBACK TO SAVEPOINT original_batch')
+      await tx.query('SAVEPOINT old_lot')
+      const old=(await tx.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_type,source_id,original_points,remaining_points,available_at,expires_at) VALUES($1,$2,$3,$4,'legacy_balance','sponsor-fifo',1,1,clock_timestamp()-interval '1 day',clock_timestamp()+interval '1 day') RETURNING id",[...args,member,buyer])).rows[0]
+      await tx.query('UPDATE mbox.loyalty_accounts SET available_points=available_points+1 WHERE membership_id=$1',[member])
+      await tx.query('UPDATE mbox.customer_memberships SET points_balance=points_balance+1 WHERE id=$1',[member])
+      const mixedPayment=await submit(260)
+      expect((await tx.query('SELECT lot_id,points FROM mbox.checkout_point_lots l JOIN mbox.checkout_coupon_order_links k USING(tenant_id,store_id,quote_id) WHERE k.order_id=$1',[mixedPayment.id])).rows)
+        .toEqual(expect.arrayContaining([{lot_id:old.id,points:1},expect.objectContaining({points:259})]))
+      await tx.query('ROLLBACK TO SAVEPOINT old_lot')
+      await tx.query('SAVEPOINT two_lot_sponsored')
+      await tx.query('RESET ROLE')
+      await tx.query('UPDATE mbox.points_sponsorships SET cap=1100 WHERE id=$1',[auth.id])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      const sharedLots=await submit(780,3)
+      await returnOne(sharedLots.items[0]!.id)
+      const mealPoints=async()=> (await loadGuestCustomerOrderHistory(tx,buyer)).find(h=>h.publicId===sharedLots.publicId)?.points
+      expect(await mealPoints()).toMatchObject({used:780,restored:260,credited:260})
+      await returnOne(sharedLots.items[0]!.id)
+      expect(await mealPoints()).toMatchObject({used:780,restored:520,credited:520})
+      await returnOne(sharedLots.items[0]!.id)
+      expect(await mealPoints()).toMatchObject({used:780,restored:780,credited:780})
+      expect((await tx.query('SELECT remaining_points FROM mbox.loyalty_point_lots WHERE id=ANY($1::uuid[])',[tickets.map(t=>t.point_lot_id)])).rows).toEqual([{remaining_points:550},{remaining_points:550}])
+      await tx.query('ROLLBACK TO SAVEPOINT two_lot_sponsored')
+      vi.stubEnv('MBOX_SPONSOR_PAY','0')
+      await tx.query('SAVEPOINT paused_sponsor')
+      await expect(submit(260)).rejects.toThrow(/已暂停/)
+      await tx.query('ROLLBACK TO SAVEPOINT paused_sponsor')
+      vi.stubEnv('MBOX_SPONSOR_PAY','1')
+      const sealedKey=randomUUID()
+      expect((await sponsorOrderReceipt(tx,employee,away,auth.id,sealedKey)).orderNo).toBeNull()
+      await tx.query('SAVEPOINT late_request')
+      await expect(submit(520,2,sealedKey)).rejects.toThrow(/请求已核对/)
+      await tx.query('ROLLBACK TO SAVEPOINT late_request')
+      const purchaseKey=randomUUID()
+      const meal=await submit(520,2,purchaseKey)
+      expect(await sponsorOrderReceipt(tx,employee,away,auth.id,purchaseKey)).toMatchObject({orderNo:meal.publicId,points:520})
+      expect(meal.paymentStatus).toBe('paid')
+      expect((await tx.query('SELECT 1 FROM mbox.table_session_customers WHERE table_session_id=$1 AND customer_id=$2',[away,buyer])).rowCount).toBe(0)
+      expect((await tx.query('SELECT k.id FROM mbox.kds_tasks k JOIN mbox.order_items i ON i.id=k.order_item_id WHERE i.order_id=$1',[meal.id])).rowCount).toBeGreaterThan(0)
+      expect((await sponsorshipBoard(tx,employee,session)).grants[0]?.remaining).toBe(30)
+      // Another guest pays separately at the same delivery table. No shared cart or sponsor use.
+      const independent=await new OrderRepository(tx).createSubmitted({tableSessionId:away,publicId:randomUUID(),
+        channel:'guest_qr',settlementMode:'immediate_payment',createdByCustomerId:customer,lines:[{productId:product,quantity:1}]})
+      await collectDining(independent.id,tx)
+      expect((await loadGuestCustomerOrderHistory(tx,customer)).find(r=>r.publicId===independent.publicId)).toMatchObject({paymentStatus:'paid'})
+      expect((await loadGuestTableOrders(tx,away,buyer)).some(r=>r.publicId===independent.publicId)).toBe(false)
+      const history=await loadGuestCustomerOrderHistory(tx,buyer)
+      expect(history.some(r=>r.publicId===independent.publicId)).toBe(false)
+      expect(history.find(row=>row.publicId===meal.publicId)).toMatchObject({tableCode:'BOX2',isMine:true,points:{used:520},payableAmountMinor:0})
+      expect((await loadGuestTableOrders(tx,away,customer)).some(r=>r.publicId===meal.publicId)).toBe(false)
+      expect((await loadGuestCustomerOrderHistory(tx,customer)).some(r=>r.publicId===meal.publicId)).toBe(false)
+      expect((await loadGuestCustomerOrderHistory(tx,buyer,meal.publicId)).some(r=>r.publicId===meal.publicId)).toBe(false)
+      expect((await tx.query('SELECT count(*)::int n FROM mbox.sponsored_orders WHERE sponsor_id=$1',[auth.id])).rows[0]?.n).toBe(1)
+      await tx.query('SAVEPOINT repeated_sponsor')
+      await expect(submit(520,2)).rejects.toThrow(/刚有相同代付单/)
+      await tx.query('ROLLBACK TO SAVEPOINT repeated_sponsor')
+      await tx.query('SAVEPOINT refund_frozen')
+      await tx.query("UPDATE mbox.order_items SET status='ready' WHERE order_id=$1",[meal.id])
+      const funding=(await tx.query(`SELECT t.id,t.point_lot_id FROM mbox.table_tickets t JOIN mbox.checkout_point_lots a ON a.lot_id=t.point_lot_id
+        JOIN mbox.checkout_coupon_order_links l ON l.quote_id=a.quote_id WHERE l.order_id=$1`,[meal.id])).rows[0]
+      const held=await requestTicketRefund(tx,sale.id,funding.id,buyer,'核对跨桌代付后退票')
+      expect(held.consumedMinor).toBe(52000)
+      expect((await tx.query('SELECT frozen_points FROM mbox.table_ticket_refund_requests WHERE id=$1',[held.caseId])).rows[0].frozen_points).toBe(30)
+      expect((await new CheckoutPointsRepository(tx).available(buyer)).availablePoints).toBe(550)
+      await tx.query('ROLLBACK TO SAVEPOINT refund_frozen')
+      await tx.query('SAVEPOINT expired_lot')
+      await tx.query('RESET ROLE')
+      await tx.query("UPDATE mbox.loyalty_point_lots SET available_at=clock_timestamp()-interval '1 year 2 days',expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[funding.point_lot_id])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      await returnOne(meal.items[0]!.id)
+      expect((await loadGuestCustomerOrderHistory(tx,buyer)).find(h=>h.publicId===meal.publicId)?.points).toMatchObject({used:520,restored:260,credited:0})
+      expect((await new CheckoutPointsRepository(tx).available(buyer)).availablePoints).toBe(550)
+      await tx.query('ROLLBACK TO SAVEPOINT expired_lot')
+      await tx.query('SAVEPOINT partial_sponsor')
+      await returnOne(meal.items[0]!.id)
+      expect((await loadGuestCustomerOrderHistory(tx,buyer)).find(h=>h.publicId===meal.publicId)?.points).toMatchObject({used:520,restored:260,credited:260})
+      expect((await sponsorshipBoard(tx,employee,session)).grants[0]?.remaining).toBe(30)
+      await returnOne(meal.items[0]!.id)
+      expect((await loadGuestCustomerOrderHistory(tx,buyer)).find(h=>h.publicId===meal.publicId)?.points).toMatchObject({used:520,restored:520,credited:520})
+      await tx.query('ROLLBACK TO SAVEPOINT partial_sponsor')
+      await tx.query('SAVEPOINT expired_sponsorship')
+      await tx.query('RESET ROLE')
+      await tx.query("UPDATE mbox.points_sponsorships SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[auth.id])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      await expect(submit(260)).rejects.toThrow(/授权/)
+      await tx.query('ROLLBACK TO SAVEPOINT expired_sponsorship')
+      await tx.query('SAVEPOINT moved_desk')
+      await tx.query("UPDATE mbox.table_sessions SET status='closed',closed_at=clock_timestamp(),closed_by_employee_id=$2 WHERE id=$1",[session,employee])
+      expect((await sponsorshipBoard(tx,employee,away)).grants).toHaveLength(0)
+      await tx.query('ROLLBACK TO SAVEPOINT moved_desk')
+      await tx.query('SAVEPOINT cap_check')
+      await expect(submit(260)).rejects.toThrow(/额度/)
+      await tx.query('ROLLBACK TO SAVEPOINT cap_check')
+      const stopKey=randomUUID()
+      await revokeSponsor(tx,ctx,session,auth.id,stopKey)
+      expect(await revokeSponsor(tx,ctx,session,auth.id,stopKey)).toEqual({id:auth.id})
+      await expect(submit(260)).rejects.toThrow(/授权/)
+      expect((await loadGuestCustomerOrderHistory(tx,buyer)).find(h=>h.publicId===meal.publicId)?.points?.used).toBe(520)
+      expect((await loadGuestTableOrders(tx,away,buyer)).some(r=>r.publicId===independent.publicId)).toBe(false)
+      await tx.query('ROLLBACK TO SAVEPOINT sponsored_case')
       await tx.query('SAVEPOINT old_placed_tab')
       await tx.query("UPDATE mbox.products SET fulfillment_station='kitchen' WHERE id=$1",[product])
       const commerce=new CommerceCommandService(new NormalizedCommandExecutor(runner),new PostgresPricingAuthority())
@@ -1926,6 +2255,198 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     expect(attempts.filter(x=>x.status==='rejected')).toHaveLength(1)
     expect((await admin.query("SELECT sum(points)::int pts FROM mbox.tab_points_requests WHERE id=ANY($1::uuid[]) AND state='applied'",[pendingTabs])).rows[0].pts).toBe(550)
   })
+  it('serves three VIP tables, isolates self-pay, refunds original units and serializes competing sponsorships',{timeout:30000},async()=>{
+    const args=[scope.tenantId,scope.storeId],buyer=randomUUID(),member=randomUUID(),extra=randomUUID()
+    vi.stubEnv('MBOX_SPONSOR_AUTHORIZE','1')
+    vi.stubEnv('MBOX_SPONSOR_PAY','1')
+    const ctx={employeeId:employee,businessDate:new Date().toISOString().slice(0,10)}
+    await admin.query("INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($3::uuid,$1,$2,$3::text)",[...args,buyer])
+    await admin.query("INSERT INTO mbox.customer_memberships(id,tenant_id,store_id,customer_id,member_no) VALUES($3,$1,$2,$4,'MBX-THREE-TABLES')",[...args,member,buyer])
+    await admin.query("INSERT INTO mbox.loyalty_accounts(tenant_id,store_id,membership_id,customer_id) VALUES($1,$2,$3,$4)",[...args,member,buyer])
+    const phone=protection.protectPhone('+8613800000055')
+    await runner.run(scope,tx=>tx.query(`INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,public_id,customer_id,contact_type,contact_hash,encrypted_value,encryption_key_version,
+      contact_encryption_key_id,masked_value,verification_source,verified_by_customer_id,provider_reference_sha256,verified_at)
+      VALUES($1,$2,$3,$4,'phone',$5,$6,1,$7,'138****0055','wechat_phone_authorization',$4,repeat('8',64),clock_timestamp())`,
+      [...args,'CVC'+randomUUID().replaceAll('-','').toUpperCase(),buyer,phone.contactHash,phone.encryptedValue,phone.encryptionKeyId]))
+    await admin.query("INSERT INTO mbox.areas(id,tenant_id,store_id,code,name,area_type) VALUES($3,$1,$2,'VIPTHREE','三桌代付','indoor')",[...args,extra])
+    await admin.query("INSERT INTO mbox.tables(tenant_id,store_id,area_id,code,display_name,capacity) SELECT $1,$2,$3,'VIP'||n,'VIP'||n,10 FROM generate_series(1,3) n",[...args,extra])
+    const offer=await run(tx=>saveTicketOffer(tx,activity,employee,{...offerInput,areaId:extra,priceMinor:1000000,giftPoints:11000}))
+    const terms=(await run(publicTableTickets)).find(row=>row.id===offer.id)!
+    const sale=await run(tx=>buyTableTickets(tx,buyer,{offerId:offer.id,quantity:1,safetyVersion:'activity-safety-v1',refundVersion:terms.refundVersion},randomUUID(),randomUUID(),randomUUID(),protection))
+    const pay=(await admin.query("UPDATE mbox.payments SET status='succeeded',provider_transaction_id='viptix-'||id,succeeded_at=clock_timestamp() WHERE activity_registration_id=$1 RETURNING id,succeeded_at",[sale.id])).rows[0]
+    await run(tx=>new PaymentRepository(tx).syncActivityRegistrationPaymentStatus({id:pay.id,activityRegistrationId:sale.id,payableKind:'activity_registration',amountMinor:1000000,succeededAt:pay.succeeded_at.toISOString(),status:'succeeded'}))
+    const ids:string[]=[]
+    for(const code of ['VIP1','VIP2','VIP3']){
+      const row=await run(tx=>tx.query<{id:string}>(`INSERT INTO mbox.table_sessions(tenant_id,store_id,table_id,public_id,business_date,guest_count,capacity_at_open,status,opened_by_employee_id,primary_service_employee_id)
+        SELECT $1,$2,id,$3,current_date,10,10,'open',$4,$4 FROM mbox.tables WHERE tenant_id=$1 AND store_id=$2 AND area_id=$5 AND code=$6 RETURNING id`,[...args,randomUUID(),employee,extra,code]))
+      ids.push(row.rows[0]!.id)
+    }
+    const home=ids[0]!,second=ids[1]!,third=ids[2]!
+    const board=await run(tx=>sponsorshipBoard(tx,employee,home))
+    const input={number:'138 0000-0055',memberNo:'MBX-THREE-TABLES',who:'三桌同行客人',cap:2000,hours:4,consent:true,tables:board.choices.filter(t=>ids.includes(t.id))}
+    expect(input.tables).toHaveLength(3)
+    await run(async tx=>{
+      await tx.query('SAVEPOINT ambiguous_identity')
+      await tx.query('RESET ROLE')
+      const other=randomUUID()
+      await tx.query("INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($3::uuid,$1,$2,$3::text)",[...args,other])
+      await tx.query("INSERT INTO mbox.customer_memberships(tenant_id,store_id,customer_id,member_no) VALUES($1,$2,$3,'13800000055')",[...args,other])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      await expect(identifySponsor(tx,employee,home,'13800000055',protection)).rejects.toThrow(/多个会员/)
+      await tx.query('RESET ROLE')
+      await tx.query("UPDATE mbox.customer_memberships SET status='closed' WHERE customer_id=$1",[other])
+      await tx.query("UPDATE mbox.customers SET status='merged',merged_into_customer_id=$2 WHERE id=$1",[other,buyer])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      expect(await identifySponsor(tx,employee,home,'13800000055',protection)).toMatchObject({memberNo:'MBX-THREE-TABLES',available:11000})
+      await tx.query('RESET ROLE')
+      await tx.query("UPDATE mbox.customer_memberships SET status='suspended' WHERE id=$1",[member])
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      await expect(identifySponsor(tx,employee,home,'13800000055',protection)).rejects.toThrow(/停用/)
+      await tx.query('ROLLBACK TO SAVEPOINT ambiguous_identity')
+    })
+    const balance=async()=>Number((await admin.query('SELECT available_points FROM mbox.loyalty_accounts WHERE membership_id=$1',[member])).rows[0].available_points)
+    const register=()=>run(tx=>authorizeSponsor(tx,ctx,home,input,protection,randomUUID()))
+    const registration=await Promise.allSettled([register(),register()])
+    expect(registration.filter(o=>o.status==='fulfilled')).toHaveLength(1)
+    const grant=(await run(tx=>sponsorshipBoard(tx,employee,home))).grants[0]!
+    expect(await balance()).toBe(11000)
+    await run(async tx=>{
+      await tx.query('SAVEPOINT moved_branch')
+      await tx.query('RESET ROLE')
+      const target=(await tx.query("INSERT INTO mbox.tables(tenant_id,store_id,area_id,code,display_name,capacity) VALUES($1,$2,$3,'VIP4','VIP4',10) RETURNING id",[...args,extra])).rows[0].id
+      await tx.query('SET LOCAL ROLE mbox_runtime')
+      const desk=(await tx.query('SELECT table_id,business_date::text,location_version FROM mbox.table_sessions WHERE id=$1',[second])).rows[0]
+      const transfer=new TableManagementCommandService(new NormalizedCommandExecutor({run:(_scope,fn)=>fn(tx)}))
+      await transfer.transfer({scope,actor:{type:'employee',employeeId:employee},businessDate:desk.business_date,idempotencyKey:randomUUID(),requestFingerprint:randomUUID(),
+        tableSessionId:second,targetTableId:target,expectedSourceTableId:desk.table_id,expectedLocationVersion:Number(desk.location_version),reason:'换桌后需要重新授权'})
+      expect((await sponsorshipBoard(tx,employee,second)).grants).toHaveLength(0)
+      expect((await sponsorshipBoard(tx,employee,third)).grants[0]?.tables).toEqual(['VIP1','VIP3'])
+      await tx.query('ROLLBACK TO SAVEPOINT moved_branch')
+    })
+    const bindingRow=(await admin.query('SELECT id,device_access_lease_id FROM mbox.staff_sessions WHERE employee_id=$1 AND device_access_lease_id IS NOT NULL ORDER BY issued_at DESC LIMIT 1',[employee])).rows[0]
+    const binding={employeeId:employee,staffSessionId:bindingRow.id,deviceAccessLeaseId:bindingRow.device_access_lease_id}
+    const products=new Map<number,string>()
+    for(const price of [78,420,168,600]){
+      const id=randomUUID()
+      await admin.query(`WITH dish AS (
+        INSERT INTO mbox.products(id,tenant_id,store_id,code,name,category_code,fulfillment_station,inventory_control_mode)
+        VALUES($3,$1,$2,$4,$4,'food','none','not_managed') RETURNING id,tenant_id,store_id
+      ) INSERT INTO mbox.product_prices(tenant_id,store_id,product_id,price_type,amount_minor,currency,valid_from)
+        SELECT tenant_id,store_id,id,'standard',$5,'CNY','2020-01-01' FROM dish`,[...args,id,'VIP'+price,price*100])
+      products.set(price,id)
+    }
+    const service=new CommerceCommandService(new NormalizedCommandExecutor(runner),new PostgresPricingAuthority())
+    const submit=async(tableSessionId:string,price:number,quantity=1,wrong=false)=>{
+      const token=await run(tx=>new AssistedOrderContextRepository(tx).issue({...binding,tableSessionId}))
+      const productId=products.get(price)!
+      const body={scope,actor:{type:'employee',employeeId:employee},createdByEmployeeId:employee,
+        assistedOrderContext:{...binding,token:token.token},businessDate:ctx.businessDate,idempotencyKey:randomUUID(),
+        publicId:'O'+randomUUID().replaceAll('-',''),tableSessionId,channel:'staff_assisted',settlementMode:'table_tab',
+        sponsorship:{id:grant.id,points:price*quantity,reviewed:[{productId,quantity,name:'VIP'+price,unitPriceMinor:price*100,specification:wrong?'错规格':''}]},
+        lines:[{productId,quantity}]} as const
+      return service.submitOrder(body)
+    }
+    await expect(submit(second,78,10,true)).rejects.toThrow(/规格/)
+    expect(await balance()).toBe(11000)
+    await admin.query('INSERT INTO mbox.table_session_customers(tenant_id,store_id,table_session_id,customer_id) VALUES($1,$2,$3,$4)',[...args,second,customer])
+    const guestRef=await seedActiveGuestTableAuthority(admin,{...scope,tableSessionId:second,customerId:customer})
+    const pendingCart=await run(async tx=>{
+      const cart=new GuestSharedCartRepository(tx,customer)
+      const empty=await cart.getOrCreateOpen(second,'GSC'+randomUUID().replaceAll('-','').toUpperCase())
+      await cart.adjust(second,empty.publicId,{productId:products.get(168)!,delta:1,expectedGeneration:empty.generation,
+        expectedVersion:empty.version,operationId:randomUUID(),actorSessionRef:guestRef})
+      return cart.readOpen(second,empty.publicId)
+    })
+    expect(pendingCart.lines).toHaveLength(1)
+    const water=(await submit(second,78,10)).value.order
+    const friend=await run(async tx=>{
+      const cart=new GuestSharedCartRepository(tx,customer)
+      const before=await cart.readOpen(second,pendingCart.publicId)
+      expect(before.lines).toEqual(pendingCart.lines)
+      expect(before.version).toBe(pendingCart.version)
+      const operationId=randomUUID()
+      const contents=await cart.beginCheckout(second,before.publicId,{expectedGeneration:before.generation,expectedVersion:before.version,operationId,actorSessionRef:guestRef})
+      const order=await new OrderRepository(tx).createSubmitted({tableSessionId:second,publicId:randomUUID(),
+        channel:'guest_qr',settlementMode:'immediate_payment',createdByCustomerId:customer,lines:checkoutLinesWithNotes(contents.lines,[],true)})
+      await cart.completeCheckout(contents,{orderId:order.id,expectedVersion:contents.version,operationId,
+        actorSessionRef:guestRef,nextCartPublicId:'GSC'+randomUUID().replaceAll('-','').toUpperCase()})
+      return order
+    })
+    await collectDining(friend.id)
+    const checkRepeat=(customerId:string)=>run(tx=>new GuestOrderSafetyRepository(tx).assertAllowed({
+      tableSessionId:second,customerId,lines:[{productId:products.get(168)!,quantity:1}],
+    }))
+    await expect(checkRepeat(buyer)).resolves.toBeUndefined()
+    await expect(checkRepeat(customer)).rejects.toMatchObject({conflictingOrderPublicId:friend.publicId})
+    const complaint=(publicId:string)=>run(tx=>new GuestServiceRepository(tx).request({
+      actorRef:guestRef,deviceFingerprint:randomUUID(),customerId:customer,tableSessionId:second,
+      requestType:'complaint',relatedOrderPublicId:publicId,detail:'核对原单',
+    }))
+    await expect(complaint(water.publicId)).rejects.toBeInstanceOf(GuestServiceRequestNotFoundError)
+    await expect(complaint(friend.publicId)).resolves.toMatchObject({status:'created'})
+    const snack=(await submit(third,420)).value.order
+    expect(await balance()).toBe(9800)
+    expect(await run(tx=>readCheckoutPrintSummary(tx,[water.id,snack.id,friend.id]))).toMatchObject({received:16800,net:16800,due:0,state:'paid'})
+    expect((await run(tx=>loadGuestCustomerOrderHistory(tx,buyer,snack.publicId))).map(o=>o.publicId)).toEqual([water.publicId])
+    expect(await run(tx=>loadGuestCustomerOrderHistory(tx,buyer,friend.publicId))).toEqual([])
+    const visible=await run(tx=>loadGuestCustomerOrderHistory(tx,buyer))
+    expect(visible.map(o=>o.tableCode).sort()).toEqual(['VIP2','VIP3'])
+    expect(visible.find(o=>o.tableCode==='VIP2')?.items[0]?.quantity).toBe(10)
+    expect((await run(tx=>loadGuestCustomerOrderHistory(tx,customer))).some(o=>o.publicId===friend.publicId)).toBe(true)
+    const own=visible.find(o=>o.publicId===water.publicId)!
+    expect(own.paymentAccess).toBe('not_required')
+    expect(own.payableAmountMinor).toBe(0)
+    expect(own.canRequestCollectionHelp).toBeFalsy()
+    expect(own.canRevokeCallContact).toBeFalsy()
+    const crossRecovery=(person:string,order:string)=>run(tx=>loadGuestTableOrders(tx,second,person,order))
+    expect((await crossRecovery(buyer,friend.publicId)).map(o=>o.publicId)).toEqual([water.publicId])
+    expect((await crossRecovery(customer,water.publicId)).map(o=>o.publicId)).toEqual([friend.publicId])
+    expect(await run(tx=>findCallableGuestOrder(tx,{scope,actorRef:guestRef,customerId:customer,tableSessionId:second,
+      tableCode:'VIP2',tableDisplayName:'VIP2',reservationId:null,sessionKind:'table',capabilities:[],
+      businessDate:ctx.businessDate,expiresAt:new Date(Date.now()+60000).toISOString()},water.publicId))).toBeNull()
+    const reviewer=(await admin.query("SELECT id FROM mbox.employees WHERE tenant_id=$1 AND employee_code='AUD'",[scope.tenantId])).rows[0].id
+    const returns=new ItemAfterSalesCommandService(new NormalizedCommandExecutor(runner),new ItemAfterSalesOperatingEffects())
+    const operation={scope,...ctx,reason:'代付矿泉水退一瓶'}
+    const ask=await returns.request({...operation,idempotencyKey:randomUUID(),orderItemId:water.items[0]!.id,quantity:1})
+    const answer=await returns.decide({...operation,caseId:ask.value.caseId,idempotencyKey:randomUUID(),employeeId:reviewer,decision:'approved'})
+    expect(answer.value.stoppedQuantity).toBe(1)
+    expect(await balance()).toBe(9878)
+    // Exercise the unchanged Mini Program page with the actual returned payload.
+    const {pageFixture}=await import('../../scripts/miniprogram-full-page-fixture.mjs')
+    const paidRows=await run(tx=>loadGuestCustomerOrderHistory(tx,buyer))
+    const firstPage=[...Array.from({length:29},(_,i)=>({publicId:'owned-'+i,items:[]})),paidRows[0]]
+    const ownerPage=pageFixture('account',{getCustomerOrderHistory:async(cursor?:string)=>cursor?run(tx=>loadGuestCustomerOrderHistory(tx,buyer,cursor)):firstPage}).page
+    ownerPage.historyMode=ownerPage.data.historyMode=true
+    await ownerPage.loadData()
+    await ownerPage.loadMoreHistory()
+    expect(ownerPage.data.orders).toHaveLength(31)
+    expect(ownerPage.data.orders[29]).toMatchObject({roundText:'VIP3桌',canPay:false,pointsReceipt:{used:420}})
+    expect(ownerPage.data.orders[30]).toMatchObject({roundText:'VIP2桌',canPay:false,pointsReceipt:{used:780,restored:78,expired:0}})
+    expect(ownerPage.data.orders[30].productSummary).toContain('×10')
+    expect(JSON.stringify(ownerPage.data.orders)).not.toContain(friend.publicId)
+    const customerPage=pageFixture('account',{getCustomerOrderHistory:async()=>run(tx=>loadGuestCustomerOrderHistory(tx,customer))}).page
+    customerPage.historyMode=customerPage.data.historyMode=true
+    await customerPage.loadData()
+    expect(JSON.stringify(customerPage.data.orders)).toContain(friend.publicId)
+    expect(JSON.stringify(customerPage.data.orders)).not.toContain(water.publicId)
+    expect((await run(tx=>sponsorshipBoard(tx,employee,home))).grants[0]!.remaining).toBe(800)
+    const race=await Promise.allSettled([submit(second,600),submit(third,600)])
+    expect(race.filter(r=>r.status==='fulfilled')).toHaveLength(1)
+    expect(race.find(r=>r.status==='rejected')).toMatchObject({reason:{message:expect.stringContaining('额度')}})
+    expect(await balance()).toBe(9278)
+    expect((await run(tx=>sponsorshipBoard(tx,employee,home))).grants[0]!.remaining).toBe(200)
+    expect((await admin.query('SELECT count(*)::int n FROM mbox.orders WHERE table_session_id=ANY($1::uuid[])',[ids])).rows[0].n).toBe(4)
+    const [last,stop]=await Promise.allSettled([submit(third,78),run(tx=>revokeSponsor(tx,ctx,home,grant.id,randomUUID()))])
+    expect(stop.status).toBe('fulfilled')
+    if(last.status==='rejected')expect(last.reason.message).toContain('授权')
+    expect(await balance()).toBe(last.status==='fulfilled'?9200:9278)
+    expect((await admin.query('SELECT count(*)::int n FROM mbox.orders WHERE table_session_id=ANY($1::uuid[])',[ids])).rows[0].n).toBe(last.status==='fulfilled'?5:4)
+    await expect(submit(second,78)).rejects.toThrow(/授权/)
+    expect((await run(tx=>loadGuestTableOrders(tx,second,buyer))).some(o=>o.publicId===friend.publicId)).toBe(false)
+    expect((await run(tx=>loadGuestCustomerOrderHistory(tx,customer))).find(o=>o.publicId===friend.publicId)).toMatchObject({paymentStatus:'paid',totalAmountMinor:16800})
+    expect((await run(tx=>loadGuestCustomerOrderHistory(tx,buyer))).find(o=>o.publicId===water.publicId)?.points).toMatchObject({used:780,restored:78,credited:78})
+    vi.unstubAllEnvs()
+  })
   it('reconciles two ticket sources and a dish refund in all six chronological orders',{timeout:20_000},async()=>{
     const args=[scope.tenantId,scope.storeId],buyer=randomUUID(),member=randomUUID(),extra=randomUUID()
     await admin.query("INSERT INTO mbox.customers(id,tenant_id,store_id,public_id) VALUES($3::uuid,$1,$2,$3::text)",[...args,buyer])
@@ -1941,6 +2462,7 @@ describe.skipIf(!url)('member table tickets on PostgreSQL',()=>{
     const offer=await run(tx=>saveTicketOffer(tx,activity,employee,{...offerInput,areaId:extra,giftPoints:150}))
     const terms=(await run(publicTableTickets)).find(row=>row.id===offer.id)!
     const sale=await run(tx=>buyTableTickets(tx,buyer,{offerId:offer.id,quantity:2,safetyVersion:'activity-safety-v1',refundVersion:terms.refundVersion},randomUUID(),randomUUID(),randomUUID(),protection))
+    expect((await run(tx=>new CheckoutPointsRepository(tx).available(buyer))).availablePoints).toBe(0)
     const pay=(await admin.query("UPDATE mbox.payments SET status='succeeded',provider_transaction_id='twotix-'||id,succeeded_at=clock_timestamp() WHERE activity_registration_id=$1 RETURNING id,succeeded_at",[sale.id])).rows[0]
     await run(tx=>new PaymentRepository(tx).syncActivityRegistrationPaymentStatus({id:pay.id,activityRegistrationId:sale.id,payableKind:'activity_registration',amountMinor:100000,succeededAt:pay.succeeded_at.toISOString(),status:'succeeded'}))
     const tickets=(await admin.query('SELECT id,point_lot_id FROM mbox.table_tickets WHERE registration_id=$1 ORDER BY ordinal',[sale.id])).rows

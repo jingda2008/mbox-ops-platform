@@ -496,7 +496,7 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
     }
     if (options.config.wechatServiceAccountSubscribe) {
       await app.register(wechatServiceAccountSubscribePlugin, { prefix: '/api', config: options.config.wechatServiceAccountSubscribe,
-        ...(options.config.wechatIdentity?.appId===options.config.wechatServiceAccountSubscribe.miniProgramAppId?{
+        ...(process.env.MBOX_OWNER_POINTS_PILOT==='1'&&options.config.wechatIdentity?.appId===options.config.wechatServiceAccountSubscribe.miniProgramAppId?{
           pilot:new OwnerPointsSubscription(transactions,scope,activityContactProtection,options.config.wechatServiceAccountSubscribe),
           principal:(request:FastifyRequest)=>resolveVerifiedWechatPrincipalHash(request,scope),
         }:{}),

@@ -226,7 +226,7 @@ export function CustomerExperienceManagementPanel({ api, auth, dashboard, dashbo
       <AnnualBenefitManagementPanel viewMode="exceptions" api={api} auth={auth} />
     </div>
     <details className="staff-control-notes"><summary>原单与权益恢复</summary><OrderFinancialRecoveryPanel api={api} auth={auth} /></details>
-    <details className="staff-control-notes"><summary>积分补发与人工调整</summary>
+    <details className="staff-control-notes" open={auth.permissions.includes('loyalty.owner.review')||undefined}><summary>{auth.permissions.includes('loyalty.owner.review')?'老板积分审核与人工调整':'积分补发与人工调整'}</summary>
       <LoyaltyPolicyPanel key={`${auth.employee.id}:${auth.session.id}`} viewMode="exceptions" api={api} auth={auth} />
       <ManualPointsPanel api={api} auth={auth} />
     </details>

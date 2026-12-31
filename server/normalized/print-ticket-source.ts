@@ -158,7 +158,9 @@ export class PrintTicketSourceRepository {
 
   async materializeManualTableBill(sourceId:string,sessionId:string,operatorLabel:string):Promise<readonly PrintJob[]>{
     if(!this.manualRequest)throw new Error('整桌账单须由订单中心明确请求')
-    const orders=(await this.transaction.query<{id:string;public_id:string;subtotal_amount_minor:string;discount_amount_minor:string;total_amount_minor:string;status:string;customer:string}>(`SELECT mbox.receipt_order_customer(tenant_id,store_id,id) AS customer,id,public_id,subtotal_amount_minor::text,discount_amount_minor::text,total_amount_minor::text,status FROM mbox.orders WHERE tenant_id=$1 AND store_id=$2 AND table_session_id=$3 AND status<>'draft' ORDER BY submitted_at,id LIMIT 1001 FOR SHARE`,[this.transaction.scope.tenantId,this.transaction.scope.storeId,sessionId])).rows
+    const orders=(await this.transaction.query<{id:string;public_id:string;subtotal_amount_minor:string;discount_amount_minor:string;total_amount_minor:string;status:string;customer:string}>(`SELECT mbox.receipt_order_customer(tenant_id,store_id,id) AS customer,id,public_id,subtotal_amount_minor::text,
+      (discount_amount_minor+mbox.tab_points_discount(tenant_id,store_id,id))::text AS discount_amount_minor,
+      (total_amount_minor-mbox.tab_points_discount(tenant_id,store_id,id))::text AS total_amount_minor,status FROM mbox.orders WHERE tenant_id=$1 AND store_id=$2 AND table_session_id=$3 AND status<>'draft' ORDER BY submitted_at,id LIMIT 1001 FOR SHARE`,[this.transaction.scope.tenantId,this.transaction.scope.storeId,sessionId])).rows
     if(!orders.length)throw new Error('本桌次没有已提交订单，不能生成消费账单')
     if(orders.length>1000)throw new Error('本桌次超过1000单，请按订单分批打印，避免截断账单')
     const context=await this.loadOrderContext(orders[0]!.id)
@@ -788,24 +790,28 @@ export class PrintTicketSourceRepository {
   private async withEffectiveReceivable<T extends OrderContextRow>(row:T):Promise<T>{
     // The preceding context read holds the order. Read the adjustment in a new
     // statement so a stop that committed while that lock was waiting is visible.
-    const adjustment=(await this.transaction.query<{amount:string}>(`SELECT COALESCE(sum(amount_minor),0)::text AS amount
+    const adjustment=(await this.transaction.query<{amount:string;tab:string}>(`SELECT COALESCE(sum(amount_minor),0)::text AS amount,
+        mbox.tab_points_discount($1,$2,$3)::text AS tab
       FROM mbox.item_receivable_adjustment_facts WHERE tenant_id=$1 AND store_id=$2 AND order_id=$3`,
       [this.transaction.scope.tenantId,this.transaction.scope.storeId,row.order_id])).rows[0]
     if(!adjustment)throw new Error('订单停止金额读取失败，未生成账单')
-    const original=numeric(row.total_amount_minor,'original total'),stopped=signedAdjustment(adjustment.amount)
+    // Tab deductions are recorded after submission. The immutable order amounts exclude them.
+    const tab=numeric(adjustment.tab,'tab discount')
+    const original=numeric(row.total_amount_minor,'original total')-tab,stopped=signedAdjustment(adjustment.amount)
     if(stopped>original)throw new Error('订单停止金额超过原应付，未生成账单')
-    return {...row,original_amount_minor:original,stopped_amount_minor:stopped,total_amount_minor:original-stopped}
+    return {...row,discount_amount_minor:numeric(row.discount_amount_minor,'discount')+tab,
+      original_amount_minor:original,stopped_amount_minor:stopped,total_amount_minor:original-stopped}
   }
 
   private async loadOrderContext(orderId: string, forProduction = false): Promise<OrderContextRow> {
     const result = await this.transaction.query<OrderContextRow>(`
       SELECT ordering.id AS order_id, ordering.public_id AS order_public_id, mbox.receipt_order_customer(ordering.tenant_id,ordering.store_id,ordering.id) AS receipt_customer,
-        ordering.status AS order_status, ordering.settlement_mode, ordering.subtotal_amount_minor, ordering.discount_amount_minor,
+        ordering.status AS order_status, ordering.settlement_mode, ordering.subtotal_amount_minor,
         ${forProduction ? `(session.status NOT IN ('open','closing') OR ordering.fulfillment_state IN ('released','cancelled')) AS production_terminal,
         mbox.order_production_allowed(ordering.tenant_id,ordering.store_id,ordering.id) AS production_allowed,
         CASE WHEN ordering.channel='staff_assisted' AND ordering.settlement_mode='table_tab' AND ordering.created_by_employee_id IS NOT NULL
           THEN mbox.order_collection_due_amount_for_mode(ordering.tenant_id,ordering.store_id,ordering.id,true) ELSE 0 END AS unpaid_tab_due,` : ''}
-        ordering.note AS order_note, ordering.total_amount_minor, ordering.currency,
+        ordering.note AS order_note, ordering.total_amount_minor, ordering.discount_amount_minor, ordering.currency,
         ordering.payment_status, venue_table.code AS table_code, session.guest_count,
         ordering.business_date::text, ordering.submitted_at::text
       FROM mbox.orders AS ordering
@@ -828,7 +834,7 @@ export class PrintTicketSourceRepository {
     const result = await this.transaction.query<PaymentContextRow>(`
       SELECT ordering.id AS order_id, ordering.public_id AS order_public_id, mbox.receipt_order_customer(ordering.tenant_id,ordering.store_id,ordering.id) AS receipt_customer,
         ordering.status AS order_status, payment.retry_released_at IS NOT NULL AS retry_released,
-        ordering.note AS order_note, ordering.total_amount_minor, ordering.currency,
+        ordering.note AS order_note, ordering.total_amount_minor, ordering.discount_amount_minor, ordering.currency,
         ordering.payment_status, venue_table.code AS table_code, session.guest_count,
         ordering.business_date::text, ordering.submitted_at::text,
         payment.id AS payment_id, payment.public_id AS payment_public_id,
@@ -864,7 +870,7 @@ export class PrintTicketSourceRepository {
   private async loadRefundContext(refundId: string): Promise<RefundContextRow> {
     const result = await this.transaction.query<RefundContextRow>(`
       SELECT ordering.id AS order_id, ordering.public_id AS order_public_id, mbox.receipt_order_customer(ordering.tenant_id,ordering.store_id,ordering.id) AS receipt_customer,
-        ordering.note AS order_note, ordering.total_amount_minor, ordering.currency,
+        ordering.note AS order_note, ordering.total_amount_minor, ordering.discount_amount_minor, ordering.currency,
         ordering.payment_status, venue_table.code AS table_code, session.guest_count,
         ordering.business_date::text, ordering.submitted_at::text,
         refund.id AS refund_id, refund.public_id AS refund_public_id,

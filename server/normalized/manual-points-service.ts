@@ -17,33 +17,39 @@ export interface OwnerGiftAuth {
  readonly hash:string
  readonly limiter:StaffLoginRateLimiter
 }
+function cashierReview(staff:Awaited<ReturnType<StaffAccessRepository['resolve']>>){
+ return staff.roleCodes.includes('CASHIER')&&staff.permissions.includes('loyalty.owner.review')
+}
 export class ManualPointsService {
  constructor(private readonly transactions:Pick<ScopedPostgresTransactionRunner,'run'>,private readonly ownerGiftAuth?:OwnerGiftAuth){}
  async list(ctx:StaffCustomerExperienceContext,page=0):Promise<ManualPointsBoard>{
   return this.transactions.run(ctx.scope,async tx=>{
    const staff=await this.permission(tx,ctx.employeeId,'view')
    const directEnabled=staff.roleCodes.includes('OWNER')&&!!this.ownerGiftAuth?.hash
-   const result=await tx.query<ManualPointsBoard['items'][number]&Record<string,unknown>>(`SELECT * FROM (SELECT r.id,m.member_no AS "memberNo",r.points_delta AS "pointsDelta",r.reason,r.requested_by_employee_id AS "requestedBy",e.display_name AS "requesterName",r.created_at AS "createdAt",COALESCE(d.decision,'requested') AS status,d.reason AS "decisionReason",a.display_name AS "deciderName",l.expires_at::text AS "expiresAt",receipt.result->>'availableDelta' AS "availableDelta"
+   const result=await tx.query<ManualPointsBoard['items'][number]&Record<string,unknown>>(`SELECT * FROM (SELECT r.id,r.owner_cashier_review AS "ownerReview",m.member_no AS "memberNo",r.points_delta AS "pointsDelta",r.reason,r.requested_by_employee_id AS "requestedBy",e.display_name AS "requesterName",r.created_at AS "createdAt",COALESCE(d.decision,'requested') AS status,d.reason AS "decisionReason",a.display_name AS "deciderName",l.expires_at::text AS "expiresAt",receipt.result->>'availableDelta' AS "availableDelta",
+      d.ledger_entry_id AS "ledgerEntryId",NULL::text AS "recentDirectPoints"
     FROM mbox.loyalty_manual_requests r JOIN mbox.customer_memberships m ON (m.tenant_id,m.store_id,m.id)=(r.tenant_id,r.store_id,r.membership_id)
     JOIN mbox.employees e ON (e.tenant_id,e.store_id,e.id)=(r.tenant_id,r.store_id,r.requested_by_employee_id)
     LEFT JOIN mbox.loyalty_manual_decisions d ON (d.tenant_id,d.store_id,d.request_id)=(r.tenant_id,r.store_id,r.id)
     LEFT JOIN mbox.employees a ON (a.tenant_id,a.store_id,a.id)=(d.tenant_id,d.store_id,d.decided_by_employee_id)
     LEFT JOIN mbox.loyalty_point_ledger l ON (l.tenant_id,l.store_id,l.id)=(d.tenant_id,d.store_id,d.ledger_entry_id)
     LEFT JOIN LATERAL(SELECT result FROM mbox.loyalty_manual_receipts c WHERE c.tenant_id=r.tenant_id AND c.store_id=r.store_id AND c.operation='decision' AND c.result->>'requestId'=r.id::text LIMIT 1)receipt ON true
-    WHERE r.tenant_id=$1 AND r.store_id=$2
+    WHERE r.tenant_id=$1 AND r.store_id=$2 AND ($4 OR r.owner_cashier_review)
     UNION ALL
-    SELECT l.id,m.member_no,l.points_delta,l.reason,l.created_by_employee_id,e.display_name,l.occurred_at,
-           c.result->>'status',NULL,NULL,l.expires_at::text,c.result->>'availableDelta'
+    SELECT l.id,false,m.member_no,l.points_delta,l.reason,l.created_by_employee_id,e.display_name,l.occurred_at,
+           c.result->>'status',NULL,NULL,l.expires_at::text,c.result->>'availableDelta',l.id,
+           (sum(abs(l.points_delta)) OVER (PARTITION BY l.created_by_employee_id,l.membership_id,sign(l.points_delta)
+               ORDER BY l.occurred_at RANGE BETWEEN interval '1 hour' PRECEDING AND CURRENT ROW))::text
     FROM mbox.loyalty_manual_receipts c
     JOIN mbox.loyalty_point_ledger l ON (l.tenant_id,l.store_id,l.id)=(c.tenant_id,c.store_id,(c.result->>'requestId')::uuid)
     JOIN mbox.customer_memberships m ON (m.tenant_id,m.store_id,m.id)=(l.tenant_id,l.store_id,l.membership_id)
     JOIN mbox.employees e ON (e.tenant_id,e.store_id,e.id)=(l.tenant_id,l.store_id,l.created_by_employee_id)
-    WHERE c.tenant_id=$1 AND c.store_id=$2 AND c.operation='request'
+    WHERE $4 AND c.tenant_id=$1 AND c.store_id=$2 AND c.operation='request'
       AND l.entry_type='adjust' AND l.source_type='manual'
       AND ((c.result->>'status'='gifted' AND l.points_delta>0)
         OR (c.result->>'status'='deducted' AND l.points_delta<0))
-    ) history ORDER BY (status='requested') DESC,"createdAt" DESC,id LIMIT 51 OFFSET $3`,[...scope(tx),page*50])
-   return {ownerGiftEnabled:directEnabled,ownerDeductionEnabled:directEnabled,scopeKey:scope(tx).join(':'),employeeId:ctx.employeeId,items:result.rows.slice(0,50).map(r=>({...r,availableDelta:r.availableDelta===null?null:Number(r.availableDelta)})),page,hasMore:result.rows.length>50}
+    ) history ORDER BY (status='requested') DESC,"createdAt" DESC,id LIMIT 51 OFFSET $3`,[...scope(tx),page*50,staff.permissions.includes('loyalty.adjust.manual')])
+   return {ownerGiftEnabled:directEnabled,ownerDeductionEnabled:directEnabled,scopeKey:scope(tx).join(':'),employeeId:ctx.employeeId,items:result.rows.slice(0,50).map(r=>({...r,recentDirectPoints:r.recentDirectPoints==null?null:Number(r.recentDirectPoints),availableDelta:r.availableDelta===null?null:Number(r.availableDelta)})),page,hasMore:result.rows.length>50}
   },{readOnly:true})
  }
  gift(ctx:StaffCustomerExperienceContext,input:ManualPointsRequest,key:string,password:string){
@@ -92,29 +98,47 @@ export class ManualPointsService {
     availableDelta:applied.delta,balance:applied.balance,pendingRecoveryPoints:applied.pendingRecoveryPoints}
   })
  }
- request(ctx:StaffCustomerExperienceContext,input:ManualPointsRequest,key:string){return this.execute(ctx,'request',input,key,async tx=>{
+ request(ctx:StaffCustomerExperienceContext,input:ManualPointsRequest,key:string){return this.execute(ctx,'request',input,key,async (tx,staff)=>{
   if(!Number.isSafeInteger(input.pointsDelta)||input.pointsDelta===0||Math.abs(input.pointsDelta)>1000000)fail('INVALID','积分必须为非零整数，绝对值不超过100万')
   const member=await this.member(tx,input.memberNo)
   const policy=await this.policy(tx)
   if(input.pointsDelta>0)await new LoyaltyOperationalControlRepository(tx).assertPositiveAccrualActive()
   const id=randomUUID()
-  await tx.query(`INSERT INTO mbox.loyalty_manual_requests(id,tenant_id,store_id,membership_id,customer_id,policy_version_id,points_delta,requested_by_employee_id,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[id,...scope(tx),member.id,member.customer_id,policy,input.pointsDelta,ctx.employeeId,input.reason.trim()])
+  const ownerReview=staff.roleCodes.includes('OWNER')&&Math.abs(input.pointsDelta)>ownerDirectPointsLimit
+  if(ownerReview){
+   if(process.env.MBOX_OWNER_CASHIER_REVIEW!=='1')fail('REVIEW_DISABLED','老板大额调分暂未开放，不能转普通审批')
+   const configured=await tx.query(`SELECT 1 FROM mbox.staff_permission_definitions p
+     JOIN mbox.role_permission_assignments a ON (a.tenant_id,a.store_id,a.permission_id)=(p.tenant_id,p.store_id,p.id)
+     JOIN mbox.roles r ON (r.tenant_id,r.store_id,r.id)=(a.tenant_id,a.store_id,a.role_id)
+     WHERE p.tenant_id=$1 AND p.store_id=$2 AND p.code='loyalty.owner.review' AND p.status='active'
+       AND r.code='CASHIER' AND r.status='active'`,scope(tx))
+   if(!configured.rowCount)fail('REVIEW_CONFIGURATION','缺少收银专项复核权限配置，请联系管理员')
+  }
+  await tx.query(`INSERT INTO mbox.loyalty_manual_requests(id,tenant_id,store_id,membership_id,customer_id,policy_version_id,points_delta,requested_by_employee_id,reason,owner_cashier_review) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[id,...scope(tx),member.id,member.customer_id,policy,input.pointsDelta,ctx.employeeId,input.reason.trim(),ownerReview])
   return {requestId:id,status:'requested',pointsDelta:input.pointsDelta,availableDelta:0,balance:member.available_points,pendingRecoveryPoints:member.pending_recovery_points}
  })}
- decide(ctx:StaffCustomerExperienceContext,input:ManualPointsDecision,key:string){return this.execute(ctx,'decision',input,key,async tx=>{
+ decide(ctx:StaffCustomerExperienceContext,input:ManualPointsDecision,key:string){return this.execute(ctx,'decision',input,key,async (tx,staff)=>{
   if(!['approve','reject'].includes(input.decision))fail('INVALID','请核对审核决定')
   await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`manual-points-request:${scope(tx).join(':')}:${input.requestId}`])
-  const r=(await tx.query<{id:string;membership_id:string;customer_id:string;member_no:string;policy_version_id:string;points_delta:number;requested_by_employee_id:string}>(`SELECT r.*,m.member_no FROM mbox.loyalty_manual_requests r JOIN mbox.customer_memberships m ON (m.tenant_id,m.store_id,m.id)=(r.tenant_id,r.store_id,r.membership_id) WHERE r.tenant_id=$1 AND r.store_id=$2 AND r.id=$3`,[...scope(tx),input.requestId])).rows[0]
+  const r=(await tx.query<{id:string;membership_id:string;customer_id:string;member_no:string;policy_version_id:string;points_delta:number;requested_by_employee_id:string;owner_cashier_review:boolean}>(`SELECT r.*,m.member_no FROM mbox.loyalty_manual_requests r JOIN mbox.customer_memberships m ON (m.tenant_id,m.store_id,m.id)=(r.tenant_id,r.store_id,r.membership_id) WHERE r.tenant_id=$1 AND r.store_id=$2 AND r.id=$3`,[...scope(tx),input.requestId])).rows[0]
   if(!r)fail('NOT_FOUND','申请不存在或不属于当前门店')
   if(r.requested_by_employee_id===ctx.employeeId)fail('SELF_APPROVAL','申请人不能复核自己的积分调整')
+  if(r.owner_cashier_review){
+   if(!cashierReview(staff)||Math.abs(r.points_delta)<=ownerDirectPointsLimit||Math.abs(r.points_delta)>1000000)
+    throw new StaffAccessDeniedError('老板超过 500 分的申请须由另一名收银复核')
+  }else if(!staff.permissions.includes('loyalty.adjust.manual')||!staff.permissions.includes('loyalty.accrual.approve')){
+   throw new StaffAccessDeniedError('该申请不属于老板大额积分复核')
+  }
   if((await tx.query('SELECT 1 FROM mbox.loyalty_manual_decisions WHERE tenant_id=$1 AND store_id=$2 AND request_id=$3',[...scope(tx),r.id])).rowCount)fail('DECIDED','该申请已处理，请核对原结果')
   let ledger:string|null=null,result:ManualPointsResult={requestId:r.id,status:'rejected',pointsDelta:r.points_delta,availableDelta:0,balance:null,pendingRecoveryPoints:null}
   if(input.decision==='approve'){
    const member=await this.member(tx,r.member_no)
    if(member.id!==r.membership_id||member.customer_id!==r.customer_id)fail('MEMBER_CHANGED','会员归属已变化，请驳回后重新核对')
    if(await this.policy(tx)!==r.policy_version_id)fail('POLICY_CHANGED','积分规则已变化，请驳回后重新申请')
-   const authority=await new StaffAccessRepository(tx).resolveApprovalAuthority(ctx.employeeId,'loyalty.adjust.manual')
-   if(!authority||authority.calculationMode!=='amount_limit'||authority.currency!=='CNY'||authority.amountMinor===null||authority.amountMinor<Math.abs(r.points_delta)*100)fail('LIMIT','未配置足额人工积分审批额度，请由有额度的其他员工处理')
+   if(!r.owner_cashier_review){
+    const authority=await new StaffAccessRepository(tx).resolveApprovalAuthority(ctx.employeeId,'loyalty.adjust.manual')
+    if(!authority||authority.calculationMode!=='amount_limit'||authority.currency!=='CNY'||authority.amountMinor===null||authority.amountMinor<Math.abs(r.points_delta)*100)fail('LIMIT','未配置足额人工积分审批额度，请由有额度的其他员工处理')
+   }
    const applied=await new LoyaltyAccrualRepository(tx).adjustPoints({customerId:r.customer_id,pointsDelta:r.points_delta,sourceType:'manual',sourceId:r.id,reason:input.reason.trim(),employeeId:ctx.employeeId,idempotencyKey:`manual-reviewed:${r.id}`,occurredAt:new Date().toISOString()})
    ledger=applied.ledgerEntryId
    result={requestId:r.id,status:'approved',pointsDelta:r.points_delta,availableDelta:applied.delta,balance:applied.balance,pendingRecoveryPoints:applied.pendingRecoveryPoints}
@@ -124,7 +148,9 @@ export class ManualPointsService {
  })}
  private async permission(tx:ScopedTransaction,employeeId:string,op:'view'|'request'|'decision'|OwnerPointsAction){
   const access=new StaffAccessRepository(tx)
-  const staff=await access.assertPermission(employeeId,'loyalty.adjust.manual')
+  const staff=await access.resolve(employeeId)
+  if((op==='view'||op==='decision')&&cashierReview(staff))return staff
+  if(!staff.permissions.includes('loyalty.adjust.manual'))throw new StaffAccessDeniedError('无人工积分操作权限')
   if((op==='gift'||op==='deduct')&&!staff.roleCodes.includes('OWNER'))throw new StaffAccessDeniedError('仅老板账号可直接调整积分')
   if(op==='decision')await access.assertPermission(employeeId,'loyalty.accrual.approve')
   return staff
@@ -139,7 +165,7 @@ export class ManualPointsService {
   if(!row)fail('POLICY','请先发布有效的积分规则，不能使用默认有效期发放')
   return row.id
  }
- private execute(ctx:StaffCustomerExperienceContext,op:'request'|'decision'|OwnerPointsAction,input:ManualPointsRequest|ManualPointsDecision,key:string,work:(tx:ScopedTransaction)=>Promise<ManualPointsResult>){
+ private execute(ctx:StaffCustomerExperienceContext,op:'request'|'decision'|OwnerPointsAction,input:ManualPointsRequest|ManualPointsDecision,key:string,work:(tx:ScopedTransaction,staff:Awaited<ReturnType<StaffAccessRepository["resolve"]>>)=>Promise<ManualPointsResult>){
   if(!/^[A-Za-z0-9_.:-]{8,128}$/.test(key))fail('INVALID','请求编号无效')
   // Direct entries share the request key space, never an approval. Preserve
   // the original gift fingerprint for retries across a version change.
@@ -148,17 +174,25 @@ export class ManualPointsService {
   const fingerprint=createHash('sha256').update(JSON.stringify({employeeId:ctx.employeeId,...input,...(direct?{action:`owner-${op}`}:{})})).digest('hex')
   return this.transactions.run(ctx.scope,async tx=>{
    await lockStaffAccessConfiguration(tx)
-   await this.permission(tx,ctx.employeeId,op)
+   const staff=await this.permission(tx,ctx.employeeId,op)
    await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`manual-points:${scope(tx).join(':')}:${operation}:${key}`])
    const prior=(await tx.query<{fingerprint:string;result:ManualPointsResult}>('SELECT fingerprint,result FROM mbox.loyalty_manual_receipts WHERE tenant_id=$1 AND store_id=$2 AND operation=$3 AND idempotency_key=$4',[...scope(tx),operation,key])).rows[0]
-   if(prior){if(prior.fingerprint!==fingerprint)throw new IdempotencyConflictError('loyalty.manual',key);return {value:prior.result,replayed:true}}
+   if(prior){
+    if(prior.fingerprint!==fingerprint)throw new IdempotencyConflictError('loyalty.manual',key)
+    if(op==='decision'){
+      const source=(await tx.query<{owner_cashier_review:boolean}>('SELECT owner_cashier_review FROM mbox.loyalty_manual_requests WHERE tenant_id=$1 AND store_id=$2 AND id=$3',[...scope(tx),prior.result.requestId])).rows[0]
+      if(!source||!(source.owner_cashier_review?cashierReview(staff):staff.permissions.includes('loyalty.adjust.manual')&&staff.permissions.includes('loyalty.accrual.approve')))
+        throw new StaffAccessDeniedError('当前身份不能读取该审批回执')
+    }
+    return {value:prior.result,replayed:true}
+   }
    let value:ManualPointsResult
    try{
     if(typeof input.reason!=='string'||input.reason.trim().length<3||input.reason.trim().length>240)fail('INVALID','请填写3至240字的实际依据')
-    value=await work(tx)
-   }catch(error){
-    if(error instanceof LoyaltyPositiveAccrualPausedError)error=new ManualPointsError('MANUAL_POINTS_PAUSED','新增积分已暂停，未执行正向调整')
-    if(error instanceof RangeError)error=new ManualPointsError('MANUAL_POINTS_BALANCE','当前可用积分不足，未执行扣减')
+    value=await work(tx,staff)
+   }catch(cause){
+    const error=cause instanceof LoyaltyPositiveAccrualPausedError?new ManualPointsError('MANUAL_POINTS_PAUSED','新增积分已暂停，未执行正向调整')
+     :cause instanceof RangeError?new ManualPointsError('MANUAL_POINTS_BALANCE','当前可用积分不足，未执行扣减'):cause
     if(error instanceof ManualPointsError)error.commitDisposition='not_committed'
     throw error
    }

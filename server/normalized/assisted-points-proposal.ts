@@ -1,3 +1,5 @@
+import {pointsMember} from './points-member.js'
+import type {ActivityContactProtectionKeyring} from './personal-contact-protection.js'
 import {createHash,randomUUID} from 'node:crypto'
 import type {ScopedTransaction} from './transaction-runner.js'
 import {CheckoutCartPricingError} from './checkout-cart-pricing.js'
@@ -20,17 +22,18 @@ function sharedLines(cart:GuestSharedCart){
   })
 }
 
-export async function staffPointsProposal(tx:ScopedTransaction,employee:string,session:string,memberNo:string,lines:SubmitOrderLineInput[],points:number|null,shared?:{reviewId?:string}){
+export async function staffPointsProposal(tx:ScopedTransaction,employee:string,session:string,memberNo:string,lines:SubmitOrderLineInput[],points:number|null,shared?:{reviewId?:string},keys?:ActivityContactProtectionKeyring){
   const scope=[tx.scope.tenantId,tx.scope.storeId]
   await new StaffAccessRepository(tx).assertPermission(employee,'order.create')
   await assertEmployeeTableSessionAccess(tx,{employeeId:employee,tableSessionId:session,allTablePermissionCodes:['payment.collect.all_tables'],lockTableSession:true})
+  const resolved=await pointsMember(tx,memberNo,keys)
   const member=(await tx.query<{customer_id:string;location_version:string}>(`SELECT m.customer_id,s.location_version
     FROM mbox.table_session_customers tc JOIN mbox.table_sessions s ON (s.tenant_id,s.store_id,s.id)=(tc.tenant_id,tc.store_id,tc.table_session_id)
     JOIN mbox.customer_memberships m ON (m.tenant_id,m.store_id)=(s.tenant_id,s.store_id) AND
       mbox.canonical_customer_id(s.tenant_id,s.store_id,tc.customer_id)=mbox.canonical_customer_id(s.tenant_id,s.store_id,m.customer_id)
     WHERE s.tenant_id=$1 AND s.store_id=$2 AND s.id=$3 AND s.status='open' AND m.status='active' AND m.member_no=$4 LIMIT 1`,
-    [...scope,session,memberNo])).rows[0]
-  if(!member)throw new CheckoutCartPricingError('请让购餐会员先扫码加入本桌，并核对会员号')
+    [...scope,session,resolved.member_no])).rows[0]
+  if(!member)throw new CheckoutCartPricingError('会员未加入本桌，跨桌请选「会员代付」并核对授权')
   const carts=new GuestSharedCartRepository(tx,member.customer_id)
   const getCart=()=>carts.getOrCreateOpen(session,'GSC'+randomUUID().replaceAll('-','').toUpperCase())
   const originalCart=shared?await getCart():null

@@ -1,3 +1,5 @@
+import {startAttempt,clearAttempt,readAttempt,checkAttempt,type SponsorAttempt} from './sponsor-attempt'
+import {SponsoredPayment,type Sponsor} from './SponsoredPayment'
 import {SharedCartPointsPanel} from './SharedCartPointsPanel'
 import { staffPaymentResult, watchStaffPaymentStatus } from './staff-payment-status'
 import {AssistedCashTicketForm} from './AssistedCashTicketForm'
@@ -53,6 +55,14 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
     if(mode!=='gift'||!giftDraftKey||loadedGiftDraft.current!==giftDraftKey||giftDraftHandedOff.current)return
     saveStaffOrderDraft(giftDraftKey,{quantities,selections:{},notes:itemNotes,note,giftReason})
   },[mode,giftDraftKey,quantities,itemNotes,note,giftReason])
+  const [payer,setPayer]=useState<{key:string;grant:Sponsor}|null>(null)
+  const payerKey=[staffSessionId,access?.employeeId,table.activeSession.id,mode].join(':')
+  const sponsor=payer?.key===payerKey?payer.grant:null
+  useEffect(()=>{setPayer(null)},[payerKey])
+  const attemptStore='mbox.sponsor.original:'+access?.employeeId+':'+table.activeSession.id
+  const [pendingStore,setPendingStore]=useState('')
+  const [checking,setChecking]=useState(false)
+
   const [settlementMode, setSettlementMode] = useState<'immediate_payment' | 'table_tab'>('immediate_payment')
   const [paymentOrder, setPaymentOrder] = useState<AssistedOrderResult | null>(null)
   const [paymentAction, setPaymentAction] = useState<OnlinePaymentAction | null>(null)
@@ -87,6 +97,10 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
         const draft=readStaffOrderDraft(key)
         loadedGiftDraft.current=key;giftDraftHandedOff.current=false
         setQuantities(draft.quantities);setItemNotes(draft.notes);setNote(draft.note);setGiftReason(draft.giftReason)
+      }
+      if(nextAccess.canCreateOrder&&mode==='paid'){
+        const storage='mbox.sponsor.original:'+nextAccess.employeeId+':'+table.activeSession.id
+        try{setPendingStore(readAttempt(storage)?storage:'')}catch{setError('请核对浏览器存储及原代付记录，暂不可代付')}
       }
       setAccess(nextAccess)
       setProducts(catalog.filter(isAssistedOrderCatalogProduct))
@@ -247,7 +261,10 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
     if (phase !== 'ready' || access?.canCreateOrder !== true || items.length === 0) throw new Error('当前不可提交，请重新核对点单权限和菜品')
     setPhase('submitting')
     setError(null)
+    let attempt:SponsorAttempt|undefined
     try {
+      if(pendingStore===attemptStore)throw new Error('请先核对上笔代付结果')
+      if(Boolean(sponsor)!==Boolean(options.sponsorship)||sponsor&&options.sponsorship?.id!==sponsor.id)throw new Error('付款会员已变化，请重新核对')
       if(options.assistedPoints){
         if(settlementMode!=='immediate_payment')throw new Error('本次使用积分须由顾客确认后立即结算')
         if(options.fulfillmentNote)throw new Error('请把本单备注填写到对应菜品，再发送本人确认')
@@ -256,16 +273,25 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
         onClose(); return
       }
       const token = await api.issueAssistedOrderContext({ tableSessionId: table.activeSession.id })
+      if(sponsor)attempt=startAttempt(attemptStore,sponsor.id)
       const result = await api.submitAssistedOrder({
         tableSessionId: table.activeSession.id,
         assistedOrderContextToken: token,
+        ...(attempt?{sponsorAttemptKey:attempt.key}:{}),
         orderMode: 'paid',
         ...(replacementCaseId?{replacementCaseId,...(replacementPreviousOrderId?{replacementPreviousOrderId}:{})}:{}),
         items,
+        ...(options.sponsorship?{sponsorship:options.sponsorship}:{}),
         ...(options.channelQuoteId?{channelQuoteId:options.channelQuoteId}:{}),
         ...(options.fulfillmentNote.trim().length > 0 ? { fulfillmentNote: options.fulfillmentNote.trim() } : {}),
-        settlementMode,
+        settlementMode:sponsor?'table_tab':settlementMode,
       })
+      if(sponsor){
+        if(result.paymentNextStep.status!=='settled'||result.paymentNextStep.amountMinor!==0||!attempt)throw new Error('代付结果待核对，请查原单，勿重复上单')
+        clearAttempt(attemptStore,attempt.key)
+        onSubmitted(table.code+' 已上单 '+(result.publicId??result.id)+'，会员尾号 '+sponsor.tail+' 已付 '+options.sponsorship!.points+' 分')
+        onClose();return
+      }
       if (result.paymentNextStep.status === 'required') {
         if (result.totalAmountMinor === 0) {
           onSubmitted(`${table.code} 零应收，待核验制作凭据。请值班经理核对原单`)
@@ -285,6 +311,12 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
       onSubmitted(`${table.code} ${result.productionMessage ?? '订单已确认，请查看本桌点单状态'}`)
       onClose()
     } catch (reason) {
+      if(attempt){
+        const failure=reason as {code?:string;commitDisposition?:string}
+        if(failure?.commitDisposition==='not_committed'||['POINTS_REVIEW_REQUIRED','SPONSOR_REPEAT'].includes(failure?.code??'')){
+          clearAttempt(attemptStore,attempt.key)
+        }else setPendingStore(attemptStore)
+      }
       setError(reason instanceof Error ? reason.message : '订单没有提交成功，请重试')
       setPhase('ready')
       throw reason
@@ -426,6 +458,19 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
     const menuProducts = products.map((product) => assistedProductToMenuProduct(product, products))
     const immediatePaymentMessage = paymentInitiationMessage(access)
     const canInitiatePayment = access?.canInitiatePayment === true
+    if(pendingStore===attemptStore)return <div className="staff-order-overlay" role="dialog" aria-label="核对原代付">
+      <section className="sponsor-recover"><strong>{table.code} · 上笔代付结果待核对</strong>
+       <p>先查原请求。核对不会扣分，也不会再次出品。</p>
+       {error&&<p role="alert">{error}</p>}
+       <button type="button" disabled={checking} onClick={async()=>{
+         setChecking(true)
+         try{const message=await checkAttempt(attemptStore,table.activeSession.id,staffSessionId)
+           onSubmitted(table.code+' '+message);onClose()
+         }catch(e){setError(e instanceof Error?e.message:'网络异常，请继续核对')}
+         finally{setChecking(false)}
+       }}>{checking?'核对中…':'核对原代付'}</button>
+       <button type="button" disabled={checking} onClick={onClose}>返回</button>
+      </section></div>
     const canImmediateSettle = canSettleImmediately(access)
     return <div className="staff-order-overlay" role="dialog" aria-modal="true" aria-label={`${table.code}协助点单`}>
       <section className="staff-order-sheet is-shared-menu">
@@ -436,24 +481,27 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
             canCollect={access.manualCollection.canRecordCash && permissions.includes('community.activity.cashier')}/>}
           <button type="button" aria-label="关闭点单" onClick={onClose}><X size={21} /></button>
         </header>
-        <div className="staff-order-settlement" aria-label="结算方式">
-          <button type="button" aria-pressed={settlementMode === 'table_tab'} className={settlementMode === 'table_tab' ? 'is-active' : ''} onClick={() => setSettlementMode('table_tab')}>挂桌账</button>
+        <div className={'staff-order-settlement'+(!replacementCaseId&&!paymentOrder?' has-sponsor':'')} aria-label="结算方式">
+          <button type="button" aria-pressed={!sponsor&&settlementMode === 'table_tab'} className={!sponsor&&settlementMode === 'table_tab' ? 'is-active' : ''} disabled={phase==='submitting'} onClick={() => {setPayer(null);setSettlementMode('table_tab')}}>挂桌账</button>
           <button
             type="button"
-            aria-pressed={settlementMode === 'immediate_payment'}
-            className={settlementMode === 'immediate_payment' ? 'is-active' : ''}
-            onClick={() => setSettlementMode('immediate_payment')}
+            aria-pressed={!sponsor&&settlementMode === 'immediate_payment'}
+            className={!sponsor&&settlementMode === 'immediate_payment' ? 'is-active' : ''}
+            disabled={phase==='submitting'} onClick={() => {setPayer(null);setSettlementMode('immediate_payment')}}
           >立即结算</button>
+          {!replacementCaseId&&!paymentOrder&&<SponsoredPayment key={payerKey} session={table.activeSession.id} code={table.code}
+            staffSessionId={staffSessionId} selected={sponsor} busy={phase!=='ready'||!access?.canCreateOrder}
+            choose={grant=>setPayer(grant?{key:payerKey,grant}:null)}/>}
         </div>
-        {phase==='ready' && access?.canCreateOrder && settlementMode==='immediate_payment' && !replacementCaseId && !paymentOrder &&
-          <SharedCartPointsPanel key={`${access.employeeId}:${table.activeSession.id}`} sessionId={table.activeSession.id} staffSessionId={staffSessionId}
+        {!sponsor&&phase==='ready' && access?.canCreateOrder && settlementMode==='immediate_payment' && !replacementCaseId && !paymentOrder &&
+          <SharedCartPointsPanel key={`shared:${access.employeeId}:${table.activeSession.id}`} sessionId={table.activeSession.id} staffSessionId={staffSessionId}
             onSent={()=>{onSubmitted('本桌购物车和积分已发至购餐会员的微信点单页，待本人确认结账');onClose()}}/>}
         <details className="staff-order-rules">
-          <summary>{settlementMode === 'table_tab' ? '挂桌账 · 下单即送制作，未收齐须跟进' : '立即结算 · 本单收齐后送制作'}</summary>
+          <summary>{sponsor?'会员尾号 '+sponsor.tail+' · '+sponsor.who+' · 代付上限剩余 '+sponsor.remaining+' 分':settlementMode === 'table_tab' ? '挂桌账 · 下单即送制作，未收齐须跟进' : '立即结算 · 本单收齐后送制作'}</summary>
           <p>跨日时，已确认消费的欠款保留，未确认消费的挂账须由授权员工核对金额后再收款。</p>
           {access?.canReleaseMinimumSpend && paymentOrder === null && <p>员工协助点单按本桌生效规则结算，系统记录经办员工、本单应付及已用预收款。</p>}
         </details>
-        {immediatePaymentMessage !== null && <p className="staff-order-payment-note">{immediatePaymentMessage}{canImmediateSettle ? '；仍可使用下单后显示的已授权现场收款方式。' : ''}</p>}
+        {!sponsor&&immediatePaymentMessage !== null && <p className="staff-order-payment-note">{immediatePaymentMessage}{canImmediateSettle ? '；仍可使用下单后显示的已授权现场收款方式。' : ''}</p>}
         {error !== null && <p className="staff-order-error" role="alert">{error}</p>}
         {paymentOrder!==null&&<StaffTableCreditPanel sessionId={table.activeSession.id} initialOrderId={paymentOrder.paymentNextStep.orderId} staffSessionId={staffSessionId} permissions={permissions} onUpdated={remaining=>{if(remaining!==undefined){setPaymentOrder(current=>current?{...current,paymentNextStep:{...current.paymentNextStep,amountMinor:remaining}}:null);setPaymentAction(null);setPaymentStatus(remaining===0?'succeeded':'pending')}}}/>}
         {paymentOrder !== null ? <StaffPaymentChoice
@@ -482,7 +530,7 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
             draftStorageKey={(() => {const key=staffOrderDraftKey(access?.employeeId,table.activeSession.id,'paid');return key&&replacementCaseId?`${key}:replacement:${replacementCaseId}:${replacementPreviousOrderId??'first'}`:key})()}
             products={menuProducts}
             tableLabel={table.code}
-            submitLabel={replacementCaseId?"确认换品，建立新单":"核对无误，确认下单"}
+            submitLabel={sponsor?"核对代付":replacementCaseId?"确认换品，建立新单":"核对无误，确认下单"}
             submitHint={replacementCaseId?"新商品按当前价格单独下单；旧商品按原申请处理，不自动抵扣退款。结果不明确时先关闭并读回原商品的新单关联。":"桌号已锁定。未提交草稿可在本机当前窗口恢复；已发起提交后请先核对订单，不会自动恢复为新单。"}
             busy={phase === 'submitting'}
             compactCart
@@ -491,8 +539,9 @@ export function AssistedOrderSheet({ api, staffSessionId, permissions=[], mode, 
             staffAssisted
             partySize={table.activeSession.guestCount}
             recommendationScene={recommendationScene(table.activeSession.guestProfileSnapshot ?? {})}
-            onStaffPoints={!replacementCaseId && settlementMode==='immediate_payment'?staffPoints:undefined}
-            onQuoteChannel={quoteChannelOrder}
+            sponsor={sponsor??undefined}
+            onStaffPoints={!sponsor && !replacementCaseId && settlementMode==='immediate_payment'?staffPoints:undefined}
+            onQuoteChannel={sponsor?undefined:quoteChannelOrder}
             onSubmit={submitPaidOrder}
           />
         )}

@@ -1,0 +1,58 @@
+.staff-order-settlement.has-sponsor { grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px }
+.staff-order-settlement.has-sponsor > button { min-height:44px; min-width:0; padding:5px; overflow-wrap:anywhere }
+.sponsor-dialog { box-sizing:border-box; width:min(410px,94vw); max-height:88dvh; padding:16px; border:0; border-radius:14px; background:#fff; color:#193e34; overscroll-behavior:contain; margin:auto }
+.sponsor-dialog::backdrop { background:#10251c99 }
+.sponsor-dialog > header { display:flex; justify-content:space-between; align-items:center; padding-bottom:10px; border-bottom:1px solid #c5d5cd; margin-bottom:10px }
+.sponsor-dialog fieldset { min-width:0; margin:0; padding:0; border:0; display:grid; gap:12px }
+.sponsor-dialog p,.sponsor-dialog strong { overflow-wrap:anywhere; margin:0; line-height:1.55 }
+.sponsor-dialog [role=alert] { color:#8b301a; margin:8px 0 }
+.sponsor-dialog label { display:grid; gap:5px; min-width:0; font-size:14px }
+.sponsor-dialog input:not([type=checkbox]),.sponsor-dialog button { min-height:44px; padding:8px; font-size:16px; border-radius:9px; border:1px solid #afc4b9; color:#183f35; background:#fafbf8; min-width:0; box-sizing:border-box }
+.sponsor-dialog input:not([type=checkbox]) { width:100% }
+.sponsor-dialog .sponsor-primary,.sponsor-dialog button[aria-pressed=true] { color:white; background:linear-gradient(110deg,#123e35,#2d5c48 64%,#3e6048); border-color:#bc9e62 }
+.sponsor-dialog .sponsor-primary:disabled { color:#5c665e; background:#edf0ec; border-color:#cfd5ce }
+.sponsor-dialog .sponsor-consent { display:flex; align-items:center; min-height:44px }
+.sponsor-dialog .sponsor-consent input { width:22px; height:22px; flex-shrink:0 }
+.sponsor-tables { display:grid; grid-template-columns:repeat(auto-fit,minmax(71px,1fr)); gap:6px; max-height:165px; overflow-y:auto }
+.sponsor-limits { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+.sponsor-summary { padding:10px; font-weight:600; background:#e4f1ed; color:#124136; line-height:1.5; overflow-wrap:anywhere }
+.menu-staff-points label { display:block; margin-block:6px }
+.menu-staff-points input:not([type=checkbox]) { display:block; width:100%; min-height:44px; box-sizing:border-box }
+.menu-staff-points button { min-height:44px }
+.menu-staff-points small { display:block; line-height:1.4 }
+
+.staff-order-sheet .menu-cart-drawer { grid-template-columns:minmax(0,1fr); display:flex; flex-direction:column; overflow-y:auto; max-height:min(78dvh,700px) }
+.staff-order-sheet .menu-cart-drawer > * { min-width:0; flex-shrink:0 }
+.staff-order-sheet .menu-cart-drawer .menu-cart-lines { flex-shrink:1; min-height:108px }
+.staff-order-sheet .menu-cart-drawer-footer { grid-template-columns:minmax(65px,.8fr) minmax(0,1.4fr); padding-inline:10px }
+.staff-order-sheet .menu-cart-drawer-footer strong { overflow-wrap:anywhere }
+.staff-order-sheet .menu-cart-drawer-footer .menu-submit-button { min-width:0; white-space:normal }
+.staff-order-sheet .menu-staff-points { padding:8px 12px }
+.staff-order-sheet .menu-confirm-dialog { max-height:90dvh; overflow-y:auto; grid-template-columns:minmax(0,1fr) }
+
+.sponsor-dialog .sponsor-member { display:flex; gap:8px; align-items:center; justify-content:space-between }
+.sponsor-dialog .sponsor-member button { min-width:60px }
+
+.staff-order-sheet .menu-confirm-dialog:has(.sponsor-summary) > footer { grid-template-columns:minmax(80px,1fr) minmax(150px,1.7fr); padding-inline:12px }
+.staff-order-sheet .menu-confirm-dialog:has(.sponsor-summary) > footer .primary-button { padding-inline:6px; background:linear-gradient(110deg,#123e35,#2d5c48 64%,#3e6048); color:white; border:1px solid #bc9e62; border-radius:8px }
+
+.staff-order-sheet:has(.has-sponsor) .menu-stepper button,
+.staff-order-sheet:has(.has-sponsor) .menu-stepper input,
+.staff-order-sheet:has(.has-sponsor) summary { min-height:44px }
+.staff-order-sheet .menu-confirm-dialog:has(.sponsor-summary) > header { grid-template-columns:minmax(0,1fr) 44px; min-height:58px; padding:6px 12px }
+.staff-order-sheet .menu-confirm-dialog:has(.sponsor-summary) > header > span,
+.staff-order-sheet .menu-confirm-dialog:has(.sponsor-summary) > header small { display:none }
+.staff-order-sheet .menu-confirm-dialog:has(.sponsor-summary) .icon-button { min-width:44px; min-height:44px; border-radius:8px; background:#fff; border:1px solid #becdc4 }
+.staff-order-sheet .menu-confirm-dialog:has(.sponsor-summary) > footer { position:sticky; bottom:0; background:#fffefa; padding-block:8px; gap:6px; z-index:1 }
+.staff-order-sheet .menu-confirm-dialog:has(.sponsor-summary) > p { padding:8px 12px; line-height:1.45 }
+.staff-order-sheet .menu-confirm-dialog:has(.sponsor-summary) .menu-confirm-total { min-height:44px }
+.sponsor-dialog .sponsor-primary { min-height:48px }
+@media(max-height:620px) {
+ .sponsor-dialog { padding:12px; max-height:94dvh }
+ .sponsor-dialog fieldset { gap:8px }
+ .sponsor-dialog > header { margin-bottom:6px; padding-bottom:6px }
+ .sponsor-dialog .sponsor-tables { max-height:108px }
+}
+.sponsor-recover { width:min(400px,94vw); margin:auto; padding:18px; border-radius:12px; background:#fffefa; color:#172b25; overflow:auto; max-height:88dvh; box-sizing:border-box; overflow-wrap:anywhere }
+.sponsor-recover button { min-height:48px; border:1px solid #bacabe; border-radius:9px; padding:8px 12px; margin:4px; background:white; color:#143d32 }
+.sponsor-recover button:first-of-type { background:#143d32; color:white }

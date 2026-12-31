@@ -57,7 +57,7 @@ export class ManualPointsRecovery {
   flights.set(flightKey,operation);return operation
  }
  private authorize(i:ManualPointsIntent,p:readonly string[]){if((i.kind==='gift'||i.kind==='deduct')&&!this.owner)throw new Error('只有老板账号可以直接调整积分')
-  if(!p.includes('loyalty.adjust.manual')||(i.kind==='decision'&&(!p.includes('loyalty.accrual.approve')||i.requestedBy===this.employeeId)))throw new Error('当前员工无权执行或审核自己的积分申请')}
+  if(i.kind==='decision' ? i.requestedBy===this.employeeId||(!p.includes('loyalty.owner.review')&&!(p.includes('loyalty.adjust.manual')&&p.includes('loyalty.accrual.approve'))) : !p.includes('loyalty.adjust.manual'))throw new Error('当前员工无权执行或审核自己的积分申请')}
 }
 function valid(v:unknown,scopeKey:string,employeeId:string):v is ManualPointsIntent{
  if(!v||typeof v!=='object')return false

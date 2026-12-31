@@ -1,0 +1,15 @@
+.sponsor-cashier { margin:8px 0; border:1px solid #c6d5cd; background:#fffefa; color:#172b25; border-radius:12px; overflow-wrap:anywhere }
+.sponsor-cashier summary { cursor:pointer; display:list-item; padding:12px; min-height:44px; box-sizing:border-box; color:#143d32; font-weight:650 }
+.sponsor-cashier fieldset { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:10px; padding:0 12px 12px; margin:0; border:none }
+.sponsor-cashier .sponsor-search { display:grid; grid-template-columns: minmax(0,1fr) auto; gap:8px }
+.sponsor-cashier .sponsor-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px }
+.sponsor-cashier button,.sponsor-cashier input:not([type=checkbox]) { min-height:44px; min-width:44px; padding:9px; font-size:16px; box-sizing:border-box; color:#143d32; background:#fff; border:1px solid #acbfb4; border-radius:9px; white-space:normal; text-align:center }
+.sponsor-cashier button:active { background:#e7f0eb }
+.sponsor-cashier .sponsor-row { display:grid; gap:4px; text-align:left; min-width:0; font-size:14px; padding:10px; border-bottom:1px solid #d5dfd7; overflow-wrap:anywhere }
+.sponsor-cashier .sponsor-select { display:flex; align-items:center; gap:10px; padding:6px 0; min-height:44px; line-height:1.55; border-top:1px solid #d5dfd7; cursor:pointer }
+.sponsor-cashier input[type=checkbox] { width:22px; height:22px; flex-shrink:0; accent-color:#143d32 }
+.sponsor-cashier .sponsor-check { background:#e9f1ed; border-radius:9px; padding:10px }
+.sponsor-cashier .sponsor-submit { width:100%; min-height:48px; color:#fff; background:linear-gradient(115deg,#143d32,#265142 78%,#48563f) }
+.sponsor-cashier button:disabled { color:#535d57; background:#edf0ec }
+.sponsor-cashier p { margin:0; line-height:1.5 }
+.sponsor-cashier [role=alert] { color:#912d19 }

@@ -27,6 +27,22 @@ afterEach(async () => {
 })
 
 describe('NormalizedWorkerRuntime', () => {
+  it('leaves pilot callbacks and all notification delivery untouched by default',async()=>{
+    const seen:string[]=[]
+    const runtime=createNormalizedWorkerRuntime({
+      scope,workerId:'disabled',intervalMs:1000,hashSecret:'0123456789abcdef0123456789abcdef',
+      transactions:fakeTransactions(sql=>{seen.push(sql);return emptyOrStoreClock(sql)}),
+      aiExecutions:aiExecutions(),adapters:adapters(),
+      officialPointsProtection:createActivityContactProtectionKeyring(null,'isolated-identity-test'),
+      pointsOwnerPilotOnly:true,wechatLoyaltyNotification:{recipients:vi.fn(),delivery:vi.fn()} as never,
+    })
+    const {workers}=await runtime.runOnce()
+    expect(workers.socialCallbacks).toBeNull()
+    expect(workers.officialPointsNotifications).toBeNull()
+    expect(workers.wechatLoyaltyNotification).toBeNull()
+    expect(seen.join(' ')).not.toMatch(/social_callback_events|social_broadcasts|official_points_notifications/)
+  })
+
   it('runs only social ingress in the owner pilot, including when delivery adapters exist',async()=>{
     const seen:string[]=[]
     const runtime=createNormalizedWorkerRuntime({
@@ -34,7 +50,7 @@ describe('NormalizedWorkerRuntime', () => {
       transactions:fakeTransactions(sql=>{seen.push(sql);return emptyOrStoreClock(sql)}),
       aiExecutions:aiExecutions(),adapters:adapters(),
       officialPointsProtection:createActivityContactProtectionKeyring(null,'isolated-identity-test'),
-      pointsOwnerPilotOnly:true,wechatLoyaltyNotification:{recipients:vi.fn(),delivery:vi.fn()} as never,
+      pointsOwnerPilotOnly:true,socialCallbackEnabled:true,wechatLoyaltyNotification:{recipients:vi.fn(),delivery:vi.fn()} as never,
     })
     const result=await runtime.runOnce()
     expect(result.workers.socialCallbacks).toEqual({processed:0,failed:0})

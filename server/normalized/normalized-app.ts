@@ -1,3 +1,4 @@
+import {OwnerPointsSubscription} from './owner-points-subscription.js'
 import compress from '@fastify/compress'
 import { DuplicateMembershipReviews } from './duplicate-membership-review.js'
 import {TablePrepaymentRepository} from './table-prepayment-repository.js'
@@ -34,7 +35,6 @@ import {wechatServiceAccountSubscribePlugin} from './wechat-service-account-subs
 import {socialBroadcastApiPlugin} from './social-broadcast-api.js'
 import { launchPopupApiPlugin } from './launch-popup-api.js'
 import { socialAccountApiPlugin } from './social-account-api.js'
-import { SocialCustodyWorker } from './social-custody-worker.js'
 import { bottleCustodyApiPlugin } from './bottle-custody-api.js'
 import { memberNumberApiPlugin } from './member-number-api.js'
 import {itemAfterSalesApiPlugin} from './item-after-sales-api.js'
@@ -463,22 +463,6 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
     throw new NormalizedRuntimeConfigurationError(['MBOX_START_WORKERS'])
   }
 
-  const socialCustodyWorker = new SocialCustodyWorker(transactions, activityContactProtection)
-  let socialTimer: ReturnType<typeof setInterval> | undefined
-  let socialFlight: Promise<void> | null = null
-  lifecycleControllers.push({
-    start: async () => {
-      socialTimer = setInterval(() => {
-        if (socialFlight) return
-        socialFlight = socialCustodyWorker.runBatch(scope)
-          .catch(() => { app.log.error({event:'social_custody_worker_failed'}, '存酒与微信任务处理失败，待处理记录已保留') })
-          .finally(() => { socialFlight = null })
-      }, 15000)
-      socialTimer.unref()
-    },
-    stop: async () => { if (socialTimer) clearInterval(socialTimer); await socialFlight },
-  })
-
   registerStaffAuthenticationErrorClassification(app, transactions, scope)
 
   let startedControllerCount = 0
@@ -512,6 +496,10 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
     }
     if (options.config.wechatServiceAccountSubscribe) {
       await app.register(wechatServiceAccountSubscribePlugin, { prefix: '/api', config: options.config.wechatServiceAccountSubscribe,
+        ...(options.config.wechatIdentity?.appId===options.config.wechatServiceAccountSubscribe.miniProgramAppId?{
+          pilot:new OwnerPointsSubscription(transactions,scope,activityContactProtection,options.config.wechatServiceAccountSubscribe),
+          principal:(request:FastifyRequest)=>resolveVerifiedWechatPrincipalHash(request,scope),
+        }:{}),
         recordAuthorization: input => recordServiceAccountSubscription(transactions, scope, activityContactProtection, input),
       })
     }

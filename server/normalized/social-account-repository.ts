@@ -78,8 +78,13 @@ export class SocialAccountRepository{
  async applyRelationship(input:{accountId:string;externalId:string;staffId:string;active:boolean;unionId:string|null;occurredAt:string}){
   const external=this.protection.protect(input.externalId),unionHash=input.unionId?createHash('sha256').update(input.unionId).digest('hex'):null
   let customerId:string|null=null
-  if(unionHash){const customers=(await this.tx.query<{id:string}>(`SELECT DISTINCT mbox.canonical_customer_id(ci.tenant_id,ci.store_id,ci.customer_id) AS id FROM mbox.wechat_identities wi JOIN mbox.customer_identities ci ON ci.tenant_id=wi.tenant_id AND ci.store_id=wi.store_id AND ci.identity_kind='wechat' AND ci.identity_hash=encode(sha256(convert_to('wechat:'||wi.principal_id,'UTF8')),'hex') AND ci.status='active' WHERE wi.tenant_id=$1 AND wi.store_id=$2 AND wi.unionid_sha256=$3 AND wi.revoked_at IS NULL`,[...this.scope,unionHash])).rows;if(customers.length===1)customerId=customers[0]!.id}
-  await this.tx.query(`INSERT INTO mbox.social_relationships(tenant_id,store_id,account_id,external_hash,encrypted_external_id,key_id,unionid_sha256,customer_id,staff_external_id,active,provider_occurred_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(tenant_id,store_id,account_id,external_hash,staff_external_id) DO UPDATE SET active=EXCLUDED.active,unionid_sha256=COALESCE(EXCLUDED.unionid_sha256,social_relationships.unionid_sha256),customer_id=COALESCE(EXCLUDED.customer_id,social_relationships.customer_id),provider_occurred_at=EXCLUDED.provider_occurred_at,verified_at=clock_timestamp() WHERE social_relationships.provider_occurred_at<EXCLUDED.provider_occurred_at OR(social_relationships.provider_occurred_at=EXCLUDED.provider_occurred_at AND NOT EXCLUDED.active)`,[...this.scope,input.accountId,external.hash,Buffer.from(external.encryptedBase64,'base64'),external.keyId,unionHash,customerId,input.staffId,input.active,input.occurredAt])
+  if(unionHash){const customers=(await this.tx.query<{id:string}>(`SELECT DISTINCT mbox.canonical_customer_id(ci.tenant_id,ci.store_id,ci.customer_id) AS id FROM mbox.wechat_identities wi JOIN mbox.customer_identities ci ON ci.tenant_id=wi.tenant_id AND ci.store_id=wi.store_id AND ci.identity_kind='wechat' AND ci.identity_hash=encode(sha256(convert_to('wechat:'||wi.principal_id,'UTF8')),'hex') AND ci.status='active' WHERE wi.tenant_id=$1 AND wi.store_id=$2 AND wi.unionid_sha256=$3 AND wi.channel='mini_program' AND wi.revoked_at IS NULL`,[...this.scope,unionHash])).rows;if(customers.length===1)customerId=customers[0]!.id}
+  await this.tx.query(`INSERT INTO mbox.social_relationships(tenant_id,store_id,account_id,external_hash,encrypted_external_id,key_id,unionid_sha256,customer_id,staff_external_id,active,provider_occurred_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(tenant_id,store_id,account_id,external_hash,staff_external_id) DO UPDATE SET active=EXCLUDED.active AND NOT (
+     (social_relationships.unionid_sha256 IS NOT NULL AND EXCLUDED.unionid_sha256 IS NOT NULL AND social_relationships.unionid_sha256<>EXCLUDED.unionid_sha256)
+     OR (social_relationships.customer_id IS NOT NULL AND EXCLUDED.customer_id IS NOT NULL AND
+         mbox.canonical_customer_id($1,$2,social_relationships.customer_id)<>mbox.canonical_customer_id($1,$2,EXCLUDED.customer_id))),
+    unionid_sha256=COALESCE(social_relationships.unionid_sha256,EXCLUDED.unionid_sha256),
+    customer_id=COALESCE(social_relationships.customer_id,EXCLUDED.customer_id),provider_occurred_at=EXCLUDED.provider_occurred_at,verified_at=clock_timestamp() WHERE social_relationships.provider_occurred_at<EXCLUDED.provider_occurred_at OR(social_relationships.provider_occurred_at=EXCLUDED.provider_occurred_at AND NOT EXCLUDED.active)`,[...this.scope,input.accountId,external.hash,Buffer.from(external.encryptedBase64,'base64'),external.keyId,unionHash,customerId,input.staffId,input.active,input.occurredAt])
   const linked=(await this.tx.query<{customer_id:string|null}>('SELECT customer_id FROM mbox.social_relationships WHERE tenant_id=$1 AND store_id=$2 AND account_id=$3 AND external_hash=$4',[...this.scope,input.accountId,external.hash])).rows
   for(const id of new Set(linked.map(row=>row.customer_id).filter((value):value is string=>!!value)))await this.refreshCards(id)
  }
@@ -87,11 +92,11 @@ export class SocialAccountRepository{
   // Follow may precede Mini Program sign-in. Bind only an unambiguous platform UnionID.
   const rows=await this.tx.query<{customer_id:string}>(`WITH matches AS (
    SELECT r.id,min(mbox.canonical_customer_id(ci.tenant_id,ci.store_id,ci.customer_id)::text)::uuid AS customer_id
-   FROM mbox.social_relationships r JOIN mbox.wechat_identities wi ON wi.tenant_id=r.tenant_id AND wi.store_id=r.store_id AND wi.unionid_sha256=r.unionid_sha256 AND wi.revoked_at IS NULL
+   FROM mbox.social_relationships r JOIN mbox.wechat_identities wi ON wi.tenant_id=r.tenant_id AND wi.store_id=r.store_id AND wi.unionid_sha256=r.unionid_sha256 AND wi.channel='mini_program' AND wi.revoked_at IS NULL
    JOIN mbox.customer_identities ci ON ci.tenant_id=wi.tenant_id AND ci.store_id=wi.store_id AND ci.identity_kind='wechat' AND ci.identity_hash=encode(sha256(convert_to('wechat:'||wi.principal_id,'UTF8')),'hex') AND ci.status='active'
-   WHERE r.tenant_id=$1 AND r.store_id=$2 AND r.customer_id IS NULL AND r.unionid_sha256 IS NOT NULL
+   WHERE r.tenant_id=$1 AND r.store_id=$2 AND r.active AND r.customer_id IS NULL AND r.unionid_sha256 IS NOT NULL
    GROUP BY r.id HAVING count(DISTINCT mbox.canonical_customer_id(ci.tenant_id,ci.store_id,ci.customer_id))=1
-  ) UPDATE mbox.social_relationships r SET customer_id=m.customer_id FROM matches m WHERE r.id=m.id RETURNING r.customer_id`,this.scope)
+  ) UPDATE mbox.social_relationships r SET customer_id=m.customer_id FROM matches m WHERE r.tenant_id=$1 AND r.store_id=$2 AND r.id=m.id AND r.active AND r.customer_id IS NULL RETURNING r.customer_id`,this.scope)
   for(const id of new Set(rows.rows.map(r=>r.customer_id)))await this.refreshCards(id)
  }
  async refreshCards(customerId:string){

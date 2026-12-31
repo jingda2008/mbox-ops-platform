@@ -1,3 +1,4 @@
+import { createActivityContactProtectionKeyring } from './personal-contact-protection.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,6 +27,23 @@ afterEach(async () => {
 })
 
 describe('NormalizedWorkerRuntime', () => {
+  it('runs only social ingress in the owner pilot, including when delivery adapters exist',async()=>{
+    const seen:string[]=[]
+    const runtime=createNormalizedWorkerRuntime({
+      scope,workerId:'ingress',intervalMs:1000,hashSecret:'0123456789abcdef0123456789abcdef',
+      transactions:fakeTransactions(sql=>{seen.push(sql);return emptyOrStoreClock(sql)}),
+      aiExecutions:aiExecutions(),adapters:adapters(),
+      officialPointsProtection:createActivityContactProtectionKeyring(null,'isolated-identity-test'),
+      pointsOwnerPilotOnly:true,wechatLoyaltyNotification:{recipients:vi.fn(),delivery:vi.fn()} as never,
+    })
+    const result=await runtime.runOnce()
+    expect(result.workers.socialCallbacks).toEqual({processed:0,failed:0})
+    expect(result.workers.officialPointsNotifications).toBeNull()
+    expect(result.workers.wechatLoyaltyNotification).toBeNull()
+    expect(seen.join(' ')).toContain('social_callback_events')
+    expect(seen.join(' ')).not.toMatch(/social_broadcasts|bottle_custody_challenges|official_points_notifications/)
+  })
+
   it('assembles every normalized worker and isolates a reservation worker failure', async () => {
     const errors: string[] = []
     const transactions = fakeTransactions((sql) => {

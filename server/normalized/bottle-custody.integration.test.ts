@@ -43,7 +43,7 @@ integration('v9 member custody with real PostgreSQL transactions',()=>{
   await runner.run(scope,tx=>new SocialAccountRepository(tx,protector).applyRelationship({accountId:service.id,externalId:'custody-local-recipient',staffId:'',active:true,unionId:null,occurredAt:new Date().toISOString()}))
   await pool.query('UPDATE mbox.social_relationships SET customer_id=$2 WHERE account_id=$1',[service.id,customer])
   await pool.query('UPDATE mbox.bottle_custody_policies SET service_account_id=$3 WHERE tenant_id=$1 AND store_id=$2',[scope.tenantId,scope.storeId,service.id])
-  const request=vi.fn<typeof fetch>().mockImplementation(async url=>new Response(JSON.stringify(String(url).includes('/token?')?{access_token:'local-token',expires_in:7200}:{errcode:0,errmsg:'ok'})))
+  const request=vi.fn<typeof fetch>().mockImplementation(async url=>new Response(JSON.stringify(String(url).endsWith('/cgi-bin/stable_token')?{access_token:'local-token',expires_in:7200}:{errcode:0,errmsg:'ok'})))
   vi.stubGlobal('fetch',request)
   try{
    const {order}=await create()

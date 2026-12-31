@@ -192,7 +192,7 @@ integration('v9 authoritative social card and incremental menu',()=>{
  })
  it('deduplicates signed client reports and refreshes official follow facts without sending a message',async()=>{
   const input={appId:'wxSocialTest01',openId:'subscription-report-test',authorizationRef:'a'.repeat(64),acceptedTemplateIds:['test-code-template','test-code-template']}
-  const request=vi.fn<typeof fetch>().mockImplementation(async url=>new Response(JSON.stringify(String(url).includes('/token?')?{access_token:'test-token',expires_in:7200}:{subscribe:1,openid:input.openId})))
+  const request=vi.fn<typeof fetch>().mockImplementation(async url=>new Response(JSON.stringify(String(url).endsWith('/cgi-bin/stable_token')?{access_token:'test-token',expires_in:7200}:{subscribe:1,openid:input.openId})))
   for(let i=0;i<2;i++)await recordServiceAccountSubscription(runner,scope,protection,input,request)
   expect((await pool.query('SELECT count(*)::int n FROM mbox.social_subscription_reports WHERE account_id=$1 AND authorization_ref=$2',[serviceId,input.authorizationRef])).rows[0].n).toBe(1)
   expect(request.mock.calls.every(([url])=>!String(url).includes('/message/'))).toBe(true)
@@ -201,7 +201,7 @@ integration('v9 authoritative social card and incremental menu',()=>{
   const broken=vi.fn<typeof fetch>().mockRejectedValue(new Error('provider unavailable'))
   await recordServiceAccountSubscription(runner,scope,protection,{...input,authorizationRef:'b'.repeat(64)},broken)
   expect((await relation()).rows[0].active).toBe(true)
-  const unsubscribe=vi.fn<typeof fetch>().mockImplementation(async url=>new Response(JSON.stringify(String(url).includes('/token?')?{access_token:'test-token',expires_in:7200}:{subscribe:0,openid:input.openId})))
+  const unsubscribe=vi.fn<typeof fetch>().mockImplementation(async url=>new Response(JSON.stringify(String(url).endsWith('/cgi-bin/stable_token')?{access_token:'test-token',expires_in:7200}:{subscribe:0,openid:input.openId})))
   await recordServiceAccountSubscription(runner,scope,protection,{...input,authorizationRef:'c'.repeat(64)},unsubscribe)
   expect((await relation()).rows[0].active).toBe(false)
   await expect(runner.run(scope,tx=>tx.query('DELETE FROM mbox.social_subscription_reports WHERE authorization_ref=$1',[input.authorizationRef]))).rejects.toThrow()

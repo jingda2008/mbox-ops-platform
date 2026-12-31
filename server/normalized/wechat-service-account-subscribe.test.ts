@@ -41,3 +41,43 @@ it('does not acknowledge authorization when durable storage is unavailable',asyn
  const response=await app.inject({method:'POST',url:'/api/wechat/service-account/subscribe/authorize',payload:{openIdToken:signed('openid:verified-openid123:'+now),acceptedTemplateIds:[config.codeTemplateId]}})
  expect(response.statusCode).toBe(503);expect(fetchImpl).not.toHaveBeenCalled();await app.close()
 })
+
+it('keeps owner consent separate from general OAuth and requires explicit signed-in confirmation',async()=>{
+ const {OwnerPointsInvite}=await import('./owner-points-subscription.js')
+ const invite=new OwnerPointsInvite({tenantId:'a',storeId:'b'},config)
+ const permit=invite.issue('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',now)
+ expect(invite.valid(permit,now)).toBe(true)
+ expect(invite.valid(permit,now-1)).toBe(false)
+ expect(invite.valid(permit,now+600000)).toBe(false)
+ expect(new OwnerPointsInvite({tenantId:'a',storeId:'c'},config).valid(permit,now)).toBe(false)
+ const app=Fastify(),report=vi.fn(async()=>'abcdef1234567890')
+ const confirm=vi.fn(async()=>({status:'accepted' as const,providerReference:null,errorCode:null}))
+ const template=vi.fn(async()=>'points-template-pilot')
+ const fetchImpl=vi.fn(async()=>Response.json({openid:'openid-test-12345'}))
+ await app.register(wechatServiceAccountSubscribePlugin,{prefix:'/api',config,now:()=>now,fetchImpl,
+   pilot:{invite,report,template,confirm},principal:async req=>req.headers['x-mbox-wechat-identity']==='owner'? 'owner-hash':null})
+ const base='/api/wechat/service-account/subscribe'
+ const redirect=await app.inject(base+'?points='+permit)
+ expect(new URL(redirect.headers.location!).searchParams.get('state')).toBe(permit)
+ expect((await app.inject(base+'?points='+permit+'0')).statusCode).toBe(403)
+ const page=await app.inject(base+'?code=code&state='+permit)
+ expect(page.statusCode).toBe(200)
+ expect(page.body).toContain('points-template-pilot')
+ expect(page.body).not.toContain(config.couponTemplateId)
+ const token=page.body.match(/const openIdToken = "([^"]+)"/)![1]
+ const post=(path:string,payload:object,headers={})=>app.inject({method:'POST',url:base+'/'+path,payload,headers})
+ const accepted={invitation:permit,openIdToken:token,acceptedTemplateIds:['points-template-pilot']}
+ expect((await post('authorize',{...accepted,openIdToken:signed('openid:openid-test-12345:'+now)})).statusCode).toBe(403)
+ expect((await post('authorize',{...accepted,invitation:undefined})).statusCode).toBe(403)
+ expect((await post('authorize',accepted)).json()).toEqual({reported:true,pairCode:'abcdef1234567890'})
+ expect(report).toHaveBeenCalledTimes(1)
+ const test={confirm:true,pairCode:'abcdef1234567890'}
+ const headers={'x-mbox-wechat-identity':'owner'}
+ expect((await post('confirm-owner',test)).statusCode).toBe(401)
+ expect((await post('confirm-owner',{...test,openId:'other'},headers)).statusCode).toBe(400)
+ expect((await post('confirm-owner',{...test,confirm:false},headers)).statusCode).toBe(400)
+ expect(confirm).not.toHaveBeenCalled()
+ expect((await post('confirm-owner',test,headers)).json()).toEqual({status:'accepted'})
+ expect(confirm).toHaveBeenCalledWith('owner-hash',test.pairCode)
+ await app.close()
+})

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { Client } from 'pg'
 import { describe, expect, it } from 'vitest'
+import { StaffAccessRepository } from './staff-access-repository.js'
 import { runNormalizedMigrations } from '../migrate-normalized.js'
 import { parseNormalizedCatalog, provisionNormalizedCatalog } from '../provision-normalized-catalog.js'
 import { parseStoreProvisionConfig, provisionNormalizedStore } from '../provision-normalized-store.js'
@@ -55,6 +56,24 @@ integration('current M-BOX commercial configuration', () => {
     })
 
     expect(provisionedStore).toMatchObject({ areaCount: 6, tableCount: 68, roleCount: 14, employeeCount: 13 })
+    const access = new Client({connectionString:databaseUrl!})
+    await access.connect()
+    try {
+      await access.query('BEGIN READ ONLY')
+      await access.query('SET LOCAL ROLE mbox_runtime')
+      await access.query("SELECT set_config('app.tenant_id',$1,true),set_config('app.store_id',$2,true)",[tenantId,storeId])
+      const permissions = new StaffAccessRepository({scope:{tenantId,storeId},query:access.query.bind(access)})
+      for (const role of ['OWNER','CASHIER']) {
+        const staff = store.employees.find(e=>e.roleCodes.includes(role))!
+        const profile = await permissions.resolve(provisionedStore.employeeIds[staff.code]!)
+        expect(profile.permissions).toContain('loyalty.sponsor.authorize')
+        expect(profile.permissions.includes('loyalty.owner.review')).toBe(role==='CASHIER')
+        expect(profile.navigation.map(n=>n.code)).toContain('member-exceptions')
+      }
+    } finally {
+      await access.query('ROLLBACK')
+      await access.end()
+    }
     expect(provisionedCatalog).toMatchObject({ productCount: 81, activeProductCount: 81, bundleCount: 17 })
     expect(readiness.snapshot).toMatchObject({
       activeTables: 68,

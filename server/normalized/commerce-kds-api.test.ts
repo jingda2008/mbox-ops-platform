@@ -684,6 +684,20 @@ describe('commerceKdsApiPlugin', () => {
     expect(value.staffQueries.some((sql) => sql.includes('table_allowed'))).toBe(true)
   })
 
+  it('requires the dedicated points tender and grant together so deployment skew cannot create a tab',async()=>{
+    const value=fixture()
+    const pay=(body:object)=>value.app.inject({method:'POST',url:'/api/commerce/orders',
+      headers:{'idempotency-key':'sponsored-vip1-001','x-assisted-order-context':assistedToken},
+      payload:{tableSessionId,actorId:employeeId,items:[{productId,quantity:2}],...body}})
+    const sponsorship={id:assistedContextId,points:136,reviewed:[{productId,quantity:2,name:'单品',specification:'',unitPriceMinor:6800}]}
+    expect((await pay({settlementMode:'sponsored_points',sponsorship:{id:assistedContextId,points:136}})).statusCode).toBe(409)
+    expect((await pay({settlementMode:'table_tab',sponsorship})).statusCode).toBe(409)
+    expect((await pay({settlementMode:'sponsored_points'})).statusCode).toBe(409)
+    expect(value.commerce.submitOrder).not.toHaveBeenCalled()
+    expect((await pay({settlementMode:'sponsored_points',sponsorship})).statusCode).toBe(201)
+    expect(value.commerce.submitOrder).toHaveBeenCalledWith(expect.objectContaining({sponsorship,settlementMode:'table_tab'}))
+  })
+
   it('submits a staff-assisted order with live order permission and stable response compatibility', async () => {
     const value = fixture()
     const response = await value.app.inject({

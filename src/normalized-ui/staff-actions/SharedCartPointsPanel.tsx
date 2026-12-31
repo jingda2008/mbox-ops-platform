@@ -40,7 +40,7 @@ export function SharedCartPointsPanel({sessionId,staffSessionId,onSent}:{
   }
   return <details className="staff-order-rules">
     <summary>按本桌购物车使用会员积分</summary>
-    <label>购餐会员号 <input value={member} disabled={busy} onChange={event=>{setMember(event.target.value);setPreview(null);setError('')}}/></label>
+    <label>手机号或会员号 <input value={member} disabled={busy} onChange={event=>{setMember(event.target.value);setPreview(null);setError('')}}/></label>
     <button type="button" disabled={!member.trim()||busy} onClick={()=>void submit(false)}>读取本桌购物车</button>
     {preview && <>
       <ul>{preview.lines.map(line=><li key={line.productId}>{line.name} × {line.quantity}　¥{(line.amountMinor/100).toFixed(2)}</li>)}</ul>

@@ -1,6 +1,9 @@
 import { appendAuditEvent } from './command-executor.js'
 import type { ActivityContactProtectionKeyring } from './personal-contact-protection.js'
 import {DiningTicketRequiredError} from './ticket-dining-session.js'
+import {authorizeSponsor,identifySponsor,revokeSponsor,sponsorshipBoard,sponsorOrderReceipt} from './points-sponsorship.js'
+import {DuplicateSponsorOrder} from './sponsor-order-review.js'
+import {sponsorList,sponsorDetails,settleSponsorBatch} from './sponsor-cashier.js'
 import {offerTabPoints} from './existing-tab-points.js'
 import {CheckoutCartPricingError} from './checkout-cart-pricing.js'
 import {staffPointsProposal} from './assisted-points-proposal.js'
@@ -181,6 +184,7 @@ interface ApiErrorBody {
     code: string
     message: string
     referenceId?: string
+    conflictingOrderId?:string
   }
 }
 
@@ -727,10 +731,48 @@ export const commerceKdsApiPlugin: FastifyPluginAsync<CommerceKdsApiOptions> = a
     return reply.code(201).send({ data: issued })
   }))
 
+  app.post('/commerce/sponsored-tabs',async(request,reply)=>handleCommerceRoute(reply,async()=>{
+    const ctx=await resolveContext(options,request),b=readObject(request.body,'代付原账')
+    assertActorBinding(b,ctx.employeeId)
+    const data=await options.staffAccessTransactions.run(ctx.scope,async tx=>{
+      if(b.action==='list')return sponsorList(tx,ctx,readOptionalString(b.orderNo,'原单号',128)??undefined)
+      const id=readUuid(readRequiredString(b.id,'授权',64),'授权')
+      if(b.action==='details')return sponsorDetails(tx,ctx,id)
+      if((b.action!=='settle'&&b.action!=='recover')||!Array.isArray(b.selected)||b.selected.length>50)throw new CheckoutCartPricingError('请逐笔选择原挂账')
+      const selected=b.selected.map(item=>{
+        const t=readObject(item,'原单')
+        return {orderNo:readRequiredString(t.orderNo,'原单号',128),version:readRequiredString(t.version,'原单版本',64)}
+      })
+      return settleSponsorBatch(tx,ctx,id,selected,b.consent===true,readIdempotencyKey(request,b),b.action==='recover')
+    })
+    return reply.header('cache-control','private, no-store').send({data})
+  }))
+
+  app.post('/commerce/points-sponsorship',async(request,reply)=>handleCommerceRoute(reply,async()=>{
+    const ctx=await resolveContext(options,request),b=readObject(request.body,'会员代付')
+    assertActorBinding(b,ctx.employeeId)
+    const session=readUuid(readRequiredString(b.tableSessionId,'桌次',64),'桌次')
+    const data=await options.staffAccessTransactions.run(ctx.scope,async tx=>{
+      if(b.action==='order-result')return sponsorOrderReceipt(tx,ctx.employeeId,session,readUuid(readRequiredString(b.id,'授权',64),'授权'),readIdempotencyKey(request,b))
+      if(b.action==='board'||b.action==='option')return sponsorshipBoard(tx,ctx.employeeId,session,b.action==='option')
+      if(b.action==='revoke')return revokeSponsor(tx,ctx,session,readUuid(readRequiredString(b.id,'授权',64),'授权'),readIdempotencyKey(request,b))
+      const number=readRequiredString(b.number,'手机号或会员号',80)
+      if(b.action==='identify')return identifySponsor(tx,ctx.employeeId,session,number,options.orderContactProtection)
+      if(b.action!=='authorize'||!Array.isArray(b.tables)||b.tables.length>100)throw new CheckoutCartPricingError('请核对本次代付桌次')
+      return authorizeSponsor(tx,ctx,session,{number,memberNo:readRequiredString(b.memberNo,'会员号',80),
+        who:readRequiredString(b.who,'可加单人',80),cap:readInteger(b.cap,'积分上限',1,2147483647),
+        consent:b.consent===true,hours:readInteger(b.hours,'授权时长',1,24),
+        tables:b.tables.map(row=>{const t=readObject(row,'代付桌')
+          return {id:readUuid(readRequiredString(t.id,'桌次',64),'桌次'),code:readRequiredString(t.code,'桌号',100),version:readRequiredString(t.version,'桌次版本',30)}
+        })},options.orderContactProtection,readIdempotencyKey(request,b))
+    })
+    return reply.header('cache-control','private, no-store').send({data})
+  }))
+
   app.post('/commerce/existing-tab-points',async(request,reply)=>handleCommerceRoute(reply,async()=>{
     const ctx=await resolveContext(options,request),body=readObject(request.body,'原挂桌单用分')
     const data=await options.staffAccessTransactions.run(ctx.scope,tx=>offerTabPoints(tx,ctx.employeeId,readRequiredString(body.orderNo,'原单号',100),
-      readRequiredString(body.memberNo,'会员号',80),body.points===null?null:readInteger(body.points,'积分',1,2147483647),readRequiredString(body.requestKey,'请求号',100)))
+      readRequiredString(body.memberNo,'会员号',80),body.points===null?null:readInteger(body.points,'积分',1,2147483647),readRequiredString(body.requestKey,'请求号',100),options.orderContactProtection))
     return reply.header('cache-control','no-store').send({data})
   }))
   app.post('/commerce/shared-cart-points',async(request,reply)=>handleCommerceRoute(reply,async()=>{
@@ -739,7 +781,7 @@ export const commerceKdsApiPlugin: FastifyPluginAsync<CommerceKdsApiOptions> = a
     const points=body.points===null?null:readInteger(body.points,'积分',1,2147483647)
     const shared=points===null?{}:{reviewId:readRequiredString(body.reviewId,'购物车核对号',64)}
     const result=await options.staffAccessTransactions.run(ctx.scope,tx=>staffPointsProposal(tx,ctx.employeeId,
-      readUuid(readRequiredString(body.tableSessionId,'桌次',64),'桌次'),readRequiredString(body.memberNo,'会员号',80),[],points,shared))
+      readUuid(readRequiredString(body.tableSessionId,'桌次',64),'桌次'),readRequiredString(body.memberNo,'会员号',80),[],points,shared,options.orderContactProtection))
     return reply.header('cache-control','no-store').send({data:result})
   }))
   app.post('/commerce/assisted-points',async(request,reply)=>handleCommerceRoute(reply,async()=>{
@@ -750,7 +792,7 @@ export const commerceKdsApiPlugin: FastifyPluginAsync<CommerceKdsApiOptions> = a
       throw new CommerceKdsRequestError('POINTS_TENDER_INVALID','请从本次待结餐饮单核对积分')
     const result=await options.staffAccessTransactions.run(ctx.scope,tx=>staffPointsProposal(tx,ctx.employeeId,
       readUuid(readRequiredString(body.tableSessionId,'桌次',64),'桌次'),readRequiredString(body.memberNo,'会员号',80),
-      input.lines,body.points===null?null:readInteger(body.points,'积分',1,2147483647)))
+      input.lines,body.points===null?null:readInteger(body.points,'积分',1,2147483647),undefined,options.orderContactProtection))
     return reply.header('cache-control','no-store').send({data:result})
   }))
   app.post('/commerce/channel-quote', async (request, reply) => handleCommerceRoute(reply, async () => {
@@ -768,12 +810,27 @@ export const commerceKdsApiPlugin: FastifyPluginAsync<CommerceKdsApiOptions> = a
     const body = readObject(request.body, '请求正文')
     assertActorBinding(body, context.employeeId)
     const idempotencyKey = readIdempotencyKey(request, body)
-    const input = readOrderInput(body)
+    // Distinct wire mode makes older nodes reject this tender instead of silently opening an unpaid tab.
+    const sponsored=body.settlementMode==='sponsored_points'
+    if(sponsored!==(body.sponsorship!==undefined))throw new CheckoutCartPricingError('请重新选择代付会员和结算方式')
+    const input = readOrderInput(sponsored?{...body,settlementMode:'table_tab'}:body)
     const channelQuoteId=readOptionalUuid(body.channelQuoteId,'channelQuoteId')
     if(channelQuoteId&&input.orderMode==='gift')throw new CommerceKdsRequestError('CHANNEL_NO_STACK','渠道优惠不能与员工赠送叠加')
     const pricingAuthorization = channelQuoteId ? {sourceType:'channel_quote' as const,sourceId:channelQuoteId} : input.orderMode === 'gift'
       ? await resolveEmployeeGiftAuthorization(options, context)
       : undefined
+    const sponsor=body.sponsorship===undefined?null:readObject(body.sponsorship,'会员代付')
+    if(sponsor&&(!Array.isArray(sponsor.reviewed)||sponsor.reviewed.length!==input.lines.length))
+      throw new CheckoutCartPricingError('请使用支持逐项核对的员工端重新确认菜品')
+    const reviewed=(Array.isArray(sponsor?.reviewed)?sponsor.reviewed:[]).map(item=>{
+      const r=readObject(item,'代付菜品')
+      return {productId:readUuid(readRequiredString(r.productId,'菜品',64),'菜品'),quantity:readInteger(r.quantity,'份数',1,999),
+        name:readRequiredString(r.name,'品名',256),specification:readOptionalString(r.specification,'规格',512)??'',
+        unitPriceMinor:readInteger(r.unitPriceMinor,'原价',1,2147483647)}
+    })
+    const repeatOf=readOptionalString(sponsor?.repeatOf,'重复单号',128)
+    if(sponsor&&(pricingAuthorization||input.settlementMode!=='table_tab'||body.replacementCaseId))
+      throw new CheckoutCartPricingError('会员代付不能叠加优惠、换品或其他支付')
     const assistedToken = readAssistedOrderContextToken(request, body)
     const execution = await options.commerce.submitOrder({
       scope: context.scope,
@@ -792,6 +849,7 @@ export const commerceKdsApiPlugin: FastifyPluginAsync<CommerceKdsApiOptions> = a
         : input.note,
       settlementMode: input.orderMode === 'gift' ? 'table_tab' : input.settlementMode,
       createdByEmployeeId: context.employeeId,
+      ...(sponsor?{sponsorship:{id:readUuid(readRequiredString(sponsor.id,'授权',64),'授权'),points:readInteger(sponsor.points,'代付积分',1,2147483647),reviewed,...(repeatOf?{repeatOf}:{})}}:{}),
       assistedOrderContext: {
         token: assistedToken,
         employeeId: context.employeeId,
@@ -1788,7 +1846,7 @@ function commerceResponse(
       grossAmount: order.subtotalAmountMinor,
       discountAmount: orderMode === 'gift' ? 0 : order.discountAmountMinor,
       giftAmount: orderMode === 'gift' ? order.discountAmountMinor : 0,
-      payableAmount: order.totalAmountMinor,
+      payableAmount: order.paymentStatus==='paid'?execution.value.paymentNextStep.amountMinor:order.totalAmountMinor,
     },
     revision: 1,
     createdBy: order.createdByEmployeeId ?? 'system',
@@ -2193,6 +2251,7 @@ function mapError(error: unknown): { statusCode: number; body: ApiErrorBody } {
   if (error instanceof AssistedOrderContextDeniedError) {
     return apiError(403, error.code, error.message)
   }
+  if (error instanceof DuplicateSponsorOrder) return {statusCode:409,body:{error:{code:'SPONSOR_REPEAT',message:error.message,conflictingOrderId:error.orderNo}}}
   if (error instanceof CheckoutCartPricingError) return apiError(409,'POINTS_REVIEW_REQUIRED',error.message)
   if (error instanceof CommerceKdsRequestError) {
     return apiError(error.statusCode, error.code, error.message)

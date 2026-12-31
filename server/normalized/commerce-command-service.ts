@@ -1,3 +1,9 @@
+import type {SponsorTender} from '../../src/shared/sponsor-tender.js'
+import {checkSponsorItems,reviewSponsorRepeat} from './sponsor-order-review.js'
+import {sponsorOrderReceipt} from './points-sponsorship.js'
+import {settleSponsoredOrder} from './existing-tab-points.js'
+import {CheckoutCartPricingError} from './checkout-cart-pricing.js'
+import {lockStaffAccessConfiguration} from './staff-access-version.js'
 import { ChannelDistributionRepository } from './channel-distribution-repository.js'
 import {LoyaltyAccrualRepository} from './loyalty-accrual-repository.js'
 import {RecommendationFinancialAttributionRepository} from './recommendation-financial-attribution-repository.js'
@@ -10,7 +16,8 @@ import type {
   JsonCodec,
   JsonObject,
 } from './command-executor.js'
-import { type NormalizedCommandExecutor, type OutboxMessage } from './command-executor.js'
+import {assertEmployeeTableSessionAccess} from './employee-table-access.js'
+import { NativeCommandNotCommittedError, type NormalizedCommandExecutor, type OutboxMessage } from './command-executor.js'
 import type { ScopedTransaction, StoreScope } from './transaction-runner.js'
 import {
   AssistedOrderContextDeniedError,
@@ -68,6 +75,7 @@ export interface SubmitOrderCommand extends Omit<CreateSubmittedOrderInput, 'tab
   businessDate: string
   idempotencyKey: string
   tableSessionId?: string
+  sponsorship?:SponsorTender
   replacementCaseId?: string
   replacementPreviousOrderId?:string
   assistedOrderContext?: Readonly<AssistedOrderContextProof>
@@ -128,8 +136,20 @@ export class CommerceCommandService {
       operationScope: 'commerce.order.submit',
       idempotencyKey: input.idempotencyKey,
       requestFingerprint: canonicalSubmitFingerprint(input),
+      ...(input.sponsorship?{retainReceipt:true,rejectExpiredReceipt:true,authorizeReplay:async(tx:ScopedTransaction)=>{
+        if(input.actor.type!=='employee'||!input.tableSessionId)throw new CheckoutCartPricingError('请使用原员工和原桌次核对')
+        await lockStaffAccessConfiguration(tx)
+        await new StaffAccessRepository(tx).assertPermission(input.actor.employeeId,'order.create')
+        await assertEmployeeTableSessionAccess(tx,{employeeId:input.actor.employeeId,tableSessionId:input.tableSessionId,
+          allTablePermissionCodes:['payment.collect.all_tables']})
+      }}:{}),
       resultCodec: submittedCommerceCodec,
-    }, (transaction) => this.submitOrderInTransaction(transaction, input))
+    }, (transaction) => this.submitOrderInTransaction(transaction, input)).catch((error:unknown)=>{
+      // The persistent command mechanism wraps rolled-back handler errors. Preserve
+      // domain refusals (especially duplicate confirmation) without treating COMMIT as a refusal.
+      if(input.sponsorship&&error instanceof NativeCommandNotCommittedError)throw error.original
+      throw error
+    })
   }
 
   async submitOrderInTransaction(
@@ -139,6 +159,7 @@ export class CommerceCommandService {
       validateCommand(input)
       if(input.replacementPreviousOrderId&&!input.replacementCaseId)throw new TypeError('原换品关联缺失，请重新打开商品')
       if(input.pricingAuthorization?.sourceType==='channel_quote')await new ChannelDistributionRepository(transaction).lockPricingIdentity(input.channel)
+      if(input.sponsorship)await lockStaffAccessConfiguration(transaction)
       const context = await resolveAuthoritativeTableContext(transaction, input)
       if(input.replacementCaseId){
         if(!this.options.quantityAfterSalesEnabled)throw new ItemQuantityConflict('QUANTITY_BATCH_NOT_ENABLED','暂不新增换品关联；已经创建的新单仍按原订单继续')
@@ -177,6 +198,17 @@ export class CommerceCommandService {
       }
       const schedulingOverride = await authorizeKdsOverride(transaction, input)
       const order = await new OrderRepository(transaction).createSubmitted(orderInput, pricingAuthorization)
+      if(input.sponsorship){
+        if(input.channel!=='staff_assisted'||input.actor.type!=='employee'||input.createdByEmployeeId!==input.actor.employeeId||
+          !input.assistedOrderContext||input.createdByCustomerId||input.replacementCaseId||input.pricingAuthorization||
+          order.settlementMode!=='table_tab'||order.prepaymentRequired)throw new CheckoutCartPricingError('会员代付仅支持原价餐饮新单，请单独结算')
+        checkSponsorItems(input.sponsorship,order.items)
+        await reviewSponsorRepeat(transaction,context.tableSessionId,input.sponsorship,effectiveLines)
+        await settleSponsoredOrder(transaction,input.actor.employeeId,order.publicId,input.sponsorship)
+        await sponsorOrderReceipt(transaction,input.actor.employeeId,context.tableSessionId,input.sponsorship.id,input.idempotencyKey,
+          {orderNo:order.publicId,points:input.sponsorship.points})
+        order.paymentStatus='paid'
+      }
       if(input.replacementCaseId)await new ItemAfterSalesReplacementRepository(transaction).link({caseId:input.replacementCaseId,orderId:order.id,employeeId:input.createdByEmployeeId!,previousOrderId:input.replacementPreviousOrderId})
       if (pricingAuthorization) await this.pricingPolicy!.consume(transaction, pricingAuthorization, order.id)
 
@@ -252,6 +284,7 @@ export class CommerceCommandService {
         }
       }
       const nextPayment=paymentNextStep(order)
+      if(input.sponsorship)nextPayment.amountMinor=0
       if(order.prepaymentRequired)nextPayment.amountMinor=Number((await transaction.query<{amount:string}>(`SELECT GREATEST(0,mbox.order_financial_receivable_amount($1,$2,$3)-COALESCE((SELECT sum(amount_minor) FROM mbox.order_payment_facts WHERE tenant_id=$1 AND store_id=$2 AND order_id=$3 AND status IN('succeeded','partially_refunded','refunded')),0))::text amount`,[transaction.scope.tenantId,transaction.scope.storeId,order.id])).rows[0]?.amount??order.totalAmountMinor)
       delete order.prepaymentRequired
       const result: SubmittedCommerceResult = {
@@ -279,6 +312,7 @@ export class CommerceCommandService {
           objectType: 'order',
           objectId: order.id,
           businessDate: input.businessDate,
+          ...(input.sponsorship?{metadata:{sponsorshipId:input.sponsorship.id,points:input.sponsorship.points}}:{}),
           ...(input.replacementCaseId?{metadata:{replacementCaseId:input.replacementCaseId}}:{}),
           afterData: orderAuditSnapshot(
             result, pricingAuthorization, context, schedulingOverride, inventoryControl, selectedUpgrade?.offerId ?? null,
@@ -491,7 +525,9 @@ const submittedCommerceCodec: JsonCodec<SubmittedCommerceResult> = {
       order: normalizeStoredOrderSubmissionCosts(rawResult.order),
     } as Partial<SubmittedCommerceResult>
     if (!isSubmittedOrder(result.order) || !Array.isArray(result.kdsTasks)
-      || !Array.isArray(result.inventoryConsumptions) || !isPaymentNextStep(result.paymentNextStep)) {
+      || !Array.isArray(result.inventoryConsumptions) || !isPaymentNextStep(result.paymentNextStep)
+      || (result.order.paymentStatus==='paid' && (result.paymentNextStep.status!=='settled'||
+        result.paymentNextStep.paymentStatus!=='paid'||result.paymentNextStep.action!=='none'||result.paymentNextStep.orderId!==result.order.id))) {
       throw new TypeError('Stored commerce result is incomplete')
     }
     return result as SubmittedCommerceResult
@@ -788,6 +824,7 @@ function canonicalSubmitFingerprint(input: Readonly<SubmitOrderCommand>): string
     ? { type: input.actor.type, employeeId: input.actor.employeeId, ref: input.actor.ref ?? null }
     : { type: input.actor.type, ref: input.actor.ref ?? null }
   return JSON.stringify({
+    ...(input.sponsorship?{sponsorship:input.sponsorship}:{}),
     ...(input.replacementCaseId?{replacementCaseId:input.replacementCaseId,...(input.replacementPreviousOrderId?{replacementPreviousOrderId:input.replacementPreviousOrderId}:{})}:{}),
     tableSessionId: input.tableSessionId ?? null,
     assistedOrderContextTokenHash: input.assistedOrderContext && !input.tableSessionId
@@ -835,7 +872,7 @@ function isSubmittedOrder(value: unknown): value is SubmittedOrder {
     && typeof order.publicId === 'string'
     && (order.settlementMode === 'immediate_payment' || order.settlementMode === 'table_tab')
     && order.status === 'submitted'
-    && order.paymentStatus === 'unpaid'
+    && (order.paymentStatus === 'unpaid'||order.paymentStatus==='paid')
     && typeof order.totalAmountMinor === 'number'
     && typeof order.createdAt === 'string'
     && typeof order.submittedAt === 'string'

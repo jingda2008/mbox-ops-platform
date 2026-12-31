@@ -25,6 +25,16 @@ describe('store activity release decisions', () => {
     expect(assessStoreActivity({ ...followups, olderPayments: 4 }, mode).status).toBe('hold')
     expect(() => assessStoreActivity({ ...followups, olderPayments: 2 }, mode)).toThrow()
   })
+  it('limits the one-off sponsorship review to the reviewed set with no points impact', () => {
+    const reviewed = { ...idle, olderPayments: 3, releasedFollowups: 3, pointsConflicts:0, appliedTabs:0,
+      unmappedBatches:0, followupDigest:'51fe0c9c14fb9b735366418cc61a2cb916332a839de565284c0f12cc55bc2025' }
+    expect(assessStoreActivity(reviewed,'sponsor-399').status).toBe('pass')
+    expect(assessStoreActivity(reviewed,'schema').status).toBe('hold')
+    expect(assessStoreActivity(idle,'sponsor-399').status).toBe('hold')
+    for(const change of [{pointsConflicts:1},{appliedTabs:1},{unmappedBatches:1},{followupDigest:'b'.repeat(64)},
+        {recentPayments:1},{processingRefunds:1},{releasedFollowups:2}])
+      expect(assessStoreActivity({...reviewed,...change},'sponsor-399').status).toBe('hold')
+  })
   it.each([{ stores: 0 }, { stores: 2 }, { readOnly: false }, { activeTables: -1 },
     { recentPayments: NaN }, { olderPayments: 1.2 }])('rejects invalid activity %j', invalid => {
     expect(() => assessStoreActivity({ ...idle, ...invalid }, 'rolling')).toThrow()

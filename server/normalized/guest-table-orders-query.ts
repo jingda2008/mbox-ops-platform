@@ -69,6 +69,7 @@ interface GuestTableOrderRow extends Record<string, unknown> {
   order_status: GuestTableOrderView['status']
   visibility: GuestTableOrderView['visibility']
   is_mine: boolean
+  sponsored?: boolean
   order_created_at: string
   paid_at: string | null
   total_amount_minor: string | number
@@ -99,7 +100,7 @@ export async function loadGuestTableOrders(
 }
 
 /** The identity comes from the authenticated self context, never a query param.
- * Historical access is limited to the customer's own created orders; merely
+ * History includes own orders and proven payments from this member's authorization. Merely
  * sharing a table must not grant permanent access to another guest's history. */
 export async function loadGuestCustomerOrderHistory(transaction: ScopedTransaction, customerId: string, beforePublicId?: string): Promise<GuestTableOrderView[]> {
   return (await loadOrderDetails(transaction, null, customerId, beforePublicId)).reverse()
@@ -110,12 +111,17 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
   // next 30. Seek each owner's timeline before merging them in global order.
   const orderSource = tableSessionId === null ? `family owner
     CROSS JOIN LATERAL (
-      SELECT own.* FROM mbox.orders own
-      WHERE own.tenant_id=$1 AND own.store_id=$2 AND own.created_by_customer_id=owner.id
+      SELECT own.* FROM (
+        (SELECT o.* FROM mbox.orders o WHERE o.tenant_id=$1 AND o.store_id=$2 AND o.created_by_customer_id=owner.id
+         AND o.status<>'draft' AND ($5::text IS NULL OR (o.created_at,o.id)<(SELECT created_at,id FROM history_cursor))
+         ORDER BY o.created_at DESC,o.id DESC LIMIT 30)
+        UNION ALL
+        SELECT o.* FROM paid_by_member p JOIN mbox.orders o ON o.id=p.order_id
+        WHERE p.customer_id=owner.id AND o.created_by_customer_id IS NULL
+      ) own
+      WHERE own.tenant_id=$1 AND own.store_id=$2
         AND own.status<>'draft'
-        AND ($5::text IS NULL OR (own.created_at,own.id)<(SELECT cursor_order.created_at,cursor_order.id
-          FROM mbox.orders cursor_order WHERE cursor_order.tenant_id=$1 AND cursor_order.store_id=$2
-            AND cursor_order.public_id=$5 AND cursor_order.created_by_customer_id IN (SELECT id FROM family)))
+        AND ($5::text IS NULL OR (own.created_at,own.id)<(SELECT created_at,id FROM history_cursor))
       ORDER BY own.created_at DESC,own.id DESC LIMIT 30
     ) ordering` : 'mbox.orders ordering'
   const result = await transaction.query<GuestTableOrderRow>(`
@@ -123,13 +129,31 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
       SELECT mbox.canonical_customer_id($1::uuid,$2::uuid,$4::uuid)
       UNION SELECT c.id FROM mbox.customers c JOIN family f ON c.merged_into_customer_id=f.id
       WHERE c.tenant_id=$1 AND c.store_id=$2
-    ), selected_orders AS (
-      SELECT ordering.*,venue_table.code AS original_table_code FROM ${orderSource}
+    ), paid_by_member AS (
+      SELECT x.order_id,b.customer_id,l.table_code FROM mbox.sponsored_orders x
+      JOIN mbox.tab_points_requests b ON b.id=x.request_id AND b.order_id=x.order_id AND b.state='applied'
+      JOIN mbox.points_sponsorship_tables l ON l.sponsor_id=x.sponsor_id AND l.table_session_id=x.table_session_id
+      JOIN mbox.checkout_coupon_order_links paid ON paid.order_id=x.order_id
+      JOIN mbox.checkout_point_holds hold ON hold.quote_id=paid.quote_id AND hold.status='consumed'
+        AND hold.customer_id=b.customer_id AND hold.points=b.points
+      WHERE x.tenant_id=$1 AND x.store_id=$2 AND b.customer_id IN (SELECT id FROM family)
+    ), ${tableSessionId===null?`history_cursor AS (
+      SELECT c.id,c.created_at FROM mbox.orders c WHERE c.tenant_id=$1 AND c.store_id=$2 AND c.public_id=$5
+        AND (c.created_by_customer_id IN (SELECT id FROM family) OR c.id IN(SELECT order_id FROM paid_by_member))
+    ),`:''} selected_orders AS (
+      SELECT ordering.*,coalesce((SELECT table_code FROM paid_by_member WHERE order_id=ordering.id),venue_table.code) AS original_table_code FROM ${orderSource}
       JOIN mbox.table_sessions original_session ON original_session.tenant_id=ordering.tenant_id
         AND original_session.store_id=ordering.store_id AND original_session.id=ordering.table_session_id
       JOIN mbox.tables venue_table ON venue_table.tenant_id=original_session.tenant_id
         AND venue_table.store_id=original_session.store_id AND venue_table.id=original_session.table_id
       WHERE ordering.tenant_id=$1 AND ordering.store_id=$2
+        ${tableSessionId===null?'':`AND (
+          ordering.created_by_customer_id IN(SELECT id FROM family) OR ordering.id IN(SELECT order_id FROM paid_by_member)
+          OR (NOT EXISTS(SELECT 1 FROM mbox.sponsored_orders x WHERE x.order_id=ordering.id)
+            AND (NOT EXISTS(SELECT 1 FROM mbox.points_sponsorship_tables l WHERE l.table_session_id=$3)
+              OR (ordering.channel<>'guest_qr' AND ordering.created_by_customer_id IS NULL
+                AND ordering.payment_status='unpaid' AND ordering.settlement_mode='table_tab')))
+        )`}
         ${tableSessionId === null ? 'ORDER BY ordering.created_at DESC,ordering.id DESC LIMIT 30'
           : recoveryOrderId ? "AND ordering.table_session_id=$3 AND ordering.status<>'draft' AND (ordering.status<>'cancelled' OR (ordering.public_id=$5 AND ordering.created_by_customer_id IN (SELECT id FROM family)))" : "AND ordering.table_session_id=$3 AND ordering.status NOT IN ('draft','cancelled')"}
     ), order_balances AS MATERIALIZED (
@@ -211,8 +235,9 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
       ${tableSessionId === null ? `EXISTS (SELECT 1 FROM mbox.guest_order_call_contacts c
         WHERE (c.tenant_id,c.store_id,c.order_id)=(ordering.tenant_id,ordering.store_id,ordering.id)) AS has_call_contact,` : ''}
       ordering.channel, ordering.status AS order_status, ordering.settled_turnover,
-      CASE WHEN $3::uuid IS NULL THEN 'private' ELSE 'shared' END AS visibility,
-      COALESCE(ordering.created_by_customer_id IN (SELECT id FROM family), false) AS is_mine,
+      CASE WHEN $3::uuid IS NULL OR ordering.id IN(SELECT order_id FROM paid_by_member) THEN 'private' ELSE 'shared' END AS visibility,
+      (COALESCE(ordering.created_by_customer_id IN (SELECT id FROM family), false) OR ordering.id IN(SELECT order_id FROM paid_by_member)) AS is_mine,
+      ordering.id IN(SELECT order_id FROM paid_by_member) AS sponsored,
       ordering.created_at::text AS order_created_at,
       ordering.collection_help,ordering.fulfillment_activated_at::text, ordering.paid_at::text,ordering.total_amount_minor::text,
       ordering.subtotal_amount_minor::text,ordering.discount_amount_minor::text,
@@ -256,7 +281,7 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
       order = {
         publicId: row.public_id,
         ...(row.settled_turnover ? {tableServiceEnded:true} : {}),
-        ...(row.has_call_contact ? {canRevokeCallContact:true} : {}),
+        ...(row.has_call_contact && !row.sponsored ? {canRevokeCallContact:true} : {}),
         round: Number(row.round_number),
         channel: row.channel,
         sourceText: orderSourceText(row.channel),
@@ -266,7 +291,7 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
         tableCode: String(row.original_table_code ?? ''),
         businessDate: String(row.business_date ?? ''),
         createdAt: timestamp(row.order_created_at),
-        ...(row.collection_help !== undefined ? {canRequestCollectionHelp:row.collection_help && row.payment_access==='available'} : {}),
+        ...(row.collection_help !== undefined ? {canRequestCollectionHelp:!row.sponsored && row.collection_help && row.payment_access==='available'} : {}),
         ...(row.fulfillment_activated_at ? {productionReleasedAt:timestamp(row.fulfillment_activated_at)} : {}),
         paidAt: row.paid_at === null ? null : timestamp(row.paid_at),
         totalAmountMinor: safeMinor(row.total_amount_minor),
@@ -279,8 +304,8 @@ async function loadOrderDetails(transaction: ScopedTransaction, tableSessionId: 
           netCollectedMinor: safeMinor(row.gross_paid_minor!) - safeMinor(row.refunded_amount_minor!),
         } : {}),
         paymentStatus: row.payment_status,
-        paymentAccess: row.payment_access,
-        payableAmountMinor: row.payment_access==='status_review'||row.payment_access==='not_required'||row.order_status==='cancelled'?0:safeMinor(row.payable_amount_minor),
+        paymentAccess: row.sponsored?'not_required':row.payment_access,
+        payableAmountMinor: row.sponsored||row.payment_access==='status_review'||row.payment_access==='not_required'||row.order_status==='cancelled'?0:safeMinor(row.payable_amount_minor),
         currency: row.currency,
         pricingKind: row.pricing_kind,
         pricingLabel: row.pricing_kind === 'gift'

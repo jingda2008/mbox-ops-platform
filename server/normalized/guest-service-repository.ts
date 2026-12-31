@@ -1,3 +1,4 @@
+import {loadGuestTableOrders} from './guest-table-orders-query.js'
 import {collectionHandoffEligible,unresolvedUnpaidStop} from './guest-collection-handoff.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { JsonObject } from './command-executor.js'
@@ -164,6 +165,7 @@ export class GuestServiceRepository {
       ? await this.readCollectionOrder(input.tableSessionId, input.customerId, input.relatedOrderPublicId) : null
     const relatedOrderId = collection?.id ?? await this.resolveRelatedOrderId(
       input.tableSessionId,
+      input.customerId,
       input.requestType,
       input.relatedOrderPublicId ?? null,
     )
@@ -530,13 +532,15 @@ export class GuestServiceRepository {
 
   private async resolveRelatedOrderId(
     tableSessionId: string,
+    customerId: string,
     requestType: GuestServiceRequestType,
     relatedOrderPublicId: string | null,
   ): Promise<string | null> {
     if (relatedOrderPublicId === null) return null
     if (requestType !== 'complaint') throw new TypeError('relatedOrderPublicId is allowed only for complaints')
-    const result = await this.transaction.query<{ id: string }>(`
-      SELECT id FROM mbox.orders
+    const result = await this.transaction.query<{ id: string; restricted: boolean }>(`
+      SELECT id, EXISTS(SELECT 1 FROM mbox.points_sponsorship_tables
+        WHERE tenant_id=$1 AND store_id=$2 AND table_session_id=$3) AS restricted FROM mbox.orders
       WHERE tenant_id=$1::uuid AND store_id=$2::uuid
         AND table_session_id=$3::uuid AND public_id=$4
       FOR KEY SHARE
@@ -546,6 +550,11 @@ export class GuestServiceRepository {
     ])
     const id = result.rows[0]?.id
     if (!id) throw new GuestServiceRequestNotFoundError()
+    // An order number alone cannot establish a relationship to a private bill.
+    if (result.rows[0]?.restricted) {
+      const visible = await loadGuestTableOrders(this.transaction, tableSessionId, customerId)
+      if (!visible.some(order => order.publicId === relatedOrderPublicId)) throw new GuestServiceRequestNotFoundError()
+    }
     return id
   }
 

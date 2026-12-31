@@ -18,6 +18,10 @@ MBOX_CONTACT_PREVIOUS_KEYS=normalized-contact-v1=Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4
 MBOX_METRICS_TOKEN=0123456789abcdef0123456789abcdef
 MBOX_OWNER_GIFT_PASSWORD_HASH=scrypt$16384$8$1$example$verifier
 MBOX_OWNER_GIFT_PASSWORD=discard-this-field
+MBOX_SPONSOR_AUTHORIZE=1
+MBOX_SPONSOR_PAY=1
+MBOX_SPONSOR_BATCH=0
+MBOX_OWNER_CASHIER_REVIEW=1
 MBOX_POSTAR_ENABLED=false
 MBOX_POSTAR_MERCHANT_ID=inactive
 MBOX_ASSISTANT_PROVIDER=disabled
@@ -35,6 +39,8 @@ MBOX_UNRELATED_LEGACY_FIELD=remove-me
 ENV
 chmod 0600 "${env_file}"
 "${root}/deploy/aliyun/normalize-runtime-env.sh" "${env_file}" validation
+for flag in MBOX_SPONSOR_AUTHORIZE MBOX_SPONSOR_PAY MBOX_OWNER_CASHIER_REVIEW; do grep -qx "$flag=1" "$env_file"; done
+for flag in MBOX_SPONSOR_BATCH MBOX_OWNER_POINTS_PILOT; do grep -qx "$flag=0" "$env_file"; done
 grep -qx 'MBOX_RUNTIME_CONFIG_VERSION=normalized-runtime-config/v1' "${env_file}"
 grep -qx 'MBOX_NATIVE_UPDATES_DIR=/run/mbox-native-updates' "${env_file}"
 grep -Fqx 'MBOX_OWNER_GIFT_PASSWORD_HASH=scrypt$16384$8$1$example$verifier' "${env_file}"
@@ -206,6 +212,19 @@ if "${root}/deploy/aliyun/normalize-runtime-env.sh" "${env_file}" validation >/d
   echo 'invalid native push flag unexpectedly accepted' >&2; exit 1
 fi
 
+
+for flag in MBOX_SPONSOR_PAY MBOX_SPONSOR_AUTHORIZE MBOX_SPONSOR_BATCH MBOX_OWNER_CASHIER_REVIEW MBOX_OWNER_POINTS_PILOT; do
+  copy_push_fixture
+  printf '%s=1\n' "$flag" >> "$env_file"
+  if "$root/deploy/aliyun/normalize-runtime-env.sh" "$env_file" production >/dev/null 2>&1; then
+    echo "duplicate opt-in unexpectedly accepted for $flag" >&2; exit 1
+  fi
+  awk -F= -v key="$flag" '$1 != key {print}' "$postar_env_file" > "$env_file"
+  printf '%s=yes\n' "$flag" >> "$env_file"
+  if "$root/deploy/aliyun/normalize-runtime-env.sh" "$env_file" production >/dev/null 2>&1; then
+    echo "invalid opt-in unexpectedly accepted for $flag" >&2; exit 1
+  fi
+done
 
 # Android-only works without APNs; re-normalization retains configured application identity and
 # strips inline secrets/endpoint overrides rather than passing them to containers.

@@ -1,5 +1,5 @@
 {
-  "version": "2026.11.07-v30",
+  "version": "2027.01.01-v31",
   "tenant": {
     "id": "10000000-0000-4000-8000-000000000001",
     "code": "superhigh",
@@ -879,6 +879,7 @@
       "name": "老板",
       "canReceiveTasks": false,
       "permissions": [
+        "loyalty.sponsor.authorize",
         "dashboard.view",
         "table.view_all",
         "table.manage",
@@ -1314,6 +1315,7 @@
       "code": "MANAGER",
       "name": "店长",
       "permissions": [
+        "loyalty.sponsor.authorize",
         "dashboard.view",
         "table.view_all",
         "table.manage",
@@ -1803,7 +1805,9 @@
       "code": "CASHIER",
       "name": "收银员",
       "permissions": [
+        "loyalty.sponsor.authorize",
         "dashboard.view",
+        "loyalty.owner.review",
         "table.view_all",
         "table.close",
         "table.turnover_unsettled",

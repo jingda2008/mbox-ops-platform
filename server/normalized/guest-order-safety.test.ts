@@ -77,7 +77,7 @@ describe('GuestOrderSafetyRepository', () => {
     expect(transaction.calls[2]?.params[4]).toBe(JSON.stringify({ [productId]: 3 }))
   })
 
-  it('requires confirmation for the latest same-table exact basket, regardless of customer', async () => {
+  it('checks the whole ordinary table but only the same payer for tables with sponsored orders', async () => {
     const transaction = new ScriptedTransaction([
       ...openAndRate(1, 2),
       { rows: [{ public_id: 'guest-order-existing-0001', created_at: '2026-08-13T12:00:30.000Z' }] },
@@ -88,7 +88,8 @@ describe('GuestOrderSafetyRepository', () => {
         name: 'GuestOrderDuplicateConfirmationRequiredError',
         conflictingOrderPublicId: 'guest-order-existing-0001',
       })
-    expect(transaction.calls[2]?.sql).not.toContain('created_by_customer_id')
+    expect(transaction.calls[2]?.sql).toMatch(/NOT EXISTS \(SELECT 1 FROM mbox\.points_sponsorship_tables[^)]*\)\s+OR mbox\.canonical_customer_id\(\$1,\$2,ordering\.created_by_customer_id\)/)
+    expect(transaction.calls[2]?.params[5]).toBe(customerId)
   })
 
   it('allows an intentional duplicate only when the latest conflicting public order is confirmed', async () => {

@@ -19,6 +19,7 @@ import {
 import { guestDrinkMatchesFamily, isEligibleForGuestStyleMenu, isFoodMenuProduct } from '../shared/menu-product-classification'
 import { productAvailability } from '../shared/product-availability'
 import { GuestRecommendationTools, type GuestRecommendationContext } from './GuestRecommendationTools'
+import type {SponsorTender} from '../shared/sponsor-tender'
 import './MenuOrderingWorkspace.css'
 import { filterMenuProducts } from './menu-search'
 import { clearPersistedCart, persistCart, readPersistedCart } from './menu-cart-storage'
@@ -41,6 +42,7 @@ export interface MenuInteraction {
 }
 
 export interface MenuSubmitOptions {
+  sponsorship?:SponsorTender
   assistedPoints?:{memberNo:string;points:number}
   channelQuoteId?: string
   confirmedDuplicateOrderId?: string
@@ -193,6 +195,7 @@ interface MenuOrderingWorkspaceProps {
   onCartAdjust?: (productId: string, delta: number, bundleSelections?:readonly MenuBundleUnitSelection[]) => Promise<void>
   onCartReplaceBundleSelection?: (productId:string,unitIndex:number,bundleSelection:MenuBundleUnitSelection)=>Promise<void>
   onCartRemove?: (productId:string) => Promise<void>
+  sponsor?:{id:string;tail:string;remaining:number;home:string;who:string}
   onStaffPoints?: (items:MenuCartItem[],memberNo:string,points:number|null)=>Promise<{maximumPoints:number;id:string|null}>
   onQuoteChannel?: (items: MenuCartItem[]) => Promise<{id:string;expiresAt:string;payableMinor:number;discountMinor:number;currency:string}>
   onSubmit: (items: MenuCartItem[], options: MenuSubmitOptions) => Promise<void>
@@ -225,6 +228,7 @@ export function MenuOrderingWorkspace({
   clockOffsetMs = 0,
   onSubmit,
   onQuoteChannel,
+  sponsor,
   onStaffPoints,
   onInteraction,
   orderSafety,
@@ -772,10 +776,15 @@ export function MenuOrderingWorkspace({
   const assistVersion=useRef(0)
   const assistedScope=channelFingerprint()+assistedMember
   useEffect(()=>{assistVersion.current++;setAssistedInput('');setAssistedReading(false)},[assistedScope])
-  const staffPointsPanel=onStaffPoints && <div><label><input type="checkbox" checked={assistedEnabled} disabled={busy} onChange={event=>{
+  useEffect(()=>{if(sponsor){setChannelQuote(null);setChannelReview(false);setAssistedEnabled(false)}},[sponsor])
+  const staffPointsPanel=sponsor?<div className="sponsor-summary">
+    <div>送到 {tableLabel} · {sponsor.home} 会员尾号 {sponsor.tail}</div>
+    <div>可加单人 · {sponsor.who}</div>
+    <div>扣 {total/100} 分 · {total%100!==0?'需按整分结算':total/100>sponsor.remaining?'授权额度不足':'授权预计剩余 '+(sponsor.remaining-total/100)+' 分'}</div>
+  </div>:onStaffPoints && <div className="menu-staff-points"><label><input type="checkbox" checked={assistedEnabled} disabled={busy} onChange={event=>{
     setAssistedEnabled(event.target.checked);setAssistedInput('');setChannelQuote(null);setChannelReview(false)
   }}/>服务员代填积分，由顾客本人确认</label>{assistedEnabled && <>
-    <label>本桌会员号<input value={assistedMember} onChange={event=>setAssistedMember(event.target.value.trim())}/></label>
+    <label>本桌手机号或会员号<input value={assistedMember} onChange={event=>setAssistedMember(event.target.value.trim())}/></label>
     <label>抵扣积分<input type="number" min="1" step="1" value={assistedInput} onChange={event=>setAssistedInput(event.target.value)}/></label>
     <button type="button" disabled={busy||assistedReading||!assistedMember} onClick={async()=>{
       const version=++assistVersion.current;setAssistedReading(true)
@@ -824,12 +833,12 @@ export function MenuOrderingWorkspace({
   async function submit() {
     if (!channelSubmitReady()) return
     if (cartProducts.length === 0 || checkoutBusy || submitDisabled) return
-    if (confirmRepeatedQuantities && cartProducts.some(product => (cart[product.id] ?? 0) > 1)) {
+    if (!sponsor && confirmRepeatedQuantities && cartProducts.some(product => (cart[product.id] ?? 0) > 1)) {
       confirmedQuantity.current = null
       await executeSubmit()
       return
     }
-    if (orderSafety?.requireSubmitConfirmation !== false) {
+    if (sponsor || orderSafety?.requireSubmitConfirmation !== false) {
       setConfirmationError('')
       setConfirmation('submit')
       return
@@ -866,7 +875,7 @@ export function MenuOrderingWorkspace({
     const repeated = cartProducts.filter(product => (cart[product.id] ?? 0) > 1)
       .map(product => ({ id: product.id, name: product.name, quantity: cart[product.id]! }))
     const fingerprint = quantityFingerprint()
-    if (confirmRepeatedQuantities && repeated.length && confirmedQuantity.current !== fingerprint) {
+    if (!sponsor && confirmRepeatedQuantities && repeated.length && confirmedQuantity.current !== fingerprint) {
       quantityReview.current = { fingerprint, duplicateOrderId }
       setQuantityLines(repeated)
       setConfirmationError('')
@@ -879,10 +888,11 @@ export function MenuOrderingWorkspace({
     draftHandedOff.current=true
     clearStaffOrderDraft(draftStorageKey)
     try {
+      if(sponsor&&(channelQuote||assistedEnabled||total%100!==0||total<=0||total/100>sponsor.remaining))throw new Error('需在授权额度内整单用分，不可叠加优惠或其他支付')
       if(assistedEnabled && (!assistedMember || !/^[1-9][0-9]*$/.test(assistedInput) || !Number.isSafeInteger(Number(assistedInput))))throw new Error('请核对会员号和抵扣积分')
       await onSubmit(
         buildMenuCartItems(cartProducts,cart,cartBundleSelections,itemNotes),
-        { ...(assistedEnabled?{assistedPoints:{memberNo:assistedMember,points:Number(assistedInput)}}:{}),confirmedDuplicateOrderId: duplicateOrderId, fulfillmentNote: fulfillmentNote.trim(), ...(channelQuote?{channelQuoteId:channelQuote.id}:{}) },
+        { ...(sponsor?{sponsorship:{id:sponsor.id,points:total/100,reviewed:cartProducts.map(p=>({productId:p.id,name:p.name,specification:p.specification??'',quantity:cart[p.id]!,unitPriceMinor:cartUnitAmount(p)})),...(duplicateOrderId?{repeatOf:duplicateOrderId}:{})}}:{}),...(assistedEnabled?{assistedPoints:{memberNo:assistedMember,points:Number(assistedInput)}}:{}),confirmedDuplicateOrderId: duplicateOrderId, fulfillmentNote: fulfillmentNote.trim(), ...(channelQuote?{channelQuoteId:channelQuote.id}:{}) },
       )
       if (controlledCart === undefined) {
         setPersistedCart({})
@@ -900,6 +910,12 @@ export function MenuOrderingWorkspace({
       setConfirmedDuplicateOrderId('')
       onInteraction?.({ type: 'cart_cleared' })
     } catch (error) {
+      if(sponsor&&error instanceof Error&&'code' in error&&error.code==='SPONSOR_REPEAT'&&'conflictingOrderId' in error&&typeof error.conflictingOrderId==='string'){
+        setConfirmedDuplicateOrderId(error.conflictingOrderId)
+        setConfirmationError(error.message)
+        setConfirmation('duplicate')
+        return
+      }
       if (error instanceof ApiError && error.code === 'GUEST_ORDER_DUPLICATE_CONFIRMATION_REQUIRED') {
         const conflictingOrderId = error.details?.conflictingOrderId
         setConfirmedDuplicateOrderId(typeof conflictingOrderId === 'string' ? conflictingOrderId : '')
@@ -1404,7 +1420,7 @@ export function MenuOrderingWorkspace({
       </div>}
 
       {confirmation && <div className="menu-confirm-backdrop" role="presentation" onClick={() => { if (!checkoutBusy) returnToCart() }}>
-        <section className="menu-confirm-dialog" role="dialog" aria-modal="true" aria-label={confirmation === 'quantity' ? '确认商品数量' : confirmation === 'continue' ? '确认继续加单' : complimentaryMode ? '确认赠送' : '确认上单'} onClick={(event) => event.stopPropagation()}>
+        <section className="menu-confirm-dialog" role="dialog" aria-modal="true" aria-label={confirmation === 'quantity' ? '确认商品数量' : confirmation === 'continue' ? '确认继续加单' : complimentaryMode ? '确认赠送' : sponsor?'确认扣分并上单':'确认上单'} onClick={(event) => event.stopPropagation()}>
           <header>
             <span className={confirmation === 'duplicate' ? 'is-warning' : ''}>{confirmation === 'duplicate' ? <AlertTriangle size={22} /> : complimentaryMode ? <Gift size={22} /> : <ShoppingCart size={22} />}</span>
             <div><small>{confirmation === 'continue' ? 'CONTINUE ORDER' : complimentaryMode ? 'GIFT CHECK' : 'ORDER CHECK'}</small><h2>{confirmation === 'quantity' ? '以下商品点了多份，数量是否正确？' : confirmation === 'duplicate' ? '刚刚下过一笔相同订单' : confirmation === 'continue' ? '还要继续加单吗？' : complimentaryMode ? '请确认这次赠送' : '请确认这次上单'}</h2></div>
@@ -1414,7 +1430,7 @@ export function MenuOrderingWorkspace({
             <p>请核对本次购物车中的商品数量。</p>
             <div className="menu-confirm-lines">{quantityLines.map(line => <div key={line.id}><span>{line.name}</span><strong>× {line.quantity}</strong></div>)}</div>
           </> : confirmation === 'continue' ? <p>您刚完成一次下单。确认是新一轮加单后再继续，避免手滑重复上单。</p> : <>
-            <div className="menu-confirm-lines">{cartProducts.map((product) => <div key={product.id}><span>{product.name} × {cart[product.id]}{channelQuote ? ' · 优惠前' : ''}</span><strong>¥{((cartUnitAmount(product) * cart[product.id]!) / 100).toFixed(2)}</strong></div>)}</div>
+            <div className="menu-confirm-lines">{cartProducts.map((product) => <div key={product.id}><span>{product.name}{sponsor&&product.specification?' · '+product.specification:''} × {cart[product.id]}{channelQuote ? ' · 优惠前' : ''}</span><strong>¥{((cartUnitAmount(product) * cart[product.id]!) / 100).toFixed(2)}</strong></div>)}</div>
             <div className="menu-confirm-total"><span>{complimentaryMode ? `赠送价值 · 共 ${itemCount} 件` : `共 ${itemCount} 件 · ${checkoutPricing.label}`}</span><strong>{complimentaryMode ? '客人零应付' : checkoutAmountText}</strong></div>
             {fulfillmentNoteField}{!assistedEnabled && channelQuotePanel}{staffPointsPanel}
             <p>{confirmation === 'duplicate' ? '请先查看订单记录。只有确定需要再上一份相同商品时，才继续加单。' : complimentaryMode ? '确认后按当前登录员工本人的赠送权限校验，零应付并直接送往吧台或厨房。' : '确认后订单会送到吧台或厨房，请勿连续点击或重复提交。'}</p>
@@ -1432,7 +1448,7 @@ export function MenuOrderingWorkspace({
               if (confirmation === 'quantity') void confirmQuantity()
               else if (confirmation === 'continue') void confirmContinuation()
               else void executeSubmit(confirmation === 'duplicate' ? confirmedDuplicateOrderId : undefined)
-            }}><Check size={17} />{cartMutating ? '正在同步选择' : busy ? '正在提交' : confirmation === 'quantity' ? '是，确认提交' : confirmation === 'duplicate' ? '确认继续加单' : confirmation === 'continue' ? '继续选商品' : complimentaryMode ? '确认赠送' : '确认上单'}</button>
+            }}><Check size={17} />{cartMutating ? '正在同步选择' : busy ? '正在提交' : confirmation === 'quantity' ? '是，确认提交' : confirmation === 'duplicate' ? (sponsor?'再次扣分并加单':'确认继续加单') : confirmation === 'continue' ? '继续选商品' : complimentaryMode ? '确认赠送' : sponsor?'确认扣分并上单':'确认上单'}</button>
           </footer>
         </section>
       </div>}

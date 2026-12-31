@@ -112,7 +112,7 @@ describe('normalized store provisioning config', () => {
       'utf8',
     )) as unknown
     const config = parseStoreProvisionConfig(source)
-    expect(config.version).toBe('2026.11.07-v30')
+    expect(config.version).toBe('2027.01.01-v31')
     expect(config.tables).toHaveLength(68)
     expect(config.tables.map(table=>table.code)).toContain('W1')
     expect(config.tables.map(table=>table.code)).not.toContain('W01')
@@ -134,7 +134,12 @@ describe('normalized store provisioning config', () => {
     expect(role('CASHIER')?.approvalLimits).toContainEqual(expect.objectContaining({
       code: 'refund.approve', amountMinor: 200_000, currency: 'CNY', enabled: true,
     }))
+    expect(config.roles.filter(r=>r.permissions.includes('loyalty.sponsor.authorize')).map(r=>r.code).sort()).toEqual(['CASHIER','MANAGER','OWNER'])
     const cashierPermissions = new Set(role('CASHIER')?.permissions)
+    expect(cashierPermissions.has('loyalty.owner.review')).toBe(true)
+    expect(cashierPermissions.has('loyalty.adjust.manual')).toBe(false)
+    expect(cashierPermissions.has('loyalty.accrual.approve')).toBe(false)
+    expect(config.roles.filter(r=>r.permissions.includes('loyalty.owner.review')).map(r=>r.code)).toEqual(['CASHIER'])
     expect(cashierPermissions.has('printer.manage')).toBe(true)
     expect(cashierPermissions.has('commercial.voucher.view')).toBe(true)
     expect(cashierPermissions.has('commercial.voucher.redeem')).toBe(true)

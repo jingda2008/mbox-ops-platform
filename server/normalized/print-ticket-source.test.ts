@@ -15,14 +15,14 @@ describe('PrintTicketSourceRepository', () => {
       query: async (text) => {
         if(text.includes('to_regclass'))return {rows:[{present:false}],rowCount:1}
         queries.push(text)
-        if(text.includes('FROM mbox.item_receivable_adjustment_facts'))return {rowCount:1,rows:[{amount:'0'}]}
+        if(text.includes('FROM mbox.item_receivable_adjustment_facts'))return {rowCount:1,rows:[{amount:'0',tab:'0'}]}
         if (text.includes('FROM mbox.orders AS ordering')) {
           return {
             rowCount: 1,
             rows: [{
               order_id: '30000000-0000-4000-8000-000000000001',
               production_allowed:true, unpaid_tab_due:'22400', order_public_id: 'order-print-source-0001', order_note: '与首轮酒水同步',
-              total_amount_minor: '22400', currency: 'CNY', payment_status: 'unpaid',
+              total_amount_minor: '22400', discount_amount_minor: '0', currency: 'CNY', payment_status: 'unpaid',
               table_code: 'V08', guest_count: 3, business_date: '2026-08-22',
               submitted_at: '2026-08-22T14:00:00.000Z',
             }],
@@ -79,10 +79,10 @@ describe('PrintTicketSourceRepository', () => {
         if (sql.includes('to_regclass')) return { rowCount: 1, rows: [{ present: false }] }
         if (sql.includes('FROM mbox.orders AS ordering')) return { rowCount: 1, rows: [{
           order_public_id: 'order-vip12', order_status: 'submitted', production_allowed: true,
-          order_note: null, total_amount_minor: 0, currency: 'CNY', table_code: 'VIP12',
+          order_note: null, total_amount_minor: 0, discount_amount_minor: 0, currency: 'CNY', table_code: 'VIP12',
           guest_count: 3, business_date: '2026-12-04', submitted_at: '2026-12-04T13:32:13Z',
         }] }
-        if (sql.includes('FROM mbox.item_receivable_adjustment_facts')) return { rowCount: 1, rows: [{ amount: '0' }] }
+        if (sql.includes('FROM mbox.item_receivable_adjustment_facts')) return { rowCount: 1, rows: [{ amount: '0', tab: '0' }] }
         if (sql.includes('FROM mbox.order_items AS item')) return { rowCount: rows.length, rows }
         if (sql.includes('FROM mbox.order_item_quantity_units unit')) return { rowCount: 2, rows: [
           { order_item_id: 'held', quantity: 0 }, { order_item_id: 'ice', quantity: 2 },
@@ -123,14 +123,14 @@ describe('PrintTicketSourceRepository', () => {
       query: async (text) => {
         if(text.includes('to_regclass'))return {rows:[{present:false}],rowCount:1}
         queries.push(text)
-        if(text.includes('FROM mbox.item_receivable_adjustment_facts'))return {rowCount:1,rows:[{amount:'0'}]}
+        if(text.includes('FROM mbox.item_receivable_adjustment_facts'))return {rowCount:1,rows:[{amount:'0',tab:'0'}]}
         if (text.includes('FROM mbox.payments AS payment')) {
           return {
             rowCount: 1,
             rows: [{
               order_id: '30000000-0000-4000-8000-000000000001',
               order_public_id: 'order-print-source-0001', order_note: null,
-              total_amount_minor: '22400', currency: 'CNY', payment_status: 'partially_refunded',
+              total_amount_minor: '22400', discount_amount_minor: '0', currency: 'CNY', payment_status: 'partially_refunded',
               table_code: 'V08', guest_count: 3, business_date: '2026-08-22',
               submitted_at: '2026-08-22T14:00:00.000Z',
               payment_id: '50000000-0000-4000-8000-000000000001',
@@ -178,7 +178,7 @@ describe('PrintTicketSourceRepository', () => {
       query: async (text) => {
         if(text.includes('to_regclass'))return {rows:[{present:false}],rowCount:1}
         queries.push(text)
-        if(text.includes('FROM mbox.item_receivable_adjustment_facts'))return {rowCount:1,rows:[{amount:'0'}]}
+        if(text.includes('FROM mbox.item_receivable_adjustment_facts'))return {rowCount:1,rows:[{amount:'0',tab:'0'}]}
         if (text.includes('FROM mbox.payments payment') && text.includes('community_activity_registrations')) {
           return {
             rowCount: 1,

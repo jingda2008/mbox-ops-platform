@@ -32,6 +32,7 @@ import type { OnlinePaymentAction } from '../../shared/online-payment-contracts'
 import { executeRecoverableCommand } from '../recoverable-command'
 
 export class StaffActionsApiError extends Error {
+  conflictingOrderId?:string
   readonly code: string
   readonly status: number | null
   readonly partialMutation: boolean
@@ -396,6 +397,8 @@ export interface StaffActionsApiPort {
   submitAssistedOrder(input: Readonly<{
     tableSessionId: string
     assistedOrderContextToken: string
+    sponsorAttemptKey?:string
+    sponsorship?:import('../../shared/sponsor-tender').SponsorTender
     channelQuoteId?: string
     orderMode: 'paid' | 'gift'
     replacementCaseId?:string
@@ -1109,6 +1112,8 @@ export class StaffActionsApi implements StaffActionsApiPort {
   async submitAssistedOrder(input: Readonly<{
     tableSessionId: string
     assistedOrderContextToken: string
+    sponsorAttemptKey?:string
+    sponsorship?:import('../../shared/sponsor-tender').SponsorTender
     channelQuoteId?: string
     orderMode: 'paid' | 'gift'
     replacementCaseId?:string
@@ -1121,8 +1126,9 @@ export class StaffActionsApi implements StaffActionsApiPort {
     settlementMode: 'immediate_payment' | 'table_tab'
   }>): Promise<AssistedOrderResult> {
     const { assistedOrderContextToken, ...businessInput } = input
+    const { sponsorAttemptKey, ...payload } = input
     return executeRecoverableCommand(`${this.employeeId}:assisted-order:${input.tableSessionId}`, businessInput,
-      `staff-order-${this.createIdempotencyKey()}`, async (idempotencyKey) => {
+      (input.sponsorship?sponsorAttemptKey:null)??`staff-order-${this.createIdempotencyKey()}`, async (idempotencyKey) => {
     const headers = new Headers({
       accept: 'application/json',
       'content-type': 'application/json',
@@ -1130,7 +1136,7 @@ export class StaffActionsApi implements StaffActionsApiPort {
       'x-assisted-order-context': assistedOrderContextToken,
     })
     const response = await this.request('/api/commerce/orders', {
-      method: 'POST', headers, body: JSON.stringify(input),
+      method: 'POST', headers, body: JSON.stringify(input.sponsorship?{...payload,settlementMode:'sponsored_points'}:payload),
     })
     const body = await readJson(response)
     if (!isObject(body) || typeof body.id !== 'string') {
@@ -1508,6 +1514,7 @@ async function apiError(response: Response, method: string): Promise<StaffAction
       false,
       referenceId,
     )
+    if(error.code==='SPONSOR_REPEAT'&&typeof body.error.conflictingOrderId==='string')error.conflictingOrderId=body.error.conflictingOrderId
     if (typeof body.error.commitDisposition === 'string') error.commitDisposition = body.error.commitDisposition
     return error
   }

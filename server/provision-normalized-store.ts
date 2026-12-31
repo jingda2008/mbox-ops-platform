@@ -363,7 +363,35 @@ export async function provisionNormalizedStore(input: {
     if (existingApplication.rows.some(application => application.config_sha256 !== configSha256)) {
       throw new Error('Configuration version already exists with different content')
     }
-    if (existingApplication.rows.length > 0) {
+    // v31 adds only the four assignments made by migration 398. Never reapply
+    // bootstrap defaults to live tables, prices, discount policies or role overrides.
+    let permissionsOnly = false
+    if (!existingApplication.rowCount && input.config.version === '2027.01.01-v31'
+      && tenant.code === 'superhigh' && store.code === 'mbox-lujiazui') {
+      const previous = await client.query<{config_sha256:string}>(`SELECT DISTINCT config_sha256
+        FROM mbox.store_configuration_applications WHERE tenant_id=$1 AND store_id=$2 AND config_version='2026.11.07-v30'`,
+        [tenant.id, store.id])
+      if (previous.rows.length) {
+        const prior = {...input.config,version:'2026.11.07-v30',roles:input.config.roles.map(role=>({...role,
+          permissions:role.permissions.filter(p=>p!=='loyalty.sponsor.authorize'&&p!=='loyalty.owner.review')}))}
+        if (previous.rows.length !== 1 || previous.rows[0]?.config_sha256 !== createHash('sha256').update(stableJson(prior),'utf8').digest('hex'))
+          throw new Error('Unexpected prior store configuration for the permissions-only upgrade')
+        const assigned = await client.query<{code:string}>(`SELECT r.code||':'||p.code AS code FROM mbox.roles r
+          JOIN mbox.role_permission_assignments a ON a.role_id=r.id
+          JOIN mbox.staff_permission_definitions p ON p.id=a.permission_id
+          WHERE r.tenant_id=$1 AND r.store_id=$2 AND r.status='active' AND p.status='active'
+            AND p.code IN ('loyalty.sponsor.authorize','loyalty.owner.review')`,
+          [tenant.id,store.id])
+        const expected = input.config.roles.flatMap(role=>role.permissions.filter(p=>
+          p==='loyalty.sponsor.authorize'||p==='loyalty.owner.review').map(p=>role.code+':'+p)).sort()
+        if (expected.length!==4 || JSON.stringify(assigned.rows.map(row=>row.code).sort())!==JSON.stringify(expected))
+          throw new Error('Store approval and sponsorship permissions differ from the migration')
+        permissionsOnly = true
+      } else if ((await client.query('SELECT 1 FROM mbox.stores WHERE tenant_id=$1 AND id=$2', [tenant.id,store.id])).rowCount) {
+        throw new Error('Missing prior store configuration for the permissions-only upgrade')
+      }
+    }
+    if (existingApplication.rows.length > 0 || permissionsOnly) {
       // An application upgrade must not replay initialization over live business state.
       // Serialize the receipt check with both standalone and release provisioning.
       const employees = await client.query<{ employee_code: string; id: string }>(`

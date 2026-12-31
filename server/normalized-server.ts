@@ -122,6 +122,7 @@ async function main(): Promise<void> {
         ...(config.wechatIdentity?{officialPointsMiniProgramAppId:config.wechatIdentity.appId}:{}),
         // No customer points dispatch or historical replay during owner acceptance.
         pointsOwnerPilotOnly:true,
+        socialCallbackEnabled:process.env.MBOX_OWNER_POINTS_PILOT==='1',
         officialPointsProtection:createActivityContactProtectionKeyring(config.personalContactProtection??null,config.secret),
         aiExecutions: runtime.services.ai,
         adapters,

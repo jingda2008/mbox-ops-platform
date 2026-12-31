@@ -29,7 +29,7 @@ export class CheckoutPointsRepository {
     return {availablePoints:Math.min(account.available_points,Number(lots.points)),policyId:policy.id,minorPerPoint:checkoutPointValueMinor,minimumPayableMinor:0,allowCoupons:false,earnMinorPerPoint:policy.points_denominator_minor,
       ruleDisplay:{...loyaltyRuleDisplay({pointsNumerator:policy.points_numerator,pointsDenominatorMinor:policy.points_denominator_minor,pointsRoundingScope:'order',cashRedemptionEnabled:true}), redemptionBasis:'已有积分按商品原价抵扣。'}}
   }
-  async reserve(quoteId:string,customerId:string){
+  async reserve(quoteId:string,customerId:string,wholeSponsor=false){
     const account=await this.account(customerId,true)
     const quote=(await this.tx.query<{points_used:number;customer_id:string;points_policy_id:string}>(`SELECT points_used,customer_id,points_policy_id FROM mbox.checkout_coupon_quotes WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND points_used>0`,[...this.scope,quoteId])).rows[0]
     if(!quote)throw new CheckoutCartPricingError('积分报价不存在')
@@ -41,13 +41,25 @@ export class CheckoutPointsRepository {
     await this.tx.query(`INSERT INTO mbox.checkout_point_holds(tenant_id,store_id,quote_id,membership_id,customer_id,points) VALUES($1,$2,$3,$4,$5,$6)`,[...this.scope,quoteId,account.membership_id,account.customer_id,quote.points_used])
     const lots=(await this.tx.query<{id:string;remaining_points:number}>(`SELECT id,remaining_points FROM mbox.loyalty_point_lots WHERE tenant_id=$1 AND store_id=$2 AND membership_id=$3 AND status='available' AND remaining_points>0 AND available_at<=clock_timestamp() AND (expires_at IS NULL OR expires_at>clock_timestamp()) ORDER BY expires_at NULLS LAST,available_at,ticket_ordinal NULLS LAST,id FOR UPDATE`,[...this.scope,account.membership_id])).rows
     let remaining=quote.points_used
+    let sponsorOrdinal=0
     for(const lot of lots){
       if(!remaining)break
       const used=Math.min(remaining,lot.remaining_points),after=lot.remaining_points-used
       await this.tx.query(`UPDATE mbox.loyalty_point_lots SET remaining_points=$4,status=CASE WHEN $4=0 THEN 'consumed' ELSE 'available' END WHERE tenant_id=$1 AND store_id=$2 AND id=$3`,[...this.scope,lot.id,after])
       await this.tx.query('INSERT INTO mbox.checkout_point_lots(tenant_id,store_id,quote_id,lot_id,points) VALUES($1,$2,$3,$4,$5)',[...this.scope,quoteId,lot.id,used])
       await this.tx.query(`INSERT INTO mbox.loyalty_point_lot_movements(tenant_id,store_id,lot_id,movement_type,points_delta,balance_after,source_type,source_id,idempotency_key) VALUES($1,$2,$3,'redeem',$4,$5,'redemption',$6,$7)`,[...this.scope,lot.id,-used,after,quoteId,`checkout-points:${quoteId}:${lot.id}`])
-      const allocation=await this.tx.query<{total:string}>(`WITH capacity AS(
+      // A sponsored line can be returned unit by unit. Fund it in whole points and
+      // persist lot order, so partial returns never floor two fractional balances.
+      const allocation=wholeSponsor?await this.tx.query<{total:string}>(`WITH capacity AS(
+        SELECT q.portion_id,q.request_index,q.discount_minor-coalesce((SELECT sum(s.amount_minor) FROM mbox.checkout_point_portion_sources s
+          WHERE(s.tenant_id,s.store_id,s.quote_id,s.portion_id)=(q.tenant_id,q.store_id,q.quote_id,q.portion_id)),0) cap
+        FROM mbox.checkout_coupon_quote_lines q WHERE q.tenant_id=$1 AND q.store_id=$2 AND q.quote_id=$3 AND q.discount_minor>0),
+        shares AS(SELECT portion_id,least(cap,$5::bigint-coalesce(sum(cap) OVER(ORDER BY request_index,portion_id
+          ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0))::bigint share FROM capacity WHERE cap>0),
+        saved AS(INSERT INTO mbox.checkout_point_portion_sources(tenant_id,store_id,quote_id,portion_id,lot_id,amount_minor,sponsor_ordinal)
+          SELECT $1,$2,$3,portion_id,$4,share,$6 FROM shares WHERE share>0 RETURNING amount_minor)
+        SELECT coalesce(sum(amount_minor),0)::text total FROM saved`,[...this.scope,quoteId,lot.id,used*checkoutPointValueMinor,++sponsorOrdinal])
+      :await this.tx.query<{total:string}>(`WITH capacity AS(
         SELECT q.portion_id,q.request_index,q.discount_minor-coalesce((SELECT sum(s.amount_minor) FROM mbox.checkout_point_portion_sources s
           WHERE(s.tenant_id,s.store_id,s.quote_id,s.portion_id)=(q.tenant_id,q.store_id,q.quote_id,q.portion_id)),0) cap
         FROM mbox.checkout_coupon_quote_lines q WHERE q.tenant_id=$1 AND q.store_id=$2 AND q.quote_id=$3 AND q.discount_minor>0),

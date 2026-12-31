@@ -567,6 +567,12 @@ test('release requires a fresh single store report, and a late hold stops only t
     reject({ ...report, mode, snapshot: { ...released, ...change } }, mode)
   }
   reject({ ...report, mode: 'schema', snapshot: { ...snapshot, olderPayments: 1 } }, 'schema')
+  const exact={...released,pointsConflicts:0,unmappedBatches:0,appliedTabs:0,followupDigest:'51fe0c9c14fb9b735366418cc61a2cb916332a839de565284c0f12cc55bc2025'}
+  const special={...report,mode:'sponsor-399',snapshot:exact}
+  assert.equal(run(special,special.mode).status,0)
+  for(const change of [{followupDigest:'changed'},{followupDigest:null},{recentPayments:1},{processingRefunds:1},
+    {releasedFollowups:1},{pointsConflicts:1},{appliedTabs:1},{unmappedBatches:1},{unmappedBatches:null}])
+    reject({...special,snapshot:{...exact,...change}},special.mode)
   reject({ ...report, mode: 'maintenance' }, 'maintenance')
   assert.equal(run({ ...report, mode: 'maintenance', snapshot: { ...snapshot, activeTables: 0 } }, 'maintenance').status, 0)
 })
@@ -630,4 +636,40 @@ test('only rc.351 to rc.352 with the exact scan points migration can use the 397
   assert.equal(run([...files,{...addition,filename:'397_other.sql'}]),'schema')
   assert.equal(run([...next,addition]),'schema')
   assert.equal(run([...files].reverse().concat(addition)),'schema')
+})
+
+test('only the exact rc.354 to rc.356 store upgrade is eligible for the sponsorship review', t => {
+  const source=readFileSync('deploy/aliyun/activate-release.sh','utf8')
+  const gate=source.slice(source.indexOf('activity_mode=rolling'),source.indexOf('verify_release_store_activity preflight'))
+  const dir=mkdtempSync(join(tmpdir(),'release-sponsor-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const migration=JSON.parse(execFileSync(process.execPath,
+    ['scripts/generate-migration-manifest.mjs','--directory','database/normalized-migrations'],{encoding:'utf8'}))
+  const catalog={file:'catalog.json',sha256:'1'.repeat(64)}
+  const old={releaseVersion:'1.0.0-rc.354',releaseSha:'3710bd3ca90c311c3bcd7580332b233c23a15d8e',
+    imageDigest:'sha256:b8fa94ad9b97d816c1d5ec2c17ec46c233f9eadb00c8c7c21310313c430c96ea',
+    configuration:{catalog,store:{sha256:'ecb03226f44f1170bf09a4e70038715216ef6e6198c80020515350423516f161'}},
+    migration:{count:397,files:migration.files.slice(0,397),digest:'sha256:5a7798a9b573fec05f5f117a050679e52e003bba396972630260f6ecd8fe0aaf'}}
+  const next={releaseVersion:'1.0.0-rc.356',configuration:{catalog,store:{sha256:'b8a6e9f587b9dab534e26ef1ea5d215bd73177058a18f3f514ea6f7f83ab55eb'}},
+    migration:{count:399,files:migration.files.slice(0,399),digest:'sha256:4ced93eef1d419a88781f42bededf3565fb4f7a9348757f9e8a3549aa54506b3'}}
+  const run=(candidate=next,prior=old,contract=0)=>{
+    writeFileSync(join(dir,'release-manifest.json'),JSON.stringify(prior))
+    writeFileSync(join(dir,'next.json'),JSON.stringify(candidate))
+    return execFileSync('bash',['-ec',gate+'\necho "$activity_mode"'],{cwd:dir,encoding:'utf8',env:{
+      PATH:process.env.PATH,previous_release_dir:dir,manifest:'next.json',migration_changed:'1',contract_migration:String(contract)
+    }}).trim()
+  }
+  assert.equal(run(),'sponsor-399')
+  assert.equal(run(next,old,1),'maintenance')
+  for(const change of [{releaseVersion:'1.0.0-rc.355'},{releaseSha:'0'.repeat(40)},{imageDigest:'changed'},
+    {migration:{...old.migration,digest:'other'}},{configuration:next.configuration}])
+    assert.equal(run(next,{...old,...change}),'schema')
+  for(const change of [{releaseVersion:'1.0.0-rc.357'},{configuration:old.configuration},
+    {migration:{...next.migration,count:400}},{migration:{...next.migration,digest:'other'}}])
+    assert.equal(run({...next,...change}),'schema')
+  for(const index of [0,397,398,399]){
+    const files=[...next.migration.files]
+    files[index]={...files[index],sha256:'changed'}
+    assert.equal(run({...next,migration:{...next.migration,files}}),'schema')
+  }
 })

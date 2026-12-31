@@ -1,3 +1,4 @@
+import {SponsorCashier} from './SponsorCashier'
 import { createPortal } from 'react-dom'
 import { useCashierQuery } from './useCashierQuery'
 import type { CashierScope, CashierQuery } from './cashier-query'
@@ -122,7 +123,7 @@ function ExistingTabPoints({api}:{api:NormalizedApiClient}) {
       setResult(preview?'原单尚待支付 ¥'+(response.data.due/100).toFixed(2):'请购餐会员打开小程序点单页，核对原单后确认。')
     }catch(error){setResult(error instanceof Error?error.message:'请重新核对原账')}finally{setBusy(false)}
   }}><label>原挂桌单号<input name="orderNo" required onChange={()=>{setPoints('');setResult('')}}/></label>
-    <label>购餐会员号<input name="memberNo" required onChange={()=>{setPoints('');setResult('')}}/></label>
+    <label>手机号或会员号<input name="memberNo" required onChange={()=>{setPoints('');setResult('')}}/></label>
     <label>使用积分<input inputMode="numeric" value={points} onChange={e=>setPoints(e.target.value)}/></label>
     <button disabled={busy} value="maximum">填入本单最多可用的积分</button><button disabled={busy} value="offer">发给会员核对</button>
     <p role="status">{result}</p></form></details>
@@ -533,6 +534,9 @@ export function CashierAfterSalesWorkbench({ api, auth, onLoginRequired, onNavig
       </nav>
     </section>}
     {collectionScope==='workbench'&&auth.permissions.includes('order.create') && <ExistingTabPoints api={api}/>}
+    {collectionScope==='workbench'&&auth.employee.roleCodes?.includes('CASHIER')&&auth.permissions.includes('order.create')&&
+      auth.permissions.includes('loyalty.sponsor.authorize')&&auth.permissions.some(p=>p==='table.view_all'||p==='payment.collect.all_tables')&&
+      <SponsorCashier key={auth.session.id} employeeId={auth.employee.id} api={api} refresh={()=>refreshQueue.requestConfirmed()}/>}
     {collectionScope==='workbench'&&activeView && auth.permissions.includes('reconciliation.view') && <CashierDaySummary api={api} businessDate={activeView.businessDate} revision={activeView} printEmployeeId={auth.permissions.includes('order.bill.print')?auth.employee.id:undefined}/>}
     {collectionScope==='workbench'&&financePanel}
     {collectionScope!=='unsettled'&&activeView && auth.permissions.includes('reconciliation.view') && <OperatingHistoryPanel key={auth.employee.id} api={api} businessDate={activeView.businessDate} />}

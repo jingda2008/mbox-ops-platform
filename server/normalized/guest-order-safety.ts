@@ -121,6 +121,9 @@ export class GuestOrderSafetyRepository {
         AND ordering.store_id = $2::uuid
         AND ordering.table_session_id = $3::uuid
         AND ordering.channel = 'guest_qr'
+        AND (NOT EXISTS (SELECT 1 FROM mbox.points_sponsorship_tables
+             WHERE tenant_id=$1 AND store_id=$2 AND table_session_id=$3)
+          OR mbox.canonical_customer_id($1,$2,ordering.created_by_customer_id)=mbox.canonical_customer_id($1,$2,$6))
         AND ordering.status <> 'cancelled'
         AND ordering.created_at >= clock_timestamp() - ($4::integer * interval '1 second')
         AND (
@@ -144,6 +147,7 @@ export class GuestOrderSafetyRepository {
       input.tableSessionId,
       this.policy.duplicateWindowSeconds,
       JSON.stringify(basketFingerprint(input.lines)),
+      input.customerId,
     ])
     const duplicate = result.rows[0]
     if (!duplicate || input.confirmedDuplicateOrderPublicId === duplicate.public_id) return

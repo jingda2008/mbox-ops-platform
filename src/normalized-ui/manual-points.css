@@ -40,3 +40,6 @@
   color: #fffefa;
   font-weight: 650;
 }
+.manual-points-panel .manual-points-references { overflow-wrap:anywhere; min-width:0 }
+.manual-points-panel .manual-points-references summary { min-height:44px; align-content:center; cursor:pointer }
+.manual-points-panel .manual-points-flag { padding:10px; color:#793512; background:#fff6e5 }

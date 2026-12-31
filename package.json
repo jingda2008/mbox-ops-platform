@@ -111,7 +111,7 @@
     "fastify": "^5.10.0",
     "google-auth-library": "^10.9.0",
     "lucide-react": "^1.24.0",
-    "papaparse": "^5.5.4",
+    "papaparse": "^5.7.2",
     "pg": "^8.22.0",
     "pinyin-pro": "^3.28.1",
     "pngjs": "^5.0.0",
@@ -147,10 +147,10 @@
     "concurrently": {
       "shell-quote": "1.11.0"
     },
-    "glob": "14.0.7",
+    "glob": "15.0.20",
     "picomatch": "$picomatch",
     "@capacitor/cli": {
-      "tar": "8.0.5"
+      "tar": "8.2.3"
     }
   }
 }

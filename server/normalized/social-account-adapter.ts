@@ -26,8 +26,10 @@ export class OfficialSocialAccountAdapter{
   let flights=tokenFlights.get(this.request);if(!flights){flights=new Map();tokenFlights.set(this.request,flights)}
   const pending=flights.get(key);if(pending)return pending
   const operation=(async()=>{
-   const url=this.account.kind==='service_account'?`https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=${encodeURIComponent(this.account.app_id)}&secret=${encodeURIComponent(this.credentials.secret)}`:`https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=${encodeURIComponent(this.account.app_id)}&corpsecret=${encodeURIComponent(this.credentials.secret)}`
-   const result=await this.json(url);if(typeof result.access_token!=='string'||typeof result.expires_in!=='number')throw new SocialProviderError('TOKEN_INVALID')
+   const result=this.account.kind==='service_account'
+    ?await this.json('https://api.weixin.qq.com/cgi-bin/stable_token',{grant_type:'client_credential',appid:this.account.app_id,secret:this.credentials.secret,force_refresh:false})
+    :await this.json(`https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=${encodeURIComponent(this.account.app_id)}&corpsecret=${encodeURIComponent(this.credentials.secret)}`)
+   if(typeof result.access_token!=='string'||typeof result.expires_in!=='number')throw new SocialProviderError('TOKEN_INVALID')
    cache!.set(key,{value:result.access_token,until:Date.now()+Math.max(0,result.expires_in-120)*1000});return result.access_token
   })().finally(()=>flights!.delete(key));flights.set(key,operation);return operation
  }
@@ -51,6 +53,18 @@ export class OfficialSocialAccountAdapter{
   const result=await this.json(`https://api.weixin.qq.com/cgi-bin/template/get_all_private_template?access_token=${encodeURIComponent(token)}`)
   if(!Array.isArray(result.template_list))throw new SocialProviderError('INVALID_TEMPLATE_LIST')
   return result.template_list.map(item=>{if(!item||typeof item.template_id!=='string'||typeof item.title!=='string'||typeof item.content!=='string')throw new SocialProviderError('INVALID_TEMPLATE_LIST');return{templateId:item.template_id,title:item.title,content:item.content}})
+ }
+ async pointsSubscriptionTemplate():Promise<string>{
+  if(this.account.kind!=='service_account'||!this.account.enabled)throw new SocialProviderError('ACCOUNT_DISABLED')
+  const token=await this.accessToken()
+  const result=await this.json(`https://api.weixin.qq.com/wxaapi/newtmpl/gettemplate?access_token=${encodeURIComponent(token)}`)
+  if(!Array.isArray(result.data))throw new SocialProviderError('INVALID_SUBSCRIPTION_LIST')
+  const expected=['商家名称:{{thing5.DATA}}','获赠积分:{{number2.DATA}}','会员卡积分:{{number7.DATA}}','扣除积分:{{number3.DATA}}','当前积分:{{number4.DATA}}']
+  const matches=result.data.filter(row=>row?.type===2&&row.title==='会员卡积分变动提醒'&&
+   typeof row.priTmplId==='string'&&/^[A-Za-z0-9_-]{8,128}$/.test(row.priTmplId)&&
+   typeof row.content==='string'&&row.content.replace(/\s/g,'')===expected.join(''))
+  if(matches.length!==1)throw new SocialProviderError('POINTS_SUBSCRIPTION_UNAVAILABLE')
+  return matches[0].priTmplId
  }
  async sendBroadcast(content:string):Promise<SocialDeliveryResult>{
   if(this.account.kind!=='service_account'||!this.account.enabled)return{status:'rejected',providerReference:null,errorCode:'ACCOUNT_DISABLED'}

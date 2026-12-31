@@ -1,0 +1,9 @@
+<view class="main">
+  <text class="title">{{done?'积分核对结果':'确认本人微信'}}</text>
+  <block wx:if="{{!done}}">
+    <text class="hint">将当前小程序会员与刚才订阅的服务号微信关联，仅向该微信发送一次余额核对通知。积分不变。</text>
+    <label>服务号配对码<input disabled="{{busy}}" maxlength="32" value="{{code}}" bindinput="onInput" placeholder="粘贴 16 位配对码" /></label>
+    <button disabled="{{busy}}" loading="{{busy}}" bindtap="confirm">确认绑定并发给我</button>
+  </block>
+  <text class="status" role="status">{{status}}</text>
+</view>

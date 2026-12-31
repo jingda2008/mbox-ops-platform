@@ -1,3 +1,4 @@
+import {SocialCallbackWorker} from './social-custody-worker.js'
 import {processTicketRefundReviews} from './table-ticket-auto-review.js'
 import { ChannelReconciliationWorker } from './channel-reconciliation-worker.js'
 import {OfficialPointsNotificationWorker} from './official-points-notification-worker.js'
@@ -103,6 +104,7 @@ export interface NormalizedWorkerRuntimeOptions {
     delivery: WechatTemplateMessageDelivery
   }> | null
   staleGuestImmediatePaymentReconciliation?: Readonly<StaleGuestImmediatePaymentWorkerDeps> | null
+  pointsOwnerPilotOnly?: boolean
   officialPointsProtection?: ActivityContactProtectionKeyring
   officialPointsMiniProgramAppId?: string
   marketingDelivery?: MarketingDeliveryAdapter | null
@@ -165,13 +167,14 @@ export function createNormalizedWorkerRuntime(
     loyaltyAnnualBenefitGrant: new LoyaltyAnnualBenefitGrantWorker(transactions),
     memberGiftDelivery: new MemberGiftDeliveryWorker(transactions),
     checkoutCouponRecovery:new CheckoutCouponRecoveryWorker(transactions),
-    ...(options.officialPointsProtection ? {officialPointsNotifications:new OfficialPointsNotificationWorker(transactions,options.officialPointsProtection,undefined,options.officialPointsMiniProgramAppId)} : {}),
+    ...(options.officialPointsProtection ? {socialCallbacks:new SocialCallbackWorker(transactions,options.officialPointsProtection)} : {}),
+    ...(options.officialPointsProtection && !options.pointsOwnerPilotOnly ? {officialPointsNotifications:new OfficialPointsNotificationWorker(transactions,options.officialPointsProtection,undefined,options.officialPointsMiniProgramAppId)} : {}),
     marketingDelivery: new MarketingDeliveryWorker(transactions,options.marketingDelivery??null),
     printSource: new PrintSourceWorker(transactions,options.officialPointsProtection),
     annualDailySnackExpiry: new AnnualDailySnackExpiryWorker(transactions),
     loyaltyTierBenefitExpiry: new LoyaltyTierBenefitExpiryWorker(transactions),
     loyaltyTierReview: new LoyaltyTierReviewWorker(transactions),
-    ...(options.wechatLoyaltyNotification == null ? {} : {
+    ...(options.pointsOwnerPilotOnly || options.wechatLoyaltyNotification == null ? {} : {
       wechatLoyaltyNotification: new WechatLoyaltyNotificationWorker(
         transactions,
         options.wechatLoyaltyNotification.recipients,

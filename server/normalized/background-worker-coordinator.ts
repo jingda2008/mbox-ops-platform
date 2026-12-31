@@ -189,6 +189,7 @@ export type NormalizedWorkerName =
   | 'checkout-coupon-recovery'
   | 'channel-reconciliation'
   | 'ticket-refund-review'
+  | 'social-callbacks'
 
 export interface NormalizedWorkerCycleResult {
   startedAt: string
@@ -229,6 +230,7 @@ export interface NormalizedWorkerCycleResult {
     memberGiftDelivery: MemberGiftDeliveryBatch | null
     officialPointsNotifications?: OfficialPointsBatch | null
     marketingDelivery: MarketingDeliveryBatch | null
+    socialCallbacks?:{processed:number;failed:number}|null
     ticketRefundReview?:{submitted:number;exceptions:number}|null
     channelReconciliation?:ChannelReconciliationBatch|null
     checkoutCouponRecovery:CheckoutCouponRecoveryBatch|null
@@ -283,6 +285,7 @@ export class NormalizedBackgroundWorkerCoordinator {
       memberGiftDelivery?: {runBatch(scope:Readonly<StoreScope>,workerId:string):Promise<MemberGiftDeliveryBatch>}
       officialPointsNotifications?: {runBatch(scope:Readonly<StoreScope>,workerId:string):Promise<OfficialPointsBatch>}
       marketingDelivery?: {runBatch(scope:Readonly<StoreScope>,workerId:string):Promise<MarketingDeliveryBatch>}
+      socialCallbacks?:{runBatch(scope:Readonly<StoreScope>):Promise<{processed:number;failed:number}>}
       ticketRefundReview?:{runBatch(scope:Readonly<StoreScope>):Promise<{submitted:number;exceptions:number}>}
       channelReconciliation?:{runBatch(scope:Readonly<StoreScope>,workerId:string):Promise<ChannelReconciliationBatch>}
       checkoutCouponRecovery?:{runBatch(scope:Readonly<StoreScope>,workerId:string):Promise<CheckoutCouponRecoveryBatch>}
@@ -365,7 +368,7 @@ export class NormalizedBackgroundWorkerCoordinator {
       'print-source',
       'native-push',
       'official-points-notifications',
-      'channel-reconciliation','ticket-refund-review',
+      'channel-reconciliation','ticket-refund-review','social-callbacks',
     ]
     const executions = await Promise.allSettled([
       this.runWhenDue('service-sla', () => this.workers.serviceSla.runBatch(this.scope, `${this.options.workerId}:service-sla`)),
@@ -508,6 +511,7 @@ export class NormalizedBackgroundWorkerCoordinator {
       this.workers.officialPointsNotifications===undefined?Promise.resolve(null):this.runWhenDue('official-points-notifications',()=>this.workers.officialPointsNotifications!.runBatch(this.scope,`${this.options.workerId}:official-points`)),
       this.workers.channelReconciliation===undefined?Promise.resolve(null):this.runWhenDue('channel-reconciliation',()=>this.workers.channelReconciliation!.runBatch(this.scope,`${this.options.workerId}:channel`)),
       this.workers.ticketRefundReview===undefined?Promise.resolve(null):this.runWhenDue('ticket-refund-review',()=>this.workers.ticketRefundReview!.runBatch(this.scope)),
+      this.workers.socialCallbacks===undefined?Promise.resolve(null):this.runWhenDue('social-callbacks',()=>this.workers.socialCallbacks!.runBatch(this.scope)),
     ] as const)
 
     const failures: NormalizedWorkerName[] = []
@@ -630,6 +634,7 @@ export class NormalizedBackgroundWorkerCoordinator {
         marketingDelivery,
         channelReconciliation,
         ticketRefundReview:fulfilledValue(executions[36]),
+        socialCallbacks:fulfilledValue(executions[37]),
         checkoutCouponRecovery,
         printSource,
         nativePush,
@@ -704,6 +709,7 @@ const DEFAULT_WORKER_CADENCES: Readonly<Record<NormalizedWorkerName, number>> = 
   'checkout-coupon-recovery': 60_000,
   'channel-reconciliation': 30_000,
   'ticket-refund-review': 5000,
+  'social-callbacks': 15000,
   'print-source': 1_000,
   'native-push': 2_000,
 })

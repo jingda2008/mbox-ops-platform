@@ -1,6 +1,8 @@
 import {LoyaltyOperationalControlService} from './loyalty-operational-control-service.js'
 import {NormalizedCommandExecutor} from './command-executor.js'
-import {randomUUID} from 'node:crypto'
+import {SocialCallbackWorker} from './social-custody-worker.js'
+import {OwnerPointsSubscription} from './owner-points-subscription.js'
+import {createHash,randomUUID} from 'node:crypto'
 import {Pool} from 'pg'
 import {beforeAll,beforeEach,afterAll,describe,it,expect} from 'vitest'
 import Fastify from 'fastify'
@@ -142,6 +144,79 @@ integration('official account points notices: restricted real PostgreSQL and syn
   const board=await app.inject('/api/staff/loyalty/official-notifications');expect(board.statusCode).toBe(200);expect(board.json().data.counts.length).toBeGreaterThan(0);expect(board.headers['cache-control']).toContain('no-store')
   expect((await app.inject(`/api/staff/loyalty/official-notifications/accounts/${accountId}/templates`)).json().data.certificationStatus).toBe('requires_platform_evidence')
   expect((await pool.query("SELECT count(*)::int n FROM mbox.audit_events WHERE tenant_id=$1 AND action='loyalty.official_notifications.configured'",[scope.tenantId])).rows[0].n).toBe(1)
+ })
+
+ it('isolates invalid inbound messages and never starts the broadcast or custody dispatchers',async()=>{
+  const xml=(kind:string)=>`<xml><Event>${kind}</Event><CreateTime>${Math.floor(Date.now()/1000)}</CreateTime></xml>`
+  await runner.run(scope,async tx=>{
+   const repo=new SocialAccountRepository(tx,protection)
+   await repo.ingestVerified(accountId,xml('TEMPLATESENDJOBFINISH'))
+   await repo.ingestVerified(accountId,xml('VIEW'))
+  })
+  const ingress=new SocialCallbackWorker(runner,protection)
+  expect(await ingress.runBatch(scope)).toEqual({processed:1,failed:1})
+  expect(await ingress.runBatch(scope)).toEqual({processed:0,failed:0})
+ })
+ it('binds only the authenticated invited owner, verifies popup and claims exactly one zero-delta trial',async()=>{
+  const own=await member(false,false),other=await member(false,false)
+  const conf={appId:'wxsyntheticpoints',miniProgramAppId:'wxSyntheticPilot',stateSecret:'isolated-owner-only-secret'}
+  const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
+  async function login(m:typeof own){
+   const principal='principal-'+m.customer
+   const h=hash('wechat:'+principal)
+   await pool.query(`INSERT INTO mbox.customer_identities(tenant_id,store_id,customer_id,identity_kind,identity_hash)
+     VALUES($1,$2,$3,'wechat',$4)`,[scope.tenantId,scope.storeId,m.customer,h])
+   await pool.query(`INSERT INTO mbox.wechat_identities(tenant_id,store_id,external_identity_id,principal_type,principal_id,channel,app_id,
+     openid_sha256,openid_ciphertext,openid_key_version,consent_version,consented_at,last_authenticated_at)
+     VALUES($1,$2,$3,'guest',$3,'mini_program',$4,$5,decode(repeat('00',29),'hex'),1,'login-v1',clock_timestamp(),clock_timestamp())`,
+    [scope.tenantId,scope.storeId,principal,conf.miniProgramAppId,hash(principal)])
+   return h
+  }
+  const ownerHash=await login(own),guestHash=await login(other)
+  const notice='pilot-template-123',openid='owner-openid-'+own.customer
+  const sent:unknown[]=[]
+  let active=true
+  const http:typeof fetch=async(url,options)=>{
+   const u=new URL(String(url))
+   if(u.pathname==='/cgi-bin/stable_token')return Response.json({access_token:'synthetic',expires_in:7200})
+   if(u.pathname==='/wxaapi/newtmpl/gettemplate')return Response.json({data:[{
+    title:'会员卡积分变动提醒',type:2,priTmplId:notice,
+    content:'商家名称:{{thing5.DATA}}\n获赠积分:{{number2.DATA}}\n会员卡积分:{{number7.DATA}}\n扣除积分:{{number3.DATA}}\n当前积分:{{number4.DATA}}\n',
+   }]})
+   if(u.pathname==='/cgi-bin/user/info')return Response.json({openid:u.searchParams.get('openid'),subscribe:active?1:0})
+   if(u.pathname==='/cgi-bin/message/subscribe/bizsend'){sent.push(JSON.parse(String(options?.body)));return Response.json({errcode:0})}
+   throw new Error('unexpected endpoint')
+  }
+  const pilot=new OwnerPointsSubscription(runner,scope,protection,conf,http)
+  const invite=pilot.invite.issue(own.membership)
+  await expect(pilot.report(invite,openid,['other-template'])).rejects.toThrow()
+  const code=await pilot.report(invite,openid,[notice])
+  expect(await pilot.report(invite,openid,[notice])).toBe(code)
+  await expect(pilot.confirm(guestHash,code)).rejects.toThrow()
+  await expect(pilot.confirm(ownerHash,code)).rejects.toThrow()
+  const popup=async (who:string,decision:string)=>runner.run(scope,tx=>new SocialAccountRepository(tx,protection).ingestVerified(accountId,
+   `<xml><FromUserName>${who}</FromUserName><CreateTime>${Math.floor(Date.now()/1000)}</CreateTime><Event>subscribe_msg_popup_event</Event>
+    <SubscribeMsgPopupEvent><List><TemplateId>unrelated</TemplateId><SubscribeStatusString>accept</SubscribeStatusString><PopupScene>1</PopupScene></List>
+    <List><TemplateId>${notice}</TemplateId><SubscribeStatusString>${decision}</SubscribeStatusString><PopupScene>1</PopupScene></List></SubscribeMsgPopupEvent></xml>`))
+  const wrong='wrong-'+openid
+  await popup(wrong,'reject')
+  await expect(pilot.confirm(ownerHash,await pilot.report(invite,wrong,[notice]))).rejects.toThrow()
+  await popup(openid,'accept')
+  active=false
+  await expect(pilot.confirm(ownerHash,code)).rejects.toThrow()
+  active=true
+  await ledger(other)
+  expect(sent).toHaveLength(0)
+  const both=await Promise.allSettled([pilot.confirm(ownerHash,code),pilot.confirm(ownerHash,code)])
+  expect(both.filter(r=>r.status==='fulfilled')).toEqual([{status:'fulfilled',value:{status:'accepted',providerReference:null,errorCode:null}}])
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatchObject({touser:openid,template_id:notice,data:{number2:{value:'0'},number3:{value:'0'},number4:{value:'0'}}})
+  expect(await runner.run(scope,tx=>new SocialAccountRepository(tx,protection).recipient(accountId,own.customer))).toBe(openid)
+  await expect(pilot.confirm(ownerHash,code)).rejects.toThrow()
+  expect(sent).toHaveLength(1)
+  expect((await notices(other.customer))[0].attempted_at).toBeNull()
+  expect((await notices(own.customer))[0]).toMatchObject({event_type:'owner_balance_check',status:'accepted',points_delta:0})
+  expect((await pool.query('SELECT id FROM mbox.loyalty_point_ledger WHERE customer_id=$1',[own.customer])).rows).toEqual([])
  })
 
 })

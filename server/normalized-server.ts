@@ -120,6 +120,8 @@ async function main(): Promise<void> {
         getuiPush: config.getuiPush,
         transactions: workerTransactions,
         ...(config.wechatIdentity?{officialPointsMiniProgramAppId:config.wechatIdentity.appId}:{}),
+        // No customer points dispatch or historical replay during owner acceptance.
+        pointsOwnerPilotOnly:true,
         officialPointsProtection:createActivityContactProtectionKeyring(config.personalContactProtection??null,config.secret),
         aiExecutions: runtime.services.ai,
         adapters,

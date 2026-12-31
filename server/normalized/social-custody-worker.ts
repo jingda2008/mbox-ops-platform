@@ -12,6 +12,32 @@ function formatWechatTime(ms:number){
  const pick=(type:Intl.DateTimeFormatPartTypes)=>parts.find(part=>part.type===type)?.value??''
  return `${pick('year')}年${pick('month')}月${pick('day')}日 ${pick('hour')}:${pick('minute')}`
 }
+export class SocialCallbackWorker{
+ constructor(private readonly transactions:Pick<ScopedPostgresTransactionRunner,'run'>,private readonly protection:ActivityContactProtectionKeyring){}
+ // The production scheduler only exposes this ingress port. Outbound custody
+ // messages and broadcasts must never be started by repairing callbacks.
+ async runBatch(scope:StoreScope){
+  const batch=await this.processEvents(scope)
+  await this.transactions.run(scope,tx=>new SocialAccountRepository(tx,this.protection).relinkVerifiedRelationships())
+  return batch
+ }
+ private async processEvents(scope:StoreScope){
+  const batch={processed:0,failed:0}
+  for(let i=0;i<5;i++){
+   const done=await this.transactions.run(scope,async tx=>{
+    const event=(await tx.query<{id:string;account_id:string;encrypted_payload:Buffer;payload_hash:string;key_id:string}>(`SELECT id,account_id,encrypted_payload,payload_hash,key_id FROM mbox.social_callback_events WHERE tenant_id=$1 AND store_id=$2 AND status='pending' ORDER BY received_at,id FOR UPDATE SKIP LOCKED LIMIT 1`,[scope.tenantId,scope.storeId])).rows[0]
+    if(!event)return false
+    await tx.query('SAVEPOINT social_event_apply')
+    try{
+     const xml=this.protection.reveal({encryptedContact:event.encrypted_payload,contactHash:event.payload_hash,encryptionKeyId:event.key_id})
+     await processSocialEvent(new SocialAccountRepository(tx,this.protection),event.account_id,xml);await tx.query("UPDATE mbox.social_callback_events SET status='processed',processed_at=clock_timestamp() WHERE tenant_id=$1 AND store_id=$2 AND id=$3",[scope.tenantId,scope.storeId,event.id]);return 'processed' as const}
+    catch{await tx.query('ROLLBACK TO SAVEPOINT social_event_apply');await tx.query("UPDATE mbox.social_callback_events SET status='failed',error_code='PROVIDER_OR_BINDING_UNAVAILABLE' WHERE tenant_id=$1 AND store_id=$2 AND id=$3",[scope.tenantId,scope.storeId,event.id]);return 'failed' as const}
+   });if(!done)break
+   batch[done]++
+  }
+  return batch
+ }
+}
 /** Database claims precede network calls. A crash after claim is unknown, never
  * automatically resent: duplicate messages cannot be ruled out. */
 export class SocialCustodyWorker{
@@ -21,9 +47,8 @@ export class SocialCustodyWorker{
    await tx.query("UPDATE mbox.bottle_custody_challenges SET delivery_status='unknown',error_code='WORKER_INTERRUPTED' WHERE tenant_id=$1 AND store_id=$2 AND delivery_status='sending' AND claimed_at<clock_timestamp()-interval '2 minutes'",[scope.tenantId,scope.storeId])
    await tx.query("UPDATE mbox.bottle_custody_reminders SET status='unknown',error_code='WORKER_INTERRUPTED' WHERE tenant_id=$1 AND store_id=$2 AND status='sending' AND claimed_at<clock_timestamp()-interval '2 minutes'",[scope.tenantId,scope.storeId])
   })
-  await this.transactions.run(scope,tx=>new SocialAccountRepository(tx,this.protection).relinkVerifiedRelationships())
   await this.transactions.run(scope,tx=>tx.query("UPDATE mbox.bottle_custody_challenges SET delivery_status='rejected',error_code='EXPIRED_OR_INVALIDATED' WHERE tenant_id=$1 AND store_id=$2 AND delivery_status='pending' AND (expires_at<=clock_timestamp() OR invalidated_at IS NOT NULL)",[scope.tenantId,scope.storeId]))
-  await this.processEvents(scope)
+  await new SocialCallbackWorker(this.transactions,this.protection).runBatch(scope)
   await this.transactions.run(scope,async tx=>{
    await tx.query(`INSERT INTO mbox.bottle_custody_reminders(tenant_id,store_id,order_id,expiry_snapshot,days_before,due_at)
     SELECT o.tenant_id,o.store_id,o.id,o.expires_at,d.day,
@@ -37,19 +62,6 @@ export class SocialCustodyWorker{
   for(let i=0;i<5;i++)if(!await this.sendNext(scope,'code'))break
   for(let i=0;i<5;i++)if(!await this.sendNext(scope,'reminder'))break
   await sendNextBroadcast(this.transactions,scope,this.protection)
- }
- private async processEvents(scope:StoreScope){
-  for(let i=0;i<5;i++){
-   const done=await this.transactions.run(scope,async tx=>{
-    const event=(await tx.query<{id:string;account_id:string;encrypted_payload:Buffer;payload_hash:string;key_id:string}>(`SELECT id,account_id,encrypted_payload,payload_hash,key_id FROM mbox.social_callback_events WHERE tenant_id=$1 AND store_id=$2 AND status='pending' ORDER BY received_at,id FOR UPDATE SKIP LOCKED LIMIT 1`,[scope.tenantId,scope.storeId])).rows[0]
-    if(!event)return false
-    const xml=this.protection.reveal({encryptedContact:event.encrypted_payload,contactHash:event.payload_hash,encryptionKeyId:event.key_id})
-    await tx.query('SAVEPOINT social_event_apply')
-    try{await processSocialEvent(new SocialAccountRepository(tx,this.protection),event.account_id,xml);await tx.query("UPDATE mbox.social_callback_events SET status='processed',processed_at=clock_timestamp() WHERE id=$1",[event.id])}
-    catch{await tx.query('ROLLBACK TO SAVEPOINT social_event_apply');await tx.query("UPDATE mbox.social_callback_events SET status='failed',error_code='PROVIDER_OR_BINDING_UNAVAILABLE' WHERE id=$1",[event.id])}
-    return true
-   });if(!done)break
-  }
  }
  private async sendNext(scope:StoreScope,kind:'code'|'reminder'){
   const table=kind==='code'?'bottle_custody_challenges':'bottle_custody_reminders',status=kind==='code'?'delivery_status':'status'

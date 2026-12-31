@@ -306,6 +306,33 @@ evidence_scp_options=(
   -P "${evidence_ssh_port}"
 )
 
+# Only the dedicated Shanghai application + evidence pair supports private OSS pulls.
+# A transport choice never changes activation, backup, rollback or cutover criteria.
+transport=${MBOX_RELEASE_TRANSPORT:-auto}
+deploy_route=${MBOX_DEPLOY_ROUTE:-auto}
+case "${transport}" in auto|full|legacy) ;; *) echo 'invalid release transport' >&2; exit 2 ;; esac
+case "${deploy_route}" in auto|physical|existing) ;; *) echo 'invalid deployment route' >&2; exit 2 ;; esac
+transport_tools=
+cleanup_transport() {
+  if [ -n "${transport_tools}" ]; then rm -rf "${transport_tools}"; fi
+}
+if [ "${deployment_tier}" != production ] || [ "${ssh_host}" != mbox.shmbox.com ] ||
+   [ "${ssh_host}" = "${evidence_ssh_host}" ] || [ "${maintenance_mode}" = 1 ] ||
+   [ "${reconcile_previous_runtime}" = 1 ] || [[ "${release_version}" != *-rc.* ]]; then
+  transport=legacy
+fi
+if [ "${transport}" != legacy ]; then
+  export MBOX_SSH_HOST="${ssh_host}" MBOX_SSH_PORT="${ssh_port}" MBOX_SSH_USER="${ssh_user}" MBOX_SSH_KEY_PATH="${ssh_key}"
+  export MBOX_EVIDENCE_SSH_HOST="${evidence_ssh_host}" MBOX_EVIDENCE_SSH_PORT="${evidence_ssh_port}"
+  export MBOX_EVIDENCE_SSH_USER="${evidence_ssh_user}" MBOX_EVIDENCE_SSH_KEY_PATH="${evidence_ssh_key}"
+  transport_tools=$(mktemp -d /tmp/mbox-transfer.XXXXXXXX)
+  trap cleanup_transport EXIT
+  # Read the controller only from the tag's verified source, even in a dirty operator checkout.
+  git show "${release_sha}:scripts/release_transport.py" > "${transport_tools}/release_transport.py"
+  python3 -B "${transport_tools}/release_transport.py" route "${bundle_dir}" "${transport_tools}" "${deploy_route}"
+  export PATH="${transport_tools}:${PATH}"
+fi
+
 # A retired shared-database runtime is an ingress/evidence relay, never an app
 # deployment target. Do not let a later default-host deployment resurrect it.
 ssh "${ssh_options[@]}" "${ssh_target}" \
@@ -360,9 +387,16 @@ rsync_resume_option=--append
 if rsync --help 2>&1 | grep -q -- '--append-verify'; then
   rsync_resume_option=--append-verify
 fi
+if [ "${transport}" != legacy ]; then
+  transport_previous=$(ssh "${ssh_options[@]}" "${ssh_target}" \
+    "jq -er .releaseSha /opt/mbox/current/release-manifest.json")
+  [[ "${transport_previous}" =~ ^[0-9a-f]{40}$ ]]
+  python3 -B "${transport_tools}/release_transport.py" send "${bundle_dir}" "${transport_previous}" "${transport}"
+else
 rsync -a --no-owner --no-group --no-perms --rsync-path='umask 077 && rsync' --partial "${rsync_resume_option}" \
   -e "ssh -i '${ssh_key}' -o BatchMode=yes -o StrictHostKeyChecking=accept-new -p '${ssh_port}'" \
   "${bundle_dir}/" "${ssh_target}:${remote_release_dir}/"
+fi
 
 ssh "${ssh_options[@]}" "${ssh_target}" "chmod 0700 '${remote_release_dir}'"
 verify_remote_release_directory
@@ -394,6 +428,7 @@ if [ "${evidence_ssh_host}:${evidence_ssh_port}:${evidence_ssh_user}:${evidence_
 else
   uses_evidence_relay=1
   evidence_release_dir="/opt/mbox/releases/${short_sha}-evidence-relay"
+  if [ "${transport}" = legacy ]; then
   ssh "${evidence_ssh_options[@]}" "${evidence_ssh_target}" \
     "install -d -m 0700 '${evidence_release_dir}'"
   rsync -a --no-owner --no-group --no-perms --rsync-path='umask 077 && rsync' --partial "${rsync_resume_option}" \
@@ -401,6 +436,7 @@ else
     "${bundle_dir}/" "${evidence_ssh_target}:${evidence_release_dir}/"
   ssh "${evidence_ssh_options[@]}" "${evidence_ssh_target}" \
     "cd '${evidence_release_dir}' && test \"\$(jq -r '.releaseSha' release-manifest.json)\" = '${release_sha}' && chmod 0700 ./*.sh && './stage-release-evidence.sh' '${evidence_release_dir}' '${evidence_release_dir}/oss-ready-evidence' '${MBOX_RELEASE_TAG}'"
+  fi
   relay_reports=$(mktemp -d "${bundle_dir}/.evidence-relay.XXXXXX")
   for report in predeployment-oss-verification.json oss-evidence-verification.json oss-image-verification.json; do
     scp "${evidence_scp_options[@]}" \
@@ -514,7 +550,8 @@ if [ "${uses_evidence_relay}" = 1 ]; then
     fi
     rm -f "${activation_log}" "${activation_status}"
   }
-  trap relay_activation_cleanup EXIT INT TERM
+  trap relay_activation_cleanup INT TERM
+  trap 'relay_activation_cleanup; cleanup_transport' EXIT
 
   relay_post_cutover_evidence() {
     local evidence_kind=$1
@@ -641,6 +678,7 @@ if [ "${uses_evidence_relay}" = 1 ]; then
   rm -f "${activation_log}" "${activation_status}"
   test "${activation_exit}" = 0
   trap - EXIT INT TERM
+  trap cleanup_transport EXIT
 else
   ssh "${ssh_options[@]}" "${ssh_target}" \
     "'${remote_release_dir}/activate-release.sh' '${remote_release_dir}' '${deployment_tier}' '${public_url}' '${backup_max_age_minutes}' '${reconcile_previous_runtime}'"

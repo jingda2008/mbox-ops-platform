@@ -971,7 +971,10 @@ verify_release_store_activity() {
   if ! jq -e '.status == "pass" and .blockers == [] and
     .snapshot.recentPayments == 0 and .snapshot.processingRefunds == 0 and
     (.mode == "rolling" or .snapshot.olderPayments == 0 or
-      ((.mode == "analytics" or .mode == "scan-points-397") and .snapshot.olderPayments == .snapshot.releasedFollowups)) and
+      ((.mode == "analytics" or .mode == "scan-points-397" or .mode == "sponsor-399") and .snapshot.olderPayments == .snapshot.releasedFollowups)) and
+    (.mode != "sponsor-399" or (.snapshot |
+      .followupDigest == "51fe0c9c14fb9b735366418cc61a2cb916332a839de565284c0f12cc55bc2025" and
+      .pointsConflicts == 0 and .appliedTabs == 0 and .unmappedBatches == 0)) and
     (.mode != "maintenance" or .snapshot.activeTables == 0)' "${file}" >/dev/null; then
     echo "暂停上线：请核对未完成交易。维护升级需等待在用桌次自然结束，再重新验证。" >&2
     return 1
@@ -1110,6 +1113,22 @@ if [ "${migration_changed}" = 1 ]; then
       {filename:"397_scan_points.sql",sha256:"ba5bd363a89308f675dc5973f2cea483097c5679b4bcd459261914027ee6683e"}
     ])' "${manifest}" >/dev/null; then
     activity_mode=scan-points-397
+  elif jq -se --slurpfile prior "${previous_release_dir}/release-manifest.json" '
+    length == 1 and ($prior|length) == 1 and
+    $prior[0].releaseSha == "3710bd3ca90c311c3bcd7580332b233c23a15d8e" and
+    $prior[0].imageDigest == "sha256:b8fa94ad9b97d816c1d5ec2c17ec46c233f9eadb00c8c7c21310313c430c96ea" and
+    $prior[0].releaseVersion == "1.0.0-rc.354" and .[0].releaseVersion == "1.0.0-rc.356" and
+    $prior[0].configuration.store.sha256 == "ecb03226f44f1170bf09a4e70038715216ef6e6198c80020515350423516f161" and
+    .[0].configuration.store.sha256 == "b8a6e9f587b9dab534e26ef1ea5d215bd73177058a18f3f514ea6f7f83ab55eb" and
+    .[0].configuration.catalog == $prior[0].configuration.catalog and
+    $prior[0].migration.digest == "sha256:5a7798a9b573fec05f5f117a050679e52e003bba396972630260f6ecd8fe0aaf" and
+    .[0].migration.digest == "sha256:4ced93eef1d419a88781f42bededf3565fb4f7a9348757f9e8a3549aa54506b3" and
+    $prior[0].migration.count == 397 and ($prior[0].migration.files|length) == 397 and
+    .[0].migration.count == 399 and .[0].migration.files == ($prior[0].migration.files + [
+      {filename:"398_sponsored_order_points.sql",sha256:"d2444b98f71a1a437ac2851bdc3023c53417814c33152454663c528dd9e18bfc"},
+      {filename:"399_sponsor_receipts_and_returns.sql",sha256:"61369dd2fe61493954adce9ebb36aa0e22f6761d5c262bda2291f028d3a855f5"}
+    ])' "${manifest}" >/dev/null; then
+    activity_mode=sponsor-399
   fi
 fi
 if [ "${contract_migration}" = 1 ]; then activity_mode=maintenance; fi

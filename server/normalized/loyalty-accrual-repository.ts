@@ -6,6 +6,20 @@ import { LoyaltyRewardPosting } from './loyalty-reward-posting.js'
 import { LoyaltyOperationalControlRepository } from './loyalty-operational-control-repository.js'
 import { LoyaltyRecollectionRepository } from './loyalty-recollection-repository.js'
 
+export class LoyaltyInsufficientBalanceError extends RangeError {
+  constructor(message = 'Loyalty points balance is insufficient') {
+    super(message)
+    this.name = 'LoyaltyInsufficientBalanceError'
+  }
+}
+
+export class LoyaltyInsufficientEligibleLotsError extends RangeError {
+  constructor(message = 'Insufficient eligible loyalty points for adjustment') {
+    super(message)
+    this.name = 'LoyaltyInsufficientEligibleLotsError'
+  }
+}
+
 interface AwardContextRow extends Record<string, unknown> {
   order_id: string
   customer_id: string | null
@@ -1132,6 +1146,7 @@ export class LoyaltyAccrualRepository {
     employeeId: string
     idempotencyKey: string
     occurredAt: string
+    includeTableTicket?: boolean
   }>): Promise<{
     membershipId: string
     ledgerEntryId: string
@@ -1188,7 +1203,7 @@ export class LoyaltyAccrualRepository {
       balance += creditedPoints
     } else {
       const requested = Math.abs(input.pointsDelta)
-      if (row.available_points < requested) throw new RangeError('Loyalty points balance is insufficient')
+      if (row.available_points < requested) throw new LoyaltyInsufficientBalanceError()
       const consumed = await this.consumePointLots(
         row.membership_id,
         requested,
@@ -1197,8 +1212,9 @@ export class LoyaltyAccrualRepository {
         input.sourceId,
         `lot:adjust:${input.idempotencyKey}`,
         input.occurredAt,
+        { includeTableTicket: input.includeTableTicket === true },
       )
-      if (consumed !== requested) throw new RangeError('Insufficient eligible loyalty points for adjustment')
+      if (consumed !== requested) throw new LoyaltyInsufficientEligibleLotsError()
       balance -= requested
     }
     await this.transaction.query(`
@@ -1267,6 +1283,23 @@ export class LoyaltyAccrualRepository {
     return this.posting.evaluateMembershipTier(...args)
   }
 
+  async getDeductiblePoints(
+    membershipId: string,
+    options?: Readonly<{ includeTableTicket?: boolean; occurredAt?: string }>,
+  ): Promise<number> {
+    const includeTableTicket = options?.includeTableTicket === true
+    const occurredAt = options?.occurredAt ?? new Date().toISOString()
+    const result = await this.transaction.query<{ deductible_points: number | string }>(`
+      SELECT COALESCE(SUM(remaining_points), 0)::int AS deductible_points
+      FROM mbox.loyalty_point_lots
+      WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND membership_id=$3::uuid
+        AND status='available' AND remaining_points > 0
+        AND ($5::boolean OR source_type<>'table_ticket')
+        AND (expires_at IS NULL OR expires_at > $4::timestamptz)
+    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, membershipId, occurredAt, includeTableTicket])
+    return Number(result.rows[0]?.deductible_points ?? 0)
+  }
+
   private async consumePointLots(
     membershipId: string,
     requestedPoints: number,
@@ -1275,17 +1308,20 @@ export class LoyaltyAccrualRepository {
     sourceId: string,
     idempotencyPrefix: string,
     occurredAt: string,
+    options?: Readonly<{ includeTableTicket?: boolean }>,
   ): Promise<number> {
     if (requestedPoints <= 0) return 0
+    const includeTableTicket = options?.includeTableTicket === true
     const lots = await this.transaction.query<{ id: string; remaining_points: number }>(`
       SELECT id, remaining_points
       FROM mbox.loyalty_point_lots
       WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND membership_id=$3::uuid
-        AND status='available' AND remaining_points > 0 AND source_type<>'table_ticket'
+        AND status='available' AND remaining_points > 0
+        AND ($5::boolean OR source_type<>'table_ticket')
         AND (expires_at IS NULL OR expires_at > $4::timestamptz)
       ORDER BY expires_at NULLS LAST, available_at, id
       FOR UPDATE
-    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, membershipId, occurredAt])
+    `, [this.transaction.scope.tenantId, this.transaction.scope.storeId, membershipId, occurredAt, includeTableTicket])
     let remaining = requestedPoints
     for (const lot of lots.rows) {
       if (remaining === 0) break

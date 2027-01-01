@@ -1,9 +1,12 @@
 import {ScryptCredentialHasher,type StaffLoginRateLimiter,type StaffLoginRateLimitAttempt} from './staff-auth-command-service.js'
 import {ownerDirectPointsLimit,validOwnerPoints,type OwnerPointsAction} from '../../src/shared/manual-points.js'
 import {createHash,randomUUID} from 'node:crypto'
-import type {ManualPointsRequest,ManualPointsDecision,ManualPointsResult,ManualPointsBoard} from '../../src/shared/manual-points.js'
+import type {ManualPointsRequest,ManualPointsDecision,ManualPointsResult,ManualPointsBoard,ManualPointsMemberPreview} from '../../src/shared/manual-points.js'
 import {appendAuditEvent,IdempotencyConflictError} from './command-executor.js'
-import {LoyaltyAccrualRepository} from './loyalty-accrual-repository.js'
+import {LoyaltyAccrualRepository,LoyaltyInsufficientBalanceError,LoyaltyInsufficientEligibleLotsError} from './loyalty-accrual-repository.js'
+import type {ActivityContactProtectionKeyring} from './personal-contact-protection.js'
+import {pointsMember} from './points-member.js'
+import {CheckoutCartPricingError} from './checkout-cart-pricing.js'
 import {LoyaltyOperationalControlRepository,LoyaltyPositiveAccrualPausedError} from './loyalty-operational-control-repository.js'
 import {lockStaffAccessConfiguration} from './staff-access-version.js'
 import {StaffAccessRepository,StaffAccessDeniedError} from './staff-access-repository.js'
@@ -21,7 +24,34 @@ function cashierReview(staff:Awaited<ReturnType<StaffAccessRepository['resolve']
  return staff.roleCodes.includes('CASHIER')&&staff.permissions.includes('loyalty.owner.review')
 }
 export class ManualPointsService {
- constructor(private readonly transactions:Pick<ScopedPostgresTransactionRunner,'run'>,private readonly ownerGiftAuth?:OwnerGiftAuth){}
+ constructor(
+  private readonly transactions:Pick<ScopedPostgresTransactionRunner,'run'>,
+  private readonly ownerGiftAuth?:OwnerGiftAuth,
+  private readonly activityContactProtection?:ActivityContactProtectionKeyring,
+ ){}
+ async lookupMember(ctx:StaffCustomerExperienceContext,memberNo:string):Promise<ManualPointsMemberPreview>{
+  return this.transactions.run(ctx.scope,async tx=>{
+   await this.permission(tx,ctx.employeeId,'lookup')
+   const resolved=await this.resolveMember(tx,memberNo)
+   const account=(await tx.query<{available_points:number}>(`SELECT a.available_points FROM mbox.loyalty_accounts a WHERE a.tenant_id=$1 AND a.store_id=$2 AND a.membership_id=$3`,[...scope(tx),resolved.id])).rows[0]
+   if(!account)fail('MEMBER','请核对当前有效会员号，合并或停用会员不能调整')
+   const eligible=await new LoyaltyAccrualRepository(tx).getDeductiblePoints(resolved.id,{includeTableTicket:true})
+   return {
+    memberNo:resolved.member_no,
+    phoneTail:(()=>{
+     const tail=resolved.tail??null
+     if(tail===null||/^\d{4}$/.test(tail))return tail
+     const visible=/\d+$/.exec(tail)?.[0]??null
+     const input=memberNo.trim().replace(/[\s-]/g,'')
+     const entered=/^(?:\+?86)?(1[3-9]\d{9})$/.exec(input)?.[1]
+     if(visible&&entered&&entered.endsWith(visible))return entered.slice(-4)
+     return visible
+    })(),
+    availablePoints:account.available_points,
+    deductiblePoints:Math.min(account.available_points,eligible),
+   }
+  },{readOnly:true})
+ }
  async list(ctx:StaffCustomerExperienceContext,page=0):Promise<ManualPointsBoard>{
   return this.transactions.run(ctx.scope,async tx=>{
    const staff=await this.permission(tx,ctx.employeeId,'view')
@@ -80,13 +110,14 @@ export class ManualPointsService {
   return this.execute(ctx,action,adjustment,key,async tx=>{
    const {memberNo,pointsDelta,reason}=adjustment
    if(!validOwnerPoints(action,pointsDelta))fail('INVALID',`${label}须为 1 至 ${ownerDirectPointsLimit} 的整数`)
-   const member=await this.member(tx,memberNo)
+   const resolved=await this.resolveMember(tx,memberNo)
+   const member=await this.member(tx,resolved.member_no)
    const policy=await this.policy(tx)
    const sourceId=randomUUID()
    const applied=await new LoyaltyAccrualRepository(tx).adjustPoints({
     customerId:member.customer_id,pointsDelta,sourceType:'manual',sourceId,
     reason:reason.trim(),employeeId:ctx.employeeId,idempotencyKey:`owner-${action}:${sourceId}`,
-    occurredAt:new Date().toISOString(),
+    occurredAt:new Date().toISOString(),includeTableTicket:true,
    })
    if(applied.membershipId!==member.id)fail('MEMBER_CHANGED','会员归属已变化，请核对会员号')
    const evidence=await tx.query(`SELECT 1 FROM mbox.loyalty_point_ledger
@@ -100,9 +131,16 @@ export class ManualPointsService {
  }
  request(ctx:StaffCustomerExperienceContext,input:ManualPointsRequest,key:string){return this.execute(ctx,'request',input,key,async (tx,staff)=>{
   if(!Number.isSafeInteger(input.pointsDelta)||input.pointsDelta===0||Math.abs(input.pointsDelta)>1000000)fail('INVALID','积分必须为非零整数，绝对值不超过100万')
-  const member=await this.member(tx,input.memberNo)
+  const resolved=await this.resolveMember(tx,input.memberNo)
+  const member=await this.member(tx,resolved.member_no)
   const policy=await this.policy(tx)
   if(input.pointsDelta>0)await new LoyaltyOperationalControlRepository(tx).assertPositiveAccrualActive()
+  if(input.pointsDelta<0){
+   const requested=Math.abs(input.pointsDelta)
+   if(member.available_points<requested)fail('BALANCE','当前会员账户可用积分不足，未提交扣减申请')
+   const eligible=await new LoyaltyAccrualRepository(tx).getDeductiblePoints(member.id,{includeTableTicket:true})
+   if(eligible<requested)fail('BALANCE','当前会员可扣减的有效积分批次不足（可能已过期或处于退票冻结中），未提交扣减申请')
+  }
   const id=randomUUID()
   const ownerReview=staff.roleCodes.includes('OWNER')&&Math.abs(input.pointsDelta)>ownerDirectPointsLimit
   if(ownerReview){
@@ -139,14 +177,14 @@ export class ManualPointsService {
     const authority=await new StaffAccessRepository(tx).resolveApprovalAuthority(ctx.employeeId,'loyalty.adjust.manual')
     if(!authority||authority.calculationMode!=='amount_limit'||authority.currency!=='CNY'||authority.amountMinor===null||authority.amountMinor<Math.abs(r.points_delta)*100)fail('LIMIT','未配置足额人工积分审批额度，请由有额度的其他员工处理')
    }
-   const applied=await new LoyaltyAccrualRepository(tx).adjustPoints({customerId:r.customer_id,pointsDelta:r.points_delta,sourceType:'manual',sourceId:r.id,reason:input.reason.trim(),employeeId:ctx.employeeId,idempotencyKey:`manual-reviewed:${r.id}`,occurredAt:new Date().toISOString()})
+   const applied=await new LoyaltyAccrualRepository(tx).adjustPoints({customerId:r.customer_id,pointsDelta:r.points_delta,sourceType:'manual',sourceId:r.id,reason:input.reason.trim(),employeeId:ctx.employeeId,idempotencyKey:`manual-reviewed:${r.id}`,occurredAt:new Date().toISOString(),includeTableTicket:true})
    ledger=applied.ledgerEntryId
    result={requestId:r.id,status:'approved',pointsDelta:r.points_delta,availableDelta:applied.delta,balance:applied.balance,pendingRecoveryPoints:applied.pendingRecoveryPoints}
   }
   await tx.query(`INSERT INTO mbox.loyalty_manual_decisions(tenant_id,store_id,request_id,decision,decided_by_employee_id,reason,ledger_entry_id) VALUES($1,$2,$3,$4,$5,$6,$7)`,[...scope(tx),r.id,result.status,ctx.employeeId,input.reason.trim(),ledger])
   return result
  })}
- private async permission(tx:ScopedTransaction,employeeId:string,op:'view'|'request'|'decision'|OwnerPointsAction){
+ private async permission(tx:ScopedTransaction,employeeId:string,op:'view'|'lookup'|'request'|'decision'|OwnerPointsAction){
   const access=new StaffAccessRepository(tx)
   const staff=await access.resolve(employeeId)
   if((op==='view'||op==='decision')&&cashierReview(staff))return staff
@@ -154,6 +192,14 @@ export class ManualPointsService {
   if((op==='gift'||op==='deduct')&&!staff.roleCodes.includes('OWNER'))throw new StaffAccessDeniedError('仅老板账号可直接调整积分')
   if(op==='decision')await access.assertPermission(employeeId,'loyalty.accrual.approve')
   return staff
+ }
+ private async resolveMember(tx:ScopedTransaction,identifier:string){
+  try{
+   return await pointsMember(tx,identifier,this.activityContactProtection)
+  }catch(cause){
+   if(cause instanceof CheckoutCartPricingError)fail('MEMBER',cause.message)
+   throw cause
+  }
  }
  private async member(tx:ScopedTransaction,memberNo:string){
   const m=(await tx.query<Member>(`SELECT m.id,m.customer_id,a.available_points,a.pending_recovery_points FROM mbox.customer_memberships m JOIN mbox.loyalty_accounts a ON (a.tenant_id,a.store_id,a.membership_id)=(m.tenant_id,m.store_id,m.id) JOIN mbox.customers c ON (c.tenant_id,c.store_id,c.id)=(m.tenant_id,m.store_id,m.customer_id) WHERE m.tenant_id=$1 AND m.store_id=$2 AND m.member_no=$3 AND m.status='active' AND c.status='active' AND c.merged_into_customer_id IS NULL FOR UPDATE OF c,m,a`,[...scope(tx),memberNo])).rows[0]
@@ -192,7 +238,9 @@ export class ManualPointsService {
     value=await work(tx,staff)
    }catch(cause){
     const error=cause instanceof LoyaltyPositiveAccrualPausedError?new ManualPointsError('MANUAL_POINTS_PAUSED','新增积分已暂停，未执行正向调整')
-     :cause instanceof RangeError?new ManualPointsError('MANUAL_POINTS_BALANCE','当前可用积分不足，未执行扣减'):cause
+     :cause instanceof LoyaltyInsufficientBalanceError?new ManualPointsError('MANUAL_POINTS_BALANCE','当前会员账户可用积分不足，未执行扣减')
+     :cause instanceof LoyaltyInsufficientEligibleLotsError?new ManualPointsError('MANUAL_POINTS_BALANCE','当前会员可扣减的有效积分批次不足（可能已过期或处于退票冻结中），未执行扣减')
+     :cause
     if(error instanceof ManualPointsError)error.commitDisposition='not_committed'
     throw error
    }

@@ -1,7 +1,7 @@
 import {ownerDirectPointsLimit,validOwnerPoints,type OwnerPointsAction} from '../shared/manual-points'
 import {useEffect,useRef,useState} from 'react'
 import type {NormalizedApiClient,StaffAuthView} from '../normalized-api'
-import type {ManualPointsBoard,ManualPointsResult} from '../shared/manual-points'
+import type {ManualPointsBoard,ManualPointsMemberPreview,ManualPointsResult} from '../shared/manual-points'
 import {ManualPointsRecovery,type ManualPointsCommand,type ManualPointsIntent} from './manual-points-recovery'
 import {useConfirmationDialog} from './ConfirmationDialog'
 import './manual-points.css'
@@ -15,6 +15,7 @@ function Workspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
  const {confirmAction,promptAction}=useConfirmationDialog()
  const [board,setBoard]=useState<ManualPointsBoard|null>(null),[pending,setPending]=useState<ManualPointsIntent|null>(null),[notice,setNotice]=useState(''),[storageError,setStorageError]=useState(''),[busy,setBusy]=useState(false),[ready,setReady]=useState(false)
  const [memberNo,setMemberNo]=useState(''),[points,setPoints]=useState(''),[reason,setReason]=useState('')
+ const [memberPreview,setMemberPreview]=useState<ManualPointsMemberPreview|null>(null),[lookupQuery,setLookupQuery]=useState(''),[lookupBusy,setLookupBusy]=useState(false),[lookupError,setLookupError]=useState('')
  const [direction,setDirection]=useState<OwnerPointsAction>('gift')
  const deducting=owner&&direction==='deduct'
  const directEnabled=deducting?board?.ownerDeductionEnabled:board?.ownerGiftEnabled
@@ -71,7 +72,7 @@ function Workspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
    },()=>load(selected?.kind==='gift'||selected?.kind==='deduct'?0:board.page,board.scopeKey))
    if(alive.current&&(result.status==='gifted'||result.status==='deducted')){
     const number=selected&&selected.kind!=='decision'?selected.body.memberNo:''
-    setReason('');setPoints('');setMemberNo('')
+    setReason('');setPoints('');setMemberNo('');setMemberPreview(null);setLookupQuery('');setLookupError('')
     setNotice(result.status==='deducted'
      ?`会员 ${number} 已扣减 ${-result.pointsDelta} 分，本次扣减后可用 ${result.balance} 分。`
      :`会员 ${number} 已赠 ${result.pointsDelta} 分，可用增加 ${result.availableDelta} 分，本次入账后可用 ${result.balance} 分，待回收 ${result.pendingRecoveryPoints} 分。`)
@@ -88,8 +89,26 @@ function Workspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
   }
   finally{flight.current=false;if(alive.current){setBusy(false);try{setPending(recovery.pending())}catch(e){setStorageError(message(e))}}}
  }
- function submit(kind:OwnerPointsAction|'request'){
-  if(!memberNo.trim()){setNotice('请填写会员号');return}
+ async function resolveMemberPreview(raw:string):Promise<ManualPointsMemberPreview|null>{
+  const query=raw.trim()
+  if(!query){setLookupError('请填写会员号或手机号');setMemberPreview(null);setLookupQuery('');return null}
+  if(memberPreview&&lookupQuery===query)return memberPreview
+  setLookupBusy(true);setLookupError('')
+  try{
+   const preview=await api.postEndpoint<ManualPointsMemberPreview>('/api/staff/loyalty/manual-points/member-lookup',{memberNo:query},{timeoutMs:15000})
+   if(!alive.current)return null
+   setMemberPreview(preview);setLookupQuery(query);setLookupError('')
+   return preview
+  }catch(e){
+   if(!alive.current)return null
+   setMemberPreview(null);setLookupQuery('');setLookupError(message(e))
+   return null
+  }finally{
+   if(alive.current)setLookupBusy(false)
+  }
+ }
+ async function submit(kind:OwnerPointsAction|'request'){
+  if(!memberNo.trim()){setNotice('请填写会员号或手机号');return}
   if(owner&&!/^[1-9]\d*$/.test(points)){setNotice('请选择增加或扣减，积分填写正整数');return}
   const pointsDelta=deducting?-Number(points):Number(points)
   if(kind!=='request'&&!validOwnerPoints(kind,pointsDelta)){
@@ -97,7 +116,9 @@ function Workspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
   }
   if(!/^-?[1-9]\d*$/.test(points)||Math.abs(pointsDelta)>1000000){setNotice('积分须填写非零整数，最多 100 万分');return}
   if(reason.trim().length<3){setNotice('请填写至少 3 个字的依据');return}
-  void execute({kind,body:{memberNo:memberNo.trim(),pointsDelta,reason:reason.trim()}})
+  const resolved=await resolveMemberPreview(memberNo)
+  if(!resolved||!alive.current)return
+  void execute({kind,body:{memberNo:resolved.memberNo,pointsDelta,reason:reason.trim()}})
  }
  const disabled=busy||!ready||!!pending||!!storageError
  return <section className="staff-module-summary loyalty-policy-panel manual-points-panel" aria-label="人工积分申请与审核"><div>
@@ -112,8 +133,10 @@ function Workspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
   </details></>:<p>仅复核老板提交的单笔 501 至 100 万分调整。核对会员、增减方向及依据后办理。</p>}
   {notice&&(!owner||!!pending)&&<p role="status">{notice}</p>}{storageError&&<p role="alert">{storageError}</p>}
   {pending&&<div><p>原{pending.kind!=='decision'?`会员 ${pending.body.memberNo} 的 ${pending.body.pointsDelta} 分${pending.kind==='gift'?'直接赠分':pending.kind==='deduct'?'直接扣分':'申请'}`:'审核操作'}等待核对，不能另建请求。</p><button type="button" disabled={busy||!ready||!!storageError} onClick={()=>void execute(null)}>恢复原积分操作</button></div>}
-  <fieldset onChange={()=>{if(owner&&!pending)setNotice('')}} className={owner?'owner-points-form':undefined} disabled={disabled}><legend>{!canApply?'收银复核':owner?'按会员号办理':'按会员号申请'}</legend>
-   {canApply&&<><label>会员号<input value={memberNo} maxLength={64} onChange={e=>setMemberNo(e.target.value)}/></label>
+  <fieldset onChange={()=>{if(owner&&!pending)setNotice('')}} className={owner?'owner-points-form':undefined} disabled={disabled}><legend>{!canApply?'收银复核':owner?'按会员号或手机号办理':'按会员号或手机号申请'}</legend>
+   {canApply&&<><div className="manual-points-member-row"><label>会员号<input placeholder="会员号或完整手机号" value={memberNo} maxLength={64} onChange={e=>{setMemberNo(e.target.value);setMemberPreview(null);setLookupQuery('');setLookupError('')}}/></label><button type="button" className="manual-points-lookup-btn" disabled={disabled||lookupBusy||!memberNo.trim()} onClick={()=>void resolveMemberPreview(memberNo)}>{lookupBusy?'核对中…':'核对会员'}</button></div>
+   {memberPreview&&<p className="manual-points-member-preview">已核对：会员 {memberPreview.memberNo}{memberPreview.phoneTail?`（手机尾号 ${memberPreview.phoneTail}）`:''} · 账户可用 {memberPreview.availablePoints} 分 · 当前可扣 {memberPreview.deductiblePoints} 分</p>}
+   {lookupError&&<p className="manual-points-lookup-error" role="status">{lookupError}</p>}
    {owner?<div className="owner-points-amount">
     <div className="owner-points-direction" role="group" aria-label="积分变动方向">
      <button type="button" aria-pressed={!deducting} onClick={()=>{setDirection('gift');setNotice('')}}>增加</button>
@@ -129,8 +152,8 @@ function Workspace({api,auth}:{api:NormalizedApiClient;auth:StaffAuthView}){
    <label>{!canApply?'复核依据':owner?'调整原因':'申请或复核依据'}<textarea placeholder={owner?'至少填写 3 个字':undefined} value={reason} maxLength={240} onChange={e=>setReason(e.target.value)}/></label>
    {notice&&owner&&!pending&&<p role="status">{notice}</p>}
    {owner&&board&&!directEnabled&&<p>直接{deducting?'扣分':'赠分'}暂不可用，请核对权限与密码配置。</p>}
-   {owner&&Number(points)<=ownerDirectPointsLimit&&<button className={deducting?'owner-points-deduct':'owner-points-gift'} disabled={!directEnabled} type="button" onClick={()=>submit(direction)}>{deducting?'直接扣分':'直接赠分'}</button>}
-   {canApply&&<button type="button" onClick={()=>submit('request')}>{owner&&Number(points)>ownerDirectPointsLimit?'提交收银审核，不立即入账':'提交申请，不立即入账'}</button>}
+   {owner&&Number(points)<=ownerDirectPointsLimit&&<button className={deducting?'owner-points-deduct':'owner-points-gift'} disabled={!directEnabled||lookupBusy} type="button" onClick={()=>void submit(direction)}>{deducting?'直接扣分':'直接赠分'}</button>}
+   {canApply&&<button type="button" disabled={lookupBusy} onClick={()=>void submit('request')}>{owner&&Number(points)>ownerDirectPointsLimit?'提交收银审核，不立即入账':'提交申请，不立即入账'}</button>}
   </fieldset>
   {board?.items.map(r=><article key={r.id}><strong>会员 {r.memberNo} · {r.pointsDelta>0?'+':''}{r.pointsDelta} 分 · {({gifted:'老板直接赠分 · 已入账',deducted:'老板直接扣分 · 已扣减',requested:'待复核',approved:'已入账',rejected:'已驳回'})[r.status]}</strong><p>{r.requesterName} · {r.reason}</p>
     {(r.recentDirectPoints??0)>ownerDirectPointsLimit&&<p className="manual-points-flag">请核对连续调分。此笔及此前一小时内，同一人对该会员同方向共调 {r.recentDirectPoints} 分。</p>}

@@ -8,6 +8,7 @@ import {runNormalizedMigrations} from '../migrate-normalized.js'
 import {ScopedPostgresTransactionRunner} from './transaction-runner.js'
 import {registerManualPointsRoutes} from './manual-points-api.js'
 import {ManualPointsService} from './manual-points-service.js'
+import {createActivityContactProtectionKeyring} from './personal-contact-protection.js'
 import {NormalizedCommandExecutor} from './command-executor.js'
 import {LoyaltyOperationalControlRepository} from './loyalty-operational-control-repository.js'
 import {LoyaltyOperationalControlService} from './loyalty-operational-control-service.js'
@@ -18,11 +19,12 @@ const scope={tenantId:id.tenant,storeId:id.store}
 integration('manual points independent review with real restricted PostgreSQL LOGIN',()=>{
  let pool:Pool,runtime:Pool,runner:ScopedPostgresTransactionRunner,service:ManualPointsService,actor=id.requester
  const testPassword='0123456'
+ const activityContactProtection=createActivityContactProtectionKeyring(null,'manual-points-integration-test-secret')
  let ownerGiftAuth:import('./manual-points-service.js').OwnerGiftAuth
  const app=Fastify(),ctx=(employeeId=actor)=>({scope,employeeId,actorRef:`employee:${employeeId}`,businessDate:'2026-10-15'})
  beforeAll(async()=>{
   await runNormalizedMigrations(adminUrl!);pool=new Pool({connectionString:adminUrl});runtime=new Pool({connectionString:runtimeUrl});runner=new ScopedPostgresTransactionRunner(runtime);ownerGiftAuth={hash:await new ScryptCredentialHasher().hash(testPassword),limiter:new PostgresStaffLoginRateLimiter(runner,randomUUID())}
-  service=new ManualPointsService(runner,ownerGiftAuth)
+  service=new ManualPointsService(runner,ownerGiftAuth,activityContactProtection)
   expect((await runtime.query('SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=session_user')).rows[0]).toEqual({rolsuper:false,rolbypassrls:false})
   await pool.query("INSERT INTO mbox.tenants(id,code,name) VALUES($1,$2,'Manual points test')",[id.tenant,'manual-'+id.tenant])
   await pool.query("INSERT INTO mbox.stores(id,tenant_id,code,name) VALUES($1,$2,'manual-store','Manual points store')",[id.store,id.tenant])
@@ -35,7 +37,7 @@ integration('manual points independent review with real restricted PostgreSQL LO
   }
   await pool.query("INSERT INTO mbox.role_approval_limits(tenant_id,store_id,role_id,approval_code,amount_minor,currency) VALUES($1,$2,$3,'loyalty.adjust.manual',10000,'CNY')",[id.tenant,id.store,id.role])
   await pool.query(`INSERT INTO mbox.loyalty_policy_versions(id,tenant_id,store_id,policy_code,version,status,points_numerator,points_denominator_minor,growth_numerator,growth_denominator_minor,rounding_mode,points_validity_months,effective_from,drafted_by_employee_id,approved_by_employee_id,approved_at,published_by_employee_id,published_at,publication_mode,reason) VALUES($1,$2,$3,'BASE',1,'published',1,1000,1,100,'floor',18,'2026-08-01',$4,$5,'2026-08-01',$6,'2026-08-02','separated','人工积分审核测试规则')`,[id.policy,id.tenant,id.store,id.requester,id.reviewer,id.third])
-  await app.register(async a=>registerManualPointsRoutes(a,{transactions:runner,ownerGiftAuth,resolveStaffContext:()=>ctx()}),{prefix:'/api'});await app.ready()
+  await app.register(async a=>registerManualPointsRoutes(a,{transactions:runner,ownerGiftAuth,activityContactProtection,resolveStaffContext:()=>ctx()}),{prefix:'/api'});await app.ready()
  })
  afterAll(async()=>{await app.close();await runtime?.end();await pool?.end()})
  const post=(kind:string,payload:object,key=randomUUID())=>app.inject({method:'POST',url:'/api/staff/loyalty/manual-points/'+kind,headers:{'idempotency-key':key},payload})
@@ -79,8 +81,10 @@ integration('manual points independent review with real restricted PostgreSQL LO
  })
  it('deducts only existing lots and rolls back an insufficient debit',async()=>{
   const m=await member(),credit=await request(m.memberNo,10);actor=id.reviewer;expect((await post('decisions',decision(credit))).statusCode).toBe(200)
-  const debit=await request(m.memberNo,-11);actor=id.reviewer;expect((await post('decisions',decision(debit))).json().error.code).toBe('MANUAL_POINTS_BALANCE')
+  actor=id.requester;expect((await post('requests',{memberNo:m.memberNo,pointsDelta:-11,reason:'超额扣减申请预检'})).json().error.code).toBe('MANUAL_POINTS_BALANCE')
+  const pendingLarge=await request(m.memberNo,-8)
   const valid=await request(m.memberNo,-4);actor=id.reviewer;expect((await post('decisions',decision(valid))).json().data).toMatchObject({balance:6,availableDelta:-4})
+  expect((await post('decisions',decision(pendingLarge))).json().error.code).toBe('MANUAL_POINTS_BALANCE')
  })
  it('requires an active member, validates strict bodies and isolates another store',async()=>{
   actor=id.requester;expect((await post('requests',{memberNo:'missing',pointsDelta:3,reason:'有效申请原因'})).json().error.code).toBe('MANUAL_POINTS_MEMBER')
@@ -323,7 +327,10 @@ integration('manual points independent review with real restricted PostgreSQL LO
   expect((await post('decisions',decision(minus))).json().data).toMatchObject({balance:999499,status:'approved'})
   expect((await pool.query('SELECT points_delta FROM mbox.loyalty_point_ledger WHERE membership_id=$1 ORDER BY points_delta',[m.membership])).rows).toEqual([{points_delta:-501},{points_delta:1000000}])
   actor=id.third
-  const overdraw=(await submit(-1000000)).json().data.requestId
+  expect((await submit(-1000000)).json().error.code).toBe('MANUAL_POINTS_BALANCE')
+  const overdraw=(await submit(-999499)).json().data.requestId
+  const secondDebit=(await submit(-501)).json().data.requestId
+  expect((await service.decide(ctx(cashier),decision(secondDebit),randomUUID())).value).toMatchObject({balance:998998,status:'approved'})
   await expect(service.decide(ctx(cashier),decision(overdraw),randomUUID())).rejects.toMatchObject({code:'MANUAL_POINTS_BALANCE'})
   expect((await service.list(ctx(cashier))).items.find(x=>x.id===overdraw)?.status).toBe('requested')
   const compete=(await submit(501)).json().data.requestId
@@ -338,6 +345,57 @@ integration('manual points independent review with real restricted PostgreSQL LO
   expect((await submit(501)).json().error.code).toBe('MANUAL_POINTS_REVIEW_DISABLED')
   await expect(service.decide(ctx(cashier),decision(overdraw,'reject'),randomUUID())).rejects.toThrow()
   expect((await service.decide(ctx(id.reviewer),decision(overdraw,'reject'),randomUUID())).value.status).toBe('rejected')
+  vi.unstubAllEnvs()
+ })
+ it('supports phone lookup, rejects ambiguous phones, and deducts valid table_ticket lots while keeping ticket_hold and expired lots non-deductible',async()=>{
+  async function scopedFixture(work:(tx:import('pg').PoolClient)=>Promise<void>){
+   const tx=await pool.connect()
+   try{
+    await tx.query('BEGIN')
+    await tx.query("SELECT set_config('app.tenant_id',$1,true),set_config('app.store_id',$2,true)",[id.tenant,id.store])
+    await work(tx)
+    await tx.query('COMMIT')
+   }catch(error){await tx.query('ROLLBACK');throw error}
+   finally{tx.release()}
+  }
+  vi.stubEnv('MBOX_OWNER_CASHIER_REVIEW','1')
+  const m=await member(),phone='13800138901',protectedPhone=activityContactProtection.protectPhone('+86'+phone)
+  await scopedFixture(async tx=>{await tx.query("INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,customer_id,contact_type,contact_hash,encrypted_value,encryption_key_version,contact_encryption_key_id,masked_value,verification_source,verified_by_customer_id,provider_reference_sha256,verified_at) VALUES($1,$2,$3,'phone',$4,$5,1,$6,$7,'wechat_phone_authorization',$3,md5($3::uuid::text)||md5($3::uuid::text),clock_timestamp())",[id.tenant,id.store,m.customer,protectedPhone.contactHash,protectedPhone.encryptedValue,protectedPhone.encryptionKeyId,protectedPhone.maskedValue])})
+  // Seed valid table_ticket lot (600), held ticket_hold lot (200), and expired table_ticket lot (100), account balance = 900
+  await pool.query('UPDATE mbox.loyalty_accounts SET available_points=900 WHERE id=$1',[m.account])
+  await pool.query('UPDATE mbox.customer_memberships SET points_balance=900 WHERE id=$1',[m.membership])
+  const seedLot=async(pts:number,status='available',expired=false)=>{
+   const source=randomUUID()
+   const ledger=(await pool.query("INSERT INTO mbox.loyalty_point_ledger(tenant_id,store_id,membership_id,customer_id,entry_type,points_delta,balance_after,source_type,source_id,reason,idempotency_key) VALUES($1,$2,$3,$4,'earn',$5,900,'activity',$6,'购票赠分测试',$7) RETURNING id",[id.tenant,id.store,m.membership,m.customer,pts,source,'table-ticket:'+source])).rows[0].id as string
+   await pool.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_ledger_entry_id,source_type,source_id,original_points,remaining_points,status,available_at,expires_at) VALUES($1,$2,$3,$4,$5,'table_ticket',$6,$7,$7,$8,clock_timestamp()+CASE WHEN $9::boolean THEN interval '-40 days' ELSE interval '-1 minute' END,clock_timestamp()+CASE WHEN $9::boolean THEN interval '-1 day' ELSE interval '30 days' END)",[id.tenant,id.store,m.membership,m.customer,ledger,source,pts,status,expired])
+  }
+  await seedLot(600)
+  await seedLot(200,'ticket_hold')
+  await seedLot(100,'available',true)
+  actor=id.third
+  const lookup=await app.inject({method:'POST',url:'/api/staff/loyalty/manual-points/member-lookup',payload:{memberNo:phone}})
+  expect(lookup.statusCode).toBe(200)
+  expect(lookup.json().data).toEqual({memberNo:m.memberNo,phoneTail:'8901',availablePoints:900,deductiblePoints:600})
+  // Requesting 700 fails pre-check because only 600 are in valid available lots (ticket_hold and expired excluded)
+  expect((await post('requests',{memberNo:phone,pointsDelta:-700,reason:'超出可扣有效批次'})).json().error.code).toBe('MANUAL_POINTS_BALANCE')
+  // Direct owner deduction of 50 by phone consumes from valid table_ticket lot
+  const direct=await app.inject({method:'POST',url:'/api/staff/loyalty/manual-points/owner-deductions',headers:{'idempotency-key':randomUUID()},payload:{password:testPassword,memberNo:phone,pointsDelta:-50,reason:'手机号直接扣购票赠分'}})
+  expect(direct.statusCode).toBe(200)
+  expect(direct.json().data).toMatchObject({status:'deducted',balance:850,availableDelta:-50})
+  // Large (>500) owner deduction by phone -> cashier approval consumes remaining 550 from valid table_ticket lot
+  const largeReq=await post('requests',{memberNo:phone,pointsDelta:-550,reason:'手机号大额扣购票赠分'})
+  expect(largeReq.statusCode).toBe(200)
+  actor=id.reviewer
+  const approved=await post('decisions',decision(largeReq.json().data.requestId))
+  expect(approved.statusCode).toBe(200)
+  expect(approved.json().data).toMatchObject({status:'approved',balance:300,availableDelta:-550})
+  // Ambiguous phone matching two members is rejected cleanly with 409 MANUAL_POINTS_MEMBER
+  const m2=await member()
+  await scopedFixture(async tx=>{await tx.query("INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,customer_id,contact_type,contact_hash,encrypted_value,encryption_key_version,contact_encryption_key_id,masked_value,verification_source,verified_by_customer_id,provider_reference_sha256,verified_at) VALUES($1,$2,$3,'phone',$4,$5,1,$6,$7,'wechat_phone_authorization',$3,md5($3::uuid::text)||md5($3::uuid::text),clock_timestamp())",[id.tenant,id.store,m2.customer,protectedPhone.contactHash,protectedPhone.encryptedValue,protectedPhone.encryptionKeyId,protectedPhone.maskedValue])})
+  actor=id.third
+  const dup=await app.inject({method:'POST',url:'/api/staff/loyalty/manual-points/member-lookup',payload:{memberNo:phone}})
+  expect(dup.statusCode).toBe(409)
+  expect(dup.json().error.code).toBe('MANUAL_POINTS_MEMBER')
   vi.unstubAllEnvs()
  })
 })

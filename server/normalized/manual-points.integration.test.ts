@@ -350,13 +350,18 @@ integration('manual points independent review with real restricted PostgreSQL LO
  it('supports phone lookup, rejects ambiguous phones, and deducts valid table_ticket lots while keeping ticket_hold and expired lots non-deductible',async()=>{
   vi.stubEnv('MBOX_OWNER_CASHIER_REVIEW','1')
   const m=await member(),phone='13800138901',protectedPhone=activityContactProtection.protectPhone('+86'+phone)
-  await pool.query("INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,customer_id,contact_type,contact_hash,masked_value,encrypted_value,key_id,processing_status,verified_at) VALUES($1,$2,$3,'phone',$4,$5,$6,$7,'active',clock_timestamp())",[id.tenant,id.store,m.customer,protectedPhone.hash,protectedPhone.masked,protectedPhone.encrypted,protectedPhone.keyId])
+  await pool.query("INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,customer_id,contact_type,contact_hash,encrypted_value,encryption_key_version,contact_encryption_key_id,masked_value,verification_source,verified_by_customer_id,provider_reference_sha256,verified_at) VALUES($1,$2,$3,'phone',$4,$5,1,$6,$7,'wechat_phone_authorization',$3,md5($3::uuid::text)||md5($3::uuid::text),clock_timestamp())",[id.tenant,id.store,m.customer,protectedPhone.contactHash,protectedPhone.encryptedValue,protectedPhone.encryptionKeyId,protectedPhone.maskedValue])
   // Seed valid table_ticket lot (600), held ticket_hold lot (200), and expired table_ticket lot (100), account balance = 900
   await pool.query('UPDATE mbox.loyalty_accounts SET available_points=900 WHERE id=$1',[m.account])
-  const seedLedger=async(pts:number)=>((await pool.query("INSERT INTO mbox.loyalty_point_ledger(tenant_id,store_id,membership_id,customer_id,entry_type,points_delta,balance_after,source_type,source_id,reason,policy_version_id,idempotency_key,occurred_at) VALUES($1,$2,$3,$4,'earn',$5,900,'table_ticket',$6,'购票赠分测试',$7,$8,clock_timestamp()) RETURNING id",[id.tenant,id.store,m.membership,m.customer,pts,randomUUID(),id.policy,randomUUID()])).rows[0].id as string)
-  await pool.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_ledger_entry_id,source_type,source_id,original_points,remaining_points,status,available_at,expires_at,idempotency_key) VALUES($1,$2,$3,$4,$5,'table_ticket',$6,600,600,'available',clock_timestamp(),clock_timestamp()+interval '30 days',$7)",[id.tenant,id.store,m.membership,m.customer,await seedLedger(600),randomUUID(),randomUUID()])
-  await pool.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_ledger_entry_id,source_type,source_id,original_points,remaining_points,status,available_at,expires_at,idempotency_key) VALUES($1,$2,$3,$4,$5,'table_ticket',$6,200,200,'ticket_hold',clock_timestamp(),clock_timestamp()+interval '30 days',$7)",[id.tenant,id.store,m.membership,m.customer,await seedLedger(200),randomUUID(),randomUUID()])
-  await pool.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_ledger_entry_id,source_type,source_id,original_points,remaining_points,status,available_at,expires_at,idempotency_key) VALUES($1,$2,$3,$4,$5,'table_ticket',$6,100,100,'available',clock_timestamp()-interval '40 days',clock_timestamp()-interval '1 day',$7)",[id.tenant,id.store,m.membership,m.customer,await seedLedger(100),randomUUID(),randomUUID()])
+  await pool.query('UPDATE mbox.customer_memberships SET points_balance=900 WHERE id=$1',[m.membership])
+  const seedLot=async(pts:number,status='available',expired=false)=>{
+   const source=randomUUID()
+   const ledger=(await pool.query("INSERT INTO mbox.loyalty_point_ledger(tenant_id,store_id,membership_id,customer_id,entry_type,points_delta,balance_after,source_type,source_id,reason,idempotency_key) VALUES($1,$2,$3,$4,'earn',$5,900,'activity',$6,'购票赠分测试',$7) RETURNING id",[id.tenant,id.store,m.membership,m.customer,pts,source,'table-ticket:'+source])).rows[0].id as string
+   await pool.query("INSERT INTO mbox.loyalty_point_lots(tenant_id,store_id,membership_id,customer_id,source_ledger_entry_id,source_type,source_id,original_points,remaining_points,status,available_at,expires_at) VALUES($1,$2,$3,$4,$5,'table_ticket',$6,$7,$7,$8,clock_timestamp()+CASE WHEN $9::boolean THEN interval '-40 days' ELSE interval '-1 minute' END,clock_timestamp()+CASE WHEN $9::boolean THEN interval '-1 day' ELSE interval '30 days' END)",[id.tenant,id.store,m.membership,m.customer,ledger,source,pts,status,expired])
+  }
+  await seedLot(600)
+  await seedLot(200,'ticket_hold')
+  await seedLot(100,'available',true)
   actor=id.third
   const lookup=await app.inject({method:'POST',url:'/api/staff/loyalty/manual-points/member-lookup',payload:{memberNo:phone}})
   expect(lookup.statusCode).toBe(200)
@@ -376,7 +381,7 @@ integration('manual points independent review with real restricted PostgreSQL LO
   expect(approved.json().data).toMatchObject({status:'approved',balance:300,availableDelta:-550})
   // Ambiguous phone matching two members is rejected cleanly with 409 MANUAL_POINTS_MEMBER
   const m2=await member()
-  await pool.query("INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,customer_id,contact_type,contact_hash,masked_value,encrypted_value,key_id,processing_status,verified_at) VALUES($1,$2,$3,'phone',$4,$5,$6,$7,'active',clock_timestamp())",[id.tenant,id.store,m2.customer,protectedPhone.hash,protectedPhone.masked,protectedPhone.encrypted,protectedPhone.keyId])
+  await pool.query("INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,customer_id,contact_type,contact_hash,encrypted_value,encryption_key_version,contact_encryption_key_id,masked_value,verification_source,verified_by_customer_id,provider_reference_sha256,verified_at) VALUES($1,$2,$3,'phone',$4,$5,1,$6,$7,'wechat_phone_authorization',$3,md5($3::uuid::text)||md5($3::uuid::text),clock_timestamp())",[id.tenant,id.store,m2.customer,protectedPhone.contactHash,protectedPhone.encryptedValue,protectedPhone.encryptionKeyId,protectedPhone.maskedValue])
   actor=id.third
   const dup=await app.inject({method:'POST',url:'/api/staff/loyalty/manual-points/member-lookup',payload:{memberNo:phone}})
   expect(dup.statusCode).toBe(409)

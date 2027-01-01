@@ -1147,6 +1147,7 @@ export async function createNormalizedApp(options: Readonly<NormalizedAppOptions
         },
         resolveGuestContext: guestReservationContext,
         resolveStaffContext: staffReservationContext,
+        activityContactProtection,
         protectContact: (value) => activityContactProtection.protect(value),
         activityPayments,
         resolveActivityPaymentReady: (currentScope, customerId) => (

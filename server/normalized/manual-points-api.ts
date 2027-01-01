@@ -4,14 +4,19 @@ import {z} from 'zod'
 import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify'
 import type {StaffCustomerExperienceContext} from './customer-experience-service.js'
 import type {ScopedPostgresTransactionRunner} from './transaction-runner.js'
+import type {ActivityContactProtectionKeyring} from './personal-contact-protection.js'
 import {ManualPointsError,ManualPointsService} from './manual-points-service.js'
 import {IdempotencyConflictError} from './command-executor.js'
 import {StaffAccessDeniedError,StaffNotFoundError} from './staff-access-repository.js'
 import {StaffSessionNotFoundError} from './staff-session-repository.js'
 import {NormalizedAuthenticationRequiredError,NormalizedStoreUnavailableError,TrustedStoreScopeError} from './normalized-request-context.js'
 const reason=z.string().trim().min(3).max(240)
-export function registerManualPointsRoutes(app:FastifyInstance,options:{ownerGiftAuth?:import('./manual-points-service.js').OwnerGiftAuth|undefined;transactions:Pick<ScopedPostgresTransactionRunner,'run'>;resolveStaffContext(request:FastifyRequest):Promise<StaffCustomerExperienceContext>|StaffCustomerExperienceContext}){
- const service=new ManualPointsService(options.transactions,options.ownerGiftAuth)
+export function registerManualPointsRoutes(app:FastifyInstance,options:{ownerGiftAuth?:import('./manual-points-service.js').OwnerGiftAuth|undefined;activityContactProtection?:ActivityContactProtectionKeyring|undefined;transactions:Pick<ScopedPostgresTransactionRunner,'run'>;resolveStaffContext(request:FastifyRequest):Promise<StaffCustomerExperienceContext>|StaffCustomerExperienceContext}){
+ const service=new ManualPointsService(options.transactions,options.ownerGiftAuth,options.activityContactProtection)
+ app.post('/staff/loyalty/manual-points/member-lookup',async(request,reply)=>handle(reply,async()=>{
+  const ctx=await options.resolveStaffContext(request),input=z.object({memberNo:z.string().trim().min(1).max(64)}).strict().parse(request.body)
+  reply.header('Cache-Control','private, no-store');return reply.send({data:await service.lookupMember(ctx,input.memberNo)})
+ }))
  app.get('/staff/loyalty/manual-points',async(request,reply)=>handle(reply,async()=>{
   const ctx=await options.resolveStaffContext(request),query=z.object({page:z.coerce.number().int().min(0).max(10000).default(0)}).strict().parse(request.query)
   reply.header('Cache-Control','private, no-store');return reply.send({data:await service.list(ctx,query.page)})

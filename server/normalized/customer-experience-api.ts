@@ -94,6 +94,7 @@ interface GuestExperienceContext {
 
 interface CustomerExperienceApiOptions {
   ownerGiftAuth?: import('./manual-points-service.js').OwnerGiftAuth | undefined
+  activityContactProtection?: import('./personal-contact-protection.js').ActivityContactProtectionKeyring | undefined
   // Server-configured scope for published copy only; never taken from client headers.
   publishedContentScope?: Readonly<StoreScope>
   transactions: Pick<ScopedPostgresTransactionRunner, 'run'>

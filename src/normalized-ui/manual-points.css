@@ -43,3 +43,24 @@
 .manual-points-panel .manual-points-references { overflow-wrap:anywhere; min-width:0 }
 .manual-points-panel .manual-points-references summary { min-height:44px; align-content:center; cursor:pointer }
 .manual-points-panel .manual-points-flag { padding:10px; color:#793512; background:#fff6e5 }
+.manual-points-panel .manual-points-member-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.manual-points-panel .manual-points-lookup-btn {
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.manual-points-panel .manual-points-member-preview {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 0.9em;
+  background: #f4f6f2;
+  border-radius: 6px;
+}
+.manual-points-panel .manual-points-lookup-error {
+  margin: 0;
+  color: #873f2e;
+}

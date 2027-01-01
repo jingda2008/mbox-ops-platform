@@ -38,7 +38,15 @@ export class ManualPointsService {
    const eligible=await new LoyaltyAccrualRepository(tx).getDeductiblePoints(resolved.id,{includeTableTicket:true})
    return {
     memberNo:resolved.member_no,
-    phoneTail:resolved.tail??null,
+    phoneTail:(()=>{
+     const tail=resolved.tail??null
+     if(tail===null||/^\d{4}$/.test(tail))return tail
+     const visible=/\d+$/.exec(tail)?.[0]??null
+     const input=memberNo.trim().replace(/[\s-]/g,'')
+     const entered=/^(?:\+?86)?(1[3-9]\d{9})$/.exec(input)?.[1]
+     if(visible&&entered&&entered.endsWith(visible))return entered.slice(-4)
+     return visible
+    })(),
     availablePoints:account.available_points,
     deductiblePoints:Math.min(account.available_points,eligible),
    }

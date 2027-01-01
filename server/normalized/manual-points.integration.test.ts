@@ -348,9 +348,19 @@ integration('manual points independent review with real restricted PostgreSQL LO
   vi.unstubAllEnvs()
  })
  it('supports phone lookup, rejects ambiguous phones, and deducts valid table_ticket lots while keeping ticket_hold and expired lots non-deductible',async()=>{
+  async function scopedFixture(work:(tx:import('pg').PoolClient)=>Promise<void>){
+   const tx=await pool.connect()
+   try{
+    await tx.query('BEGIN')
+    await tx.query("SELECT set_config('app.tenant_id',$1,true),set_config('app.store_id',$2,true)",[id.tenant,id.store])
+    await work(tx)
+    await tx.query('COMMIT')
+   }catch(error){await tx.query('ROLLBACK');throw error}
+   finally{tx.release()}
+  }
   vi.stubEnv('MBOX_OWNER_CASHIER_REVIEW','1')
   const m=await member(),phone='13800138901',protectedPhone=activityContactProtection.protectPhone('+86'+phone)
-  await pool.query("INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,customer_id,contact_type,contact_hash,encrypted_value,encryption_key_version,contact_encryption_key_id,masked_value,verification_source,verified_by_customer_id,provider_reference_sha256,verified_at) VALUES($1,$2,$3,'phone',$4,$5,1,$6,$7,'wechat_phone_authorization',$3,md5($3::uuid::text)||md5($3::uuid::text),clock_timestamp())",[id.tenant,id.store,m.customer,protectedPhone.contactHash,protectedPhone.encryptedValue,protectedPhone.encryptionKeyId,protectedPhone.maskedValue])
+  await scopedFixture(async tx=>{await tx.query("INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,customer_id,contact_type,contact_hash,encrypted_value,encryption_key_version,contact_encryption_key_id,masked_value,verification_source,verified_by_customer_id,provider_reference_sha256,verified_at) VALUES($1,$2,$3,'phone',$4,$5,1,$6,$7,'wechat_phone_authorization',$3,md5($3::uuid::text)||md5($3::uuid::text),clock_timestamp())",[id.tenant,id.store,m.customer,protectedPhone.contactHash,protectedPhone.encryptedValue,protectedPhone.encryptionKeyId,protectedPhone.maskedValue])})
   // Seed valid table_ticket lot (600), held ticket_hold lot (200), and expired table_ticket lot (100), account balance = 900
   await pool.query('UPDATE mbox.loyalty_accounts SET available_points=900 WHERE id=$1',[m.account])
   await pool.query('UPDATE mbox.customer_memberships SET points_balance=900 WHERE id=$1',[m.membership])
@@ -381,7 +391,7 @@ integration('manual points independent review with real restricted PostgreSQL LO
   expect(approved.json().data).toMatchObject({status:'approved',balance:300,availableDelta:-550})
   // Ambiguous phone matching two members is rejected cleanly with 409 MANUAL_POINTS_MEMBER
   const m2=await member()
-  await pool.query("INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,customer_id,contact_type,contact_hash,encrypted_value,encryption_key_version,contact_encryption_key_id,masked_value,verification_source,verified_by_customer_id,provider_reference_sha256,verified_at) VALUES($1,$2,$3,'phone',$4,$5,1,$6,$7,'wechat_phone_authorization',$3,md5($3::uuid::text)||md5($3::uuid::text),clock_timestamp())",[id.tenant,id.store,m2.customer,protectedPhone.contactHash,protectedPhone.encryptedValue,protectedPhone.encryptionKeyId,protectedPhone.maskedValue])
+  await scopedFixture(async tx=>{await tx.query("INSERT INTO mbox.customer_verified_contacts(tenant_id,store_id,customer_id,contact_type,contact_hash,encrypted_value,encryption_key_version,contact_encryption_key_id,masked_value,verification_source,verified_by_customer_id,provider_reference_sha256,verified_at) VALUES($1,$2,$3,'phone',$4,$5,1,$6,$7,'wechat_phone_authorization',$3,md5($3::uuid::text)||md5($3::uuid::text),clock_timestamp())",[id.tenant,id.store,m2.customer,protectedPhone.contactHash,protectedPhone.encryptedValue,protectedPhone.encryptionKeyId,protectedPhone.maskedValue])})
   actor=id.third
   const dup=await app.inject({method:'POST',url:'/api/staff/loyalty/manual-points/member-lookup',payload:{memberNo:phone}})
   expect(dup.statusCode).toBe(409)
